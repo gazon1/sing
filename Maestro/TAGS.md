@@ -67,6 +67,9 @@ non-alphanumeric characters with `_`.
 | `MENU_PLANS` | `menu_plans` | |
 | `MENU_POMODORO` | `menu_pomodoro` | |
 | `MENU_PROFILES` | `menu_profiles` | |
+| `MENU_PROJECTS_COLLAPSE` | `menu_projects_collapse` | |
+| `MENU_PROJECTS_EXPAND` | `menu_projects_expand` | |
+| `MENU_PROJECTS_HEADER` | `menu_projects_header` | |
 | `MENU_PROJECTS_SECTION` | `menu_projects_section` | |
 | `MENU_PROPOSALS` | `menu_proposals` | |
 | `MENU_QUICK_SEARCH` | `menu_quick_search` | |
@@ -121,6 +124,7 @@ non-alphanumeric characters with `_`.
 | `TASK_CONTEXT_MENU_PIN` | `task_action_pin` | |
 | `TASK_CONTEXT_MENU_SHEET` | `task_context_menu_sheet` | |
 | `TASK_DETAIL_PROPOSALS_SECTION` | `task_detail_proposals_section` | |
+| `TASK_DETAIL_SAVED_INDICATOR` | `task_detail_saved_indicator` | |
 | `TASK_EDITOR_AI_BUTTON` | `task_editor_ai_button` | |
 | `TASK_EDITOR_ATTACHMENTS_ROW` | `task_editor_attachments_row` | |
 | `TASK_EDITOR_CHECKLIST_ROW` | `task_editor_checklist_row` | |
@@ -135,8 +139,10 @@ non-alphanumeric characters with `_`.
 | `TASK_EDITOR_RECURRENCE_LABEL` | `task_editor_recurrence_label` | |
 | `TASK_EDITOR_RECURRENCE_ROW` | `task_editor_recurrence_row` | |
 | `TASK_EDITOR_SAVE` | `task_editor_save` | |
+| `TASK_EDITOR_SAVING` | `task_editor_saving` | |
 | `TASK_EDITOR_START_DATE_ROW` | `task_editor_start_date_row` | |
 | `TASK_EDITOR_TAGS_ROW` | `task_editor_tags_row` | |
+| `TASK_EDITOR_TITLE_ERROR` | `task_editor_title_error` | |
 | `TASK_EDITOR_TITLE_INPUT` | `task_editor_title_input` | |
 | `TASK_EDITOR_WORKFLOW_STATE_ROW` | `task_editor_workflow_state_row` | |
 | `TimeTracking.ERROR` | `time_tracking_error` | |
@@ -206,6 +212,7 @@ non-alphanumeric characters with `_`.
 | `NOTES_LIST` | `notes_list` | |
 | `NOTES_LIST_EMPTY` | `notes_list_empty` | |
 | `NOTES_QUICK_ADD_INPUT` | `notes_quick_add_input` | |
+| `NOTE_EDITOR_BACK` | `note_editor_back` | |
 | `NOTE_EDITOR_BODY` | `note_editor_body` | |
 | `NOTE_EDITOR_NOTIFICATION_HOST` | `note_editor_notification_host` | |
 | `NOTE_EDITOR_SAVE` | `note_editor_save` | |
