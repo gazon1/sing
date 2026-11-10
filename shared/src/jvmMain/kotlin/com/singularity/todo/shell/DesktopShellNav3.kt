@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
@@ -117,7 +116,6 @@ fun DesktopShellNav3Root(
 
     // The leading control is a back arrow when there is something to pop and the
     // drawer trigger otherwise — the same rule the Android shell bar follows.
-    val canGoBack = navigator.canGoBack()
 
     // A back that has nothing left to pop leaves the app, as it does on Android, where the
     // same `goBack()` result finishes the activity. The window is the host's, so the shell
@@ -376,26 +374,17 @@ fun DesktopShellNav3Root(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // The drawer trigger and nothing else. The screens that push
+                        // onto the shell draw their own back arrow, so a shell back
+                        // arrow would be a second "Back" on the screen and a selector
+                        // on the label would match two nodes.
                         IconButton(
-                            onClick = {
-                                scope.launch {
-                                    if (canGoBack) {
-                                        navigator.goBack()
-                                    } else {
-                                        drawerState.open()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.testTag(TestTags.SHELL_BACK_BUTTON),
+                            onClick = { scope.launch { drawerState.open() } },
+                            modifier = Modifier.testTag(TestTags.NAV_MENU_BUTTON),
                         ) {
                             Icon(
-                                imageVector =
-                                    if (canGoBack) {
-                                        Icons.AutoMirrored.Filled.ArrowBack
-                                    } else {
-                                        Icons.Default.Menu
-                                    },
-                                contentDescription = if (canGoBack) "Back" else "Menu",
+                                imageVector = Icons.Default.Menu,
+                                contentDescription = "Menu",
                             )
                         }
                         ComposeTopMenuBar(
