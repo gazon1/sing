@@ -18,7 +18,7 @@ class SavedPillStateTest {
     @Test
     fun `a pulse raises the pill and one window takes it down`() =
         runTest {
-            val pill = SavedPillState(scope = this)
+            val pill = SavedPillState(scope = backgroundScope)
             assertFalse(pill.visible, "nothing has been written yet, so there is nothing to say")
 
             pill.pulse()
@@ -33,7 +33,7 @@ class SavedPillStateTest {
     @Test
     fun `a second write inside the window keeps the pill up for its own full window`() =
         runTest {
-            val pill = SavedPillState(scope = this)
+            val pill = SavedPillState(scope = backgroundScope)
             pill.pulse()
             runCurrent()
 
@@ -66,7 +66,7 @@ class SavedPillStateTest {
     @Test
     fun `an explicit pulse behaves exactly like one arriving from a flow`() =
         runTest {
-            val pill = SavedPillState(scope = this)
+            val pill = SavedPillState(scope = backgroundScope)
 
             repeat(3) {
                 pill.pulse()

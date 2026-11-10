@@ -20,6 +20,11 @@ import kotlin.test.assertTrue
  *    that is in the list is a row that can be scrolled to. A tab missing here is
  *    missing from both layouts, and the first test fails on it.
  *
+ * The order the menu shows is the order the *groups* declare — the menu shows
+ * the tabs under their headings, and the headings are what the reader navigates
+ * by. The enum's own order is not a screen order and is not what the menu
+ * promises.
+ *
  * What no test here says is that a *rendered* column is tall enough to be
  * scrolled: that needs a device, and `Maestro/helpers/settings-tab.yaml` is the
  * helper every flow uses to open a tab by name.
@@ -29,13 +34,22 @@ class SettingsMenuTest {
     fun `every tab is a row of the menu, exactly once and in the declared order`() {
         val tabRows = SETTINGS_MENU_ROWS.filterIsInstance<SettingsMenuRow.Tab>().map { it.tab }
 
-        // Equality with `entries` is the whole reachability claim: no tab is
-        // missing (unreachable on a phone), none appears twice (two rows that
-        // answer to one tab), and the order is the one the enum declares.
+        // Equality as sets is the reachability claim: no tab is missing
+        // (unreachable on a phone), none appears twice (two rows that
+        // answer to one tab).
         assertEquals(
-            SettingsTab.entries,
+            SettingsTab.entries.toSet(),
+            tabRows.toSet(),
+            "the menu must offer every settings tab",
+        )
+
+        // The order is the one the groups declare, not the one the enum
+        // declares: the menu shows the tabs under their headings, and the
+        // headings are what the reader navigates by.
+        assertEquals(
+            SETTINGS_GROUPS.flatMap { it.tabs },
             tabRows,
-            "the menu must offer every settings tab once, in tab order",
+            "the menu must offer the settings tabs in the order the groups declare",
         )
     }
 

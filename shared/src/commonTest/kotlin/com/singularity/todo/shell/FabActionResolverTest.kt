@@ -76,147 +76,6 @@ class FabActionResolverTest {
         assertNull(result)
     }
 
-<<<<<<< HEAD
-=======
-    @Test
-    fun agendaGraph_savedAgendaResults_returnsNull() {
-        val result =
-            fabActionForNav3(
-                AppDestination.AgendaGraph(AgendaStartRoute.SavedAgendaResults(view)),
-                today,
-                navigate,
-            )
-        assertNull(
-            result,
-            "a saved view's results screen is not the shell's task list: #1952 and #1958 " +
-                "keep it buttonless, and FabActionResolver.kt records why that beat #2057",
-        )
-    }
-
-    @Test
-    fun agendaGraph_savedAgendaEdit_returnsNull() {
-        val result =
-            fabActionForNav3(AppDestination.AgendaGraph(AgendaStartRoute.SavedAgendaEdit(view)), today, navigate)
-        assertNull(result)
-    }
-
-    @Test
-    fun agendaGraph_savedAgendaCreate_returnsNull() {
-        val result = fabActionForNav3(AppDestination.AgendaGraph(AgendaStartRoute.SavedAgendaCreate), today, navigate)
-        assertNull(result)
-    }
-
-    // ── The shell's tab set is the rule ────────────────────────────────────────
-
-    /**
-     * The tab list, not a hand-copied set of routes. The Upcoming tab once listed
-     * tasks with no button, and a per-route test recorded the absence as correct;
-     * reading [DestinationKind.tabs] means a tab that loses its create action fails
-     * here, and the failure names the route (#1953, #1959).
-     */
-    @Test
-    fun everyAgendaTab_returnsAddTask() {
-        val agendaTabs = DestinationKind.tabs.filterIsInstance<AppDestination.AgendaGraph>()
-        assertTrue(agendaTabs.isNotEmpty(), "the shell's tab set must contain agenda tabs")
-        agendaTabs.forEach { tab ->
-            val action =
-                assertNotNull(
-                    fabActionForNav3(tab, today, navigate),
-                    "agenda tab ${tab.start} must offer Add task",
-                )
-            assertEquals("Add task", action.label, "agenda tab ${tab.start} must offer Add task")
-        }
-    }
-
-    /**
-     * The tabs deliberately expected to resolve to nothing, named rather than left
-     * implicit: the Calendar opens a calendar, not a task list (#1959).
-     *
-     * This walks the whole tab set, not just the agenda tabs, and the name says
-     * "tab" rather than "agenda tab" for that reason: the claim is about every
-     * tab the bottom bar can show. A tab added later that resolves to nothing
-     * fails here until someone names it as an exception, agenda route or not —
-     * which is what makes the exceptions explicit instead of silent (#1959).
-     * The agenda-tab rule itself is [everyAgendaTab_returnsAddTask]; the two
-     * tests ask different questions on purpose.
-     *
-     * The notes graph's `null` in the resolver's catch-all never reaches this
-     * test: `AppDestination.Notes` is a menu entry, not a tab
-     * (`DestinationKind.menuEntries`), and it has its own note creation button.
-     */
-    @Test
-    fun theOnlyTabWithNoShellAction_isCalendar() {
-        val withoutAction = DestinationKind.tabs.filter { fabActionForNav3(it, today, navigate) == null }
-        assertEquals(
-            listOf<AppDestination>(AppDestination.Calendar),
-            withoutAction,
-            "only the Calendar tab may resolve to no shell action",
-        )
-    }
-
-    // ── Every agenda route is classified ───────────────────────────────────────
-
-    /**
-     * Every agenda start route, so the classification below walks all of them.
-     * A route the sealed hierarchy gains later reaches [expectedAddTask] first:
-     * that `when` has no `else`, so an unclassified route does not compile.
-     */
-    private val everyAgendaRoute: List<AgendaStartRoute> =
-        listOf(
-            AgendaStartRoute.Inbox,
-            AgendaStartRoute.Today,
-            AgendaStartRoute.Upcoming,
-            AgendaStartRoute.Project(project),
-            AgendaStartRoute.Tag(tag),
-            AgendaStartRoute.Tags(setOf(tag, otherTag)),
-            AgendaStartRoute.SavedAgendaList,
-            AgendaStartRoute.SavedAgendaResults(view),
-            AgendaStartRoute.SavedAgendaEdit(view),
-            AgendaStartRoute.SavedAgendaCreate,
-            AgendaStartRoute.Blocked,
-            AgendaStartRoute.Stagnant,
-            AgendaStartRoute.Overdue,
-        )
-
-    private fun expectedAddTask(route: AgendaStartRoute): Boolean =
-        when (route) {
-            AgendaStartRoute.Inbox,
-            AgendaStartRoute.Today,
-            AgendaStartRoute.Upcoming,
-            is AgendaStartRoute.Project,
-            is AgendaStartRoute.Tag,
-            is AgendaStartRoute.Tags,
-            AgendaStartRoute.Blocked,
-            AgendaStartRoute.Stagnant,
-            AgendaStartRoute.Overdue,
-            -> true
-
-            // The saved-view screens are not task lists — the list of views, the
-            // editor, the creator, and a view's *results*. The results screen is
-            // the contested one: #2057 asks for a button there, #1952 and #1958
-            // keep it buttonless. The majority won, and `FabActionResolver`'s
-            // saved-view branch records why. This line is the same decision seen
-            // from the test side: move one, move both.
-            AgendaStartRoute.SavedAgendaList,
-            is AgendaStartRoute.SavedAgendaResults,
-            is AgendaStartRoute.SavedAgendaEdit,
-            AgendaStartRoute.SavedAgendaCreate,
-            -> false
-        }
-
-    @Test
-    fun everyAgendaRoute_isClassified() {
-        everyAgendaRoute.forEach { route ->
-            val expected = expectedAddTask(route)
-            val result = fabActionForNav3(AppDestination.AgendaGraph(route), today, navigate)
-            assertEquals(expected, result != null, "route $route: Add task expected = $expected")
-            if (result != null) {
-                assertEquals("Add task", result.label, "route $route")
-            }
-        }
-    }
-
->>>>>>> 37fa8c2e (fix: the review's findings)
     // ── Modern ProjectsGraph routes (Desktop) ───────────────────────────────────
 
     @Test
@@ -382,24 +241,58 @@ class FabActionResolverTest {
             AgendaStartRoute.Today -> ExpectedFab.AddTaskDueToday
 
             // A list of tasks is a list of tasks: one project, one tag, a set of
-            // tags, and a saved view's results (#2057).
+            // tags.
             is AgendaStartRoute.Project,
             is AgendaStartRoute.Tag,
             is AgendaStartRoute.Tags,
-            is AgendaStartRoute.SavedAgendaResults,
             -> ExpectedFab.AddTaskNoDueDate
 
-            // The screens that manage saved views are not task lists.
+            // The screens that manage saved views are not task lists — the list
+            // of views, the editor, the creator, and a view's *results*. The
+            // results screen is the contested one: #2057 asks for a button
+            // there, #1952 and #1958 keep it buttonless. The majority won, and
+            // `FabActionResolver`'s saved-view branch records why. This line is
+            // the same decision seen from the test side: move one, move both.
             AgendaStartRoute.SavedAgendaList,
             AgendaStartRoute.SavedAgendaCreate,
             -> ExpectedFab.None
 
-            is AgendaStartRoute.SavedAgendaEdit -> ExpectedFab.None
+            is AgendaStartRoute.SavedAgendaEdit,
+            is AgendaStartRoute.SavedAgendaResults,
+            -> ExpectedFab.None
+        }
+
+    /**
+     * The create route a task-list agenda is supposed to open.
+     *
+     * A project agenda and a tag agenda seed the new task with the scope it
+     * came from — the created task belongs to the list that asked for it —
+     * so the scope is part of what the route resolves to, not a detail the
+     * test may skip.
+     */
+    private fun expectedCreateRoute(route: AgendaStartRoute): AppDestination.TasksStartRoute.Create =
+        when (route) {
+            is AgendaStartRoute.Project -> {
+                AppDestination.TasksStartRoute.Create(projectId = route.projectId)
+            }
+
+            is AgendaStartRoute.Tag -> {
+                AppDestination.TasksStartRoute.Create(tagIds = setOf(route.tagId))
+            }
+
+            is AgendaStartRoute.Tags -> {
+                AppDestination.TasksStartRoute.Create(tagIds = route.tagIds)
+            }
+
+            else -> {
+                AppDestination.TasksStartRoute.Create()
+            }
         }
 
     /**
      * Asserts that the route offers the "Add task" action and that tapping it
-     * opens the task editor with the due date the route is supposed to carry.
+     * opens the task editor with the scope and the due date the route is
+     * supposed to carry.
      */
     private fun assertAddTaskAction(
         route: AgendaStartRoute,
@@ -410,7 +303,7 @@ class FabActionResolverTest {
         assertEquals("Add task", result.label(), "$route must offer a way to create a task")
         result.click()
         val nav = assertIs<AppDestination.TasksGraph>(navigatedTo, "$route must open the task editor")
-        assertEquals(AppDestination.TasksStartRoute.Create(), nav.start, "$route must open the task editor")
+        assertEquals(expectedCreateRoute(route), nav.start, "$route must open the task editor")
         assertEquals(dueDate, nav.initialDueDate, "$route must carry the due date it is given")
     }
 
