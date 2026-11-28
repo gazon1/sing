@@ -350,22 +350,25 @@ actual fun platformModule(): Module = module {
 }
 ```
 
-## Pattern 6: `savedstate-compose-desktop` is always a no-op
+## Pattern 6: the desktop registry exists, but nothing restores into it
 
-The `savedstate-compose-desktop` artifact (Kotlin/JVM wrappers) provides **empty stub implementations** for all `saveable` APIs. Specifically:
+Three separate facts, often collapsed into "the desktop has no saved state". They are
+not the same:
 
-- `LocalSaveableStateRegistry` → `staticCompositionLocalOf<SaveableStateRegistry?> { null }`
-- `rememberSaveable { }` → behaves like plain `remember { }`
-
-This is **by design** (JetBrains/kotlin-wrappers#3057) — it lets Android Compose code compile on Desktop without modification, but `SaveableStateRegistry` never actually saves or restores anything on JVM.
+| Fact | Desktop today |
+|---|---|
+| **Availability** — is there a registry? | Yes. The skiko platform composition locals provide a `DisposableSaveableStateRegistry`, so `LocalSaveableStateRegistry.current` is not null. `androidx.savedstate:savedstate-compose-desktop` is a real implementation, not an empty stub. |
+| **Saving** — does the registry save? | Yes, into memory: `rememberSaveable` registers its value and `performSave()` returns it. |
+| **Persistence** — does anything restore it later? | No. The app drives no save-and-restore cycle — the `Window` composable never wires the AWT `savedState` parameter — so a value does not outlive its composition, and nothing survives a desktop restart except what was persisted (domain data, drafts). |
 
 **Consequences for Nav3:**
 
-- `rememberNavBackStack(SavedStateConfiguration, start)` on Desktop — the configuration is read but `LocalSaveableStateRegistry` is always `null`, so writes go nowhere and reads always return `null`. The `SavedStateConfiguration` is dead weight.
+- `rememberNavBackStack(SavedStateConfiguration, start)` on Desktop — the configuration is read, but since nothing restores into the registry, the saved route does not come back. The `SavedStateConfiguration` is dead weight.
 - On Desktop, always use `rememberInMemoryNavBackStack(start)` from `com.singularity.todo.feature.nav.rememberInMemoryNavBackStack` — it creates an in-memory `NavBackStack` without any serialization overhead.
 - `navSavedStateConfig(...)` from `com.singularity.todo.feature.nav.navSavedStateConfig` is **Android only** — it generates a `SavedStateConfiguration` with `SerializersModule` for process-death persistence that Desktop never uses.
 
-**See:** `docs/decisions/2026-09-16-nav3-desktop-in-memory-no-savedstate.md`
+**See:** `docs/decisions/2026-09-16-nav3-desktop-in-memory-no-savedstate.md`,
+`docs/architecture/state-restoration.md`
 
 ### ❌ Don't cast JVM-only types in commonMain
 

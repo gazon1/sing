@@ -6,13 +6,30 @@ doesNotSupersede: 2026-09-16-nav3-savedstate-serializers-required
 status: accepted
 ---
 
+> **Reasoning corrected (2026-11-28):** the Context, the Rationale and the first
+> consequence below were rewritten. They used to explain the desktop behaviour by
+> claiming that `LocalSaveableStateRegistry` is always `null` on Desktop and that
+> `savedstate-compose-desktop` is a deliberate empty stub. Neither is true for the
+> dependency set this app uses. The desktop *provides* a registry and that registry
+> *saves* — into memory. What the desktop lacks is a save-and-restore cycle, and that
+> is the reason the nav stack stays in memory. The decision below is unchanged; only
+> the explanation was wrong.
+>
+> The three facts — availability, saving, persistence — are kept apart in
+> `docs/architecture/state-restoration.md`, and the reproduction lives in
+> `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/components/DesktopSaveableStateTest.kt`.
+> See also
+> [2026-11-28-the-app-does-not-need-a-state-keeper-abstraction.md](2026-11-28-the-app-does-not-need-a-state-keeper-abstraction.md).
+
 ## Context
 
-`SavedStateConfiguration` is backed by Android's `SaveableStateRegistry`. On JVM Desktop, `LocalSaveableStateRegistry` is always `null` — the `savedstate-compose-desktop` artifact is a deliberate empty stub created by JetBrains as a/kotlin-wrappers interop workaround (linked to KT-61096). It intentionally provides no-op implementations for all `saveable` APIs so that code compiled for Android can run on Desktop without modification, but `SaveableStateRegistry` never restores or saves anything on Desktop.
+`SavedStateConfiguration` is backed by a `SaveableStateRegistry`. On JVM Desktop the runtime does provide one: the skiko platform composition locals supply a `DisposableSaveableStateRegistry` (`androidx/compose/ui/platform/CompositionLocals.skiko.kt`), and `androidx.savedstate:savedstate-compose-desktop` is a real implementation. Three facts have to be kept apart, because the earlier version of this ADR collapsed them into one wrong claim:
 
-The previous session correctly added `serializersModule = SerializersModule { polymorphic(NavKey::class) { subclass(...) } }` to all `SavedStateConfiguration` blocks, fixing the JVM `SerializationException`. However, the configuration is entirely dead code on Desktop — `rememberSaveable` calls resolve to no-ops because the registry is `null`.
+- **Availability** — the registry exists, so `LocalSaveableStateRegistry.current` is not `null` on Desktop.
+- **Saving** — it works: `rememberSaveable` registers its value and `performSave()` returns it. The registry is in-memory.
+- **Persistence** — nothing restores it. The AWT layer exposes `saveState()` and a `savedState` parameter, but the `Window` composable the app uses never wires them, so no saved value is restored into a later composition, and nothing survives a desktop restart.
 
-The dead code is more than harmless noise: each `SavedStateConfiguration { serializersModule = ... }` block is a copy-paste maintenance burden (10 locations) and the `polymorphic(NavKey::class) { subclass(...) }` boilerplate is verbose and error-prone.
+The previous session correctly added `serializersModule = SerializersModule { polymorphic(NavKey::class) { subclass(...) } }` to all `SavedStateConfiguration` blocks, fixing the JVM `SerializationException`. On Desktop that configuration still restores nothing — there is no save-and-restore cycle to restore from — and the dead weight is more than harmless noise: each `SavedStateConfiguration { serializersModule = ... }` block is a copy-paste maintenance burden (10 locations) and the `polymorphic(NavKey::class) { subclass(...) }` boilerplate is verbose and error-prone.
 
 ## Idea
 
@@ -39,17 +56,25 @@ The dead code is more than harmless noise: each `SavedStateConfiguration { seria
 ## Rationale
 
 - **`rememberNavBackStack(key)` no-config overload** exists only in `navigation3-runtime-android` (the Android AAR). On JVM Desktop (`navigation3-runtime-desktop`), only the `rememberNavBackStack(configuration, vararg elements)` overload exists. The in-memory `remember { NavBackStack(start) }` is the documented JetBrains KMP pattern for local state — the official `DecoratedNavEntries` docs show `val backStack = mutableStateListOf(A)` and navigate by mutating the list directly.
-- **`LocalSaveableStateRegistry == null` on Desktop** is not a bug — it is the documented design of `savedstate-compose-desktop`. Any `SavedStateConfiguration` set on Desktop is inert.
+- **A `SavedStateConfiguration` on Desktop restores nothing.** Not because the registry
+  is absent — it is present, and it saves — but because the app drives no
+  save-and-restore cycle: the `Window` composable never wires the AWT `savedState`
+  parameter. A saved route would come back if something restored it, and nothing does.
+  The configuration is therefore inert on Desktop either way.
 - **Code health**: 10 copies of `SavedStateConfiguration { serializersModule = SerializersModule { polymorphic(NavKey::class) { subclass(...) } } }` become 5 calls to `navSavedStateConfig(...)` on Android and 5 calls to `rememberInMemoryNavBackStack(...)` on Desktop. The `subclass(...)` boilerplate disappears from JVM files entirely.
 - **Android regression-free**: Android's `SavedStateConfiguration` path is unchanged — it still registers all polymorphic subtypes and still survives process death. The `navSavedStateConfig(...)` helper is a pure refactor (same runtime behavior, better readability).
 - **`@Suppress("UNCHECKED_CAST")` removal**: `NavBackStack<T>(start)` already carries the type parameter from `start: T`; no cast needed. The suppression was a hint that the original code used `rememberNavBackStack(savedStateConfig, start)` which returned the non-generic `NavBackStack` base type.
 
 ## Consequences
 
-- **Desktop in-memory only**: Closing and reopening the Desktop window resets all nested back stacks. This was already the behavior before this change — `LocalSaveableStateRegistry` was always `null`. The new code makes this explicit.
+- **Desktop in-memory only**: Closing and reopening the Desktop window resets all nested
+  back stacks. This was already the behavior before this change, and it is a property of
+  the platform boundary — the registry the window provides is in-memory, and nothing
+  restores it — not of a missing registry. The new code makes it explicit.
 - **Adding a new route type on Android**: must still call `navSavedStateConfig(...)` with the new type's serializer in every NavGraph that can contain it. The `subclass(...)` registration requirement (per `2026-09-16-nav3-savedstate-serializers-required`) is unchanged on Android.
 - **Adding a new route type on Desktop**: no serializer registration needed; `rememberInMemoryNavBackStack(start)` is untyped and works for any `T : NavKey`.
 - **Android build unchanged**: `assembleDebug` still compiles all Android-specific NavGraphs with full `SavedStateConfiguration` for process-death survival.
+- **If the desktop ever gains a save-and-restore cycle** — a window that saves on close and restores on the next launch — this ADR's premise has to be revisited: a `SavedStateConfiguration` would then start restoring the route, and the in-memory stack would no longer be the whole answer. Nothing in the app does that today.
 
 ## Links
 
@@ -59,6 +84,6 @@ The dead code is more than harmless noise: each `SavedStateConfiguration { seria
 - All 5 `*NavGraph.jvm.kt` files — simplified (no SavedStateConfiguration)
 - All 5 `*NavGraph.android.kt` files — use `navSavedStateConfig(...)` helper
 - `docs/decisions/2026-09-16-nav3-savedstate-serializers-required.md` — Android serializer requirement (unchanged)
-- `shared/src/jvmMain/kotlin/com/singularity/todo/feature/nav/Nav3StateFactory.jvm.kt` — JVM path
-- JetBrains/kotlin-wrappers#3057 (`savedstate-compose-desktop` deliberately empty)
+- `docs/architecture/state-restoration.md` — the desktop boundary, in three parts
+- `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/components/DesktopSaveableStateTest.kt` — reproduction
 - `androidx.navigation3.runtime.NavBackStack` — commonMain constructor used on JVM
