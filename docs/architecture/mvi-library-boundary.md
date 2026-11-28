@@ -64,8 +64,10 @@ so the dependency arrow can only ever point the right way. #3270 must not add a 
 pool:
 
 - **ViewModel-owned only.** The caller creates the scope for this ViewModel instance. The ViewModel
-  cancels it at teardown; no other owner may cancel it on the ViewModel's behalf, and the ViewModel
-  must not be given a scope it does not own.
+  cancels it at teardown and does nothing else; it must not be given a scope it does not own. A
+  *parent* of that scope's `Job` may cancel it as well — cancelling a parent cancels its children,
+  which is structured concurrency working, not a contract violation. What the contract forbids is
+  the ViewModel cancelling a `Job` shared with an unrelated ViewModel.
 - **No shared scopes.** Passing `applicationScope`, a process/global scope, or a scope shared with
   other ViewModels/services is a contract violation: destroying one ViewModel would cancel unrelated
   work. Application/background work stays in `:shared`'s application-owned scopes (`createBackgroundScope`,
@@ -388,6 +390,21 @@ Exact coordinates only. An earlier version allowed the prefix
 `org.jetbrains.kotlinx:kotlinx-coroutines-core-`, which accepts any future artifact beginning with
 that string — and the platform/metadata variants it was meant for do not appear in these graphs,
 so the prefix was a hole with no justification.
+
+The inventory is the resolved **component** graph, not the resolved artifacts. An artifact view
+enumerates artifacts, and a component that produces no artifact is invisible to it — a platform/BOM
+contributes constraints and no artifact, so
+
+```
+implementation(platform("org.example:dependency-platform:1.0"))
+```
+
+puts a component in the graph that the artifact list never mentions, and a check built on the
+artifact list passes over a dependency the module has. The component graph names every component
+that was resolved, the platform included. The root component — the module itself — is excluded: it
+is in the graph because everything else hangs off it, not because it is a dependency. A coordinate
+that does not resolve still comes back as an unresolved dependency rather than as an exception, so
+one unresolvable coordinate is named instead of aborting the resolution.
 
 ```
 :mvi

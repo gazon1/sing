@@ -215,6 +215,7 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
         'core-database/src/commonMain/',
         'core-domain/src/commonMain/',
         'mvi/src/commonMain/',
+        'mvi-consumer/src/commonMain/',
     ),
     'testSources': ('shared/src/jvmTest/', 'shared/src/commonTest/'),
     'testResources': ('shared/src/jvmTest/resources/',),
@@ -239,25 +240,34 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'core-database/src/commonTest': 'core-database',
     'core-domain/src/commonTest': 'core-domain',
     'mvi/src/commonTest': 'mvi',
+    'mvi-consumer/src/commonTest': 'mvi-consumer',
+    'mvi-consumer/src/jvmTest': 'mvi-consumer',
     'shared/src/jvmTest': 'shared',
     'shared/src/androidHostTest': 'shared',
     'desktopApp/src/jvmTest': 'desktopApp',
     'mcp-server/src/test': 'mcp-server',
 }
 
-#: The source sets that hold production code.
+#: The source roots that hold production code and do NOT follow the KMP layout.
+#:
+#: A KMP module keeps its code in `<module>/src/<sourceSet>`, and a source set
+#: that holds production code is named by the RULE rather than by a list: it
+#: ends in `Main` — `commonMain`, `jvmMain`, `androidMain` — and a source set
+#: that holds tests ends in `Test`. The rule is what keeps this map honest when
+#: a platform is added: a list written down here goes stale the day a platform
+#: appears, and a stale list is a map that quietly stopped looking — the
+#: platform root exists, the map does not know it, and the change that breaks
+#: the published surface selects nothing.
+#:
+#: The roots below are the ones that break the layout: the Android application
+#: and the MCP server keep their code in `src/main`.
 PRODUCTION_SOURCE_DIRS: tuple[str, ...] = (
-    'shared/src/commonMain',
-    'core-database/src/commonMain',
-    'core-domain/src/commonMain',
-    'mvi/src/commonMain',
-    'shared/src/jvmMain',
-    'shared/src/jvmAndroidMain',
-    'shared/src/androidMain',
     'androidApp/src/main',
-    'desktopApp/src/jvmMain',
     'mcp-server/src/main',
 )
+
+#: The tree the production code of the KMP modules belongs to.
+KMP_TREE = 'commonMain'
 
 #: The areas where a change is a change to the *gates*, not to the app.
 GATE_AREAS: tuple[str, ...] = (
@@ -289,6 +299,8 @@ SOURCE_SET_TASKS: dict[str, str] = {
     'core-database/src/commonTest': ':core-database:jvmTest',
     'core-domain/src/commonTest': ':core-domain:jvmTest',
     'mvi/src/commonTest': ':mvi:jvmTest',
+    'mvi-consumer/src/commonTest': ':mvi-consumer:jvmTest',
+    'mvi-consumer/src/jvmTest': ':mvi-consumer:jvmTest',
     'shared/src/jvmTest': ':shared:jvmTest',
     'shared/src/androidHostTest': ':shared:testAndroidHostTest',
     'desktopApp/src/jvmTest': ':desktopApp:test',
@@ -511,10 +523,17 @@ def _roots_for_path(path: str) -> set[str] | None:
     None means "every tree": the map does not know what the file is for, so
     every gate that reads a tree is a candidate. A file the map knows is read
     by exactly the gates that read that tree.
+
+    A platform source set of a KMP module — `mvi/src/jvmMain` — belongs to the
+    tree of the module's `commonMain`: it is the same production code, and a
+    gate that reads one can be broken by the other. The rule covers a platform
+    root added tomorrow, which a list of paths would not.
     """
     for root, prefixes in TREE_PATHS.items():
         if any(path.startswith(prefix) for prefix in prefixes):
             return {root}
+    if _is_kmp_production(path):
+        return {KMP_TREE}
     return None
 
 
@@ -682,8 +701,34 @@ def _declared_names(path: str) -> list[str]:
     return [name for name, _ in _class_blocks(text)]
 
 
+def _source_set_of(path: str) -> str | None:
+    """The source set a path lives in — `jvmMain` for `mvi/src/jvmMain/…`.
+
+    None when the path does not sit in a module's `src` directory.
+    """
+    parts = path.split('/')
+    if len(parts) < 3 or parts[1] != 'src':
+        return None
+    return parts[2]
+
+
+def _is_kmp_production(path: str) -> bool:
+    """Is this path in the production source set of a KMP module?
+
+    The rule is the name of the source set: one that holds production code ends
+    in `Main` — `commonMain`, `jvmMain`, `androidMain` — and one that holds
+    tests ends in `Test`. It is the rule the library's own API scan uses to
+    find the library's production source sets, so the map and the scan cannot
+    disagree about what "production" means.
+    """
+    source_set = _source_set_of(path)
+    return source_set is not None and source_set.endswith('Main')
+
+
 def _is_production(path: str) -> bool:
-    return any(path.startswith(directory) for directory in PRODUCTION_SOURCE_DIRS)
+    return _is_kmp_production(path) or any(
+        path.startswith(directory) for directory in PRODUCTION_SOURCE_DIRS
+    )
 
 
 def _test_source_of(path: str) -> str | None:

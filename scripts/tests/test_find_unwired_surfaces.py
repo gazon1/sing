@@ -628,6 +628,60 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestBaselineExemptionIsScopedToItsFile(unittest.TestCase):
+    """An exemption covers the file it names — and nothing else.
+
+    The baseline is keyed by symbol name, and a name is not a place: two declarations
+    can share one name in two files. The consumer fixture made the gap visible —
+    `CounterViewModel` is a test double living in a production source set, and an
+    exemption keyed by name alone would have covered any symbol of that name anywhere
+    in the tree, hiding a genuinely unwired one behind an unrelated declaration.
+
+    The controls are both directions: the exempted file is exempt, and a symbol with
+    the same name in a different file is still reported — and says which file the
+    exemption was granted for, so a stale file column is visible rather than silent.
+    """
+
+    FIXTURE_FILE = (
+        "mvi-consumer/src/commonMain/kotlin/com/singularity/mvi/consumer/CounterViewModel.kt"
+    )
+    FIXTURE_TEST = (
+        "mvi-consumer/src/commonTest/kotlin/com/singularity/mvi/consumer/CounterViewModelTest.kt"
+    )
+    OTHER_FILE = "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/CounterViewModel.kt"
+
+    def _findings(self, prod_file):
+        code = {
+            pathlib.Path(prod_file): "class CounterViewModel\n",
+            pathlib.Path(self.FIXTURE_TEST): (
+                "class CounterViewModelTest {\n"
+                "    private val viewModel = CounterViewModel()\n"
+                "}\n"
+            ),
+        }
+        pre = fus._precompute_dead_symbol(code)
+        return fus._check_dead_symbol(code, "\n".join(code.values()), pre)
+
+    def test_the_consumer_fixture_is_a_scanned_source_root(self):
+        # The module the fixture lives in is a module of this repository. A module the
+        # gate does not read is a module whose unwired code cannot be reported.
+        self.assertIn("mvi-consumer/src", fus.SOURCE_ROOTS)
+
+    def test_the_exempted_file_is_exempt(self):
+        findings = self._findings(self.FIXTURE_FILE)
+        self.assertEqual(["exempt"], [kind for kind, _ in findings], findings)
+
+    def test_the_same_name_in_another_file_is_still_reported(self):
+        findings = self._findings(self.OTHER_FILE)
+        self.assertEqual(["dead-symbol"], [kind for kind, _ in findings], findings)
+        self.assertIn(
+            self.FIXTURE_FILE,
+            findings[0][1],
+            "the finding must name the file the exemption was granted for — a stale file "
+            "column has to be visible, not silent",
+        )
+
+
 class TestStartupUnwiredDetector(unittest.TestCase):
     """The startup-entry-point check, in both directions.
 

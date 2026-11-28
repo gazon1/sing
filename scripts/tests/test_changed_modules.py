@@ -72,6 +72,30 @@ class PlanTest(unittest.TestCase):
         ):
             self.assertIn(task, tasks)
 
+    def test_a_change_in_the_library_reaches_the_consumer(self):
+        """`:mvi-consumer` compiles against `:mvi`, so a change in the library reaches it.
+
+        The consumer's API scan reads the library's sources, so a change in them
+        has to re-run it — otherwise the lane reports a verdict about a tree it
+        did not re-read.
+        """
+        tasks, _reasons = changed.plan(['mvi/src/commonMain/kotlin/com/singularity/todo/core/ui/MviViewModel.kt'])
+
+        self.assertIn(':mvi-consumer:jvmTest', tasks)
+
+    def test_a_change_in_a_platform_source_root_of_the_library_reaches_the_consumer(self):
+        """The scan reads every production source set, so a platform root counts too."""
+        tasks, _reasons = changed.plan(['mvi/src/jvmMain/kotlin/Foo.kt'])
+
+        self.assertIn(':mvi-consumer:jvmTest', tasks)
+
+    def test_a_change_in_the_consumer_reaches_nothing_else(self):
+        """The consumer depends on the library, not the other way round."""
+        tasks, _reasons = changed.plan(['mvi-consumer/src/commonMain/kotlin/Foo.kt'])
+
+        self.assertIn(':mvi-consumer:jvmTest', tasks)
+        self.assertNotIn(':shared:jvmTest', tasks)
+
     def test_a_change_in_the_rules_repeats_the_detekt_of_their_consumers(self):
         """:detekt-rules changes what the other modules report, not what they do."""
         tasks, _reasons = changed.plan(['detekt-rules/src/main/kotlin/Foo.kt'])

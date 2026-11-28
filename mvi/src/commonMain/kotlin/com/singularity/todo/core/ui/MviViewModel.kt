@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,8 +34,18 @@ import kotlinx.coroutines.launch
  * every call site to wrap the emit in a nested `launch`.
  *
  * ## Scope ownership is a contract, and only half of it is machine-checked
- * [scope] is required and the ViewModel owns it: the caller creates it for this instance,
- * and this class cancels its `Job` when the ViewModel is cleared.
+ * [scope] is required and the ViewModel owns its `Job`: the caller creates the scope for this
+ * one instance, and this class cancels that `Job` when the ViewModel is cleared — and nothing
+ * else.
+ *
+ * "Owns" means *who cancels what*, and it is narrower than "nobody else may cancel it":
+ *
+ * - one independently owned child `Job` per ViewModel instance;
+ * - the ViewModel cancels that child `Job` at teardown;
+ * - a parent may cancel the child — cancelling a parent cancels its children, which is
+ *   structured concurrency working, not a violation of this contract;
+ * - the ViewModel must not be given a `Job` shared with an unrelated ViewModel: its teardown
+ *   would cancel that other ViewModel's work.
  *
  * **What is checked.** [scope] must carry a `Job`. A context without one would make teardown
  * a silent no-op and leak every coroutine the ViewModel launched, so a missing `Job` is a
@@ -62,6 +71,8 @@ import kotlinx.coroutines.launch
  * `SupervisorJob(parent.coroutineContext[Job])` in the context. `CoroutineContext +
  * SupervisorJob()` with no parent argument *replaces* the context's `Job` with an independent
  * one, which is not a child scope — and the ViewModel would cancel a `Job` nothing else owns.
+ * A child also means the parent can cancel it: cancelling the parent cancels the child, and
+ * the ViewModel's work stops with it. That is what parenting buys.
  *
  * ## Usage
  * ```
@@ -94,7 +105,8 @@ import kotlinx.coroutines.launch
  *   [NoOpMviDiagnostics], so a ViewModel built in a test is silent and nothing reaches for a
  *   global — but a ViewModel that handles real errors should pass the application's adapter.
  * @param scope The ViewModel-owned coroutine scope: it must carry a [Job] in its context, and
- *   this class cancels that [Job] on teardown. See "Scope ownership" above.
+ *   this class cancels that [Job] on teardown. A parent of that [Job] may cancel it too —
+ *   see "Scope ownership" above.
  */
 abstract class MviViewModel<S, I : MviIntent, E : MviEvent>(
     initialState: S,
@@ -250,7 +262,9 @@ abstract class MviViewModel<S, I : MviIntent, E : MviEvent>(
                     block().exceptionOrNull()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (@Suppress("TooGenericExceptionCaught") error: Exception) {
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") error: Exception,
+                ) {
                     // Any failure a caller's block can raise is a handled failure here; that is
                     // what this primitive is for. `Error` is deliberately not caught.
                     error
@@ -306,7 +320,9 @@ abstract class MviViewModel<S, I : MviIntent, E : MviEvent>(
             diagnostics.classify(error, errorLabel)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught") ignored: Exception,
+        ) {
             // A diagnostics implementation that throws is a defect in the consumer, but the
             // failure it was asked about still has to reach the user.
             NoOpMviDiagnostics.classify(error, errorLabel)
@@ -325,7 +341,9 @@ abstract class MviViewModel<S, I : MviIntent, E : MviEvent>(
             diagnostics.report(failure.reportable, failure.issueKey)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
+        } catch (
+            @Suppress("TooGenericExceptionCaught") ignored: Exception,
+        ) {
             // See the KDoc: best-effort, and the user-facing message is not this call's to lose.
         }
     }
