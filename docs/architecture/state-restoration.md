@@ -143,6 +143,14 @@ object's own field is found by its type, and the name that is saved is the name
 the build gives the class at runtime. A sheet stayed open across a rotation on
 that build, and **no ProGuard keep rule was needed**.
 
+The decode checks the **hierarchy**, not only the name: a saved name that
+points at a class of another sheet hierarchy — a class that exists, and is a
+sheet all the same — is refused. The two holders know the type they expect at
+runtime (`rememberDialogState` and `rememberOverlayState` are `reified`), so the
+class is compared with that type, and a class that is not an instance of it is
+dropped like a name that resolves to nothing. The call sites are unchanged by
+this: they still write `rememberDialogState<TaskEditorSheet>()`.
+
 Two things the fix does not do, on purpose:
 
 - **The in-progress state inside those sheets goes with them.** The recurrence rule

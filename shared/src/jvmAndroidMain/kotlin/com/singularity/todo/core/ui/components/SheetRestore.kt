@@ -1,6 +1,7 @@
 package com.singularity.todo.core.ui.components
 
 import java.lang.reflect.Modifier
+import kotlin.reflect.KClass
 
 /**
  * The binary name of the sheet's class — the name `Class.forName` resolves.
@@ -21,9 +22,19 @@ internal actual fun sheetClassName(sheet: Any): String = sheet.javaClass.name
  * A class that is not an object (a sheet that carries a payload, for one) has
  * no such field, and comes back as `null`: the holder shows no sheet rather
  * than a sheet with a payload nobody can reconstruct.
+ *
+ * A class of another sheet hierarchy has such a field, and would come back as
+ * a sheet of the wrong type — the cast cannot catch it, because `T` is erased.
+ * It is refused by the hierarchy check instead: the class is compared with the
+ * type the holder expects, and a class that is not an instance of it is
+ * dropped like any other name this build cannot decode.
  */
-internal actual fun <T : Any> sheetByClassName(className: String): T? {
+internal actual fun <T : Any> sheetByClassName(
+    className: String,
+    expected: KClass<T>,
+): T? {
     val sheetClass = runCatching { Class.forName(className) }.getOrNull() ?: return null
+    if (!expected.java.isAssignableFrom(sheetClass)) return null
     val instance =
         runCatching {
             sheetClass.declaredFields
@@ -31,12 +42,9 @@ internal actual fun <T : Any> sheetByClassName(className: String): T? {
                 ?.apply { isAccessible = true }
                 ?.get(null)
         }.getOrNull() ?: return null
-    // The cast does not check anything: `T` is erased, so `as? T` returns the
-    // instance whatever it is. That is a limit of the mechanism, not an
-    // oversight — the runtime cannot tell whether the singleton belongs to the
-    // hierarchy the holder expects. The names are written and read by the same
-    // holder, so the hierarchy matches; a name that outlived the hierarchy it
-    // was written for is the one case nothing here can catch.
+    // The cast cannot fail: the class was compared with the type the holder
+    // expects, so the instance is one. The cast is unchecked only because `T`
+    // is erased — the check above is what the cast would have been.
     @Suppress("UNCHECKED_CAST")
-    return instance as? T
+    return instance as T
 }

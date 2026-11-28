@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlin.reflect.KClass
 
 /**
  * State holder for a single active dialog/sheet overlay.
@@ -58,19 +59,25 @@ class DialogState<T : Any> {
  * - **Supported:** a configuration change, and Android's saved-instance-state
  *   restoration, within a build that still knows the name.
  * - **Not guaranteed:** across an app upgrade, a class rename, a package
- *   change, or a change to the sheet hierarchy. The name is the class name of
- *   the build that wrote it, so a build that no longer has that name restores
- *   no dialog — it closes, and it does not throw.
+ *   change. The name is the class name of the build that wrote it, so a build
+ *   that no longer has that name restores no dialog — it closes, and it does
+ *   not throw.
+ * - **Refused:** a name that resolves to a class of another sheet hierarchy.
+ *   The holder knows the type it expects at runtime — the function is
+ *   `reified` for that reason — and a singleton that is not an instance of it
+ *   is dropped like any other name this build cannot decode.
  *
  * @see rememberOverlayState
  */
 @Composable
-fun <T : Any> rememberDialogState(): DialogState<T> = rememberSaveable(saver = dialogStateSaver()) { DialogState() }
+inline fun <reified T : Any> rememberDialogState(): DialogState<T> =
+    rememberSaveable(saver = dialogStateSaver(T::class)) { DialogState() }
 
-private fun <T : Any> dialogStateSaver(): Saver<DialogState<T>, String> =
+@PublishedApi
+internal fun <T : Any> dialogStateSaver(expected: KClass<T>): Saver<DialogState<T>, String> =
     Saver(
         save = { state -> state.active?.let { sheetClassName(it) } },
         restore = { className ->
-            DialogState<T>().apply { sheetByClassName<T>(className)?.let(::show) }
+            DialogState<T>().apply { sheetByClassName(className, expected)?.let(::show) }
         },
     )

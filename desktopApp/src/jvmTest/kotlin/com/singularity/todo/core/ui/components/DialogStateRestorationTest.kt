@@ -39,6 +39,10 @@ import kotlin.test.assertTrue
  * name of its class, and a sheet that is not an object — one that carries a
  * payload — cannot be decoded and comes back as no sheet at all.
  *
+ * The third case is the one the name alone cannot catch: a saved name that
+ * resolves to a class of *another* sheet hierarchy. The class exists, the name
+ * is a name of a sheet all the same, and the holder must still refuse it.
+ *
  * ## Why the registry is the test's own
  *
  * `StateRestorationTester` cannot do this on the desktop: its save and restore
@@ -157,6 +161,63 @@ class DialogStateRestorationTest {
             )
         }
 
+    @Test
+    fun `a sheet of another hierarchy comes back as no sheet`() =
+        runIsolatedComposeTest {
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+            var opened by mutableStateOf(false)
+            var active: Sheet? = null
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        SheetOnly(
+                            sheet = Sheet.Recurrence,
+                            opened = opened,
+                            onOpened = { opened = true },
+                            onState = { sheet -> active = sheet },
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+
+            val saved = registry.performSave()
+            assertEquals(1, saved.size, "the sheet was not saved")
+
+            // The control: this holder restores the sheet it saved. Without it
+            // the case below would pass for the wrong reason — a registry that
+            // restores nothing at all.
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            mounted = true
+            waitForIdle()
+            assertEquals(Sheet.Recurrence, active, "the open sheet did not come back")
+
+            // The saved value now names a sheet of another hierarchy: the class
+            // exists, it is a sheet all the same, and the name is a name of a
+            // sheet. The holder still has to refuse it, the way it refuses a
+            // name it cannot decode — the type it expects is checked, not
+            // assumed.
+            mounted = false
+            waitForIdle()
+            registry =
+                SaveableStateRegistry(
+                    restoredValues = mapOf(saved.keys.first() to listOf(OtherSheet.Recurrence::class.java.name)),
+                    canBeSaved = { true },
+                )
+            mounted = true
+            waitForIdle()
+
+            assertNull(
+                active,
+                "a sheet of another hierarchy came back — the holder did not check the hierarchy",
+            )
+        }
+
     /**
      * A sheet holder and a saveable flag, side by side.
      *
@@ -187,6 +248,29 @@ class DialogStateRestorationTest {
     }
 
     /**
+     * A sheet holder on its own: the sheet is opened once, and the holder
+     * reports what it holds on every composition.
+     */
+    @Composable
+    private fun SheetOnly(
+        sheet: Sheet,
+        opened: Boolean,
+        onOpened: () -> Unit,
+        onState: (sheet: Sheet?) -> Unit,
+    ) {
+        val sheets = rememberDialogState<Sheet>()
+        // Read in the composition, so the composition observes the holder.
+        val active = sheets.active
+        SideEffect { onState(active) }
+        LaunchedEffect(Unit) {
+            if (!opened) {
+                sheets.show(sheet)
+                onOpened()
+            }
+        }
+    }
+
+    /**
      * The sheets a screen opens, in the shape the task editor has them: a
      * sealed interface of objects, plus one that carries a payload.
      */
@@ -194,5 +278,13 @@ class DialogStateRestorationTest {
         data object Recurrence : Sheet
 
         data class Copy(val rule: String) : Sheet
+    }
+
+    /**
+     * Another sheet hierarchy — a sheet of this one exists, and its name is a
+     * name of a sheet all the same, but it is not a [Sheet].
+     */
+    private sealed interface OtherSheet {
+        data object Recurrence : OtherSheet
     }
 }

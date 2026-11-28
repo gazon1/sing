@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlin.reflect.KClass
 
 /**
  * State holder coordinating a single active sheet/dialog overlay, an overflow menu toggle,
@@ -98,19 +99,25 @@ class OverlayState<S : Any> {
  * - **Supported:** a configuration change, and Android's saved-instance-state
  *   restoration, within a build that still knows the name.
  * - **Not guaranteed:** across an app upgrade, a class rename, a package
- *   change, or a change to the sheet hierarchy. The name is the class name of
- *   the build that wrote it, so a build that no longer has that name restores
- *   no sheet — it closes, and it does not throw.
+ *   change. The name is the class name of the build that wrote it, so a build
+ *   that no longer has that name restores no sheet — it closes, and it does
+ *   not throw.
+ * - **Refused:** a name that resolves to a class of another sheet hierarchy.
+ *   The holder knows the type it expects at runtime — the function is
+ *   `reified` for that reason — and a singleton that is not an instance of it
+ *   is dropped like any other name this build cannot decode.
  *
  * @see rememberDialogState
  */
 @Composable
-fun <S : Any> rememberOverlayState(): OverlayState<S> = rememberSaveable(saver = overlayStateSaver()) { OverlayState() }
+inline fun <reified S : Any> rememberOverlayState(): OverlayState<S> =
+    rememberSaveable(saver = overlayStateSaver(S::class)) { OverlayState() }
 
-private fun <S : Any> overlayStateSaver(): Saver<OverlayState<S>, String> =
+@PublishedApi
+internal fun <S : Any> overlayStateSaver(expected: KClass<S>): Saver<OverlayState<S>, String> =
     Saver(
         save = { state -> state.sheet?.let { sheetClassName(it) } },
         restore = { className ->
-            OverlayState<S>().apply { sheetByClassName<S>(className)?.let(::show) }
+            OverlayState<S>().apply { sheetByClassName(className, expected)?.let(::show) }
         },
     )

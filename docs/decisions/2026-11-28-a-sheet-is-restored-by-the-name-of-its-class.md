@@ -54,6 +54,22 @@ Idea 3 was rejected. A codec parameter would move the decision to 28 call sites
 — the thing the previous ADR ruled out — and it would make the holder's contract
 depend on every sheet type in the app.
 
+**The decode checks the hierarchy.** A name is not enough: it names a class, and
+a class can belong to another sheet hierarchy — the class the sheet had before
+the hierarchy changed, or a class of a different holder entirely. The holder
+knows the type it expects at runtime, because `rememberDialogState` and
+`rememberOverlayState` are `reified`: `T::class` is the token the decode
+compares the resolved class with. A class that is not an instance of it is
+dropped like a name that resolves to nothing — the sheet closes, and nothing
+throws.
+
+The token is not a codec, and it costs the call sites nothing: it comes from
+the type argument every call site already writes. The alternative — a `KClass`
+parameter — was rejected for the reason idea 3 was: it would ask 28 call sites
+for something they already say. The `reified` holder is the same pattern the
+navigation stack uses for the same reason
+(`2026-09-16-nav3-type-asymmetry-adr.md`).
+
 ## Rationale
 
 - **The class name is the sheet's identity.** A sealed hierarchy of `data
@@ -73,7 +89,10 @@ depend on every sheet type in the app.
   class must not crash the screen that shows it. The fallback is "no sheet",
   which is the state the user would have been in anyway, and it mirrors
   `navKeySaver`, where a route this build does not know falls back to the
-  default instead of throwing.
+  default instead of throwing. "Total" includes a name that points at a class
+  of another sheet hierarchy: the class exists, the cast cannot catch it — `T`
+  is erased — so the hierarchy is checked against the type the holder expects,
+  and the name is refused like any other name this build cannot decode.
 - **The field is found by its type, not by its name.** R8 renames fields, and
   this app already has a release build that broke on exactly that: the
   `BuildConfig` read reflects on a field that R8 removed
@@ -147,6 +166,15 @@ were checked rather than assumed:
 - **The holder's contract is now "a sealed hierarchy of objects".** A holder
   whose sheet type is not an object restores no sheet — the fallback, not a
   crash.
+- **The two holders are `inline` and `reified` now.** That is what gives the
+  decode the type it checks the hierarchy against, and it is what keeps the 28
+  call sites unchanged: they still write `rememberDialogState<TaskEditorSheet>()`
+  and nothing else. The pattern is the one the navigation stack already uses
+  (`2026-09-16-nav3-type-asymmetry-adr.md`).
+- **A sheet of another hierarchy is refused, not restored.** The reproducer
+  asserts it: a saved name that points at a class of another sheet hierarchy
+  comes back as no sheet. Before the check, that name produced a singleton of
+  the wrong type, and the screen that used it threw a `ClassCastException`.
 
 ## Links
 
