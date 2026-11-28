@@ -27,6 +27,16 @@ import androidx.compose.runtime.Composable
  * @param enabled whether the gesture is listened for at all. A screen that has
  *   nothing to do with a back press turns it off rather than swallowing it.
  * @param onBack called when the gesture happens.
+ *
+ * ## Where it sits in the order
+ *
+ * Every back handler in the app registers into the platform's one dispatcher, in
+ * its `PRIORITY_DEFAULT` group — and inside a group the dispatcher invokes the
+ * handler composed *last*. So a handler inside a screen wins over a nested
+ * graph's and over the shell's, which is why a screen's handler belongs inside
+ * that screen. (A handler in the overlay group would outrank all of them; none
+ * is today.) ADR
+ * `2026-11-28-back-handling-belongs-to-the-platform-dispatcher.md`.
  */
 @Composable
 expect fun PlatformBackHandler(
