@@ -35,8 +35,11 @@ import kotlinx.serialization.modules.subclassesOfSealed
  * what killed the process the first time either screen was opened. See
  * `docs/decisions/2026-09-29-single-sealed-navkey-root.md`.
  *
- * **On JVM Desktop** this is never used — `LocalSaveableStateRegistry` resolves
- * to `null` there, and NavGraphs use [rememberInMemoryNavBackStack] instead.
+ * **On JVM Desktop** this is never used — the desktop window provides a saved-state
+ * registry, but it is in-memory and the app drives no save-and-restore cycle, so a
+ * `SavedStateConfiguration` would restore nothing; NavGraphs use
+ * [rememberInMemoryNavBackStack] instead. See
+ * `docs/decisions/2026-09-16-nav3-desktop-in-memory-no-savedstate.md`.
  *
  * **Type asymmetry.** [rememberInMemoryNavBackStack] is `reified` and returns a
  * `NavBackStack<T>`; Android's `rememberNavBackStack(config, start)` is not

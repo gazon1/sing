@@ -11,12 +11,14 @@ import androidx.navigation3.runtime.NavKey
  *
  * Uses [rememberInMemoryNavBackStack] — a plain `remember { NavBackStack(key) }`.
  *
- * **Why no SavedStateConfiguration on Desktop:** `LocalSaveableStateRegistry` always resolves
- * to `null` on the JVM Desktop (the `savedstate-compose-desktop` artifact is deliberately empty
- * — a Kotlin/JVM interop workaround). This means `SavedStateConfiguration` is dead code:
- * `rememberSerializable` becomes indistinguishable from plain `remember`, and the
- * `polymorphic(NavKey::class) { subclass(...) }` block inside it is never consulted.
- * Additionally, process death does not exist on Desktop, so there is nothing to persist.
+ * **Why no SavedStateConfiguration on Desktop:** the desktop window does provide a
+ * saved-state registry, but it is in-memory and the desktop app drives no
+ * save-and-restore cycle — the `Window` composable never wires the AWT `savedState`
+ * parameter. So a `SavedStateConfiguration` would restore nothing:
+ * `rememberSerializable` would be indistinguishable from plain `remember` in practice,
+ * and the `polymorphic(NavKey::class) { subclass(...) }` block inside it is never
+ * consulted. Process death does not exist on Desktop either, so there is nothing to
+ * persist in the first place.
  *
  * See `docs/decisions/2026-09-16-nav3-desktop-in-memory-no-savedstate.md`.
  *
@@ -39,8 +41,9 @@ actual fun rememberNav3State(): Nav3State {
     val backStacks =
         topLevelRoutes.associateWith { key ->
             // No process death on JVM Desktop. An in-memory NavBackStack survives as long as the
-            // Compose composition is alive. LocalSaveableStateRegistry == null here, so any
-            // SavedStateConfiguration would be dead code AND a polymorphic-serialization foot-gun.
+            // Compose composition is alive. The desktop registry is in-memory too and nothing
+            // drives its save, so a SavedStateConfiguration would restore nothing AND be a
+            // polymorphic-serialization foot-gun.
             rememberInMemoryNavBackStack(key)
         }
 

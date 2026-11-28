@@ -11,7 +11,7 @@ This project uses two different back stack strategies by platform:
 |---|---|---|
 | Back stack type | `rememberNavBackStack(appNavSavedStateConfig, start)` | `rememberInMemoryNavBackStack(start)` |
 | Process death survival | Yes — the shared config serializes keys | No — in-memory only |
-| `LocalSaveableStateRegistry` | Real registry from ComponentActivity | Always `null` (`savedstate-compose-desktop` is an empty stub) |
+| `LocalSaveableStateRegistry` | Real registry from ComponentActivity | Present, but in-memory — the app drives no save-and-restore cycle, so nothing is restored |
 | Serializer registration | One shared config registers the whole app | Not needed — no serialization |
 
 **The two paths are not equivalent.** If uncertain which template applies, check
@@ -85,8 +85,9 @@ actual fun TasksNavGraph(start: TasksRoute, onExitGraph: ..., modifier: ...) {
 
 ## Desktop JVM
 
-On Desktop, `LocalSaveableStateRegistry` is always `null`, so any
-`SavedStateConfiguration` is dead code. Use the in-memory back stack:
+On Desktop, the window *does* provide a saved-state registry, but it is in-memory and
+the app drives no save-and-restore cycle — so any `SavedStateConfiguration` restores
+nothing. Use the in-memory back stack:
 
 ```kotlin
 import com.singularity.todo.feature.nav.rememberInMemoryNavBackStack
