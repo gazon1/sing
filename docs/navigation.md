@@ -134,6 +134,21 @@ delegates to `Navigator.open`, which resolves via `NavigationPolicy`.
 | Shell chrome | bottom bar + menu bottom sheet | drawer + window menu bar |
 | Deep link | `singularity://task/{id}`, `singularity://view/{id}`, `singularity://verify?…` → the deep-link registry | `singularity://…` via `--deeplink=<uri>`, resolved by the same registry |
 
+### Who owns the back press
+
+Every back handler in the app — the shell's `NavDisplay`, a nested graph's `SystemBackHandler`,
+a screen's `ImeAwareBackHandler` — registers into **one** dispatcher: the activity's
+`NavigationEventDispatcher` (`androidx.navigationevent`). All of them are in its
+`PRIORITY_DEFAULT` group, and inside a group the dispatcher picks the handler composed *last* —
+so the precedence among them is **screen → graph → shell**: the screen decides what back means,
+the navigation layers get the press only when the screen does not want it. A handler registered
+in the overlay group would outrank all of them; none is today.
+
+The inventory, the scenarios where two handlers are active at once, and the comparison with
+Essenty's dispatcher model: ADR
+`2026-11-28-back-handling-belongs-to-the-platform-dispatcher.md`. There is no app-level Back
+dispatcher, by decision.
+
 ### Where a nested graph is registered
 
 The nested graphs are **common** — one implementation each. A new screen is
