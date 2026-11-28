@@ -5,7 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
 /**
@@ -78,7 +79,26 @@ class OverlayState<S : Any> {
 
 /**
  * Creates an [OverlayState] scoped to the current composable.
- * The state survives recomposition but not process death.
+ *
+ * The active sheet survives a configuration change: the holder saves the sheet
+ * by the name of its class and reads it back when the composition is rebuilt. A
+ * sheet this build cannot decode comes back as no sheet at all, the way
+ * `navKeySaver` does it (`feature/nav/Nav3SavedState.kt`).
+ *
+ * A sheet that carries a payload — a `data class` rather than an object — is
+ * not restored: the payload cannot be reconstructed from a name. The overflow
+ * menu is not restored either: a menu that was open when the screen went away
+ * is not a menu the user came back to.
+ *
+ * @see rememberDialogState
  */
 @Composable
-fun <S : Any> rememberOverlayState(): OverlayState<S> = remember { OverlayState() }
+fun <S : Any> rememberOverlayState(): OverlayState<S> = rememberSaveable(saver = overlayStateSaver()) { OverlayState() }
+
+private fun <S : Any> overlayStateSaver(): Saver<OverlayState<S>, String> =
+    Saver(
+        save = { state -> state.sheet?.let { sheetClassName(it) } },
+        restore = { className ->
+            OverlayState<S>().apply { sheetByClassName<S>(className)?.let(::show) }
+        },
+    )

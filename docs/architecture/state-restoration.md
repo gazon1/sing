@@ -50,13 +50,14 @@ mechanisms and the boundary they cross are the contract.
 | `DraftStore` (DataStore) | 2 editor base classes + 2 direct users | `TaskCreateViewModel`, `NoteEditor` (both `DraftMviViewModel`), `AgendaViewModel`, `CalendarViewModel` |
 | Room / DataStore | all domain data | tasks, notes, projects, tags, settings |
 
-Two of those rows decide the whole question:
+The two shared holders save their active sheet: it is kept in a `rememberSaveable`,
+encoded as the name of the sheet's class, so a sheet survives a configuration
+change for every one of those call sites. The decision is in
+[`docs/decisions/2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md`](../decisions/2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md).
 
-- **`rememberDialogState` and `rememberOverlayState` are plain `remember`.** Their own
-  KDoc says so: "The state survives recomposition but not process death"
-  (`core/ui/components/DialogState.kt`). Every sheet, popover and dropdown built on
-  them is lost on a rotation.
-- **The editors that promise the user their work is safe do not use them.** The draft
+One of those rows decides the whole question:
+
+- **The editor sheets that promise the user their work is safe do not use them.** The draft
   path (`DraftMviViewModel`) is a separate, explicit mechanism with its own lifecycle —
   restore-then-autosave, a 500 ms debounce, an explicit save that moves the checkpoint,
   a discard that keeps the autosave as a safety net. It is not state restoration in the
@@ -72,6 +73,7 @@ Boundaries, and what crosses each one today:
 | Navigation: selected route, back stacks | ✅ | ✅ | ✅ (Nav3 saved state) | ✅ (Android) | ✅ (Android) | ❌ (in-memory stack) |
 | Screen state in a ViewModel (query, filter, selection) | ✅ | ✅ (the ViewModel is entry-scoped) | ✅ (the ViewModel outlives the Activity) | ❌ | ❌ | ❌ |
 | Transient screen UI marked `rememberSaveable` | ✅ | ❌ | ✅ | ✅ (Android) | ✅ (Android) | ❌ |
+| Editor sheet (the shared `DialogState` / `OverlayState` holders) | ✅ | ❌ | ✅ | ✅ (Android) | ✅ (Android) | ❌ |
 | Transient screen UI in a plain `remember` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Text-field content (`rememberTextFieldState`) | ✅ | ❌ | ✅ (Compose's own saver) | ✅ (Android) | ✅ (Android) | ❌ |
 | Editor draft (`DraftStore`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -113,26 +115,37 @@ screen flag.
 
 ## The gaps
 
-One is real. It is small, it is local, and it does not need a new abstraction.
+The one real gap is closed. What is left is a fact about the platform and a
+per-screen decision, not a hole in the mechanisms.
 
-### Gap — the editor sheets lose their open state on a rotation
+### Closed — the editor sheets lost their open state on a rotation
 
 `TaskDetailContent.kt` opens the task's editor sheets through
 `rememberDialogState<TaskEditorSheet>()`, and `TaskCreateScreen.kt` does the same.
 The two sheet flags on the *same screen* — `showAiSheet` and `showTimeEntrySheet` —
-are `rememberSaveable`. So a rotation keeps the AI sheet open and closes the
+are `rememberSaveable`. So a rotation used to keep the AI sheet open and close the
 recurrence, scheduling, priority, project and tag sheets under the user's finger.
 
-Repro: `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/components/DialogStateRestorationTest.kt`
-— the open sheet is gone after the composition is rebuilt from a saved-state registry,
-while a `rememberSaveable` flag next to it comes back.
+The two shared holders now save their active sheet — by the name of the sheet's
+class — so the sheet comes back with the screen. The reproducer
+`desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/components/DialogStateRestorationTest.kt`
+drives the real holder against a real saved-state registry and rebuilds the
+composition the way a rotation does; it asserts that the open sheet comes back,
+and that a sheet the build cannot decode comes back as no sheet.
 
-The in-progress state inside those sheets goes with them: the recurrence rule being
-built (`RecurrencePickerSheet.kt`), the time entry fields (`TimeEntryEditorSheet.kt`)
-and the scheduling fields (`TaskSchedulingSheet.kt`) are plain `remember` as well.
-Fixing the holder restores the sheet; it does not restore what the user typed into it.
+Decision: [`docs/decisions/2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md`](../decisions/2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md).
 
-Follow-up: [#3294](https://github.com/gazon1/sing/issues/3294).
+Two things the fix does not do, on purpose:
+
+- **The in-progress state inside those sheets goes with them.** The recurrence rule
+  being built (`RecurrencePickerSheet.kt`), the time entry fields
+  (`TimeEntryEditorSheet.kt`) and the scheduling fields (`TaskSchedulingSheet.kt`)
+  are plain `remember` as well. Fixing the holder restored the sheet; it did not
+  restore what the user typed into it. That is a decision per sheet.
+- **A sheet that carries a payload is not restored.** A name names the sheet's
+  class, not its arguments, so a sheet like `SavedAgendaDialog.Copy(viewId)` comes
+  back as no sheet — the same state it was in before the fix, and the safe
+  direction. No screen asks for it yet.
 
 ### Not a gap: ViewModel-owned screen state after process death
 

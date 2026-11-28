@@ -4,7 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
 /**
@@ -40,7 +41,24 @@ class DialogState<T : Any> {
 
 /**
  * Creates a [DialogState] scoped to the current composable.
- * The state survives recomposition but not process death.
+ *
+ * The active dialog survives a configuration change: the holder saves the
+ * dialog by the name of its class and reads it back when the composition is
+ * rebuilt. A dialog this build cannot decode comes back as no dialog at all,
+ * the way `navKeySaver` does it (`feature/nav/Nav3SavedState.kt`).
+ *
+ * A dialog that carries a payload — a `data class` rather than an object — is
+ * not restored: the payload cannot be reconstructed from a name.
+ *
+ * @see rememberOverlayState
  */
 @Composable
-fun <T : Any> rememberDialogState(): DialogState<T> = remember { DialogState() }
+fun <T : Any> rememberDialogState(): DialogState<T> = rememberSaveable(saver = dialogStateSaver()) { DialogState() }
+
+private fun <T : Any> dialogStateSaver(): Saver<DialogState<T>, String> =
+    Saver(
+        save = { state -> state.active?.let { sheetClassName(it) } },
+        restore = { className ->
+            DialogState<T>().apply { sheetByClassName<T>(className)?.let(::show) }
+        },
+    )

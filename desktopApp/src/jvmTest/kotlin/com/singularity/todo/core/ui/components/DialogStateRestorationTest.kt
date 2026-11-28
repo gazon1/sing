@@ -19,19 +19,25 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The sheet state the task editor keeps does not survive a configuration change.
+ * The sheet state the task editor keeps survives a configuration change.
  *
  * ## What this pins
  *
  * The task detail and the task create screen open their editor sheets through
  * [rememberDialogState] — `TaskDetailContent.kt:169`, `TaskCreateScreen.kt:99` —
- * and that holder is a plain `remember`, so a rotation closes the sheet the user
- * is working in. The two sheet flags on the same screen (`TaskDetailContent.kt:160`
- * and `:168`) are `rememberSaveable`, and they survive.
+ * and that holder used to be a plain `remember`, so a rotation closed the sheet
+ * the user was working in. The two sheet flags on the same screen
+ * (`TaskDetailContent.kt:160` and `:168`) are `rememberSaveable`, and they
+ * survived.
  *
  * The test drives the real holder against a real saved-state registry and
  * rebuilds the composition the way a rotation does: the composition is thrown
  * away, and a new one is built from what was saved.
+ *
+ * The sheet type here is a sealed interface of data objects, the shape the task
+ * editor's sheets have (`TaskEditorSheet`): the holder saves the sheet by the
+ * name of its class, and a sheet that is not an object — one that carries a
+ * payload — cannot be decoded and comes back as no sheet at all.
  *
  * ## Why the registry is the test's own
  *
@@ -41,13 +47,6 @@ import kotlin.test.assertTrue
  * and a test that owns one gets the real thing: the same `consumeRestored` the
  * screen relies on, and the same `performSave` a rotation performs.
  *
- * ## What a fixed holder changes here
- *
- * When the holder learns to save itself, the sheet comes back and the first
- * assertion below fails. That is the signal that the gap is closed; the test
- * then asserts the sheet is back instead. Until then this file is the
- * reproducer the follow-up issue points at.
- *
  * @see rememberDialogState
  * @see TaskOptionalPropertyRestorationTest
  */
@@ -56,7 +55,7 @@ import kotlin.test.assertTrue
 @Tag("slow:compose")
 class DialogStateRestorationTest {
     @Test
-    fun `the open sheet is gone after the composition is rebuilt`() =
+    fun `the open sheet comes back after the composition is rebuilt`() =
         runIsolatedComposeTest {
             var registry by
                 mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
@@ -65,13 +64,14 @@ class DialogStateRestorationTest {
             // the composition, so the rebuilt composition does not open it again
             // behind the test's back.
             var opened by mutableStateOf(false)
-            var active: String? = null
+            var active: Sheet? = null
             var saveableFlag: Boolean? = null
 
             setContent {
                 CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
                     if (mounted) {
                         SheetAndFlag(
+                            sheet = Sheet.Recurrence,
                             opened = opened,
                             onOpened = { opened = true },
                             onState = { sheet, flag ->
@@ -84,12 +84,12 @@ class DialogStateRestorationTest {
             }
             waitForIdle()
 
-            assertEquals("Recurrence", active, "the sheet did not open")
+            assertEquals(Sheet.Recurrence, active, "the sheet did not open")
             assertEquals(true, saveableFlag, "the saveable flag was not raised")
 
             // What a rotation hands to the next composition.
             val saved = registry.performSave()
-            assertTrue(saved.isNotEmpty(), "the saveable flag was not saved")
+            assertTrue(saved.isNotEmpty(), "the sheet was not saved")
 
             // The composition is rebuilt from nothing, the way a rotation rebuilds
             // it: the old one is gone before the new one is built, so the holder
@@ -100,11 +100,10 @@ class DialogStateRestorationTest {
             mounted = true
             waitForIdle()
 
-            // The gap: the sheet is gone, because the holder never saved itself.
-            assertNull(
+            assertEquals(
+                Sheet.Recurrence,
                 active,
-                "the open sheet came back — the holder saves itself now, and this " +
-                    "reproducer has to assert the opposite",
+                "the open sheet did not come back — the holder saves itself now",
             )
             // The control: the saveable flag next to it came back. Without this
             // the test would pass for the wrong reason — a broken registry
@@ -113,6 +112,48 @@ class DialogStateRestorationTest {
                 true,
                 saveableFlag,
                 "the saveable flag did not come back, so the registry restores nothing",
+            )
+        }
+
+    @Test
+    fun `a sheet this build cannot decode comes back as no sheet`() =
+        runIsolatedComposeTest {
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+            var opened by mutableStateOf(false)
+            var active: Sheet? = null
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        SheetAndFlag(
+                            sheet = Sheet.Copy("recurrence"),
+                            opened = opened,
+                            onOpened = { opened = true },
+                            onState = { sheet, _ -> active = sheet },
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+
+            assertEquals(Sheet.Copy("recurrence"), active, "the sheet did not open")
+
+            val saved = registry.performSave()
+
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            mounted = true
+            waitForIdle()
+
+            // A sheet that carries a payload cannot be rebuilt from a name, and
+            // a holder that cannot decode its sheet shows no sheet — it does not
+            // throw, and it does not show a sheet with an empty payload.
+            assertNull(
+                active,
+                "the sheet came back, but its payload could not have been rebuilt",
             )
         }
 
@@ -125,11 +166,12 @@ class DialogStateRestorationTest {
      */
     @Composable
     private fun SheetAndFlag(
+        sheet: Sheet,
         opened: Boolean,
         onOpened: () -> Unit,
-        onState: (sheet: String?, flag: Boolean) -> Unit,
+        onState: (sheet: Sheet?, flag: Boolean) -> Unit,
     ) {
-        val sheets = rememberDialogState<String>()
+        val sheets = rememberDialogState<Sheet>()
         var flag by rememberSaveable { mutableStateOf(false) }
         // Read in the composition, so the composition observes both holders.
         val active = sheets.active
@@ -137,10 +179,20 @@ class DialogStateRestorationTest {
         SideEffect { onState(active, currentFlag) }
         LaunchedEffect(Unit) {
             if (!opened) {
-                sheets.show("Recurrence")
+                sheets.show(sheet)
                 flag = true
                 onOpened()
             }
         }
+    }
+
+    /**
+     * The sheets a screen opens, in the shape the task editor has them: a
+     * sealed interface of objects, plus one that carries a payload.
+     */
+    private sealed interface Sheet {
+        data object Recurrence : Sheet
+
+        data class Copy(val rule: String) : Sheet
     }
 }
