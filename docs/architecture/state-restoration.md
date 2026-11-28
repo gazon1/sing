@@ -135,6 +135,14 @@ and that a sheet the build cannot decode comes back as no sheet.
 
 Decision: [`docs/decisions/2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md`](../decisions/2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md).
 
+The decode was also checked against an **obfuscated release build**, because a
+minified debug build proves nothing about renaming (AGP runs R8 on a debuggable
+variant with a global `-dontobfuscate`). In the release build every class name
+moves — `TaskEditorSheet$Date` becomes `izc` — and the decode still works: the
+object's own field is found by its type, and the name that is saved is the name
+the build gives the class at runtime. A sheet stayed open across a rotation on
+that build, and **no ProGuard keep rule was needed**.
+
 Two things the fix does not do, on purpose:
 
 - **The in-progress state inside those sheets goes with them.** The recurrence rule

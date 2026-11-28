@@ -31,8 +31,12 @@ internal actual fun <T : Any> sheetByClassName(className: String): T? {
                 ?.apply { isAccessible = true }
                 ?.get(null)
         }.getOrNull() ?: return null
-    // The name resolves exactly one class, so the cast is safe by construction:
-    // the class was a sheet when it was saved.
+    // The cast does not check anything: `T` is erased, so `as? T` returns the
+    // instance whatever it is. That is a limit of the mechanism, not an
+    // oversight — the runtime cannot tell whether the singleton belongs to the
+    // hierarchy the holder expects. The names are written and read by the same
+    // holder, so the hierarchy matches; a name that outlived the hierarchy it
+    // was written for is the one case nothing here can catch.
     @Suppress("UNCHECKED_CAST")
     return instance as? T
 }

@@ -50,6 +50,18 @@ class DialogState<T : Any> {
  * A dialog that carries a payload — a `data class` rather than an object — is
  * not restored: the payload cannot be reconstructed from a name.
  *
+ * ## What the restoration is, and what it is not
+ *
+ * It restores transient UI state; it is not a serialization format and not a
+ * persistence contract.
+ *
+ * - **Supported:** a configuration change, and Android's saved-instance-state
+ *   restoration, within a build that still knows the name.
+ * - **Not guaranteed:** across an app upgrade, a class rename, a package
+ *   change, or a change to the sheet hierarchy. The name is the class name of
+ *   the build that wrote it, so a build that no longer has that name restores
+ *   no dialog — it closes, and it does not throw.
+ *
  * @see rememberOverlayState
  */
 @Composable

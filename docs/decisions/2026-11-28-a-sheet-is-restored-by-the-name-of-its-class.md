@@ -88,12 +88,52 @@ depend on every sheet type in the app.
   `:shared`, and its answer comes from the Kotlin metadata — which a minified
   release build is free to strip.
 
+### The decode was checked against an obfuscated build
+
+A minified **debug** build proves nothing about renaming. AGP runs R8 on a
+debuggable variant with a global `-dontobfuscate` and `-dontoptimize` (the flag
+is in the build's own `configanalyzer` output), so a debug APK that shrinks to
+half its size still carries every original class name. The check has to run on
+the release variant, which renames everything: there
+`TaskEditorSheet$Date` becomes `izc`, and the object's own static field
+`INSTANCE` becomes `a`.
+
+The decode survives that, and it survives it for the reason it was built the way
+it was: the field is found by its **type** (`Lizc;` still declares a static field
+of type `Lizc;`), and the class name that is saved is the name the build gives
+the class **at runtime**, so the name written and the name resolved agree inside
+one build. A sheet opened in the task editor was still open after the activity
+was recreated by a rotation — `WindowManager: finishDrawing of relaunch` in the
+log, twice — on the obfuscated build, with the release R8 configuration
+(`proguard-android-optimize.txt` + `androidApp/proguard-rules.pro`).
+
+**No ProGuard keep rule is needed for this**, and none was added. Two things
+were checked rather than assumed:
+
+- **R8 removes what nothing opens.** `TaskEditorSheet.Time`, `.StartTime` and
+  `.TimeEntry` are never passed to `show()` — only the host's `when` mentions
+  them — so R8 drops all three from the release build. A saved name pointing at
+  one of them resolves to nothing, and the sheet comes back closed: the
+  documented fallback, not a crash. No screen can open those three sheets
+  today, so nothing observable changes.
+- **Across an app update the names move.** The obfuscated name of a class is a
+  function of the whole program, so a new release can rename the sheet class the
+  saved name points at. The decode then finds nothing and the sheet comes back
+  closed. That is the same "not guaranteed across an app upgrade" the KDoc
+  states, not a new failure mode.
+
 ## Consequences
 
 - **The editor sheets survive a rotation.** The reproducer
   (`desktopApp/src/jvmTest/.../DialogStateRestorationTest.kt`) asserts that the
   open sheet comes back, and that a sheet the build cannot decode comes back as
-  no sheet.
+  no sheet. `OverlayStateRestorationTest.kt` does the same for
+  `rememberOverlayState`, which has its own saver: the object sheet comes back,
+  a payload-carrying sheet comes back as no sheet, and the overflow menu stays
+  closed.
+- **The decode was verified against an obfuscated release build**, not only
+  against a JVM test — see "The decode was checked against an obfuscated build"
+  above. No ProGuard rule was needed and none was added.
 - **The state survives process death on Android too**, because the saved value
   is a name in the saved instance state. On the desktop nothing changes: the
   window's registry is in-memory and the app drives no save-and-restore cycle,
@@ -115,4 +155,5 @@ depend on every sheet type in the app.
 - Inventory: `docs/architecture/state-restoration.md`
 - Total restore, by example: `feature/nav/Nav3SavedState.kt` (`navKeySaver`)
 - Reproducer: `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/components/DialogStateRestorationTest.kt`
+- Second reproducer: `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/components/OverlayStateRestorationTest.kt`
 - R8 and reflective reads: `androidApp/proguard-rules.pro`
