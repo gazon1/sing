@@ -26,6 +26,7 @@ fun TaskDetailScreen(
     val clock: Clock = koinInject()
     TaskDetailContent(
         coordinator = coordinator,
+        route = route,
         modifier = modifier,
         now = clock.now(),
     )

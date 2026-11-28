@@ -2,6 +2,7 @@
 
 package com.singularity.todo.feature.tasks.presentation.introspection
 
+import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDetailDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -536,6 +537,7 @@ class TaskDetailScreenIntrospectionTest {
                     deps = deps,
                     taskId = TaskId("t1"),
                     scope = scope,
+                    persistence = PersistenceScope(scope),
                 )
             }
         return TaskDetailScreenIntrospection(ctx.vm)

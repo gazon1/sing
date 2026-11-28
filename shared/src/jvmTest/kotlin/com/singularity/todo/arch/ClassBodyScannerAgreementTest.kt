@@ -369,7 +369,9 @@ class ClassBodyScannerAgreementTest {
                 } else {
                     out.append(if (c == '\n') '\n' else ' ')
                     i++
-                    if (c == '\n') return unterminated(i)
+                    // A plain string literal does not span lines in Kotlin, so an
+                    // unterminated one ends here instead of swallowing the file.
+                    if (c == '\n') return i to State.CODE
                 }
             }
             return unterminated(i)
@@ -462,7 +464,9 @@ class ClassBodyScannerAgreementTest {
                 } else {
                     out.append(if (c == '\n') '\n' else ' ')
                     i++
-                    if (c == '\n') return unterminated(i)
+                    // A character literal does not span lines in Kotlin, so an
+                    // unterminated one ends here instead of swallowing the file.
+                    if (c == '\n') return i to State.CODE
                 }
             }
             return unterminated(i)

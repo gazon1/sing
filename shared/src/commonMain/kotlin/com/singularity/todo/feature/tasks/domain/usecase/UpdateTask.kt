@@ -50,7 +50,8 @@ import kotlin.time.Clock
  *
  * shortcut: the boundary is one use-case instance, so separate ViewModels are unsynchronised;
  * upgrade when a shared owner is decided in #3280. Series writes are a second instance
- * (`UpdateTaskSeriesUseCase`), so they can still race an occurrence edit of the same row.
+ * (`UpdateTaskSeriesUseCase`) with a second lock: a series write and an occurrence write
+ * of the same row still do not synchronise with each other.
  */
 class UpdateTaskUseCase(private val repo: TaskRepository, private val clock: Clock) {
     /** Serialises the read-then-write of [invoke]. */

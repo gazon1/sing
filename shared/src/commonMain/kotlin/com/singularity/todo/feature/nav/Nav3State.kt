@@ -98,6 +98,15 @@ class Nav3State internal constructor(
     /** The set of all top-level routes (tabs + menu entries). */
     val topLevelRoutes: Set<NavKey> = backStacks.keys
 
+    /**
+     * The side effects that ride along with a pop.
+     *
+     * They belong to the navigation and not to a screen's own back handler: a
+     * handler of the screen's own would shadow the navigation's back press and the
+     * platform's predictive back would have nothing to preview (issue #3292).
+     */
+    val beforePop: BeforePopActions = BeforePopActions()
+
     /** Get the back stack for a given top-level route. */
     fun backStackFor(route: NavKey): NavBackStack<NavKey>? = backStacks[route]
 
@@ -339,11 +348,13 @@ class Navigator(private val state: Nav3State) {
                     return false
                 }
 
+        if (currentRoute == state.topLevelRoute && state.previousTopLevelRoute == state.topLevelRoute) {
+            // At the root of the only tab: there is nothing to go back to.
+            return false
+        }
+
         if (currentRoute == state.topLevelRoute) {
-            // At a tab root: only switch tabs when there is a distinct previous tab.
-            if (state.previousTopLevelRoute == state.topLevelRoute) {
-                return false
-            }
+            // At a tab root: switch back to the previously active tab.
             state.topLevelRoute = state.previousTopLevelRoute
             // Fallback: never activate an empty stack.
             val previousStack = state.requireBackStackFor(state.topLevelRoute)
@@ -351,6 +362,11 @@ class Navigator(private val state: Nav3State) {
                 previousStack.add(state.topLevelRoute)
             }
         } else {
+            // The side effects that ride along with the pop: a draft that has to be
+            // written before the entry it belongs to leaves the stack. Only the
+            // outgoing entry's own actions run — another stack's screen keeps its
+            // draft to itself.
+            (currentRoute as? AppNavKey)?.let { state.beforePop.run(it) }
             currentStack.removeLastOrNull()
         }
         // Fallback: never leave the active stack empty.

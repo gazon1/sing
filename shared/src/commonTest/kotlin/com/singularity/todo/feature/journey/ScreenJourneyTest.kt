@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.journey
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.draft.FakeDraftStore
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.DraftUiState
@@ -554,15 +555,22 @@ private class JourneyScreens(private val scope: TestScope) {
         return agenda(AgendaPresets.byProject(id), projectId = id)
     }
 
-    fun taskDetail(taskId: String): TaskDetailScreenIntrospection =
-        TaskDetailScreenIntrospection(
+    fun taskDetail(taskId: String): TaskDetailScreenIntrospection {
+        val vm =
             scope
                 .testVm<TaskDetailCoordinator, TaskDetailUiState>(
                     stateAccessor = { vm: TaskDetailCoordinator -> vm.state },
                     vmScope = VmScope.Background,
-                ) { vmScope -> TaskDetailCoordinator(deps = fakes.deps(), taskId = TaskId(taskId), scope = vmScope) }
-                .vm,
-        )
+                ) { vmScope ->
+                    TaskDetailCoordinator(
+                        deps = fakes.deps(),
+                        taskId = TaskId(taskId),
+                        scope = vmScope,
+                        persistence = PersistenceScope(vmScope),
+                    )
+                }.vm
+        return TaskDetailScreenIntrospection(vm)
+    }
 
     fun taskEditor(seed: TaskCreateSeed = TaskCreateSeed()): TaskCreateViewModel =
         scope

@@ -36,6 +36,21 @@ enum class BackAction {
 fun backAction(imeVisible: Boolean): BackAction = if (imeVisible) BackAction.HideKeyboard else BackAction.Leave
 
 /**
+ * Whether a screen that owns the meaning of "back" has to listen for the back press itself.
+ *
+ * A screen whose back press *is* the navigation's back press must not listen for it:
+ * the navigation listens for it, and the navigation's listener is the one that shows the
+ * platform's predictive-back preview and lets the pop follow the finger.
+ *
+ * The keyboard is the exception: while it is on the screen, the back press is the
+ * platform's to close it, and no preview means anything for that.
+ *
+ * @param imeVisible whether the keyboard is showing.
+ * @return true when the screen itself has to handle the back press.
+ */
+fun listensForBack(imeVisible: Boolean): Boolean = backAction(imeVisible) == BackAction.HideKeyboard
+
+/**
  * A back press that closes the keyboard before it leaves the screen.
  *
  * The screen's own meaning of "back" — leaving, asking whether to discard a
@@ -59,5 +74,27 @@ fun ImeAwareBackHandler(
             BackAction.HideKeyboard -> keyboard?.hide()
             BackAction.Leave -> onBack()
         }
+    }
+}
+
+/**
+ * A screen whose back press is the navigation's back press.
+ *
+ * It listens for the back press only while the keyboard is up — that press is the
+ * platform's to close the keyboard — and leaves every other back press to the
+ * navigation, which previews the pop and lets it follow the finger.
+ *
+ * The screen's own side effects (a draft that has to be written, for one) belong to
+ * the pop itself, not to a handler that shadows the navigation's.
+ *
+ * @param enabled whether the gesture is listened for at all.
+ */
+@Composable
+fun ImeAwareNavigationBackHandler(enabled: Boolean = true) {
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val keyboard = LocalSoftwareKeyboardController.current
+    PlatformBackHandler(enabled = enabled && listensForBack(imeVisible)) {
+        keyboard?.hide()
     }
 }

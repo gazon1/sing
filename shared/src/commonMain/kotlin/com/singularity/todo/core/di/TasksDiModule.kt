@@ -269,6 +269,9 @@ fun tasksModule(): org.koin.core.module.Module =
                 taskId = route.taskId,
                 sourceViewId = route.sourceViewId,
                 crashReporter = get(),
+                // The draft is flushed by the pop that destroys this screen, so the
+                // write belongs to the application and not to the ViewModel (#3292).
+                persistence = get(),
             )
         }
 
