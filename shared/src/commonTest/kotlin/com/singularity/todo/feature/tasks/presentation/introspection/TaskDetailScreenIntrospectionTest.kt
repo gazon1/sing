@@ -2,7 +2,6 @@
 
 package com.singularity.todo.feature.tasks.presentation.introspection
 
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDetailDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -13,6 +12,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskUseCase
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.VmScope
@@ -537,7 +537,7 @@ class TaskDetailScreenIntrospectionTest {
                     deps = deps,
                     taskId = TaskId("t1"),
                     scope = scope,
-                    persistence = PersistenceScope(scope),
+                    writer = TaskDetailDraftWriter(scope),
                 )
             }
         return TaskDetailScreenIntrospection(ctx.vm)

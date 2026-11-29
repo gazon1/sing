@@ -2,21 +2,12 @@
 
 package com.singularity.todo.feature.tasks.presentation.nav
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.navigation3.runtime.NavBackStack
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
-import com.singularity.todo.core.coroutines.PersistenceScope
-import com.singularity.todo.feature.nav.AgendaStartRoute
-import com.singularity.todo.feature.nav.AppDestination
-import com.singularity.todo.feature.nav.BeforePopActions
-import com.singularity.todo.feature.nav.Nav3State
-import com.singularity.todo.feature.nav.Navigator
-import com.singularity.todo.feature.nav.TasksRoute
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.Task
-import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftSlot
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskSource
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
@@ -34,19 +25,18 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The draft a pop flushes has to land — even though the pop destroys the screen the
- * draft belonged to (#3292).
+ * The draft an entry leaves behind has to land — even though leaving destroys the
+ * screen the draft belonged to (#3298).
  *
  * ## What is asserted
  *
- * The pop runs the screen's side effect and then removes the entry. The entry's
- * ViewModel goes with it, and its scope goes with the ViewModel. A write that was
- * still in flight when the entry was destroyed therefore never finished, and the
- * title the person typed was gone — the pop that was supposed to keep it threw it
- * away.
+ * The entry leaves the composition, and the entry's ViewModel goes with it, and its
+ * scope goes with the ViewModel. A write that was still in flight when the entry was
+ * destroyed therefore never finished, and the title the person typed was gone — the
+ * pop that was supposed to keep it threw it away.
  *
- * So the write belongs to the application, not to the screen: it is started on a
- * scope the pop does not cancel, and it lands whether or not the screen is still
+ * So the write belongs to the writer, not to the screen: it is started on a scope the
+ * entry's disposal does not cancel, and it lands whether or not the screen is still
  * there.
  *
  * ## Why the write is held open
@@ -57,32 +47,22 @@ import kotlin.test.assertEquals
  * for it is destroyed. A write that belonged to that entry would be cancelled at
  * that moment; this one is not.
  *
- * ## Both pop paths
+ * ## Who asks for the write
  *
- * The detail's draft is flushed by two different pops, and both have to keep it: the
- * graph's own pop (the one that pops the detail inside the nested graph) and the
- * app's pop of the graph's entry (the one that leaves the whole graph, through the
- * exit bridge).
+ * The entry does: its disposal asks for the flush. Nothing global knows about the
+ * draft, so a pop of one entry can never write the draft of another.
  */
 @Tag("fast")
 class DraftSurvivesThePopTest {
     @Test
-    fun `the graph's own pop writes the draft even when the entry is destroyed`() =
+    fun `the disposal's write lands even when the screen that typed it is gone`() =
         runTest {
             val draft = pendingDraft()
-            val beforePop = BeforePopActions()
-            val stack =
-                NavBackStack<TasksRoute>(
-                    TasksRoute.Detail(TaskId("t0")),
-                    TasksRoute.Detail(TaskId("t1")),
-                )
-            val navigator = TasksNavigator(backStack = stack, onExitGraph = {}, beforePop = beforePop)
-            beforePop.register(stack.last()) { draft.slot.flush() }
 
-            // The pop: the flush runs, and the write it starts waits at the gate.
-            navigator.back()
+            // The disposal: the flush runs, and the write it starts waits at the gate.
+            draft.slot.flush()
             runCurrent()
-            assertEquals(1, draft.repo.writes, "the pop has to start the write")
+            assertEquals(1, draft.repo.writes, "the flush has to start the write")
 
             // The entry is gone, and with it the screen that owned the draft.
             draft.screenScope.close()
@@ -95,57 +75,55 @@ class DraftSurvivesThePopTest {
                 "Edited",
                 draft.repo.tasks.value["t1"]
                     ?.title,
-                "the draft has to survive the pop that destroyed its screen",
+                "the draft has to survive the disposal that destroyed its screen",
             )
         }
 
     @Test
-    fun `the app's pop of the graph's entry writes the draft even when the entry is destroyed`() =
+    fun `a delayed write does not overwrite the edit of the detail opened after it`() =
         runTest {
-            val draft = pendingDraft()
-            val innerStack = NavBackStack<TasksRoute>(TasksRoute.Detail(TaskId("t1")))
-            // The screen inside the graph registered its action under its own route.
-            val beforePop = BeforePopActions()
-            beforePop.register(innerStack.last()) { draft.slot.flush() }
+            val fakes = SlotFakes(taskRepository = { GatedTaskRepository(it) })
+            val repo = fakes.taskRepo as GatedTaskRepository
+            repo.seed(task("t1", title = "Original"))
+            val writer = TaskDetailDraftWriter(backgroundScope)
 
-            // The app pops the graph's *entry*; the bridge runs the actions of the
-            // route that is on top of the graph — the detail's flush.
-            val agenda = AppDestination.AgendaGraph(AgendaStartRoute.Today)
-            val graphKey = AppDestination.TasksGraph(AppDestination.TasksStartRoute.Detail(TaskId("t1")))
-            val state =
-                Nav3State(
-                    startRoute = agenda,
-                    topLevelRouteState = mutableStateOf(agenda),
-                    backStacks = mapOf(agenda to NavBackStack(agenda, graphKey)),
-                )
-            // The app's own registry — the one `Nav3State.goBack` runs.
-            state.beforePop.register(graphKey, graphExitBridge(beforePop, innerStack))
-
-            Navigator(state).goBack()
+            // Two details of the same task, one after the other: the first one is
+            // typed and left, the second one is typed again. They share the writer,
+            // and through it the queue that orders their writes.
+            val first = detailSlot(fakes, writer, title = "Edited")
+            val second = detailSlot(fakes, writer, title = "Edited again")
             runCurrent()
-            assertEquals(1, draft.repo.writes, "the pop has to start the write")
 
-            // The entry is gone, and with it the screen that owned the draft.
-            draft.screenScope.close()
+            // The first detail leaves: its write starts and waits at the gate.
+            first.slot.flush()
+            runCurrent()
+            assertEquals(1, repo.writes, "the flush has to start the write")
 
-            // The write is released, and it lands.
-            draft.repo.release()
+            // The second detail is typed in the meantime; its write is asked for and
+            // has to wait for the delayed one.
+            second.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited again"))
+            advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+            assertEquals(1, repo.writes, "the newer edit waits for the delayed write")
+
+            // The delayed write lands first, the newer one after it.
+            repo.release()
             pumpTheWrite()
 
             assertEquals(
-                "Edited",
-                draft.repo.tasks.value["t1"]
-                    ?.title,
-                "the draft has to survive the pop that destroyed its screen",
+                "Edited again",
+                repo.tasks.value["t1"]?.title,
+                "the delayed write must not overwrite the newer edit",
             )
+            assertEquals(2, repo.writes, "both writes have to land")
         }
 }
 
 /**
- * Which write belongs to the screen and which belongs to the application.
+ * Which write belongs to the screen and which belongs to the writer.
  *
- * The write a pop asks for outlives the screen that typed it — that is the whole
- * point of [PersistenceScope]. What must *not* outlive the screen is the screen's
+ * The write an entry's disposal asks for outlives the screen that typed it — that is
+ * the whole point of the writer. What must *not* outlive the screen is the screen's
  * own reaction to the write: a ViewModel that has been torn down has no business
  * being told that a write landed.
  */
@@ -156,10 +134,6 @@ class DraftWriteLifecycleTest {
         runTest {
             val draft = pendingDraft()
 
-            // The collector has to be listening before the edit reaches it: the flow
-            // has no replay, so an edit typed before the subscription is dropped.
-            runCurrent()
-            draft.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
             advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
             runCurrent()
             assertEquals(1, draft.repo.writes, "the debounce has to start the write")
@@ -183,7 +157,7 @@ class DraftWriteLifecycleTest {
             var saved = 0
             val draft = pendingDraft(onSaved = { saved++ })
 
-            // The pop's flush: the write goes to the application's scope.
+            // The disposal's flush: the write goes to the writer's scope.
             draft.slot.flush()
             runCurrent()
             assertEquals(1, draft.repo.writes, "the flush has to start the write")
@@ -197,7 +171,7 @@ class DraftWriteLifecycleTest {
                 "Edited",
                 draft.repo.tasks.value["t1"]
                     ?.title,
-                "the write the pop asked for has to land",
+                "the write the disposal asked for has to land",
             )
             assertEquals(
                 0,
@@ -214,38 +188,69 @@ class DraftWriteLifecycleTest {
 private fun TestScope.pendingDraft(onSaved: () -> Unit = {}): PendingDraft {
     val fakes = SlotFakes(taskRepository = { GatedTaskRepository(it) })
     val repo = fakes.taskRepo as GatedTaskRepository
-    fakes.taskRepo.seed(task("t1", title = "Original"))
-    val source = TaskSource(task("t1", title = "Original"))
-    // The screen's own scope: the one the ViewModel owns, and the one the pop's
-    // destruction cancels. It gets its own [Job] on purpose — a scope that shares
-    // the persistence scope's job would take the write down with it, and the test
-    // would prove nothing.
-    val screenScope =
-        testSlotScope(
-            CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job])),
-        )
+    repo.seed(task("t1", title = "Original"))
+    val screenScope = screenScope()
     val slot =
         TaskDraftSlot(
             core = fakes.core(),
             context = fakes.context(),
             scope = screenScope,
-            persistScope = backgroundScope,
-            taskFlow = source.state,
+            writer = TaskDetailDraftWriter(backgroundScope),
+            taskFlow = TaskSource(task("t1", title = "Original")).state,
             onError = {},
             onSaved = onSaved,
         )
     slot.seed("Original", "")
+    // The collector has to be listening before the edit reaches it: the flow has no
+    // replay, so an edit typed before the subscription is dropped.
+    runCurrent()
     slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
     return PendingDraft(repo, slot, screenScope)
 }
 
 /**
+ * A detail screen that holds [title] in its draft.
+ *
+ * The draft is seeded rather than typed: a seeded draft owes no debounced write, so
+ * the only write the test sees is the one it asks for.
+ */
+private fun TestScope.detailSlot(
+    fakes: SlotFakes,
+    writer: TaskDetailDraftWriter,
+    title: String,
+): PendingDraft {
+    val screenScope = screenScope()
+    val slot =
+        TaskDraftSlot(
+            core = fakes.core(),
+            context = fakes.context(),
+            scope = screenScope,
+            writer = writer,
+            taskFlow = TaskSource(task("t1", title = "Original")).state,
+            onError = {},
+        )
+    slot.seed(title, "")
+    return PendingDraft(fakes.taskRepo as GatedTaskRepository, slot, screenScope)
+}
+
+/**
+ * The screen's own scope.
+ *
+ * It gets its own [Job] on purpose — a scope that shares the writer's job would take
+ * the write down with it, and the test would prove nothing.
+ */
+private fun TestScope.screenScope(): AutoCloseableCoroutineScope =
+    testSlotScope(
+        CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job])),
+    )
+
+/**
  * Lets the released write run.
  *
- * The write lives on the application's persistence scope, which in the test is the
- * background scope — and `advanceUntilIdle` stops as soon as only background work
- * is left, so it would return before the write had landed. The pump the slot tests
- * use runs it: advance a tick, then run what is due.
+ * The write lives on the writer's scope, which in the test is the background scope —
+ * and `advanceUntilIdle` stops as soon as only background work is left, so it would
+ * return before the write had landed. The pump the slot tests use runs it: advance a
+ * tick, then run what is due.
  */
 private fun TestScope.pumpTheWrite() {
     advanceTimeBy(1)

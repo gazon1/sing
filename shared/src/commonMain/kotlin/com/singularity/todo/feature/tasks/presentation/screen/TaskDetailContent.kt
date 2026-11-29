@@ -63,7 +63,6 @@ import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.feature.attachments.AttachmentsIntent
 import com.singularity.todo.feature.attachments.AttachmentsUiEvent
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
-import com.singularity.todo.feature.nav.TasksRoute
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
@@ -152,7 +151,6 @@ import kotlin.time.Instant
 @Composable
 fun TaskDetailContent(
     coordinator: TaskDetailCoordinator,
-    route: TasksRoute.Detail,
     modifier: Modifier = Modifier,
     now: Instant,
 ) {
@@ -300,13 +298,20 @@ fun TaskDetailContent(
     // has to be written before the entry leaves — rides along with it.
     ImeAwareNavigationBackHandler()
 
-    // The draft has to be written before this screen's entry leaves the stack —
-    // and it is *this entry's* action: the pop that leaves the task detail runs
-    // the task detail's flush, and no other screen's.
-    DisposableEffect(navigator, coordinator, route) {
-        val flushDraft: () -> Unit = { coordinator.flushDraft() }
-        navigator.registerBeforePop(route, flushDraft)
-        onDispose { navigator.unregisterBeforePop(route, flushDraft) }
+    // The draft is this entry's own business, and this entry's own disposal asks
+    // for it: when the entry leaves the composition — a pop, a graph that is left,
+    // a completed predictive gesture — the draft is written here.
+    //
+    // It used to be registered with the navigation, so that the pop would run it.
+    // That made the flush the *navigation's* business, and the navigation is not
+    // the only thing being popped: an app-wide registry of such callbacks runs
+    // the actions of whichever entry happens to be leaving (#3298). The entry
+    // knows its own draft, so the entry asks for the write itself.
+    //
+    // The write itself belongs to the writer's scope, so it lands even though this
+    // entry's ViewModel — and its scope — are cleared right after this.
+    DisposableEffect(coordinator) {
+        onDispose { coordinator.flushDraft() }
     }
 
     NotificationHost(

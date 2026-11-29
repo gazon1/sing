@@ -37,19 +37,25 @@
       every endpoint the app itself hardcodes is https.
     -->
     <!--
-      `android:enableOnBackInvokedCallback="true"` opts the app into the
-      platform's predictive back.
+      `android:enableOnBackInvokedCallback="true"` keeps the platform's
+      predictive back on.
 
-      On Android 16 (API 36) and newer the attribute is the default for apps
-      that target SDK 36, so it changes nothing there. On Android 15 (API 35)
-      it is the *only* way in: without it the platform keeps the legacy back
-      handling, draws its own preview and never tells the app that a gesture is
-      in progress. Navigation 3 can only animate the previous screen when it
-      receives the gesture's progress, so without this attribute the back
-      gesture pops the screen in one step and shows nothing while the finger
-      moves (issue #3292).
+      Predictive back is enabled by default; this flag is the opt-*out*
+      control. Setting it to "false" is what disables the system's predictive
+      animations and makes the platform ignore `OnBackInvokedCallback` —
+      declaring "true" states the intent explicitly instead of relying on a
+      default, and keeps the behaviour the same on every platform that has
+      predictive back at all.
 
-      The attribute is ignored on platforms older than API 33.
+      The flag is read at the app level, which sets the default for every
+      activity; an activity may override it. This app has one activity
+      (MainActivity), so no override is needed.
+
+      The attribute was added in API 33; below that there is no predictive
+      back to opt into. On Android 13/14 the system's own back-to-home
+      animation is still behind the "Predictive back animations" developer
+      option; on Android 15 and newer those system animations are on by
+      default for apps that support predictive back navigation.
     -->
     <application
         android:name="${appClass}"

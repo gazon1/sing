@@ -120,12 +120,11 @@ The seven nested NavGraphs — `TasksNavGraph`, `ProjectsNavGraph`, `NotesNavGra
 `SearchNavGraph`, `SettingsNavGraph`, `CalendarNavGraph`, `AgendaNavGraph` — are
 **common**, one implementation each, in
 `feature/<name>/presentation/nav/<Name>NavGraph.kt`. The platform differences are
-three seams:
+two seams:
 
 | Seam | Android | Desktop |
 |---|---|---|
 | `rememberAppNavBackStack` | saved-state backed | in memory |
-| `SystemBackHandler` | the system back gesture | a no-op |
 | `rememberAppEntryDecorators` | the ViewModel-store decorator | the same — both platforms scope the store per entry |
 
 plus the agenda's `contextMenuHost`: a gesture, so a platform's business (a bottom

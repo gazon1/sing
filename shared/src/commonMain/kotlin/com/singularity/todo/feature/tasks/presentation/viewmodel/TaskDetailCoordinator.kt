@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel
 
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.UserId
@@ -35,6 +34,7 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskBackli
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskChildrenSlot
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskChildrenState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskCompletionSlot
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftSlot
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskEntitySlot
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskEntityState
@@ -105,18 +105,17 @@ class TaskDetailCoordinator(
     crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
     /**
-     * The scope that owns the writes that must outlive this screen.
+     * The writer that owns the writes that must outlive this screen.
      *
-     * The draft is flushed by the pop that destroys this screen, so the write it
+     * The draft is flushed by the disposal that destroys this screen, so the write it
      * starts cannot belong to the screen's scope: it would be cancelled with the
-     * entry it is supposed to save (#3292). The application's persistence scope owns
-     * it instead.
+     * entry it is supposed to save (#3292). The writer's own scope owns it instead.
      *
-     * Required, and not defaulted: a default would build a scope here that nothing
+     * Required, and not defaulted: a default would build a writer here that nothing
      * owns and nobody cancels, and the ownership of that scope would be invisible at
      * every other place that constructs a coordinator.
      */
-    persistence: PersistenceScope,
+    writer: TaskDetailDraftWriter,
 ) : MviViewModel<TaskDetailUiState, TaskDetailIntent.Domain, TaskDetailUiEvent>(
         initialState = TaskDetailUiState.Loading,
         diagnostics = AppMviDiagnostics(crashReporter),
@@ -164,7 +163,7 @@ class TaskDetailCoordinator(
             core = deps.core,
             context = deps.context,
             scope = vmScope,
-            persistScope = persistence.scope,
+            writer = writer,
             taskFlow = taskFlow,
             onError = ::reportError,
             // A debounced write is stored without a message of its own: the screen's
@@ -177,8 +176,8 @@ class TaskDetailCoordinator(
     /**
      * Flushes any pending debounced title/description edits before navigation.
      *
-     * The write goes to the application's persistence scope, so it lands even though
-     * the pop that asked for it destroys this screen.
+     * The write goes to the writer's own scope, so it lands even though the disposal
+     * that asked for it destroys this screen.
      */
     fun flushDraft() = draft.flush()
 

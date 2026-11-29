@@ -25,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import java.util.regex.Pattern
 import kotlin.math.max
 import kotlin.math.min
 
@@ -39,9 +40,10 @@ import kotlin.math.min
  * showed no preview and the pop happened at the end.
  *
  * The navigation's own handler is the one that previews the pop, so the test asserts
- * the *preview*, not the navigation: while the finger is still down, the agenda behind
- * the detail has to be on screen. The agenda is not composed while the detail is open,
- * so its task row appearing mid-swipe can only mean the preview is live.
+ * the *preview*, not the navigation: while the finger is still down, the screen has to
+ * give way — the agenda's row appears behind the detail, or the detail moves aside to
+ * make room for it. The agenda is not composed while the detail is open, so either of
+ * the two can only mean the preview is live.
  *
  * The other two tests assert what the pop owes the screen: the title that was typed
  * has to be on disk when the detail leaves, and a gesture that is given up has to
@@ -83,18 +85,18 @@ class PredictiveBackTest : InstrumentedTestBase() {
             openTaskDetail(rowTag)
 
             // The agenda behind the detail is not composed while the detail is open.
-            // If it were, the row would be on screen before the swipe and the preview
-            // below would prove nothing.
+            // If it were, a task row would be on screen before the swipe and the
+            // preview below would prove nothing.
             assertNull(
-                "the agenda row is on screen while the detail is open — the preview " +
+                "a task row is on screen while the detail is open — the preview " +
                     "assertion below would prove nothing. ${device.diagnostics()}",
-                device.findObject(By.res(rowTag)),
+                device.findObject(By.res(TASK_ROW)),
             )
 
             // The finger goes in and stays there: the preview has to be on screen
             // while the finger is unambiguously still down.
             val gesture = runBackGesture(holdMs = PREVIEW_HOLD_MS)
-            val previewed = awaitRow(rowTag, PREVIEW_DEADLINE_MS)
+            val previewed = awaitPreview(PREVIEW_DEADLINE_MS)
             gesture.join()
 
             // The gesture ended with the pop: the detail is gone, the agenda is back.
@@ -118,11 +120,11 @@ class PredictiveBackTest : InstrumentedTestBase() {
      * they typed is the title that is there when they come back, and that is what
      * is asserted here: the pop, the reopen, the title.
      *
-     * (The flush itself is pinned by the unit tests around `BeforePopActions` and
-     * the tasks graph's exit bridge; the guarantee that the write outlives the
-     * screen the pop destroys is pinned by `DraftSurvivesThePopTest`, which holds
-     * a write open while the entry is destroyed. What this test pins is the
-     * contract the person sees.)
+     * (The flush itself is pinned by the unit tests around the entry-local
+     * disposal — `DraftSurvivesThePopTest` holds a write open while the entry is
+     * destroyed and the screen that typed it is gone — and by
+     * `TasksNavigatorBackTest`, which pins that a pop of one entry never touches
+     * another entry's draft. What this test pins is the contract the person sees.)
      */
     @Test
     fun the_back_swipe_writes_the_title_before_the_detail_leaves() {
@@ -329,6 +331,35 @@ class PredictiveBackTest : InstrumentedTestBase() {
         } finally {
             event.recycle()
         }
+    }
+
+    /**
+     * Waits for the preview of the pop, while the finger is down.
+     *
+     * Two things say that the preview is live, and either of them counts: the
+     * agenda's row is on screen behind the detail, or the detail has moved aside
+     * to make room for what is behind it.
+     *
+     * The row is the stronger of the two, and it is the one that is looked for
+     * first. It is not available on every platform version: on the API 36 image
+     * the previous scene is composed while the back animation runs, but its rows
+     * are not in the accessibility tree for the length of it — a lookup for the
+     * row finds nothing there, while the detail is plainly drawn to the right of
+     * the edge. The shift is the platform-independent half of the same fact.
+     *
+     * @param timeoutMs how long the screen may be watched. It has to end while the
+     *   finger is still down: the row is on screen after the pop as well, and
+     *   finding it then would prove nothing about the preview.
+     * @return whether the preview was live.
+     */
+    private fun awaitPreview(timeoutMs: Long): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        var previewed = false
+        while (!previewed && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(POLL_MS)
+            previewed = device.findObject(By.res(TASK_ROW)) != null || detailIsShifted()
+        }
+        return previewed
     }
 
     /**
@@ -636,6 +667,16 @@ class PredictiveBackTest : InstrumentedTestBase() {
         executeShellCommand("settings get secure navigation_mode").trim() == "2"
 
     companion object {
+        /**
+         * The test-tag of a task row, whatever the task is called.
+         *
+         * The preview is looked for by *any* task row and not by the row of the
+         * task the test made: the row of that task can be off the list while the
+         * previous scene is composed — the agenda is a scrollable list, and the
+         * task the test made is not necessarily the one at the top of it.
+         */
+        private val TASK_ROW: Pattern = Pattern.compile("task_item_.*")
+
         /** How long the editor waits for the typed title to settle. */
         private const val SETTLE_MS = 500L
 

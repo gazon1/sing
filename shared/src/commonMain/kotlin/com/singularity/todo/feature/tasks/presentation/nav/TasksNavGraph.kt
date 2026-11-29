@@ -2,16 +2,12 @@ package com.singularity.todo.feature.tasks.presentation.nav
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import com.singularity.todo.feature.nav.AppDestination
-import com.singularity.todo.feature.nav.AppNavKey
-import com.singularity.todo.feature.nav.BeforePopActions
-import com.singularity.todo.feature.nav.LocalNav3State
 import com.singularity.todo.feature.nav.TasksRoute
 import com.singularity.todo.feature.nav.rememberAppEntryDecorators
 import com.singularity.todo.feature.nav.rememberAppNavBackStack
@@ -49,9 +45,6 @@ import kotlinx.collections.immutable.toImmutableSet
  * @param start the initial [TasksRoute] to show (e.g. [TasksRoute.Create]).
  * @param onExitGraph called when the nested graph should close. The [AppDestination]
  *   argument, if non-null, is the destination to navigate to in the outer graph.
- * @param graphKey the key of this graph's entry in the outer stack. The app's pop
- *   leaves *that* entry, and the graph's own before-pop actions hang off it — see
- *   [graphExitBridge].
  * @param modifier compose modifier for the inner [NavDisplay].
  * @param backStack optional pre-created stack. Desktop passes a stack hoisted into
  *   the shell's composition, so the nested state survives a tab switch.
@@ -60,26 +53,14 @@ import kotlinx.collections.immutable.toImmutableSet
 fun TasksNavGraph(
     start: TasksRoute,
     onExitGraph: (AppDestination?) -> Unit,
-    graphKey: AppNavKey,
     modifier: Modifier = Modifier,
     backStack: NavBackStack<TasksRoute>? = null,
 ) {
     val stack: NavBackStack<TasksRoute> = backStack ?: rememberAppNavBackStack(start)
-    // The side effects that ride along with a pop are the app's: the pop that
-    // leaves this graph's start route is the app's pop, not the graph's.
-    val beforePop = LocalNav3State.current.beforePop
     val navigator =
-        remember(stack, onExitGraph, beforePop) {
-            TasksNavigator(stack, onExitGraph, beforePop)
+        remember(stack, onExitGraph) {
+            TasksNavigator(stack, onExitGraph)
         }
-    // The app pops this graph's *entry*; the screens inside registered their
-    // actions under their own *route*. The bridge is where the two ends meet: it
-    // runs the actions of the route that is on top of the graph, and nothing else.
-    val bridge = remember(beforePop, stack) { graphExitBridge(beforePop, stack) }
-    DisposableEffect(beforePop, graphKey, bridge) {
-        beforePop.register(graphKey, bridge)
-        onDispose { beforePop.unregister(graphKey, bridge) }
-    }
     CompositionLocalProvider(
         LocalTasksNavigator provides navigator,
     ) {
@@ -97,26 +78,6 @@ fun TasksNavGraph(
         )
     }
 }
-
-/**
- * The bridge between the app's pop and the graph's own before-pop actions.
- *
- * The app's pop leaves the graph's entry in the outer stack; the screens inside
- * registered their actions under their own route in the graph's stack. The route
- * that is on top of the graph is the one that leaves with it — so the bridge runs
- * that route's actions, and no other route's.
- *
- * @param beforePop the app-wide registry the actions live in.
- * @param stack the graph's own back stack.
- */
-internal fun graphExitBridge(
-    beforePop: BeforePopActions,
-    stack: List<TasksRoute>,
-): () -> Unit =
-    {
-        val leaving = stack.lastOrNull()
-        if (leaving != null) beforePop.run(leaving)
-    }
 
 /**
  * Builds the [entryProvider][androidx.navigation3.runtime.entryProvider] for the Tasks

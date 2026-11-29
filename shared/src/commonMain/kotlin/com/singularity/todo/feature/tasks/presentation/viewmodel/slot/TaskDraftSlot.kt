@@ -57,15 +57,18 @@ class TaskDraftSlot(
      */
     private val scope: CoroutineScope,
     /**
-     * The scope that owns the write a navigation owes.
+     * The writer that owns the writes a navigation owes.
      *
-     * Only the flush that a pop asks for runs here. That write is different: the pop
-     * destroys the screen that typed it, so a write that belonged to that screen
-     * would be cancelled by the very pop that asked for it (#3292). This scope is the
-     * application's, and a write on it finishes whether or not the screen is still
-     * there.
+     * Only the flush that an entry's disposal asks for goes through it. That write is
+     * different: the disposal destroys the screen that typed it, so a write that
+     * belonged to that screen would be cancelled by the very disposal that asked for
+     * it (#3292). The writer's scope is the application's, and a write on it finishes
+     * whether or not the screen is still there.
+     *
+     * The writer also orders the writes: a flush that is delayed must not land after
+     * the newer edit of a detail that was opened in the meantime.
      */
-    private val persistScope: CoroutineScope,
+    private val writer: TaskDetailDraftWriter,
     private val taskFlow: StateFlow<Task?>,
     private val onError: (String) -> Unit,
     /**
@@ -122,7 +125,7 @@ class TaskDraftSlot(
      * different things about the same job, and no rule says which is right.
      *
      * [writeScope] says whose life the write shares: the screen's for an ordinary
-     * edit, the application's for the write a pop asks for.
+     * edit, the writer's for the write an entry's disposal asks for.
      */
     private fun write(
         writeScope: CoroutineScope,
@@ -130,6 +133,22 @@ class TaskDraftSlot(
         intent: TaskDetailIntent.Domain,
         transform: Task.() -> Task,
     ) = writeScope.launch {
+        writer.write(writeTarget(task, intent)) {
+            writeNow(task, intent, transform)
+        }
+    }
+
+    /**
+     * The write itself, under the writer's queue for its target.
+     *
+     * Two writes of the same row must not race: both of them read the row and write
+     * it back, so the one that lands last reverts the other's change.
+     */
+    private suspend fun writeNow(
+        task: Task,
+        intent: TaskDetailIntent.Domain,
+        transform: Task.() -> Task,
+    ) {
         val seriesId = task.seriesId
         if (seriesId != null && sharedFieldOf(intent) != null) {
             core.updateSeries
@@ -141,6 +160,25 @@ class TaskDraftSlot(
                 .updateTask(task.id) { it.transform() }
                 .onFailure { reportError("Save failed") }
                 .onSuccess { reportSaved() }
+        }
+    }
+
+    /**
+     * The queue a write of this edit belongs to.
+     *
+     * A series write and an occurrence write are different rows, so they queue
+     * separately: a write of another task must not wait for this one, and this one
+     * must not wait for another task.
+     */
+    private fun writeTarget(
+        task: Task,
+        intent: TaskDetailIntent.Domain,
+    ): String {
+        val seriesId = task.seriesId
+        return if (seriesId != null && sharedFieldOf(intent) != null) {
+            "series:$seriesId"
+        } else {
+            "task:${task.id}"
         }
     }
 
@@ -175,25 +213,35 @@ class TaskDraftSlot(
 
     /**
      * Forces a write of the current draft if it differs from the original, bypassing
-     * the debounce. Used on back/navigation so a pending keystroke is not lost.
+     * the debounce. Used when the entry leaves the screen, so a pending keystroke is
+     * not lost.
      *
-     * The write goes to [persistScope], so it does not wait for the screen: the pop
+     * The write goes to the [writer], so it does not wait for the screen: the disposal
      * that flushes the draft destroys the screen it belonged to, and a write that was
-     * a child of that screen's scope would be cancelled by the pop that asked for it.
-     * The write is *started* here and *lands* wherever the application's scope takes
-     * it — the flush does not block, and the navigation does not wait for it.
+     * a child of that screen's scope would be cancelled by the disposal that asked
+     * for it. The write is *started* here and *lands* wherever the writer's scope
+     * takes it — the flush does not block, and the navigation does not wait for it.
+     *
+     * The two fields go out as one write under one queue: they are two writes of the
+     * same row, and a write that landed between them would revert the other.
      */
     fun flush() {
         val task = taskFlow.value ?: return
         val draft = draftState.state.value
-        if (draft.title.value.isNotBlank() && draft.title.value != task.title) {
-            write(persistScope, task, TaskDetailIntent.Domain.TitleChanged(draft.title.value)) {
-                copy(title = draft.title.value)
+        val title = draft.title.value
+        val description = draft.description.value
+        val writeTitle = title.isNotBlank() && title != task.title
+        val writeDescription = description != task.descriptionRichHtml
+        if (!writeTitle && !writeDescription) return
+        // Both fields are shared fields, so both writes belong to the same target.
+        writer.launch(writeTarget(task, TaskDetailIntent.Domain.TitleChanged(title))) {
+            if (writeTitle) {
+                writeNow(task, TaskDetailIntent.Domain.TitleChanged(title)) { copy(title = title) }
             }
-        }
-        if (draft.description.value != task.descriptionRichHtml) {
-            write(persistScope, task, TaskDetailIntent.Domain.DescriptionChanged(draft.description.value)) {
-                withDescriptionHtml(draft.description.value)
+            if (writeDescription) {
+                writeNow(task, TaskDetailIntent.Domain.DescriptionChanged(description)) {
+                    withDescriptionHtml(description)
+                }
             }
         }
     }

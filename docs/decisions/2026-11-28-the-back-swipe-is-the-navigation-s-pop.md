@@ -33,14 +33,20 @@ navigation's handler, and its action (`onExitGraph(null)` → close → go back)
 the action the navigation's handler performs anyway.
 
 And the app never received the gesture at all. The platform only delivers
-`onBackStarted` / `onBackProgressed` to an app that opted in; on Android 15
-(API 35) the opt-in is the manifest attribute
-`android:enableOnBackInvokedCallback="true"`, and on Android 16 (API 36) it is
-the default for apps that target SDK 36. Without the attribute the platform
-keeps the legacy handling, draws its own preview and tells the app nothing
-about the gesture — measured on the device: the app's back callback was
+`onBackStarted` / `onBackProgressed` to an app that opted in; the opt-in is the
+manifest attribute `android:enableOnBackInvokedCallback="true"`. Without it the
+platform keeps the legacy handling, draws its own preview and tells the app
+nothing about the gesture — measured on the device: the app's back callback was
 registered as a *non*-animation callback (`mIsAnimationCallback=false`), and
 `CoreBackPreview` drew the platform's own preview instead of the app's.
+
+> **Corrected on 2026-11-29** (#3300). This paragraph used to say that on
+> Android 15 (API 35) the attribute is the *only* way in, and that on Android 16
+> (API 36) it is the default for apps that target SDK 36. Neither is what the
+> platform documents: predictive back is enabled by default, the attribute is
+> the opt-*out* control, and the app-level value is only the default for the
+> app's activities. The attribute was added in API 33. The manifest comment
+> said the same thing and was corrected with it.
 
 ## Idea
 
@@ -50,13 +56,21 @@ press — and the side effects ride along with the pop instead of replacing it.
 
 ## Decision
 
+> **Superseded in part on 2026-11-29** (#3298, #3299). The `BeforePopActions`
+> registry, the graph-exit bridge and the nested graphs' own back handlers are
+> gone, and the flush is triggered by the entry's disposal instead of by a pop
+> path. See `2026-11-29-the-draft-flush-rides-on-the-entry-s-disposal.md`. The
+> paragraphs below describe the design as it was when it was made; the parts
+> that are gone are marked.
+
 **The task detail stops listening for the back press — except for the
 keyboard.** `ImeAwareNavigationBackHandler` listens only while the IME is up,
 because a back press with the keyboard up is the platform's to close it, and no
 preview means anything for that. Every other back press is the navigation's,
 and the navigation previews it and lets the pop follow the finger.
 
-**The draft rides along with the pop.** `Nav3State` carries a
+**The draft rides along with the pop. — *gone, see 2026-11-29*.**
+`Nav3State` carries a
 `BeforePopActions` registry; the task detail registers its flush there and
 unregisters it when the screen goes away. The registry runs on both pop paths:
 the app-level pop (`Navigator.goBack`) and the nested graph's pop
@@ -65,7 +79,8 @@ still on the screen owes the next pop its side effect too — and the two paths
 never run it twice, because leaving the nested graph delegates to the app's
 pop instead of running the actions itself.
 
-**The registry is scoped to the entry that is popped.** The app keeps several
+**The registry is scoped to the entry that is popped. — *gone, see 2026-11-29*.**
+The app keeps several
 back stacks in use at the same time (`startRoute` and `topLevelRoute`), so a
 global registry would let a pop in one stack write another stack's draft. An
 action is therefore registered under the key of the entry it belongs to, and a
@@ -80,8 +95,8 @@ outer stack. So the graph registers a bridge under the graph's outer key, and
 the bridge runs the actions of the route on top of the graph's stack — the one
 that leaves with it.
 
-**The write the pop asks for does not belong to the screen it belongs to.** The
-flush runs *before* the entry leaves the stack, and then the entry is removed — and
+**The write the pop asks for does not belong to the screen it belongs to. — *the scope is now `TaskDetailDraftWriter`, see 2026-11-29*.**
+The flush runs *before* the entry leaves the stack, and then the entry is removed — and
 with it the ViewModel that owns the draft, and the scope that ViewModel cancels. A
 write that was still in flight at that moment would be cancelled with the screen,
 and the edit the person made would be thrown away by the very gesture that was
@@ -118,10 +133,15 @@ about a write it can no longer show.
 
 **The nested graph's own back handler is gone.** It shadowed the navigation's
 handler, and everything it did was already done by the navigation's handler.
+*(Implemented on 2026-11-29, #3299 — the six graphs had kept it, and the agenda
+graph's `onBack` left the whole graph instead of popping its own stack.)*
 
 **The app opts into the platform's predictive back.** The manifest declares
-`android:enableOnBackInvokedCallback="true"`. Without it there is no gesture to
-preview on Android 15 and older, whatever the navigation does.
+`android:enableOnBackInvokedCallback="true"`. Predictive back is enabled by
+default and the flag is the opt-*out* control, so declaring "true" states the
+intent explicitly instead of relying on a default. *(Corrected on
+2026-11-29, #3300 — this paragraph used to say that without the attribute
+there is no gesture to preview on Android 15 and older.)*
 
 **The guard screens keep their handlers.** The task create editor, the note
 editor, the project editor, the search screen and the saved agenda still
@@ -150,6 +170,8 @@ new service so that the nested graph reaches it through the composition local
 it already has, and the screen reaches it through the navigator it already has —
 no new wiring in the shell, and the previews keep working (they provide only
 `LocalTasksNavigator`).
+*(The registry is gone — see 2026-11-29. The one-owner-per-press shape
+survived it: the side effect is now the entry's own disposal.)*
 
 The keyboard exception is not a compromise: it is the platform's contract, and
 ADR `2026-10-28-the-back-press-means-what-the-screen-means.md` already decided
@@ -163,6 +185,9 @@ screen alone.
 - The draft is still written before the entry leaves the stack, on both pop
   paths, and with the same timing as before (the flush runs at pop time, not
   after the entry's content has left the composition).
+  *(Superseded on 2026-11-29: the flush now runs when the entry's content
+  leaves the composition, which is the moment the screen's own lifecycle
+  reports it — see `2026-11-29-the-draft-flush-rides-on-the-entry-s-disposal.md`.)*
 - The draft's write survives the destruction of the screen that owned it: the flush's
   write runs on the application's persistence scope, so cancelling the outgoing
   ViewModel cannot cancel it. `DraftSurvivesThePopTest` holds that with a write that
@@ -184,25 +209,38 @@ screen alone.
   gesture to lose.
 - The device test (`PredictiveBackTest`) holds the interactive behaviour on a
   gesture-navigation device; the pure decision (`BackActionTest`) and the
-  registry's own tests hold the rest.
+  registry's own tests hold the rest. *(The registry's tests are gone with the
+  registry — see 2026-11-29.)*
 - The behaviour was measured on a realme RMX3938 on Android 15 (API 35) and, with
   the same test, on emulators for Android 14 (API 34) and Android 16 (API 36). The
   Android 14 and Android 16 runs are emulator runs, not hardware runs; #3301 still
   carries the coverage of the remaining screens.
+- The opt-in itself was checked on the *merged* manifest of both variants
+  (#3300, 2026-11-29): `android:enableOnBackInvokedCallback="true"` sits on
+  `<application>` in the debug manifest and in the release manifest, with
+  `minSdkVersion` 26 and `targetSdkVersion` 36, and there is no Activity-level
+  override anywhere. The app-level value is the default for every activity, so an
+  override is not needed — and with one activity there is nothing to override.
+- The gesture was measured on all three API levels with the same test class. One
+  difference showed up: on the API 36 image the previous scene is composed while the
+  back animation runs, but its rows are not in the accessibility tree for the length
+  of it. The device test therefore takes two proofs of a live preview — a task row
+  of the agenda behind the detail, or the detail drawn aside to make room for it —
+  and on API 34 and API 35 it is the row that answers.
 
 ## Links
 
 - `androidApp/src/main/AndroidManifest.xml`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/ImeAwareBackHandler.kt`
-- `shared/src/commonMain/kotlin/com/singularity/todo/feature/nav/BeforePopActions.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/nav/Nav3State.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/nav/TasksNavGraph.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/screen/TaskDetailContent.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/TasksNavigatorBackTest.kt`
-- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/GraphExitBridgeTest.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/FlushKeepsBothFieldsTest.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/usecase/UpdateTaskSeries.kt`
 - `androidApp/src/androidTest/kotlin/com/singularity/todo/ui/PredictiveBackTest.kt`
 - `docs/decisions/2026-10-28-the-back-press-means-what-the-screen-means.md`
+- `docs/decisions/2026-11-29-the-draft-flush-rides-on-the-entry-s-disposal.md` — the
+  successor of the registry, the bridge and the nested graphs' back handlers
 - `docs/navigation.md` — "Back handling per screen"
 - issue [#3301](https://github.com/gazon1/sing/issues/3301) — the remaining screens
