@@ -24,10 +24,10 @@ import kotlin.test.assertTrue
  * ## What this pins
  *
  * The task detail and the task create screen open their editor sheets through
- * [rememberDialogState] — `TaskDetailContent.kt:169`, `TaskCreateScreen.kt:99` —
+ * [rememberDialogState] — `TaskDetailContent.kt:102`, `TaskCreateScreen.kt:99` —
  * and that holder used to be a plain `remember`, so a rotation closed the sheet
  * the user was working in. The two sheet flags on the same screen
- * (`TaskDetailContent.kt:160` and `:168`) are `rememberSaveable`, and they
+ * (`TaskDetailContent.kt:100` and `:101`) are `rememberSaveable`, and they
  * survived.
  *
  * The test drives the real holder against a real saved-state registry and
