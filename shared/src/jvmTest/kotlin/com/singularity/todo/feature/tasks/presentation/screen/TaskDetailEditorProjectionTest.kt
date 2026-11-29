@@ -6,6 +6,7 @@ import com.singularity.todo.core.attachments.AttachmentType
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.core.reminders.ReminderOffsetState
+import com.singularity.todo.feature.attachments.AttachmentsIntent
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.projects.domain.model.Project
@@ -21,13 +22,17 @@ import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
+import com.singularity.todo.feature.tasks.domain.state.ScheduleChange
+import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
+import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
+import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorMenuItem
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskOptionalProperty
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
@@ -143,7 +148,7 @@ class TaskDetailEditorProjectionTest {
     }
 
     @Test
-    fun `internal link search returns notes then tasks`() = runBlocking {
+    fun `internal link search returns notes then tasks`() = runTest {
         val repo =
             FakeInternalLinkRepository(
                 notes = listOf(note("n1", "Note A")),
@@ -154,6 +159,197 @@ class TaskDetailEditorProjectionTest {
 
         assertEquals(listOf("n1", "t1"), results.map { it.id })
         assertEquals(listOf("Note A", "Task A"), results.map { it.title })
+    }
+
+    @Test
+    fun `callbacks wire schedule reminder and attachment actions`() {
+        val intents = mutableListOf<TaskDetailIntent.Domain>()
+        val attachmentIntents = mutableListOf<AttachmentsIntent>()
+        val sheets = mutableListOf<TaskEditorSheet>()
+        var pickAttachmentCalls = 0
+        val callbacks =
+            taskDetailEditorCallbacks(
+                bindings =
+                    TaskDetailEditorBindings(
+                        taskId = taskId,
+                        onIntent = { intents += it },
+                        onAttachmentIntent = { attachmentIntents += it },
+                        showSheet = { sheets += it },
+                        pickAttachment = { pickAttachmentCalls++ },
+                        internalLinkRepo = FakeInternalLinkRepository(emptyList(), emptyList()),
+                        hasNotificationPermission = true,
+                        requestNotificationPermission = { error("should not request permission") },
+                        notificationSettingsSupported = false,
+                        openNotificationSettings = { error("settings unsupported") },
+                        visibleProperties = emptySet(),
+                        onMoreParameterSelected = {},
+                        onAskAi = {},
+                        menuItems = persistentListOf(),
+                    ),
+                bannerSections = null,
+                extraSections = null,
+                onBack = {},
+            )
+
+        callbacks.dueDate.onChangeDate(LocalDate(2026, 6, 1))
+        callbacks.dueDate.onChangeTime(LocalTime(9, 30))
+        callbacks.dueDate.onClick?.invoke()
+        callbacks.dueDate.onClear?.invoke()
+        callbacks.reminder?.onSet?.invoke(ReminderOffset.FIFTEEN_MIN)
+        callbacks.reminder?.onClear?.invoke()
+        callbacks.reminder?.onClick?.invoke()
+        callbacks.deadline?.onClick?.invoke()
+        callbacks.deadline?.onClear?.invoke()
+        callbacks.attachments?.onOpen?.invoke()
+        callbacks.attachments?.onAddUrl?.invoke("https://example.test", "Example")
+        callbacks.attachments?.onAttachFile?.invoke()
+        callbacks.attachments?.onDelete?.invoke(AttachmentId("a1"))
+
+        val expectedIntents: List<TaskDetailIntent.Domain> =
+            listOf(
+                TaskDetailIntent.Domain.SetSchedule(
+                    dueDate = ScheduleChange.Value(LocalDate(2026, 6, 1)),
+                ),
+                TaskDetailIntent.Domain.SetSchedule(
+                    dueTime = ScheduleChange.Value(LocalTime(9, 30)),
+                ),
+                TaskDetailIntent.Domain.SetSchedule(
+                    dueDate = ScheduleChange.Value<LocalDate?>(null),
+                ),
+                TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN),
+                TaskDetailIntent.Domain.DeleteReminder,
+                TaskDetailIntent.Domain.SetSchedule(
+                    deadline = ScheduleChange.Value<LocalDate?>(null),
+                ),
+            )
+        assertEquals(expectedIntents, intents)
+        assertEquals(
+            listOf(
+                AttachmentsIntent.AddUrl(taskId, "https://example.test", "Example"),
+                AttachmentsIntent.Delete(AttachmentId("a1")),
+            ),
+            attachmentIntents,
+        )
+        assertEquals(
+            listOf(
+                TaskEditorSheet.Date,
+                TaskEditorSheet.Reminder,
+                TaskEditorSheet.Deadline,
+                TaskEditorSheet.Attachments,
+            ),
+            sheets,
+        )
+        assertEquals(1, pickAttachmentCalls)
+    }
+
+    @Test
+    fun `callbacks wire rows navigation permissions and menu actions`() {
+        val intents = mutableListOf<TaskDetailIntent.Domain>()
+        val sheets = mutableListOf<TaskEditorSheet>()
+        val selectedProperties = mutableListOf<TaskOptionalProperty>()
+        var backCalls = 0
+        var askAiCalls = 0
+        var requestPermissionCalls = 0
+        var openSettingsCalls = 0
+        val callbacks =
+            taskDetailEditorCallbacks(
+                bindings =
+                    TaskDetailEditorBindings(
+                        taskId = taskId,
+                        onIntent = { intents += it },
+                        onAttachmentIntent = {},
+                        showSheet = { sheets += it },
+                        pickAttachment = {},
+                        internalLinkRepo = FakeInternalLinkRepository(emptyList(), emptyList()),
+                        hasNotificationPermission = false,
+                        requestNotificationPermission = { requestPermissionCalls++ },
+                        notificationSettingsSupported = true,
+                        openNotificationSettings = { openSettingsCalls++ },
+                        visibleProperties = setOf(TaskOptionalProperty.WorkflowState),
+                        onMoreParameterSelected = { selectedProperties += it },
+                        onAskAi = { askAiCalls++ },
+                        menuItems =
+                            persistentListOf(
+                                TaskEditorMenuItem(
+                                    label = "archive",
+                                    onClick = { intents += TaskDetailIntent.Domain.Archive },
+                                ),
+                            ),
+                    ),
+                bannerSections = null,
+                extraSections = {},
+                onBack = { backCalls++ },
+            )
+
+        callbacks.onBack()
+        callbacks.onCheckToggle?.invoke()
+        callbacks.startDate?.onChangeDate?.invoke(LocalDate(2026, 6, 2))
+        callbacks.startDate?.onChangeTime?.invoke(LocalTime(8, 0))
+        callbacks.startDate?.onClick?.invoke()
+        callbacks.startDate?.onClear?.invoke()
+        callbacks.project?.onChange?.invoke(ProjectId("p1"))
+        callbacks.project?.onClick?.invoke()
+        callbacks.project?.onClear?.invoke()
+        callbacks.tags?.onChange?.invoke(listOf(TagId("tag-1")))
+        callbacks.tags?.onClick?.invoke()
+        callbacks.tags?.onClear?.invoke()
+        callbacks.recurrence?.onClick?.invoke()
+        callbacks.recurrence?.onClear?.invoke()
+        callbacks.estimate?.onChange?.invoke(30)
+        callbacks.estimate?.onClick?.invoke()
+        callbacks.estimate?.onClear?.invoke()
+        callbacks.pin?.onToggle?.invoke()
+        callbacks.dependencies?.onChange?.invoke(mapOf(TaskId("dep-1") to com.singularity.todo.feature.tasks.domain.model.DependencyVerb.BLOCKS))
+        callbacks.priority.onChange(TaskPriority.High)
+        callbacks.priority.onClick?.invoke()
+        callbacks.priority.onClear?.invoke()
+        callbacks.workflowState?.onChange?.invoke(TaskWorkflowState.InProgress)
+        callbacks.workflowState?.onClick?.invoke()
+        callbacks.onRequestNotificationPermission?.invoke()
+        callbacks.onOpenNotificationSettings?.invoke()
+        callbacks.onMoreParameterSelected?.invoke(TaskOptionalProperty.Logbook)
+        callbacks.onAiClick?.invoke()
+        callbacks.menuItems.single().onClick()
+
+        assertEquals(1, backCalls)
+        assertEquals(1, askAiCalls)
+        assertEquals(1, requestPermissionCalls)
+        assertEquals(1, openSettingsCalls)
+        assertEquals(listOf(TaskOptionalProperty.Logbook), selectedProperties)
+        assertTrue(callbacks.extraSections != null)
+        assertEquals(
+            listOf(
+                TaskEditorSheet.StartDate,
+                TaskEditorSheet.Project,
+                TaskEditorSheet.Tags,
+                TaskEditorSheet.Recurrence,
+                TaskEditorSheet.Estimate,
+                TaskEditorSheet.Priority,
+                TaskEditorSheet.WorkflowState,
+            ),
+            sheets,
+        )
+        assertTrue(TaskDetailIntent.Domain.ToggleComplete in intents)
+        assertTrue(TaskDetailIntent.Domain.SetStartDate(LocalDate(2026, 6, 2)) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetStartTime(LocalTime(8, 0)) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetStartDate(null) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetProject(ProjectId("p1")) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetProject(null) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetTags(listOf(TagId("tag-1"))) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetTags(emptyList()) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetRecurrence(null) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetEstimate(30) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetEstimate(null) in intents)
+        assertTrue(TaskDetailIntent.Domain.TogglePinned in intents)
+        assertTrue(
+            TaskDetailIntent.Domain.SetDependencyRelations(
+                mapOf(TaskId("dep-1") to com.singularity.todo.feature.tasks.domain.model.DependencyVerb.BLOCKS),
+            ) in intents,
+        )
+        assertTrue(TaskDetailIntent.Domain.SetPriority(TaskPriority.High) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetPriority(TaskPriority.None) in intents)
+        assertTrue(TaskDetailIntent.Domain.SetWorkflowState(TaskWorkflowState.InProgress) in intents)
+        assertTrue(TaskDetailIntent.Domain.Archive in intents)
     }
 
     private fun detailUi(

@@ -8,7 +8,6 @@ import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.rich.LinkKind
 import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.feature.attachments.AttachmentsIntent
-import com.singularity.todo.feature.attachments.AttachmentsViewModel
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -29,7 +28,6 @@ import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEdi
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskOptionalProperty
 import com.singularity.todo.feature.tasks.presentation.components.detail.ToggleCallbacks
 import com.singularity.todo.feature.tasks.presentation.nav.LocalTasksNavigator
-import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -85,6 +83,29 @@ internal fun taskDetailEditorModel(state: TaskDetailEditorState): TaskEditorMode
     )
 
 /**
+ * The owners the task-detail editor callbacks talk to.
+ *
+ * Plain values only, so callback wiring can be regression-tested without
+ * Compose/runtime host state.
+ */
+internal data class TaskDetailEditorBindings(
+    val taskId: TaskId,
+    val onIntent: (TaskDetailIntent.Domain) -> Unit,
+    val onAttachmentIntent: (AttachmentsIntent) -> Unit,
+    val showSheet: (TaskEditorSheet) -> Unit,
+    val pickAttachment: () -> Unit,
+    val internalLinkRepo: InternalLinkRepository,
+    val hasNotificationPermission: Boolean,
+    val requestNotificationPermission: () -> Unit,
+    val notificationSettingsSupported: Boolean,
+    val openNotificationSettings: () -> Unit,
+    val visibleProperties: Set<TaskOptionalProperty>,
+    val onMoreParameterSelected: (TaskOptionalProperty) -> Unit,
+    val onAskAi: () -> Unit,
+    val menuItems: ImmutableList<TaskEditorMenuItem>,
+)
+
+/**
  * Projects task-detail intents/actions into shared editor callbacks.
  *
  * The detail screen/editor host remains responsible for owning the coordinator,
@@ -96,173 +117,207 @@ internal fun taskDetailEditorCallbacks(
     banner: (@Composable () -> Unit)?,
 ): TaskEditorCallbacks {
     val navigator = LocalTasksNavigator.current
-    val coordinator = state.coordinator
-    val sheets = state.sheets
-    return TaskEditorCallbacks(
+    return taskDetailEditorCallbacks(
+        bindings =
+            TaskDetailEditorBindings(
+                taskId = state.ui.task.id,
+                onIntent = state.coordinator::onIntent,
+                onAttachmentIntent = state.attachmentsVm::onIntent,
+                showSheet = state.sheets::show,
+                pickAttachment = state.pickAttachment,
+                internalLinkRepo = state.internalLinkRepo,
+                hasNotificationPermission = state.notificationPermission.hasPermissions,
+                requestNotificationPermission = state.notificationPermission::requestPermissions,
+                notificationSettingsSupported = state.notificationSettings.isSupported,
+                openNotificationSettings = state.notificationSettings::open,
+                visibleProperties = state.visibleProperties,
+                onMoreParameterSelected = state.onMoreParameterSelected,
+                onAskAi = state.onAskAi,
+                menuItems =
+                    buildTaskDetailMenuItems(isTrashed = state.ui.task.isTrashed) { intent ->
+                        state.coordinator.onIntent(intent)
+                    },
+            ),
         bannerSections = banner,
+        extraSections = { TaskDetailSections(state.sectionsModel, state.sectionsActions) },
         onBack = { navigator.back() },
-        onCheckToggle = { coordinator.onIntent(TaskDetailIntent.Domain.ToggleComplete) },
+    )
+}
+
+/**
+ * Pure callback projection for task-detail editor.
+ *
+ * Accepts plain dependencies so callback wiring can be regression-tested without
+ * Compose/runtime host state.
+ */
+internal fun taskDetailEditorCallbacks(
+    bindings: TaskDetailEditorBindings,
+    bannerSections: (@Composable () -> Unit)?,
+    extraSections: (@Composable () -> Unit)?,
+    onBack: () -> Unit,
+): TaskEditorCallbacks {
+    val onIntent = bindings.onIntent
+    val showSheet = bindings.showSheet
+    return TaskEditorCallbacks(
+        bannerSections = bannerSections,
+        onBack = onBack,
+        onCheckToggle = { onIntent(TaskDetailIntent.Domain.ToggleComplete) },
         startDate =
             DateRowCallbacks(
-                onChangeDate = { coordinator.onIntent(TaskDetailIntent.Domain.SetStartDate(it)) },
-                onChangeTime = { coordinator.onIntent(TaskDetailIntent.Domain.SetStartTime(it)) },
-                onClick = { sheets.show(TaskEditorSheet.StartDate) },
-                onClear = { coordinator.onIntent(TaskDetailIntent.Domain.SetStartDate(null)) },
+                onChangeDate = { onIntent(TaskDetailIntent.Domain.SetStartDate(it)) },
+                onChangeTime = { onIntent(TaskDetailIntent.Domain.SetStartTime(it)) },
+                onClick = { showSheet(TaskEditorSheet.StartDate) },
+                onClear = { onIntent(TaskDetailIntent.Domain.SetStartDate(null)) },
             ),
         project =
             RowCallbacks(
-                onChange = { coordinator.onIntent(TaskDetailIntent.Domain.SetProject(it)) },
-                onClick = { sheets.show(TaskEditorSheet.Project) },
-                onClear = { coordinator.onIntent(TaskDetailIntent.Domain.SetProject(null)) },
+                onChange = { onIntent(TaskDetailIntent.Domain.SetProject(it)) },
+                onClick = { showSheet(TaskEditorSheet.Project) },
+                onClear = { onIntent(TaskDetailIntent.Domain.SetProject(null)) },
             ),
         tags =
             RowCallbacks(
-                onChange = { coordinator.onIntent(TaskDetailIntent.Domain.SetTags(it)) },
-                onClick = { sheets.show(TaskEditorSheet.Tags) },
-                onClear = { coordinator.onIntent(TaskDetailIntent.Domain.SetTags(emptyList())) },
+                onChange = { onIntent(TaskDetailIntent.Domain.SetTags(it)) },
+                onClick = { showSheet(TaskEditorSheet.Tags) },
+                onClear = { onIntent(TaskDetailIntent.Domain.SetTags(emptyList())) },
             ),
-        recurrence = recurrenceRow(coordinator, sheets),
-        estimate = estimateRow(coordinator, sheets),
-        attachments = attachmentsRow(state.attachmentsVm, state.ui.task.id, sheets, state.pickAttachment),
-        pin = ToggleCallbacks(onToggle = { coordinator.onIntent(TaskDetailIntent.Domain.TogglePinned) }),
+        recurrence = recurrenceRow(onIntent, showSheet),
+        estimate = estimateRow(onIntent, showSheet),
+        attachments =
+            attachmentsRow(
+                onAttachmentIntent = bindings.onAttachmentIntent,
+                taskId = bindings.taskId,
+                showSheet = showSheet,
+                pickAttachment = bindings.pickAttachment,
+            ),
+        pin = ToggleCallbacks(onToggle = { onIntent(TaskDetailIntent.Domain.TogglePinned) }),
         dependencies =
             RowCallbacks(
-                onChange = {
-                    coordinator.onIntent(TaskDetailIntent.Domain.SetDependencyRelations(it))
-                },
+                onChange = { onIntent(TaskDetailIntent.Domain.SetDependencyRelations(it)) },
             ),
         checklist = null,
         onTimeEntryAdd = null,
         onTimeEntrySave = null,
-    ).withScheduleRows(coordinator, sheets)
-        .withValueRows(coordinator, sheets, state.visibleProperties)
-        .withScreenRows(state)
+    ).withScheduleRows(onIntent, showSheet)
+        .withValueRows(onIntent, showSheet, bindings.visibleProperties)
+        .withScreenRows(bindings, extraSections)
 }
 
 internal fun taskDetailLinkPreviewUrl(title: String): String? = PreviewUrls.primaryIn(title)
 
 private fun TaskEditorCallbacks.withScheduleRows(
-    coordinator: TaskDetailCoordinator,
-    sheets: DialogState<TaskEditorSheet>,
+    onIntent: (TaskDetailIntent.Domain) -> Unit,
+    showSheet: (TaskEditorSheet) -> Unit,
 ): TaskEditorCallbacks =
     copy(
         dueDate =
             DateRowCallbacks(
                 onChangeDate = { date ->
-                    coordinator.onIntent(
+                    onIntent(
                         TaskDetailIntent.Domain.SetSchedule(dueDate = ScheduleChange.Value(date)),
                     )
                 },
                 onChangeTime = { time ->
-                    coordinator.onIntent(
+                    onIntent(
                         TaskDetailIntent.Domain.SetSchedule(dueTime = ScheduleChange.Value(time)),
                     )
                 },
-                onClick = { sheets.show(TaskEditorSheet.Date) },
+                onClick = { showSheet(TaskEditorSheet.Date) },
                 onClear = {
-                    coordinator.onIntent(
+                    onIntent(
                         TaskDetailIntent.Domain.SetSchedule(dueDate = ScheduleChange.Value(null)),
                     )
                 },
             ),
         reminder =
             ReminderRowCallbacks(
-                onSet = { offset -> coordinator.onIntent(TaskDetailIntent.Domain.SetReminder(offset)) },
-                onClear = { coordinator.onIntent(TaskDetailIntent.Domain.DeleteReminder) },
-                onClick = { sheets.show(TaskEditorSheet.Reminder) },
+                onSet = { offset -> onIntent(TaskDetailIntent.Domain.SetReminder(offset)) },
+                onClear = { onIntent(TaskDetailIntent.Domain.DeleteReminder) },
+                onClick = { showSheet(TaskEditorSheet.Reminder) },
             ),
         deadline =
             DeadlineRowCallbacks(
-                onClick = { sheets.show(TaskEditorSheet.Deadline) },
+                onClick = { showSheet(TaskEditorSheet.Deadline) },
                 onClear = {
-                    coordinator.onIntent(
+                    onIntent(
                         TaskDetailIntent.Domain.SetSchedule(deadline = ScheduleChange.Value(null)),
                     )
                 },
             ),
-        schedule = ScheduleCallbacks(onChange = { coordinator.onIntent(it) }),
+        schedule = ScheduleCallbacks(onChange = { onIntent(it) }),
     )
 
 private fun TaskEditorCallbacks.withValueRows(
-    coordinator: TaskDetailCoordinator,
-    sheets: DialogState<TaskEditorSheet>,
+    onIntent: (TaskDetailIntent.Domain) -> Unit,
+    showSheet: (TaskEditorSheet) -> Unit,
     visibleProperties: Set<TaskOptionalProperty>,
 ): TaskEditorCallbacks =
     copy(
         priority =
             RowCallbacks(
-                onChange = { coordinator.onIntent(TaskDetailIntent.Domain.SetPriority(it)) },
-                onClick = { sheets.show(TaskEditorSheet.Priority) },
-                onClear = { coordinator.onIntent(TaskDetailIntent.Domain.SetPriority(TaskPriority.None)) },
+                onChange = { onIntent(TaskDetailIntent.Domain.SetPriority(it)) },
+                onClick = { showSheet(TaskEditorSheet.Priority) },
+                onClear = { onIntent(TaskDetailIntent.Domain.SetPriority(TaskPriority.None)) },
             ),
         workflowState =
             if (TaskOptionalProperty.WorkflowState in visibleProperties) {
                 RowCallbacks(
-                    onChange = { coordinator.onIntent(TaskDetailIntent.Domain.SetWorkflowState(it)) },
-                    onClick = { sheets.show(TaskEditorSheet.WorkflowState) },
+                    onChange = { onIntent(TaskDetailIntent.Domain.SetWorkflowState(it)) },
+                    onClick = { showSheet(TaskEditorSheet.WorkflowState) },
                 )
             } else {
                 null
             },
     )
 
-@Composable
-private fun TaskEditorCallbacks.withScreenRows(state: TaskDetailEditorState): TaskEditorCallbacks =
+private fun TaskEditorCallbacks.withScreenRows(
+    bindings: TaskDetailEditorBindings,
+    extraSections: (@Composable () -> Unit)?,
+): TaskEditorCallbacks =
     copy(
-        searchInternalLinks = { query -> searchTaskDetailInternalLinks(state.internalLinkRepo, query) },
+        searchInternalLinks = { query -> searchTaskDetailInternalLinks(bindings.internalLinkRepo, query) },
         onRequestNotificationPermission =
-            if (state.notificationPermission.hasPermissions) {
-                null
-            } else {
-                { state.notificationPermission.requestPermissions() }
-            },
+            if (bindings.hasNotificationPermission) null else bindings.requestNotificationPermission,
         onOpenNotificationSettings =
-            if (state.notificationSettings.isSupported) {
-                { state.notificationSettings.open() }
-            } else {
-                null
-            },
-        onMoreParameterSelected = state.onMoreParameterSelected,
-        extraSections = { TaskDetailSections(state.sectionsModel, state.sectionsActions) },
+            if (bindings.notificationSettingsSupported) bindings.openNotificationSettings else null,
+        onMoreParameterSelected = bindings.onMoreParameterSelected,
+        extraSections = extraSections,
         bottomBar = null,
-        menuItems =
-            buildTaskDetailMenuItems(isTrashed = state.ui.task.isTrashed) { intent ->
-                state.coordinator.onIntent(intent)
-            },
-        onAiClick = state.onAskAi,
+        menuItems = bindings.menuItems,
+        onAiClick = bindings.onAskAi,
     )
 
 private fun recurrenceRow(
-    coordinator: TaskDetailCoordinator,
-    sheets: DialogState<TaskEditorSheet>,
+    onIntent: (TaskDetailIntent.Domain) -> Unit,
+    showSheet: (TaskEditorSheet) -> Unit,
 ): RowCallbacks<RecurrenceSpec?> =
     RowCallbacks(
-        onChange = { coordinator.onIntent(TaskDetailIntent.Domain.SetRecurrence(it)) },
-        onClick = { sheets.show(TaskEditorSheet.Recurrence) },
-        onClear = { coordinator.onIntent(TaskDetailIntent.Domain.SetRecurrence(null)) },
+        onChange = { onIntent(TaskDetailIntent.Domain.SetRecurrence(it)) },
+        onClick = { showSheet(TaskEditorSheet.Recurrence) },
+        onClear = { onIntent(TaskDetailIntent.Domain.SetRecurrence(null)) },
     )
 
 private fun estimateRow(
-    coordinator: TaskDetailCoordinator,
-    sheets: DialogState<TaskEditorSheet>,
+    onIntent: (TaskDetailIntent.Domain) -> Unit,
+    showSheet: (TaskEditorSheet) -> Unit,
 ): RowCallbacks<Int?> =
     RowCallbacks(
-        onChange = { coordinator.onIntent(TaskDetailIntent.Domain.SetEstimate(it)) },
-        onClick = { sheets.show(TaskEditorSheet.Estimate) },
-        onClear = { coordinator.onIntent(TaskDetailIntent.Domain.SetEstimate(null)) },
+        onChange = { onIntent(TaskDetailIntent.Domain.SetEstimate(it)) },
+        onClick = { showSheet(TaskEditorSheet.Estimate) },
+        onClear = { onIntent(TaskDetailIntent.Domain.SetEstimate(null)) },
     )
 
 private fun attachmentsRow(
-    attachmentsVm: AttachmentsViewModel,
+    onAttachmentIntent: (AttachmentsIntent) -> Unit,
     taskId: TaskId,
-    sheets: DialogState<TaskEditorSheet>,
+    showSheet: (TaskEditorSheet) -> Unit,
     pickAttachment: () -> Unit,
 ): AttachmentsCallbacks =
     AttachmentsCallbacks(
-        onOpen = { sheets.show(TaskEditorSheet.Attachments) },
-        onAddUrl = { url, title -> attachmentsVm.onIntent(AttachmentsIntent.AddUrl(taskId, url, title)) },
+        onOpen = { showSheet(TaskEditorSheet.Attachments) },
+        onAddUrl = { url, title -> onAttachmentIntent(AttachmentsIntent.AddUrl(taskId, url, title)) },
         onAttachFile = pickAttachment,
-        onDelete = { attachmentsVm.onIntent(AttachmentsIntent.Delete(it)) },
+        onDelete = { onAttachmentIntent(AttachmentsIntent.Delete(it)) },
     )
 
 internal suspend fun searchTaskDetailInternalLinks(
