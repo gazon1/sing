@@ -64,14 +64,15 @@ import kotlin.concurrent.atomics.incrementAndFetch
  *   noise on a channel that must mean "something is wrong"). The seam exists so a test can
  *   inject a recording implementation and assert the absence of a report — only an
  *   injectable sink can prove an absence.
+ * The stdlib's atomic types are still marked experimental, so the opt-in is here rather
+ * than pushed onto every caller that constructs an event bus. `AtomicInt` and `AtomicBoolean`
+ * are the multiplatform names for what are `java.util.concurrent.atomic.AtomicInteger`/
+ * `AtomicBoolean` on JVM and Android, so the state is the same object with a name that also
+ * means something on a target without `java.util.concurrent`; `incrementAndFetch` and
+ * `compareAndSet` are the stdlib's spellings of `incrementAndGet` and `compareAndSet`.
+ *
  * @see MviEvent
  */
-// The stdlib's atomic types are still marked experimental, so the opt-in is here rather
-// than pushed onto every caller that constructs an event bus. `AtomicInt` and `AtomicBoolean`
-// are the multiplatform names for what are `java.util.concurrent.atomic.AtomicInteger`/
-// `AtomicBoolean` on JVM and Android, so the state is the same object with a name that also
-// means something on a target without `java.util.concurrent`; `incrementAndFetch` and
-// `compareAndSet` are the stdlib's spellings of `incrementAndGet` and `compareAndSet`.
 @OptIn(ExperimentalAtomicApi::class)
 class EventBus<E : MviEvent>(
     capacity: Int = Channel.BUFFERED,
@@ -155,7 +156,9 @@ class EventBus<E : MviEvent>(
             // break structured concurrency. It must propagate before the closed-channel
             // arm is reached — hence the ordering.
             throw cancelled
-        } catch (@Suppress("SwallowedException") closed: ClosedSendChannelException) {
+        } catch (
+            @Suppress("SwallowedException") closed: ClosedSendChannelException,
+        ) {
             // Closed-bus case: a lifecycle race, not a defect. Swallowed on purpose: the
             // exception is the *signal* that the bus is closed, not a failure to hand on, and
             // handing it to a reporter is the behaviour #141 removed. Counted instead, and the

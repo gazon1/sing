@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
-import spike.scenario.ListState
 import spike.scenario.TaskRow
 import spike.scenario.TaskSource
 
@@ -21,14 +20,14 @@ import spike.scenario.TaskSource
  * Room-update scenarios meaningful.
  */
 class FakeTaskSource(
-    initial: List<TaskRow> = listOf(
-        TaskRow("1", "Write the spike", completed = false),
-        TaskRow("2", "Read the assessment", completed = true),
-    ),
+    initial: List<TaskRow> =
+        listOf(
+            TaskRow("1", "Write the spike", completed = false),
+            TaskRow("2", "Read the assessment", completed = true),
+        ),
     /** Lets a test make the repository fail, for the loading/error scenario. */
     var failOnComplete: Boolean = false,
 ) : TaskSource {
-
     private val rows = MutableStateFlow(initial)
     val emitted: StateFlow<List<TaskRow>> = rows.asStateFlow()
 

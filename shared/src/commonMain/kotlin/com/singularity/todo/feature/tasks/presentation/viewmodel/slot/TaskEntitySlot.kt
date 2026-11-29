@@ -15,6 +15,7 @@ import com.singularity.todo.feature.tasks.domain.state.TaskEntityIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskSchedulingIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskTagIntent
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.CoroutineScope
 
 /**
  * Task metadata: dates, priority, project, tags, kind, pin, recurrence, dependencies.

@@ -27,7 +27,6 @@ import kotlin.test.assertTrue
  * finish instead of reporting a leaked collector.
  */
 object ScenarioSuite {
-
     /** Applies [intents], lets every coroutine settle, and returns what is on screen. */
     private fun settle(
         scenario: TaskListScenario,
@@ -40,7 +39,11 @@ object ScenarioSuite {
     }
 
     /** 1. The screen shows the loaded rows, and starts in Loading. */
-    fun initialLoad(scenario: TaskListScenario, scope: TestScope, source: FakeTaskSource): List<String> {
+    fun initialLoad(
+        scenario: TaskListScenario,
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): List<String> {
         assertEquals(ListState.Loading, scenario.rendered(), "both variants start in Loading")
         val ready = settle(scenario, scope) as ListState.Ready
         assertEquals(2, ready.rows.size, "both variants show the loaded rows")
@@ -48,22 +51,31 @@ object ScenarioSuite {
     }
 
     /** 2. A filter change is reflected in the state and in the rows. */
-    fun filterChanges(scenario: TaskListScenario, scope: TestScope, source: FakeTaskSource): List<String> {
+    fun filterChanges(
+        scenario: TaskListScenario,
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): List<String> {
         settle(scenario, scope)
         val active = settle(scenario, scope, listOf(ListIntent.SetFilter(TaskFilter.Active))) as ListState.Ready
         assertTrue(active.rows.none { it.completed }, "Active excludes completed rows")
 
-        val completed = settle(
-            scenario,
-            scope,
-            listOf(ListIntent.SetFilter(TaskFilter.Completed)),
-        ) as ListState.Ready
+        val completed =
+            settle(
+                scenario,
+                scope,
+                listOf(ListIntent.SetFilter(TaskFilter.Completed)),
+            ) as ListState.Ready
         assertTrue(completed.rows.all { it.completed }, "Completed shows only completed rows")
         return completed.rows.map { it.title }
     }
 
     /** 3. Completing a task comes back through the repository flow. */
-    fun taskCompletion(scenario: TaskListScenario, scope: TestScope, source: FakeTaskSource): List<String> {
+    fun taskCompletion(
+        scenario: TaskListScenario,
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): List<String> {
         settle(scenario, scope)
         val after = settle(scenario, scope, listOf(ListIntent.Complete("1"))) as ListState.Ready
         assertEquals(true, after.rows.first { it.id == "1" }.completed)
@@ -71,7 +83,11 @@ object ScenarioSuite {
     }
 
     /** 4. An insert nobody requested reaches the screen. */
-    fun roomFlowUpdates(scenario: TaskListScenario, scope: TestScope, source: FakeTaskSource): List<String> {
+    fun roomFlowUpdates(
+        scenario: TaskListScenario,
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): List<String> {
         settle(scenario, scope)
         source.externalInsert(TaskRow("3", "Inserted elsewhere", completed = false))
         val after = settle(scenario, scope) as ListState.Ready
@@ -88,7 +104,11 @@ object ScenarioSuite {
      * case asserted only the rows and therefore could not tell those two apart — the
      * event is what makes this a comparison of behavior rather than of state.
      */
-    fun errorState(scenario: TaskListScenario, scope: TestScope, source: FakeTaskSource): List<String> {
+    fun errorState(
+        scenario: TaskListScenario,
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): List<String> {
         settle(scenario, scope)
         assertEquals(emptyList(), scenario.events(), "a healthy load emits no event")
 
@@ -110,11 +130,16 @@ object ScenarioSuite {
     }
 
     /** 6. Twenty rapid intents on one screen: the last one wins, nothing is torn. */
-    fun rapidIntents(scenario: TaskListScenario, scope: TestScope, source: FakeTaskSource): List<String> {
+    fun rapidIntents(
+        scenario: TaskListScenario,
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): List<String> {
         settle(scenario, scope)
-        val intents = (0 until 20).map {
-            ListIntent.SetFilter(if (it % 2 == 0) TaskFilter.Active else TaskFilter.Completed)
-        }
+        val intents =
+            (0 until 20).map {
+                ListIntent.SetFilter(if (it % 2 == 0) TaskFilter.Active else TaskFilter.Completed)
+            }
         val finalState = settle(scenario, scope, intents) as ListState.Ready
         assertEquals(TaskFilter.Completed, finalState.filter, "the last intent wins")
         assertTrue(finalState.rows.all { it.completed }, "the last filter is fully applied")
