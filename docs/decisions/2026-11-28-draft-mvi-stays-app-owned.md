@@ -68,12 +68,23 @@ Extension points offered by `DraftMviViewModel`:
 | `onAutosaveError(e: Throwable)` | `protected open` | hook | both |
 | `clearAutosave()` | `protected open` | hook | neither |
 | `forgetPendingAutosave(draft, clear)` | `protected` | helper | `TaskCreateViewModel` only |
-| `launchDraftEffect(key, operation)` | `protected` | helper | `NoteEditor` only |
-| `updateDraft` / `open` / `discard` / `dismissError` / `save` | public | entry points | both (via `updateDraft`) |
+| `launchDraftEffect(key, operation)` | `public` | helper | `NoteEditor` only |
+| `updateDraft` / `dismissError` / `save` | public | entry points | both |
+| `open` / `discard` | public | entry points | `NoteEditor` only |
+
+`launchDraftEffect` is declared public, not protected — the only production caller is `NoteEditor`
+itself, but the visibility is the base's, and the inventory records what the code says rather than
+what it might say. The two entry-point rows are split because `open` and `discard` are the note
+editor's own — `openEditor` switches the edited entity and `closeEditor` reverts to the last
+checkpoint — while the task create editor never switches entity and never discards.
 
 `DraftState` is `internal class DraftState<S>` — application-internal bookkeeping, not a public type.
 Its `checkpoint` semantics are "last successful save", not undo/redo, and #3272 forbids changing
 that. It is not made public.
+
+`DraftUiEvent`, named in #3269's inventory, is not a type: the base class's kdoc referred to it,
+and the reference pointed at nothing. The event types are the subclasses' own
+(`TaskCreateUiEvent`, `NotesUiEvent`); the reference is gone.
 
 ### Why the extraction fails
 

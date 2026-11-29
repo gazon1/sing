@@ -23,13 +23,13 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * MVI base for editor/draft screens. Encapsulates:
  * - A [draft] value (backed by [DraftState]) mutated via [updateDraft]
- * - Debounced silent autosave (no [Saved][DraftUiEvent.Saved] events from autosave)
+ * - Debounced silent autosave (no "Saved" event from autosave)
  * - Explicit [save] with validation + [persist] + checkpoint + [onSaved] callback
  * - Entity switching via [open]
  * - Async effects on the draft via [launchDraftEffect]
  *
  * ## Autosave is silent
- * Autosave failures call [onAutosaveError] only — they do NOT emit [DraftUiEvent.Saved],
+ * Autosave failures call [onAutosaveError] only — they do NOT emit a "Saved" event,
  * and they do NOT move the [DraftState] checkpoint. Only explicit [save] does both.
  * This prevents the "Saved-spam" regression where every keystroke in a debounce
  * window fires a notification, and keeps [DraftUiState.isDirty] honest.
