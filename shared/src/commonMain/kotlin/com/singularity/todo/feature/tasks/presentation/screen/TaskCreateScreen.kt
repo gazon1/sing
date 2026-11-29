@@ -9,41 +9,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.core.ui.components.CollectEvents
 import com.singularity.todo.core.ui.components.DiscardChangesDialog
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
 import com.singularity.todo.core.ui.components.rememberDialogState
-import com.singularity.todo.core.ui.rich.LinkKind
-import com.singularity.todo.core.ui.rich.LinkResult
-import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tags.TagId
-import com.singularity.todo.feature.tasks.domain.model.TaskPriority
-import com.singularity.todo.feature.tasks.domain.state.DraftAttachment
-import com.singularity.todo.feature.tasks.domain.state.DraftChecklistItem
-import com.singularity.todo.feature.tasks.domain.state.DueDateOption
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateSeed
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
-import com.singularity.todo.feature.tasks.presentation.components.detail.AttachmentsCallbacks
-import com.singularity.todo.feature.tasks.presentation.components.detail.ChecklistCallbacks
-import com.singularity.todo.feature.tasks.presentation.components.detail.DateRowCallbacks
-import com.singularity.todo.feature.tasks.presentation.components.detail.RowCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskCreateEditorContent
-import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorCallbacks
-import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorModel
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskSaveBar
-import com.singularity.todo.feature.tasks.presentation.components.detail.ToggleCallbacks
 import com.singularity.todo.feature.tasks.presentation.nav.LocalTasksNavigator
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
 import kotlinx.collections.immutable.ImmutableSet
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.datetime.LocalDate
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -149,135 +132,17 @@ fun TaskCreateScreen(
         onKeepEditing = { showDiscard = false },
     )
 
-    val checklistItems = state.draft.checklist.toChecklistItems()
-    val attachmentItems = state.draft.attachments.toAttachments(now)
-    // The *whole* set of dates, primary date first. The row has to be able to say
-    // "12 окт, 17 окт, 3 ноя" — a list without its primary date would name two
-    // of the three.
-    val dueDates =
-        remember(state.draft.dueDate, state.draft.extraDueDates) {
-            val primary = listOfNotNull((state.draft.dueDate as? DueDateOption.Custom)?.date)
-            (primary + state.draft.extraDueDates).toImmutableList()
-        }
-
     TaskCreateEditorContent(
-        model =
-            TaskEditorModel(
-                taskId = null,
-                priority = state.draft.priority,
-                dueDate = (state.draft.dueDate as? DueDateOption.Custom)?.date,
-                dueDates = dueDates,
-                // The create editor is where several dates make sense: the work does
-                // not exist yet, so there is nothing to split. Everywhere else a task
-                // has one date.
-                multiDateEnabled = true,
-                dueTime = state.draft.dueTime,
-                startDate = (state.draft.startDate as? DueDateOption.Custom)?.date,
-                startTime = state.draft.startTime,
-                project = state.draft.projectId?.let { ProjectId.fromString(it) },
-                projectName = selectedProject?.name,
-                projectColor = selectedProject?.color,
-                tags =
-                    remember(state.draft.tagIds) {
-                        state.draft.tagIds
-                            .map { TagId.fromString(it) }
-                            .toImmutableList()
-                    },
-                checklist = remember(checklistItems) { checklistItems.toImmutableList() },
-                attachments = remember(attachmentItems) { attachmentItems.toImmutableList() },
-                recurrence = state.draft.recurrence,
-                isPinned = state.draft.isPinned,
-                estimateMinutes = state.draft.estimateMinutes,
-                blockedBy = persistentSetOf(),
-                relatedTasks = persistentListOf(),
-            ),
+        model = taskCreateEditorModel(state = state, selectedProject = selectedProject, now = now),
         onTitleChange = { vm.onIntent(TaskCreateIntent.TitleChanged(it)) },
         onDescriptionChange = { vm.onIntent(TaskCreateIntent.DescriptionChanged(it)) },
         callbacks =
-            TaskEditorCallbacks(
+            taskCreateEditorCallbacks(
+                onIntent = vm::onIntent,
                 onBack = guardedBack,
-                // Create mode: no task exists yet, so there is nothing to complete.
-                onCheckToggle = null,
-                searchInternalLinks = { query ->
-                    val notes =
-                        internalLinkRepo
-                            .searchNotes(query, SearchMode.Word)
-                            .map { LinkResult(it.id.value, it.title, LinkKind.Note) }
-                    val tasks =
-                        internalLinkRepo
-                            .searchTasks(query, SearchMode.Word)
-                            .map { LinkResult(it.id.value, it.title, LinkKind.Task) }
-                    notes + tasks
-                },
-                priority =
-                    RowCallbacks(
-                        onChange = { vm.onIntent(TaskCreateIntent.SetPriority(it)) },
-                        onClick = { sheets.show(TaskEditorSheet.Priority) },
-                        onClear = { vm.onIntent(TaskCreateIntent.SetPriority(TaskPriority.None)) },
-                    ),
-                dueDate =
-                    DateRowCallbacks(
-                        onChangeDate = { vm.onIntent(TaskCreateIntent.SetDueDate(it)) },
-                        onChangeTime = { vm.onIntent(TaskCreateIntent.SetDueTime(it)) },
-                        onClick = { sheets.show(TaskEditorSheet.Date) },
-                        onClear = { vm.onIntent(TaskCreateIntent.DueDateCleared) },
-                        onChangeDates = { dates -> vm.onIntent(TaskCreateIntent.SetDueDates(dates)) },
-                    ),
-                startDate =
-                    DateRowCallbacks(
-                        onChangeDate = { vm.onIntent(TaskCreateIntent.SetStartDate(it)) },
-                        onChangeTime = { vm.onIntent(TaskCreateIntent.SetStartTime(it)) },
-                        onClick = { sheets.show(TaskEditorSheet.StartDate) },
-                        onClear = { vm.onIntent(TaskCreateIntent.SetStartDate(null)) },
-                    ),
-                project =
-                    RowCallbacks(
-                        onChange = { vm.onIntent(TaskCreateIntent.SetProject(it)) },
-                        onClick = { sheets.show(TaskEditorSheet.Project) },
-                        onClear = { vm.onIntent(TaskCreateIntent.SetProject(null)) },
-                    ),
-                tags =
-                    RowCallbacks(
-                        onChange = { ids -> vm.onIntent(TaskCreateIntent.SetTags(ids)) },
-                        onClick = { sheets.show(TaskEditorSheet.Tags) },
-                        onClear = { vm.onIntent(TaskCreateIntent.SetTags(emptyList())) },
-                    ),
-                recurrence =
-                    RowCallbacks(
-                        onChange = { vm.onIntent(TaskCreateIntent.SetRecurrence(it)) },
-                        onClick = { sheets.show(TaskEditorSheet.Recurrence) },
-                        onClear = { vm.onIntent(TaskCreateIntent.SetRecurrence(null)) },
-                    ),
-                pin =
-                    ToggleCallbacks(
-                        onToggle = { vm.onIntent(TaskCreateIntent.PinToggled) },
-                    ),
-                estimate =
-                    RowCallbacks(
-                        onChange = { minutes -> vm.onIntent(TaskCreateIntent.SetEstimate(minutes)) },
-                        onClick = { sheets.show(TaskEditorSheet.Estimate) },
-                        onClear = { vm.onIntent(TaskCreateIntent.SetEstimate(null)) },
-                    ),
-                onTimeEntryAdd = null,
-                onTimeEntrySave = null,
-                checklist =
-                    ChecklistCallbacks(
-                        onOpen = { sheets.show(TaskEditorSheet.Checklist) },
-                        onAdd = { text -> vm.onIntent(TaskCreateIntent.AddChecklistItem(text)) },
-                        onToggle = { id -> vm.onIntent(TaskCreateIntent.ToggleChecklistItem(id.value)) },
-                        onDelete = { id -> vm.onIntent(TaskCreateIntent.RemoveChecklistItem(id.value)) },
-                    ),
-                attachments =
-                    AttachmentsCallbacks(
-                        onOpen = { sheets.show(TaskEditorSheet.Attachments) },
-                        onAddUrl = { url, title -> vm.onIntent(TaskCreateIntent.AddAttachmentUrl(url, title)) },
-                        // null, not an empty lambda: the task has no id until it is saved, so
-                        // there is nothing to attach the file to. The sheet hides its
-                        // "Add file" button rather than offering one that cannot work.
-                        onAttachFile = null,
-                        onDelete = { id -> vm.onIntent(TaskCreateIntent.RemoveAttachmentUrl(id.value)) },
-                    ),
-                dependencies = null,
+                onShowSheet = sheets::show,
+                searchInternalLinks = { query -> searchTaskCreateInternalLinks(internalLinkRepo, query) },
+            ).copy(
                 bottomBar = {
                     TaskSaveBar(
                         isEnabled = state.isSaveEnabled,
@@ -285,7 +150,6 @@ fun TaskCreateScreen(
                         onSaveClick = { vm.onIntent(TaskCreateIntent.SaveClicked) },
                     )
                 },
-                menuItems = persistentListOf(),
             ),
         titleSource = state.draft.titleSource,
         descriptionSource = state.draft.descriptionSource,
@@ -308,8 +172,6 @@ fun TaskCreateScreen(
     )
 }
 
-// ─── Helpers ────────────────────────────────────────────────────────────────────
-
 @Composable
 private fun DiscardChangesDialogHost(
     visible: Boolean,
@@ -323,31 +185,3 @@ private fun DiscardChangesDialogHost(
         )
     }
 }
-
-private fun List<DraftChecklistItem>.toChecklistItems(): List<com.singularity.todo.feature.checklist.ChecklistItem> =
-    map { draft ->
-        com.singularity.todo.feature.checklist.ChecklistItem(
-            id = ChecklistItemId.fromString(draft.id),
-            taskId = "",
-            title = draft.text,
-            isCompleted = draft.isChecked,
-        )
-    }
-
-private fun List<DraftAttachment>.toAttachments(now: Instant): List<com.singularity.todo.core.attachments.Attachment> =
-    map { draft ->
-        com.singularity.todo.core.attachments.Attachment(
-            id =
-                com.singularity.todo.core.attachments
-                    .AttachmentId(draft.url),
-            taskId =
-                com.singularity.todo.feature.tasks.domain.model
-                    .TaskId(""),
-            userId = com.singularity.todo.core.ids.UserId.anonymous,
-            type = com.singularity.todo.core.attachments.AttachmentType.Url,
-            url = draft.url,
-            title = draft.title ?: "",
-            createdAt = now,
-            updatedAt = now,
-        )
-    }
