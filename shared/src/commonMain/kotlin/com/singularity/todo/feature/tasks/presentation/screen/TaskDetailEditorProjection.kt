@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.core.reminders.ReminderOffsetState
 import com.singularity.todo.core.search.SearchMode
-import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.rich.LinkKind
 import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.feature.attachments.AttachmentsIntent
@@ -12,7 +11,6 @@ import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
-import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.feature.tasks.domain.state.ScheduleChange
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet

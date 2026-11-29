@@ -93,7 +93,12 @@ class TaskCreateEditorProjectionTest {
         callbacks.priority.onClear?.invoke()
         callbacks.dueDate.onChangeDate(LocalDate(2026, 7, 1))
         callbacks.dueDate.onClear?.invoke()
-        callbacks.tags?.onChange?.invoke(listOf(com.singularity.todo.feature.tags.TagId("tag-1")))
+        callbacks.tags?.onChange?.invoke(
+            listOf(
+                com.singularity.todo.feature.tags
+                    .TagId("tag-1"),
+            ),
+        )
         callbacks.checklist?.onAdd?.invoke("item")
         callbacks.attachments?.onAddUrl?.invoke("https://a.test", "A")
 
@@ -108,11 +113,20 @@ class TaskCreateEditorProjectionTest {
         assertTrue(
             intents.any {
                 it is TaskCreateIntent.SetTags &&
-                    it.tagIds == listOf(com.singularity.todo.feature.tags.TagId("tag-1"))
+                    it.tagIds ==
+                    listOf(
+                        com.singularity.todo.feature.tags
+                            .TagId("tag-1"),
+                    )
             },
         )
         assertTrue(intents.any { it is TaskCreateIntent.AddChecklistItem && it.text == "item" })
-        assertTrue(intents.any { it is TaskCreateIntent.AddAttachmentUrl && it.url == "https://a.test" && it.title == "A" })
+        assertTrue(
+            intents.any {
+                it is TaskCreateIntent.AddAttachmentUrl && it.url == "https://a.test" &&
+                    it.title == "A"
+            },
+        )
         assertTrue(TaskEditorSheet.Priority in sheets)
         assertFalse(callbacks.bottomBar != null)
     }
