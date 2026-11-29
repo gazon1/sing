@@ -15,7 +15,9 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import com.singularity.todo.MainActivity
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.tasks.domain.model.TaskContextDeps
 import com.singularity.todo.testing.InstrumentedTestBase
+import com.singularity.todo.ui.step
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -23,6 +25,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+import org.koin.dsl.module
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
@@ -40,10 +44,10 @@ import kotlin.math.min
  * showed no preview and the pop happened at the end.
  *
  * The navigation's own handler is the one that previews the pop, so the test asserts
- * the *preview*, not the navigation: while the finger is still down, the screen has to
- * give way — the agenda's row appears behind the detail, or the detail moves aside to
- * make room for it. The agenda is not composed while the detail is open, so either of
- * the two can only mean the preview is live.
+ * the *preview*, not the navigation: while the finger is still down, the detail has to
+ * move aside to make room for what is behind it. The agenda is not composed while the
+ * detail is open, so a detail drawn away from its resting position can only mean the
+ * preview is live.
  *
  * The other two tests assert what the pop owes the screen: the title that was typed
  * has to be on disk when the detail leaves, and a gesture that is given up has to
@@ -189,6 +193,11 @@ class PredictiveBackTest : InstrumentedTestBase() {
      * calls that a cancelled back, the preview goes away, and nothing is popped. The
      * detail has to stay exactly as it was — including the title that was typed and
      * not yet written.
+     *
+     * The debounce is given an hour for this test: the keyboard-dismiss gesture and
+     * its settle wait take longer than the production debounce, so without this the
+     * title could be persisted before the cancellation is tested and the assertion
+     * would prove nothing about the in-memory draft surviving cancellation.
      */
     @Test
     fun a_cancelled_back_swipe_keeps_the_title() {
@@ -200,8 +209,14 @@ class PredictiveBackTest : InstrumentedTestBase() {
         val title = "Predictive ${UUID.randomUUID().toString().take(8)}"
         val renamed = "$title edited"
         val scenario = launchApp()
+        val debounceOverride = module { single { TaskContextDeps(clock = get(), debounceMs = NO_DEBOUNCE_MS) } }
         try {
             createTask(title)
+            // The debounce is overridden before the detail is opened, so the slot
+            // the detail creates reads the long window. Without it the 1.5s
+            // keyboard-settle wait would outlast the production debounce and the
+            // title would be persisted before the cancellation was tested.
+            GlobalContext.get().loadModules(listOf(debounceOverride), allowOverride = true)
             openTaskDetail(TestTags.taskItem(title))
 
             editTitleInDetail(renamed)
@@ -234,6 +249,10 @@ class PredictiveBackTest : InstrumentedTestBase() {
                 field.text,
             )
         } finally {
+            GlobalContext.get().loadModules(
+                listOf(module { single { TaskContextDeps(clock = get()) } }),
+                allowOverride = true,
+            )
             scenario.close()
             clearTaskEditorDrafts()
         }
@@ -344,16 +363,15 @@ class PredictiveBackTest : InstrumentedTestBase() {
     /**
      * Waits for the preview of the pop, while the finger is down.
      *
-     * Two things say that the preview is live, and either of them counts: the
-     * agenda's row is on screen behind the detail, or the detail has moved aside
-     * to make room for what is behind it.
+     * The detail moving aside is what proves the preview is live: the navigation
+     * moves the current entry to make room for what is behind it, and a detail
+     * that has moved relative to where it was resting has answered the gesture.
      *
-     * The row is the stronger of the two, and it is the one that is looked for
-     * first. It is not available on every platform version: on the API 36 image
-     * the previous scene is composed while the back animation runs, but its rows
-     * are not in the accessibility tree for the length of it — a lookup for the
-     * row finds nothing there, while the detail is plainly drawn to the right of
-     * the edge. The shift is the platform-independent half of the same fact.
+     * A task row of the previous scene can appear in the accessibility tree
+     * during the animation, but that by itself is not proof the scene is visible
+     * — the node can be composed before the transition has progressed. The row
+     * lookup stays as a diagnostic signal in the failure bundle, not as a
+     * condition that satisfies the preview.
      *
      * @param restingLeft where the title field sits while nothing is moving.
      * @param timeoutMs how long the screen may be watched. It has to end while the
@@ -369,7 +387,12 @@ class PredictiveBackTest : InstrumentedTestBase() {
         var previewed = false
         while (!previewed && SystemClock.uptimeMillis() < deadline) {
             SystemClock.sleep(POLL_MS)
-            previewed = device.findObject(By.res(TASK_ROW)) != null || detailIsShifted(restingLeft)
+            // A row in the accessibility tree is diagnostic, not proof: the node
+            // can exist before the previous scene is visibly exposed.
+            if (device.findObject(By.res(TASK_ROW)) != null) {
+                step("previewProbe", "taskRowVisibleInA11y") { }
+            }
+            previewed = detailIsShifted(restingLeft)
         }
         return previewed
     }
@@ -739,6 +762,16 @@ class PredictiveBackTest : InstrumentedTestBase() {
 
         /** How long the shift may be looked for while the finger is down. */
         private const val CANCEL_DEADLINE_MS = 1_500L
+
+        /**
+         * A debounce long enough that it cannot fire while the cancellation test runs.
+         *
+         * The cancellation test waits for the keyboard to settle after the dismiss
+         * gesture (1.5s), so the production 300ms debounce would write the title
+         * before the cancellation was tested and the assertion would prove nothing
+         * about the in-memory draft surviving.
+         */
+        private const val NO_DEBOUNCE_MS = 3_600_000L
 
         /** The tab a task without a due date lands in. */
         private const val INBOX_TAB = "nav_tab_inbox"
