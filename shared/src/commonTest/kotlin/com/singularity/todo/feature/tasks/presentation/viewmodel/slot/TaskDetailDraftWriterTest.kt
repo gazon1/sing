@@ -5,8 +5,10 @@ package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -138,6 +140,43 @@ class TaskDetailDraftWriterTest {
             )
 
             writerScope.cancel()
+        }
+
+    /**
+     * A write that fails must not hold the queue.
+     *
+     * The repository can refuse a write — the device is offline, the row was deleted
+     * elsewhere. The queue has to let the next write of the same task through anyway,
+     * or every later edit of that task is stranded behind the failure.
+     */
+    @Test
+    fun `a write that fails does not hold the queue`() =
+        runTest {
+            val scheduler = TestCoroutineScheduler()
+            // The supervisor is what keeps the failed write from cancelling the scope
+            // it ran on — and with it the write that comes after it.
+            val scope =
+                CoroutineScope(
+                    StandardTestDispatcher(scheduler) + SupervisorJob() + CoroutineExceptionHandler { _, _ -> },
+                )
+            val writer = TaskDetailDraftWriter(scope)
+            val written = mutableListOf<String>()
+
+            // The first write fails at the repository.
+            writer.launch(TARGET) { error("the repository refused the write") }
+            scheduler.runCurrent()
+
+            // The next write of the same target goes through.
+            writer.launch(TARGET) { written += "later" }
+            scheduler.runCurrent()
+
+            assertEquals(
+                listOf("later"),
+                written,
+                "a failed write must not hold the queue: the next write has to go",
+            )
+
+            scope.cancel()
         }
 }
 

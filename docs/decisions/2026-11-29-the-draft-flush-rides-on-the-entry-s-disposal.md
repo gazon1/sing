@@ -143,6 +143,10 @@ handler, so the root pop was never previewed.
 - The nested graphs' root pop is previewed by the platform again, and the
   agenda graph's inner entries pop inside the graph instead of leaving it.
   `NestedGraphBackTest` holds both per graph.
+- Two details that are on screen at the same time keep their drafts apart: the
+  disposal of one writes its own row and leaves the other detail's pending
+  edit alone. `DraftsOfTwoEntriesStayApartTest` holds that — two details with
+  their own scopes, one writer, one shared repository.
 - There is no global registry on `Nav3State` any more, and no registration API
   on the navigator — a screen's side effect is its own business.
 - The desktop is unchanged: the back press is the navigation's pop on both
@@ -156,6 +160,7 @@ handler, so the root pop was never previewed.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/nav/TasksNavigator.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/nav/Nav3State.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/DraftSurvivesThePopTest.kt`
+- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/DraftsOfTwoEntriesStayApartTest.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/slot/TaskDetailDraftWriterTest.kt`
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/tasks/TaskDetailDraftSurvivesThePopTest.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/nav/NestedGraphBackTest.kt`
