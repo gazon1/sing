@@ -60,13 +60,17 @@ service the ViewModel injects: the issue that asked for this (#3298) forbids
 giving an `MviViewModel` an application-lifetime scope, and a writer that nothing
 but the slot calls does not need to be one.
 
-**The write is queued per target, so a late flush cannot overwrite a newer
-edit.** Every write for one target goes through one `Mutex`; writes for
-different targets never wait for each other. The debounced write of an ordinary
-edit and the flush of the same task share that queue, so a flush that was
-delayed cannot land after the edit that came after it. The flush's two writes
-(title and description) are issued inside one critical section, so they cannot
-interleave with another write of the same task either.
+**The write is queued per target, in the order the writes were asked for.** Every
+write for one target goes through one queue; writes for different targets never
+wait for each other. The queue is a chain of links, and the place in it is taken
+*synchronously* — on the thread that asks for the write — so a write that is asked
+for later cannot overtake one that was asked for earlier, whatever the dispatcher
+does with the two coroutines.
+
+The debounced write of an ordinary edit and the flush of the same task share that
+queue, so a flush that was delayed cannot land after the edit that came after it.
+The flush's two writes (title and description) are issued inside one write, so they
+cannot interleave with another write of the same task either.
 
 **The debounced writes stay on the screen's scope.** An ordinary edit that
 nobody is waiting for is cancelled with the screen that typed it — that is the
@@ -100,6 +104,15 @@ flush *before* the entry left the stack. That ordering is no longer free — the
 flush now starts after the screen is gone — so it is stated explicitly: one
 queue per target, one writer, one order.
 
+**The order is the order the writes were asked for, not the order they started
+in.** A `Mutex` cannot say that: a mutex orders by *acquisition*, and the
+acquisition order is the dispatcher's choice. The flush's coroutine starts on the
+writer's own scope, so it can start after a newer edit has already been written —
+and with a mutex the older value lands last, and the newer edit is gone. The
+queue therefore takes the place in the chain *synchronously*, on the thread that
+asks for the write, and the coroutine that carries the write waits for the write
+asked for before it.
+
 Removing the graphs' own back handlers is behaviour-preserving at the root. At a
 nested graph's root the navigation's own handler is disabled (there is nothing
 behind the graph's entry), so the press reaches the outer `NavDisplay`, whose
@@ -115,10 +128,18 @@ handler, so the root pop was never previewed.
   flight* while the entry is destroyed.
 - A delayed flush cannot overwrite a newer edit of the same task:
   `DraftSurvivesThePopTest` holds the ordering with two details of one writer
-  and a gated repository.
+  and a gated repository, and `TaskDetailDraftWriterTest` holds the order the
+  writes were *asked for* in — the two schedulers are driven separately, so the
+  write asked for first starts last.
 - The flush's write lands after the entry is gone, so it reports to nobody — the
   "saved" pulse and the error stay with the screen that is still alive.
   `DraftWriteLifecycleTest` holds both halves of that boundary.
+- The *production* path is covered too, not only the slot's: the desktop test
+  `TaskDetailDraftSurvivesThePopTest` opens a task, types a title and pops the
+  screen with the screen's own back arrow, and the agenda's row comes back
+  renamed. The debounce is given an hour there — the window is a Koin binding
+  (`TaskContextDeps`), so a test can choose it — and the only writer left is the
+  one the pop asked for.
 - The nested graphs' root pop is previewed by the platform again, and the
   agenda graph's inner entries pop inside the graph instead of leaving it.
   `NestedGraphBackTest` holds both per graph.
@@ -135,6 +156,8 @@ handler, so the root pop was never previewed.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/nav/TasksNavigator.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/nav/Nav3State.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/DraftSurvivesThePopTest.kt`
+- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/slot/TaskDetailDraftWriterTest.kt`
+- `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/tasks/TaskDetailDraftSurvivesThePopTest.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/nav/NestedGraphBackTest.kt`
 - `docs/decisions/2026-11-28-the-back-swipe-is-the-navigation-s-pop.md`
 - `docs/navigation.md` — "Back handling per screen"

@@ -1,13 +1,14 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
- * The writes the task detail's draft owes the repository — ordered, and outliving
- * the entry that asked for them.
+ * The writes the task detail's draft owes the repository — ordered by the moment they
+ * were asked for, and outliving the entry that asked for them.
  *
  * ## Why the writes are ordered
  *
@@ -21,6 +22,19 @@ import kotlinx.coroutines.sync.withLock
  * it. The queue is per target: a task's title and a task's description are two
  * writes of the same row and must not race each other, but a write of another task
  * must not wait for them.
+ *
+ * ## Why the place in the queue is taken when the write is *asked for*
+ *
+ * The place cannot be taken when the write *runs*. The flush is started on the
+ * writer's own scope, and a scope's coroutine begins when the dispatcher gets to
+ * it — so a write asked for later, on another scope, can reach the repository
+ * first. The older snapshot would then land last, and the newer edit would be
+ * gone: the exact defect the ordering is there to prevent.
+ *
+ * So the place is taken synchronously, on the thread that asks for the write: the
+ * write is linked to the write asked for before it, and it waits for that one to
+ * finish. The link is what orders the writes; the wait is what keeps two writes of
+ * one row from reading and writing it at the same time.
  *
  * ## Why the writer owns a scope
  *
@@ -37,25 +51,15 @@ class TaskDetailDraftWriter(
     /** The scope the flush writes on. It belongs to the writer, and it is never cancelled. */
     private val scope: CoroutineScope,
 ) {
-    /** One queue per write target — a task row, or a series. */
-    private val queues = mutableMapOf<String, Mutex>()
-    private val queuesGuard = Mutex()
-
     /**
-     * Writes [block] for [target], after the writes for [target] that were asked for
-     * before it.
+     * The write asked for last, per target — a task row, or a series.
      *
-     * The caller's scope owns the call: a write that belongs to the screen is
-     * cancelled with the screen, and a write that has to survive the screen is
-     * started with [launch] instead.
+     * The map is held in a [MutableStateFlow] because the place in the queue has to be
+     * taken *synchronously*: a flow's update is atomic and does not suspend, so two
+     * writes asked for at the same moment cannot take the same place, and the order
+     * they take their places in is the order they were asked for.
      */
-    suspend fun <T> write(
-        target: String,
-        block: suspend () -> T,
-    ): T {
-        val queue = queuesGuard.withLock { queues.getOrPut(target) { Mutex() } }
-        return queue.withLock { block() }
-    }
+    private val queues = MutableStateFlow<Map<String, CompletableDeferred<Unit>>>(emptyMap())
 
     /**
      * Starts [block] for [target] on the writer's own scope.
@@ -67,6 +71,80 @@ class TaskDetailDraftWriter(
         target: String,
         block: suspend () -> Unit,
     ) {
-        scope.launch { write(target, block) }
+        val write = reserve(target)
+        val job = scope.launch { write.perform { block() } }
+        // A coroutine that never ran its body — cancelled before it started — has to
+        // let the queue move on. Nothing else would.
+        job.invokeOnCompletion { write.release() }
+    }
+
+    /**
+     * Starts [block] for [target] on [owner]'s scope.
+     *
+     * This is the write the screen asks for: it belongs to the screen, and it is
+     * cancelled with it. The place in the queue is taken now, all the same, so a
+     * write that dies does not let a newer one overtake an older one.
+     */
+    fun launchOn(
+        target: String,
+        owner: CoroutineScope,
+        block: suspend () -> Unit,
+    ) {
+        val write = reserve(target)
+        val job = owner.launch { write.perform { block() } }
+        job.invokeOnCompletion { write.release() }
+    }
+
+    /**
+     * Takes [target]'s next place in the queue — now, on the caller's thread.
+     *
+     * The place is a link: the write waits for the write asked for before it, and
+     * the write asked for after it waits for this one.
+     */
+    private fun reserve(target: String): Write {
+        var reserved: Write? = null
+        queues.update { current ->
+            val previous = current[target] ?: CompletableDeferred(Unit)
+            val own = CompletableDeferred<Unit>()
+            reserved = Write(target, previous, own)
+            current + (target to own)
+        }
+        return checkNotNull(reserved) { "the reservation has to happen" }
+    }
+
+    /**
+     * One write's place in one target's queue.
+     *
+     * The write waits for [previous] — the write asked for before it — and lets the
+     * next one go when it is done.
+     */
+    private inner class Write(
+        private val target: String,
+        private val previous: CompletableDeferred<Unit>,
+        private val own: CompletableDeferred<Unit>,
+    ) {
+        /** Runs [block] after the write asked for before this one has finished. */
+        suspend fun <T> perform(block: suspend () -> T): T =
+            try {
+                previous.await()
+                block()
+            } finally {
+                release()
+            }
+
+        /**
+         * Lets the next write of this target go, and forgets the target when this was
+         * the last write waiting for it.
+         *
+         * The target is forgotten only when nothing else is waiting: a write that is
+         * still queued holds the place, and dropping it would let a new write start
+         * beside that one.
+         */
+        fun release() {
+            own.complete(Unit)
+            queues.update { current ->
+                if (current[target] === own) current - target else current
+            }
+        }
     }
 }

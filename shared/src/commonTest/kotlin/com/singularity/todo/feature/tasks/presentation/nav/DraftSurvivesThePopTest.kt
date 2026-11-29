@@ -16,6 +16,9 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -90,8 +93,8 @@ class DraftSurvivesThePopTest {
             // Two details of the same task, one after the other: the first one is
             // typed and left, the second one is typed again. They share the writer,
             // and through it the queue that orders their writes.
-            val first = detailSlot(fakes, writer, title = "Edited")
-            val second = detailSlot(fakes, writer, title = "Edited again")
+            val first = detailSlot(fakes, repo, writer, title = "Edited")
+            val second = detailSlot(fakes, repo, writer, title = "Edited again")
             runCurrent()
 
             // The first detail leaves: its write starts and waits at the gate.
@@ -116,6 +119,111 @@ class DraftSurvivesThePopTest {
                 "the delayed write must not overwrite the newer edit",
             )
             assertEquals(2, repo.writes, "both writes have to land")
+        }
+
+    /**
+     * The order is the order the writes were *asked for*, not the order they started in.
+     *
+     * The flush rides the writer's own scope, so it starts when the dispatcher gets
+     * to it — which can be after the newer edit has already been written. A queue
+     * that ordered by acquisition would let the older value land last, and the
+     * newer edit would be gone.
+     *
+     * So the writer's scope here is a scheduler the test drives by hand: the flush
+     * is asked for first and does not start until the test says so, while the newer
+     * edit is asked for second and runs right away.
+     */
+    @Test
+    fun `a flush that has not started yet still lands before the newer edit`() =
+        runTest {
+            val fakes = SlotFakes(taskRepository = { RecordingTaskRepository(it) })
+            val repo = fakes.taskRepo as RecordingTaskRepository
+            repo.seed(task("t1", title = "Original"))
+
+            // The writer's scope is busy: the flush's coroutine waits there until the
+            // test lets it run — the state a busy main thread produces in production.
+            val writerScheduler = TestCoroutineScheduler()
+            val writerScope = CoroutineScope(StandardTestDispatcher(writerScheduler) + Job())
+            val writer = TaskDetailDraftWriter(writerScope)
+
+            val first = detailSlot(fakes, repo, writer, title = "Edited")
+            val second = detailSlot(fakes, repo, writer, title = "Edited again")
+            runCurrent()
+
+            // The first detail leaves: its write is asked for and waits on the scope.
+            first.slot.flush()
+
+            // The second detail is typed in the meantime; its write is asked for later.
+            second.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited again"))
+            advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(
+                emptyList(),
+                repo.titles,
+                "the newer edit must wait for the flush that was asked for first",
+            )
+
+            // The flush's coroutine finally starts, and the newer edit follows it.
+            writerScheduler.runCurrent()
+            runCurrent()
+
+            assertEquals(
+                listOf("Edited", "Edited again"),
+                repo.titles,
+                "the writes must land in the order they were asked for",
+            )
+            assertEquals(
+                "Edited again",
+                repo.tasks.value["t1"]?.title,
+                "the newer edit must be the one that is stored",
+            )
+
+            writerScope.cancel()
+        }
+
+    /**
+     * The description is a draft of the task too, so the disposal owes it the same
+     * write it owes the title.
+     */
+    @Test
+    fun `the disposal's write lands the description too`() =
+        runTest {
+            val fakes = SlotFakes(taskRepository = { GatedTaskRepository(it) })
+            val repo = fakes.taskRepo as GatedTaskRepository
+            val stored = task("t1", title = "Original").copy(description = "Old", descriptionHtml = "<p>Old</p>")
+            repo.seed(stored)
+            val screenScope = screenScope()
+            val slot =
+                TaskDraftSlot(
+                    core = fakes.core(),
+                    context = fakes.context(),
+                    scope = screenScope,
+                    writer = TaskDetailDraftWriter(backgroundScope),
+                    taskFlow = TaskSource(stored).state,
+                    onError = {},
+                )
+            slot.seed("Original", "<p>Old</p>")
+            runCurrent()
+            slot.onIntent(TaskDetailIntent.Domain.DescriptionChanged("<p>New</p>"))
+
+            // The disposal: the flush runs, and the write it starts waits at the gate.
+            slot.flush()
+            runCurrent()
+            assertEquals(1, repo.writes, "the flush has to start the write")
+
+            // The entry is gone, and with it the screen that owned the draft.
+            screenScope.close()
+
+            // The write is released, and it lands.
+            repo.release()
+            pumpTheWrite()
+
+            assertEquals(
+                "New",
+                repo.tasks.value["t1"]?.description,
+                "the description has to survive the disposal that destroyed its screen",
+            )
         }
 }
 
@@ -185,7 +293,7 @@ class DraftWriteLifecycleTest {
  * A detail screen with a typed title, and the write that title's flush starts
  * held open at the repository.
  */
-private fun TestScope.pendingDraft(onSaved: () -> Unit = {}): PendingDraft {
+private fun TestScope.pendingDraft(onSaved: () -> Unit = {}): PendingDraft<GatedTaskRepository> {
     val fakes = SlotFakes(taskRepository = { GatedTaskRepository(it) })
     val repo = fakes.taskRepo as GatedTaskRepository
     repo.seed(task("t1", title = "Original"))
@@ -214,11 +322,12 @@ private fun TestScope.pendingDraft(onSaved: () -> Unit = {}): PendingDraft {
  * The draft is seeded rather than typed: a seeded draft owes no debounced write, so
  * the only write the test sees is the one it asks for.
  */
-private fun TestScope.detailSlot(
+private fun <T : FakeTaskRepository> TestScope.detailSlot(
     fakes: SlotFakes,
+    repo: T,
     writer: TaskDetailDraftWriter,
     title: String,
-): PendingDraft {
+): PendingDraft<T> {
     val screenScope = screenScope()
     val slot =
         TaskDraftSlot(
@@ -230,7 +339,7 @@ private fun TestScope.detailSlot(
             onError = {},
         )
     slot.seed(title, "")
-    return PendingDraft(fakes.taskRepo as GatedTaskRepository, slot, screenScope)
+    return PendingDraft(repo, slot, screenScope)
 }
 
 /**
@@ -261,11 +370,28 @@ private fun TestScope.pumpTheWrite() {
 private const val DEBOUNCE_PLUS_SETTLE = 400L
 
 /** The screen, its draft, and the write that is waiting to be let through. */
-private class PendingDraft(
-    val repo: GatedTaskRepository,
+private class PendingDraft<T : FakeTaskRepository>(
+    val repo: T,
     val slot: TaskDraftSlot,
     val screenScope: AutoCloseableCoroutineScope,
 )
+
+/**
+ * A repository that records the title of every write that reached it.
+ *
+ * The order of the titles is the order the writes landed in — which is what says
+ * whether the older value won or the newer one did.
+ */
+private class RecordingTaskRepository(currentUser: ProfileAwareCurrentUser) :
+    FakeTaskRepository(explicitCurrentUser = currentUser) {
+    /** The title of every write, in the order the writes landed. */
+    val titles = mutableListOf<String>()
+
+    override suspend fun update(item: Task): Result<Task> {
+        titles += item.title
+        return super.update(item)
+    }
+}
 
 /**
  * A repository whose writes wait for the test to let them through.

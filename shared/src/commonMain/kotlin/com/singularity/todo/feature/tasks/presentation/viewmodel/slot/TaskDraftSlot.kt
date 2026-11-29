@@ -104,14 +104,14 @@ class TaskDraftSlot(
                     return@collect
                 }
                 val task = taskFlow.value ?: return@collect
-                write(scope, task, edit) { copy(title = edit.title) }
+                write(task, edit) { copy(title = edit.title) }
             }
         }
 
         scope.launch {
             descriptionEdits.debounce(debounceMs).collect { edit ->
                 val task = taskFlow.value ?: return@collect
-                write(scope, task, edit) { withDescriptionHtml(edit.description) }
+                write(task, edit) { withDescriptionHtml(edit.description) }
             }
         }
     }
@@ -124,18 +124,16 @@ class TaskDraftSlot(
      * every member: a series whose three rows carry three titles says three
      * different things about the same job, and no rule says which is right.
      *
-     * [writeScope] says whose life the write shares: the screen's for an ordinary
-     * edit, the writer's for the write an entry's disposal asks for.
+     * The write belongs to the screen: it is cancelled with it. The flush that an
+     * entry's disposal asks for does not come through here — it rides the writer's
+     * scope, because the disposal destroys the screen it belongs to.
      */
     private fun write(
-        writeScope: CoroutineScope,
         task: Task,
         intent: TaskDetailIntent.Domain,
         transform: Task.() -> Task,
-    ) = writeScope.launch {
-        writer.write(writeTarget(task, intent)) {
-            writeNow(task, intent, transform)
-        }
+    ) = writer.launchOn(writeTarget(task, intent), scope) {
+        writeNow(task, intent, transform)
     }
 
     /**

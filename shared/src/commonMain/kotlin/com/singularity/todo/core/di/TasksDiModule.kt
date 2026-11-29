@@ -198,6 +198,15 @@ fun tasksModule(): org.koin.core.module.Module =
             )
         }
 
+        // The context the task detail's slots share: the clock, and how long a
+        // keystroke waits before it is written.
+        //
+        // A binding of its own so that a test can give the slots a different
+        // debounce window. A test that has to prove the *disposal* wrote the draft
+        // cannot let the debounce write it first — and a debounce it cannot reach
+        // is the only way to say that.
+        single { TaskContextDeps(clock = get()) }
+
         // The rule of opening a task: it brings its closed project back with it.
         factory { TaskReopenUseCase(get(), get(), get()) }
 
@@ -276,7 +285,7 @@ fun tasksModule(): org.koin.core.module.Module =
                                 pickTime = get(),
                                 firstStep = get(),
                             ),
-                        context = TaskContextDeps(clock = get()),
+                        context = get(),
                         // The title's link preview. Bound as the repository the slot
                         // reads; the screen asks for one only when the task detail has
                         // an address in its title.
