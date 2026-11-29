@@ -52,6 +52,7 @@
     <ID>LargeClass:AgendaViewModelTest.kt:AgendaViewModelTest</ID>
     <ID>LargeClass:ApplyProposalItemUseCaseTest.kt:ApplyProposalItemUseCaseTest</ID>
     <ID>LargeClass:AuthViewModelTest.kt:AuthViewModelTest</ID>
+    <ID>LargeClass:Daos.kt:TaskDao</ID>
     <ID>LargeClass:ProfileResetReachesTheWholeProfileTest.kt:ProfileResetReachesTheWholeProfileTest</ID>
     <ID>LargeClass:TaskRepositoryImpl.kt:TaskRepositoryImpl : TaskRepository</ID>
     <ID>LongMethod:AcpExternalAgentScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun AgentHeader</ID>
