@@ -51,6 +51,15 @@
 # overflow. The floor counts the classes the tree holds, so a class that is
 # gone shows up here as a drop the tool refuses to regenerate.
 #
+# The last three classes of the block arrived with the navigation work
+# (`PredictiveBackTest` — the back gesture's live preview, `PrimaryTabRootBackTest`
+# — the root of the primary tabs, and `UpcomingFeedScrollTest` — the upcoming
+# feed's scroll), and the floor moved with them: seventeen classes and fifty-three
+# tests became twenty classes and fifty-nine tests. The fixture that mirrors
+# this floor was rewritten from the suite in the same change, because a fixture
+# that lags the suite is what the "the fixture is a picture of `androidTest`"
+# check exists to catch.
+#
 # **Two known instabilities in this tier, measured rather than assumed.**
 # `MenuSheetBoundsTest` fails 2/2 on this device with
 # `TaskDetailOverflowActionsTest` removed from the test APK entirely, and it
@@ -66,7 +75,7 @@
 # numbers below come from delivered them with those failures in it.
 #
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
-classes 17
-tests 53
+classes 20
+tests 59
 skipped 0
 # GENERATED:END
