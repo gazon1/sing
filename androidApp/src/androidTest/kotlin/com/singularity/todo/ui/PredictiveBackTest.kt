@@ -93,10 +93,14 @@ class PredictiveBackTest : InstrumentedTestBase() {
                 device.findObject(By.res(TASK_ROW)),
             )
 
+            // Where the detail rests: the shift during the preview is measured
+            // against it, not against the edge of the screen.
+            val restingLeft = restingTitleFieldLeft()
+
             // The finger goes in and stays there: the preview has to be on screen
             // while the finger is unambiguously still down.
             val gesture = runBackGesture(holdMs = PREVIEW_HOLD_MS)
-            val previewed = awaitPreview(PREVIEW_DEADLINE_MS)
+            val previewed = awaitPreview(restingLeft, PREVIEW_DEADLINE_MS)
             gesture.join()
 
             // The gesture ended with the pop: the detail is gone, the agenda is back.
@@ -203,6 +207,10 @@ class PredictiveBackTest : InstrumentedTestBase() {
             editTitleInDetail(renamed)
             dismissKeyboardWithAGesture()
 
+            // Where the detail rests: the shift during the gesture is measured
+            // against it, not against the edge of the screen.
+            val restingLeft = restingTitleFieldLeft()
+
             val gesture = runBackGesture(holdMs = CANCEL_HOLD_MS, comeBack = true)
 
             // The gesture was live: the detail was drawn to the right of the edge.
@@ -210,7 +218,7 @@ class PredictiveBackTest : InstrumentedTestBase() {
             assertTrue(
                 "the back gesture never became live — the cancellation below would " +
                     "prove nothing. ${device.diagnostics()}",
-                awaitShift(CANCEL_DEADLINE_MS),
+                awaitShift(restingLeft, CANCEL_DEADLINE_MS),
             )
             gesture.join()
 
@@ -347,17 +355,21 @@ class PredictiveBackTest : InstrumentedTestBase() {
      * row finds nothing there, while the detail is plainly drawn to the right of
      * the edge. The shift is the platform-independent half of the same fact.
      *
+     * @param restingLeft where the title field sits while nothing is moving.
      * @param timeoutMs how long the screen may be watched. It has to end while the
      *   finger is still down: the row is on screen after the pop as well, and
      *   finding it then would prove nothing about the preview.
      * @return whether the preview was live.
      */
-    private fun awaitPreview(timeoutMs: Long): Boolean {
+    private fun awaitPreview(
+        restingLeft: Int,
+        timeoutMs: Long,
+    ): Boolean {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         var previewed = false
         while (!previewed && SystemClock.uptimeMillis() < deadline) {
             SystemClock.sleep(POLL_MS)
-            previewed = device.findObject(By.res(TASK_ROW)) != null || detailIsShifted()
+            previewed = device.findObject(By.res(TASK_ROW)) != null || detailIsShifted(restingLeft)
         }
         return previewed
     }
@@ -386,30 +398,51 @@ class PredictiveBackTest : InstrumentedTestBase() {
     /**
      * Waits for the detail to move aside, while the finger is down.
      *
+     * @param restingLeft where the title field sits while nothing is moving.
      * @param timeoutMs how long the screen may be watched. It has to end while the
      *   finger is still down — a detail that is back in place is a detail that was
      *   never moved.
      * @return whether the detail was drawn to the right of the edge.
      */
-    private fun awaitShift(timeoutMs: Long): Boolean {
+    private fun awaitShift(
+        restingLeft: Int,
+        timeoutMs: Long,
+    ): Boolean {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         var shifted = false
         while (!shifted && SystemClock.uptimeMillis() < deadline) {
             SystemClock.sleep(POLL_MS)
-            shifted = detailIsShifted()
+            shifted = detailIsShifted(restingLeft)
         }
         return shifted
     }
 
     /**
-     * Whether the detail is drawn to the right of the edge.
+     * Whether the detail has moved to the right of where it was resting.
      *
      * The preview moves the current entry aside to show what is behind it, so a
-     * detail that is no longer flush with the edge is a live gesture.
+     * detail that has moved is a live gesture.
+     *
+     * The comparison is against the position the field had *before* the gesture: a
+     * field that is laid out with an inset from the edge would sit right of the edge
+     * all the time, and an absolute threshold would call that a live gesture.
      */
-    private fun detailIsShifted(): Boolean {
+    private fun detailIsShifted(restingLeft: Int): Boolean {
         val field = device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT)) ?: return false
-        return field.visibleBounds.left > SHIFT_EPSILON_PX
+        return field.visibleBounds.left > restingLeft + SHIFT_EPSILON_PX
+    }
+
+    /**
+     * Where the title field sits while the detail is at rest.
+     *
+     * It is the position the shift is measured against, so it has to be taken before
+     * the gesture starts.
+     */
+    private fun restingTitleFieldLeft(): Int {
+        val field =
+            device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT))
+                ?: throw AssertionError("the task detail's title input is not on screen")
+        return field.visibleBounds.left
     }
 
     /** Launches the app and waits for its shell. */
