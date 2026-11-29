@@ -153,6 +153,15 @@ intent explicitly instead of relying on a default. *(Corrected on
 2026-11-29, #3300 — this paragraph used to say that without the attribute
 there is no gesture to preview on Android 15 and older.)*
 
+**The opt-in is what makes the app's preview the app's preview.** This is not a
+preference; it was measured. With the attribute *removed* — the platform takes
+the gesture and draws its own preview — the app's own preview does not exist
+on any of the three supported levels: on API 34 and API 35 the platform's
+animation moves the title band by 0.0%, and on API 36 it moves it by 14.4%,
+which is the platform's legacy window-scale animation and not the navigation's
+pop. The attribute is also what delivers `onBackStarted` / `onBackProgressed`
+to the app at all. See the measurements in "Consequences".
+
 **The guard screens keep their handlers.** The task create editor, the note
 editor, the project editor, the search screen and the saved agenda still
 register `ImeAwareBackHandler`: their back press is a *question* ("discard
@@ -236,15 +245,49 @@ screen alone.
 - The gesture was measured on all three API levels with the same test class, and the
   proof is the *picture* of the screen: while the finger is down, the band of pixels
   that holds the title is compared with the band as it looked at rest, and the
-  preview is live when enough of that band has changed.
-  - Android 14 (API 34, `Api34Aosp` emulator): 13.0% of the band had changed when
-    the preview was first seen, 17.6% during the cancelled swipe.
-  - Android 15 (API 35, realme RMX3938, hardware): 14.6% and 20.1%.
-  - Android 16 (API 36, `Medium_Phone` emulator): 22.3% and 30.8%.
+  preview is live when at least `PREVIEW_CHANGE_RATIO` (5%) of that band has changed.
+  - Android 14 (API 34, `Api34Aosp` emulator): 12.9% of the band had changed when
+    the preview was first seen, 17.7% during the cancelled swipe.
+  - Android 15 (API 35, realme RMX3938, hardware): 21.0% and 16.5%.
+  - Android 16 (API 36, `Medium_Phone` emulator): 21.8% and 17.5%.
 
-  Those shares are far above the few pixels the *platform's* own back animation
-  moves the window by, so what the test sees is the app's preview and not the
-  platform's animation.
+  All three are emulator-or-hardware runs of the same instrumentation test; the
+  numbers above are local runs — CI compiles the instrumentation, it does not
+  execute it on a device.
+- **The threshold has a measured negative control.** The control is the app with
+  its *own* predictive pop transition switched off (`NavDisplay`'s
+  `predictivePopTransitionSpec` overridden with
+  `ContentTransform(EnterTransition.None, ExitTransition.None)` in
+  `AndroidShellNav3.kt`), and with the shipped opt-in left in place. It is a
+  separate measurement-time build — the control is not a committed test, because
+  CI only compiles the instrumentation and a committed variant would only be
+  another thing to keep green.
+  - API 34 (`Api34Aosp` emulator): 32 samples, all **0.0%**.
+  - API 35 (realme RMX3938, hardware): 38 samples, all **0.0%**.
+  - API 36 (`Medium_Phone` emulator): 32 samples, all **0.0%**.
+
+  The test *fails* on the control at every level, which is the point: the proof
+  comes from the app's preview and not from anything that moves on its own. The
+  threshold therefore stands five points above the control's measured maximum
+  (0.0%), not above a number that was assumed.
+- **The opt-in is not decorative, and the platform's own animation is not a
+  "few pixels".** A second control — the app with the manifest attribute
+  *removed*, so the platform takes the gesture and draws its own preview — was
+  measured on the same three levels:
+  - API 34: 46 samples, all **0.0%**.
+  - API 35: 36 samples, all **0.0%**.
+  - API 36: **14.4%** — the platform's own legacy window-scale animation.
+
+  Two things follow, and both are recorded here rather than smoothed over. On
+  API 34 and API 35 the platform's animation does not move the title band at
+  all, so the picture cannot distinguish the two configurations there. On
+  API 36 it moves the band by *more* than the 5% threshold — so on API 36 the
+  test would have passed for the wrong reason in a configuration without the
+  opt-in. The app's opt-in is what makes the measurement mean what it claims:
+  with the attribute declared the platform delegates the gesture to the app,
+  and the 12.9%–21.8% that the test sees is the app's own preview. Without it
+  the same test would be measuring the platform's animation on API 36 and
+  nothing at all on API 34/35.
 - The accessibility tree cannot carry that proof, and the test does not ask it to.
   The tree is a snapshot of the semantics, and the semantics of a detail that is
   being scaled do not change — so the tree keeps reporting the resting position for
@@ -253,8 +296,8 @@ screen alone.
   while the back animation runs, but its rows are not in the tree for the length of
   it: an earlier version of the test looked for such a row, and it could not tell
   a live preview from a scene that had merely been composed. The tree also witnesses
-  the platform's own animation — the window moves a few pixels under the gesture —
-  which is a different thing from the app's preview.
+  the platform's own animation — the window moves under the gesture — which is a
+  different thing from the app's preview.
 - The gesture is injected at the speed of a finger (25 px every 16 ms). A stream of
   moves that arrives in one burst is read as a fling, and a fling is committed when
   the finger is lifted — with no preview at all. The earlier, unpaced injection was

@@ -394,8 +394,13 @@ class PredictiveBackTest : InstrumentedTestBase() {
      * change — so the tree keeps reporting the resting position for as long as
      * the animation runs, and a lookup in it answers a question about a screen
      * that is no longer there. (The *system's* own gesture animation does move
-     * the window a little, and that movement does reach the tree — which makes
-     * the tree a witness of the platform's animation and not of the app's.)
+     * the window, and that movement does reach the tree — which makes the tree
+     * a witness of the platform's animation and not of the app's. How far it
+     * moves is a measured question, not an assumption: on API 36 the platform's
+     * own preview moves the title band by 14.4%, which is *more* than this
+     * test's threshold — so on that level the picture cannot tell the two apart
+     * unless the app keeps the opt-in that makes the platform delegate the
+     * gesture to it.)
      *
      * @param resting the title's band as it looked while nothing was moving.
      * @param timeoutMs how long the screen may be watched. It has to end while the
