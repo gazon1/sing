@@ -9,12 +9,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.singularity.todo.feature.attachments.AttachmentsIntent
+import com.singularity.todo.core.attachments.Attachment
+import com.singularity.todo.core.attachments.AttachmentId
+import com.singularity.todo.feature.checklist.ChecklistItem
+import com.singularity.todo.feature.checklist.ChecklistItemId
+import com.singularity.todo.feature.checklist.ChecklistMove
+import com.singularity.todo.feature.notes.Note
+import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.tags.Tag
+import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
+import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
-import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
-import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.presentation.components.detail.LinkedBacklinksCard
 import com.singularity.todo.feature.tasks.presentation.components.detail.LogbookSection
 import com.singularity.todo.feature.tasks.presentation.components.detail.RelatedTaskItemUi
@@ -26,12 +34,16 @@ import com.singularity.todo.feature.tasks.presentation.components.detail.TaskDet
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskDetailTagsSection
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskOptionalProperty
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskSeriesCard
-import com.singularity.todo.feature.tasks.presentation.nav.LocalTasksNavigator
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUi
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.LogbookEntry
+import com.singularity.todo.feature.timetracking.domain.model.TaskTimeSlotState
 import com.singularity.todo.feature.timetracking.presentation.components.TimeTrackingSection
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.datetime.LocalDate
 import org.koin.compose.koinInject
+import kotlin.time.Instant
 
 /**
  * The relations of the task, with the projects they point at.
@@ -39,6 +51,65 @@ import org.koin.compose.koinInject
 internal data class TaskDetailRelations(
     val items: ImmutableList<RelatedTaskItemUi>,
     val current: Map<TaskId, DependencyVerb>,
+)
+
+/**
+ * Everything the task's own sections render.
+ *
+ * A narrow contract: the sections read only the values they draw. The editor host
+ * owns the coordinator, the attachment integration and the sheet lifecycle; they do
+ * not leak through here.
+ */
+internal data class TaskDetailSectionsModel(
+    val taskId: TaskId,
+    val relations: TaskDetailRelations,
+    val visibleProperties: ImmutableSet<TaskOptionalProperty>,
+    val expandedProperties: ImmutableSet<TaskOptionalProperty>,
+    val tags: ImmutableList<Tag>,
+    val recurrence: RecurrenceSpec?,
+    val dueDate: LocalDate?,
+    val checklist: ImmutableList<ChecklistItem>,
+    val subtasks: ImmutableList<Task>,
+    val attachments: ImmutableList<Attachment>,
+    val linkedNotes: ImmutableList<Note>,
+    val linkedTasks: ImmutableList<Task>,
+    val seriesMembers: ImmutableList<Task>,
+    val timeSlotState: TaskTimeSlotState,
+    val logbookEntries: ImmutableList<LogbookEntry>,
+    val now: Instant,
+)
+
+/**
+ * Every user action the task's own sections invoke.
+ *
+ * Plain callbacks — no coordinator, no ViewModel, no sheet state. The host wires
+ * each one to the owner that performs it.
+ */
+internal data class TaskDetailSectionsActions(
+    val onShowRelationsSheet: () -> Unit,
+    val onSetDependencyRelations: (Map<TaskId, DependencyVerb>) -> Unit,
+    val onOpenTask: (TaskId) -> Unit,
+    val onRemoveTag: (TagId) -> Unit,
+    val onToggleChecklistItem: (ChecklistItem) -> Unit,
+    val onDeleteChecklistItem: (ChecklistItemId) -> Unit,
+    val onAddChecklistItem: (String) -> Unit,
+    val onMoveChecklistItem: (ChecklistItemId, ChecklistMove) -> Unit,
+    val onToggleSubtask: (Task) -> Unit,
+    val onDeleteSubtask: (Task) -> Unit,
+    val onAddSubtask: (String) -> Unit,
+    val onMoveSubtask: (Task, ChecklistMove) -> Unit,
+    val onShowAttachmentsSheet: () -> Unit,
+    val onDeleteAttachment: (AttachmentId) -> Unit,
+    val onOpenAttachment: (AttachmentId) -> Unit,
+    val onOpenNote: (NoteId) -> Unit,
+    val onCreateNoteForTask: (TaskId) -> Unit,
+    val onApplyToAllOccurrences: () -> Unit,
+    val onDetachFromSeries: () -> Unit,
+    val onDeleteSeries: () -> Unit,
+    val onStartTimeTracking: () -> Unit,
+    val onStopTimeTracking: () -> Unit,
+    val onShowTimeEntrySheet: () -> Unit,
+    val onToggleSection: (TaskOptionalProperty) -> Unit,
 )
 
 /**
@@ -51,15 +122,18 @@ internal data class TaskDetailRelations(
  * Where they sit is the editor's decision; what they contain is theirs.
  */
 @Composable
-internal fun TaskDetailSections(state: TaskDetailEditorState) {
+internal fun TaskDetailSections(
+    model: TaskDetailSectionsModel,
+    actions: TaskDetailSectionsActions,
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TaskDetailRelationSections(state)
-        TaskDetailTaskSections(state)
-        TaskDetailAttachmentSection(state)
-        TaskDetailFooterSections(state)
+        TaskDetailRelationSections(model, actions)
+        TaskDetailTaskSections(model, actions)
+        TaskDetailAttachmentSection(model, actions)
+        TaskDetailFooterSections(model, actions)
     }
 }
 
@@ -68,46 +142,33 @@ internal fun TaskDetailSections(state: TaskDetailEditorState) {
  * tags and the recurrence.
  */
 @Composable
-private fun TaskDetailRelationSections(state: TaskDetailEditorState) {
-    val ui = state.ui
-    val navigator = LocalTasksNavigator.current
-    if (TaskOptionalProperty.RelatedTasks in state.visibleProperties) {
+private fun TaskDetailRelationSections(
+    model: TaskDetailSectionsModel,
+    actions: TaskDetailSectionsActions,
+) {
+    if (TaskOptionalProperty.RelatedTasks in model.visibleProperties) {
         RelatedTasksSection(
-            items = state.relations.items,
-            onAdd = { state.sheets.show(TaskEditorSheet.Dependencies) },
+            items = model.relations.items,
+            onAdd = actions.onShowRelationsSheet,
             onRemove = { id ->
-                state.coordinator.onIntent(
-                    TaskDetailIntent.Domain.SetDependencyRelations(
-                        state.relations.current - id,
-                    ),
-                )
+                actions.onSetDependencyRelations(model.relations.current - id)
             },
-            onOpen = { navigator.openDetail(it) },
-            expanded =
-                TaskOptionalProperty.RelatedTasks in
-                    state.expandedProperties,
-            onToggleExpanded = {
-                state.onToggleSection(TaskOptionalProperty.RelatedTasks)
-            },
+            onOpen = actions.onOpenTask,
+            expanded = TaskOptionalProperty.RelatedTasks in model.expandedProperties,
+            onToggleExpanded = { actions.onToggleSection(TaskOptionalProperty.RelatedTasks) },
         )
     }
     TaskDetailTagsSection(
-        tags = ui.tags,
-        onDeleteTag = {
-            state.coordinator.onIntent(
-                TaskDetailIntent.Domain.RemoveTag(it),
-            )
-        },
+        tags = model.tags,
+        onDeleteTag = actions.onRemoveTag,
     )
-    val recurrence = ui.task.recurrence
+    val recurrence = model.recurrence
     if (recurrence != null) {
         TaskDetailRecurrenceSection(
             recurrence = recurrence,
-            // The rule hangs on the task's
-            // due date when its base says
-            // so, and then the sentence
-            // says when the series starts.
-            dueDate = ui.task.dueDate,
+            // The rule hangs on the task's due date when its base says so, and
+            // then the sentence says when the series starts.
+            dueDate = model.dueDate,
         )
     }
 }
@@ -116,70 +177,30 @@ private fun TaskDetailRelationSections(state: TaskDetailEditorState) {
  * The sections that hold the task's own work: the checklist and the subtasks.
  */
 @Composable
-private fun TaskDetailTaskSections(state: TaskDetailEditorState) {
-    val ui = state.ui
-    val coordinator = state.coordinator
-    val navigator = LocalTasksNavigator.current
+private fun TaskDetailTaskSections(
+    model: TaskDetailSectionsModel,
+    actions: TaskDetailSectionsActions,
+) {
     TaskDetailChecklistSection(
-        checklist = ui.checklist,
-        onToggle = {
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.ToggleChecklistItem(it),
-            )
-        },
-        onDelete = {
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.DeleteChecklistItem(it),
-            )
-        },
-        // The add-row lives in the section itself, so
-        // a checklist item is created from the task
-        // screen without a sheet opening.
-        onAddItem = {
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.AddChecklistItem(it),
-            )
-        },
-        expanded =
-            TaskOptionalProperty.Checklist in
-                state.expandedProperties,
-        onToggleExpanded = {
-            state.onToggleSection(TaskOptionalProperty.Checklist)
-        },
-        onMove = { id, direction ->
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.MoveChecklistItem(id, direction),
-            )
-        },
+        checklist = model.checklist,
+        onToggle = actions.onToggleChecklistItem,
+        onDelete = actions.onDeleteChecklistItem,
+        // The add-row lives in the section itself, so a checklist item is
+        // created from the task screen without a sheet opening.
+        onAddItem = actions.onAddChecklistItem,
+        expanded = TaskOptionalProperty.Checklist in model.expandedProperties,
+        onToggleExpanded = { actions.onToggleSection(TaskOptionalProperty.Checklist) },
+        onMove = actions.onMoveChecklistItem,
     )
     SubtasksSection(
-        subtasks = ui.subtasks,
-        onToggle = {
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.ToggleSubtask(it),
-            )
-        },
-        onDelete = {
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.DeleteSubtask(it),
-            )
-        },
-        onOpen = { navigator.openDetail(it.id) },
-        onAddSubtask = {
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.AddSubtask(it),
-            )
-        },
-        onMove = { task, direction ->
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.MoveSubtask(task.id, direction),
-            )
-        },
-        expanded =
-            TaskOptionalProperty.Subtasks in state.expandedProperties,
-        onToggleExpanded = {
-            state.onToggleSection(TaskOptionalProperty.Subtasks)
-        },
+        subtasks = model.subtasks,
+        onToggle = actions.onToggleSubtask,
+        onDelete = actions.onDeleteSubtask,
+        onOpen = { actions.onOpenTask(it.id) },
+        onAddSubtask = actions.onAddSubtask,
+        onMove = actions.onMoveSubtask,
+        expanded = TaskOptionalProperty.Subtasks in model.expandedProperties,
+        onToggleExpanded = { actions.onToggleSection(TaskOptionalProperty.Subtasks) },
     )
 }
 
@@ -187,33 +208,21 @@ private fun TaskDetailTaskSections(state: TaskDetailEditorState) {
  * The section that holds the files of the task.
  */
 @Composable
-private fun TaskDetailAttachmentSection(state: TaskDetailEditorState) {
-    val navigator = LocalTasksNavigator.current
-    // Drawn only when the task has attachments or
-    // the user has asked for the section. The add-row
-    // is inside it, so the section is where the
-    // first file is attached from.
-    if (TaskOptionalProperty.Attachments in state.visibleProperties) {
+private fun TaskDetailAttachmentSection(
+    model: TaskDetailSectionsModel,
+    actions: TaskDetailSectionsActions,
+) {
+    // Drawn only when the task has attachments or the user has asked for the
+    // section. The add-row is inside it, so the section is where the first file
+    // is attached from.
+    if (TaskOptionalProperty.Attachments in model.visibleProperties) {
         TaskDetailAttachmentsSection(
-            attachments =
-                remember(state.attachments) {
-                    state.attachments.toImmutableList()
-                },
-            onOpenAttachments = {
-                state.sheets.show(TaskEditorSheet.Attachments)
-            },
-            onDelete = {
-                state.attachmentsVm.onIntent(
-                    AttachmentsIntent.Delete(it),
-                )
-            },
-            onOpen = { id -> navigator.openAttachment(id) },
-            expanded =
-                TaskOptionalProperty.Attachments in
-                    state.expandedProperties,
-            onToggleExpanded = {
-                state.onToggleSection(TaskOptionalProperty.Attachments)
-            },
+            attachments = remember(model.attachments) { model.attachments.toImmutableList() },
+            onOpenAttachments = actions.onShowAttachmentsSheet,
+            onDelete = actions.onDeleteAttachment,
+            onOpen = actions.onOpenAttachment,
+            expanded = TaskOptionalProperty.Attachments in model.expandedProperties,
+            onToggleExpanded = { actions.onToggleSection(TaskOptionalProperty.Attachments) },
         )
     }
 }
@@ -223,68 +232,46 @@ private fun TaskDetailAttachmentSection(state: TaskDetailEditorState) {
  * card, the timer and the logbook.
  */
 @Composable
-private fun TaskDetailFooterSections(state: TaskDetailEditorState) {
-    val ui = state.ui
-    val coordinator = state.coordinator
-    val navigator = LocalTasksNavigator.current
-    if (ui.linkedNotes.isNotEmpty() || ui.linkedTasks.isNotEmpty()) {
+private fun TaskDetailFooterSections(
+    model: TaskDetailSectionsModel,
+    actions: TaskDetailSectionsActions,
+) {
+    if (model.linkedNotes.isNotEmpty() || model.linkedTasks.isNotEmpty()) {
         LinkedBacklinksCard(
-            linkedNotes = ui.linkedNotes,
-            linkedTasks = ui.linkedTasks,
-            onOpenNote = { navigator.openNote(it) },
-            onOpenTask = { navigator.openDetail(it) },
+            linkedNotes = model.linkedNotes,
+            linkedTasks = model.linkedTasks,
+            onOpenNote = actions.onOpenNote,
+            onOpenTask = actions.onOpenTask,
         )
     }
-    // The series card. Rendered only for a task that
-    // belongs to one: a task that stands alone has
-    // nothing to say about other occurrences.
+    // The series card. Rendered only for a task that belongs to one: a task
+    // that stands alone has nothing to say about other occurrences.
     TaskSeriesCard(
-        members = ui.seriesMembers,
-        onOpenMember = { navigator.openDetail(it) },
-        onApplyToAll = {
-            coordinator.onIntent(
-                TaskDetailIntent.Domain.ApplyToAllOccurrences,
-            )
-        },
-        onDetach = {
-            coordinator.onIntent(TaskDetailIntent.Domain.DetachFromSeries)
-        },
-        onDeleteSeries = {
-            coordinator.onIntent(TaskDetailIntent.Domain.DeleteSeries)
-        },
+        members = model.seriesMembers,
+        onOpenMember = actions.onOpenTask,
+        onApplyToAll = actions.onApplyToAllOccurrences,
+        onDetach = actions.onDetachFromSeries,
+        onDeleteSeries = actions.onDeleteSeries,
     )
-    if (TaskOptionalProperty.TimeTracking in state.visibleProperties) {
+    if (TaskOptionalProperty.TimeTracking in model.visibleProperties) {
         TimeTrackingSection(
-            state = ui.timeSlotState,
-            onStart = {
-                coordinator.onIntent(TaskDetailIntent.Domain.Start)
-            },
-            onStop = {
-                coordinator.onIntent(TaskDetailIntent.Domain.Stop)
-            },
-            onAddManual = { state.onShowTimeEntrySheet() },
-            expanded =
-                TaskOptionalProperty.TimeTracking in
-                    state.expandedProperties,
-            onToggleExpanded = {
-                state.onToggleSection(TaskOptionalProperty.TimeTracking)
-            },
+            state = model.timeSlotState,
+            onStart = actions.onStartTimeTracking,
+            onStop = actions.onStopTimeTracking,
+            onAddManual = actions.onShowTimeEntrySheet,
+            expanded = TaskOptionalProperty.TimeTracking in model.expandedProperties,
+            onToggleExpanded = { actions.onToggleSection(TaskOptionalProperty.TimeTracking) },
         )
     }
-    if (TaskOptionalProperty.Logbook in state.visibleProperties) {
+    if (TaskOptionalProperty.Logbook in model.visibleProperties) {
         LogbookSection(
-            entries = ui.logbookEntries,
-            onOpenNote = { navigator.openNote(it) },
-            onAddNote = { taskId ->
-                navigator.openCreateNote(taskId)
-            },
-            currentTaskId = ui.task.id,
-            now = state.now,
-            expanded =
-                TaskOptionalProperty.Logbook in state.expandedProperties,
-            onToggleExpanded = {
-                state.onToggleSection(TaskOptionalProperty.Logbook)
-            },
+            entries = model.logbookEntries,
+            onOpenNote = actions.onOpenNote,
+            onAddNote = actions.onCreateNoteForTask,
+            currentTaskId = model.taskId,
+            now = model.now,
+            expanded = TaskOptionalProperty.Logbook in model.expandedProperties,
+            onToggleExpanded = { actions.onToggleSection(TaskOptionalProperty.Logbook) },
         )
     }
 }
