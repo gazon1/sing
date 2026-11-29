@@ -136,14 +136,27 @@ class TaskDetailDraftWriter(
          * Lets the next write of this target go, and forgets the target when this was
          * the last write waiting for it.
          *
+         * The place is given up only after the write asked for before this one has
+         * finished. A write that dies — cancelled with its screen, or failed at the
+         * repository — writes nothing, so it is tempting to let the next write past it
+         * right away. But the write before it may still be running, and the next write
+         * would then land *before* it: the older value would arrive last and undo the
+         * newer edit, which is the defect the queue is there to prevent.
+         *
+         * So a dead write keeps its place until the write before it is done. The queue
+         * still moves — nothing waits for the dead write's own body, only for the one
+         * before it — and the order the writes were asked for is kept.
+         *
          * The target is forgotten only when nothing else is waiting: a write that is
          * still queued holds the place, and dropping it would let a new write start
          * beside that one.
          */
         fun release() {
-            own.complete(Unit)
-            queues.update { current ->
-                if (current[target] === own) current - target else current
+            previous.invokeOnCompletion {
+                own.complete(Unit)
+                queues.update { current ->
+                    if (current[target] === own) current - target else current
+                }
             }
         }
     }

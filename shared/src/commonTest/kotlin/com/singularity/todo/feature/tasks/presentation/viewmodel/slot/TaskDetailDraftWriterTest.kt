@@ -178,6 +178,66 @@ class TaskDetailDraftWriterTest {
 
             scope.cancel()
         }
+
+    /**
+     * A write that dies keeps its place until the write before it is done.
+     *
+     * Three details of one task, asked for in that order: the first one's flush is
+     * held at the repository, the second one's write is cancelled with its screen,
+     * and the third one is asked for last.
+     *
+     * The second write writes nothing, so it is tempting to let the third one past it
+     * right away. But the first write is still running, and the third one would then
+     * land *before* it: the older value would arrive last and undo the newer edit.
+     *
+     * So the dead write keeps its place until the write before it is done, and the
+     * third write waits for the first.
+     */
+    @Test
+    fun `a write that dies does not let a newer one overtake a write that is still running`() =
+        runTest {
+            val scheduler = TestCoroutineScheduler()
+            val writerScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
+            val screenScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
+            val writer = TaskDetailDraftWriter(writerScope)
+            val written = mutableListOf<String>()
+            val gate = CompletableDeferred<Unit>()
+
+            // The flush of the first detail holds the row at the repository.
+            writer.launch(TARGET) {
+                gate.await()
+                written += "older"
+            }
+            scheduler.runCurrent()
+
+            // The second detail's write is queued behind it — and then its screen goes.
+            writer.launchOn(TARGET, screenScope) { written += "cancelled" }
+            screenScope.cancel()
+            scheduler.runCurrent()
+
+            // The third detail asks for its write.
+            writer.launch(TARGET) { written += "newer" }
+            scheduler.runCurrent()
+
+            assertEquals(
+                emptyList(),
+                written,
+                "the newer write must not overtake the write that is still running",
+            )
+
+            // The held write is released, and the newer one follows it.
+            gate.complete(Unit)
+            scheduler.runCurrent()
+            scheduler.runCurrent()
+
+            assertEquals(
+                listOf("older", "newer"),
+                written,
+                "the writes must land in the order they were asked for",
+            )
+
+            writerScope.cancel()
+        }
 }
 
 /** The target the writes of one task share. */

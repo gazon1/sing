@@ -67,6 +67,14 @@ wait for each other. The queue is a chain of links, and the place in it is taken
 for later cannot overtake one that was asked for earlier, whatever the dispatcher
 does with the two coroutines.
 
+A write that dies — cancelled with its screen, or failed at the repository —
+keeps its place in the chain until the write asked for before it is done. It
+writes nothing, so it is tempting to let the next write past it at once; but the
+write before it may still be running, and the next write would then land *before*
+it. The older value would arrive last and undo the newer edit — the very defect
+the queue is there to prevent. The queue therefore waits for the *predecessor*,
+never for the dead write's own body.
+
 The debounced write of an ordinary edit and the flush of the same task share that
 queue, so a flush that was delayed cannot land after the edit that came after it.
 The flush's two writes (title and description) are issued inside one write, so they
@@ -131,6 +139,9 @@ handler, so the root pop was never previewed.
   and a gated repository, and `TaskDetailDraftWriterTest` holds the order the
   writes were *asked for* in — the two schedulers are driven separately, so the
   write asked for first starts last.
+- A write that dies does not let a newer write overtake one that is still
+  running: `TaskDetailDraftWriterTest` holds it with three writes of one target
+  — a held flush, a cancelled write in the middle, and a newer write behind it.
 - The flush's write lands after the entry is gone, so it reports to nobody — the
   "saved" pulse and the error stay with the screen that is still alive.
   `DraftWriteLifecycleTest` holds both halves of that boundary.
