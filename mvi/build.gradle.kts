@@ -1,3 +1,4 @@
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
@@ -120,7 +121,9 @@ dependencies {
 val verifyDependencyBoundary =
     tasks.register("verifyDependencyBoundary") {
         group = "verification"
-        description = "Fails when :mvi's production graph, on any target, reaches anything but coroutines and lifecycle."
+        description =
+            "Fails when :mvi's production graph, on any target, reaches anything but " +
+            "coroutines and lifecycle."
 
         // Every production source set the module has, not just `commonMain`. A dependency added
         // to `androidMain` or `jvmMain` is on that target's classpath and on its consumers'
@@ -183,14 +186,35 @@ val verifyDependencyBoundary =
 
             graphs.forEachIndexed { index, graph ->
                 val sourceSet = sourceSetNames[index]
-                // `lenient` so one unresolvable coordinate is named instead of aborting
-                // resolution: a boundary check that cannot resolve the graph it is judging must
-                // say so, never report a green over an empty set.
-                val artifacts = graph.get().incoming.artifactView { lenient(true) }.artifacts
+                // The resolved COMPONENT graph, not the resolved artifacts.
+                //
+                // An artifact view enumerates artifacts, and a component that produces
+                // no artifact is invisible to it. A platform/BOM contributes
+                // constraints and no artifact, so
+                //
+                //     implementation(platform("org.example:dependency-platform:1.0"))
+                //
+                // puts a component in the graph that the artifact list never mentions —
+                // and a check built on the artifact list passes over a dependency the
+                // library now has. The component graph names every component that was
+                // resolved, the platform included.
+                //
+                // `resolutionResult` is lenient in the way the artifact view was: a
+                // coordinate that does not resolve comes back as an unresolved
+                // dependency rather than as an exception, so it can be named instead
+                // of aborting resolution. A boundary check that cannot resolve the
+                // graph it is judging must say so, never report a green over an
+                // empty set.
+                val resolution = graph.get().incoming.resolutionResult
+
+                // The root component is this module itself, not a dependency it
+                // reaches: it is in the graph because everything else hangs off it.
+                val rootId = resolution.root.id
 
                 val seen = sortedSetOf<String>()
-                artifacts.artifacts.forEach { artifact ->
-                    val id = artifact.id.componentIdentifier
+                resolution.allComponents.forEach { component ->
+                    val id = component.id
+                    if (id == rootId) return@forEach
                     seen +=
                         if (id is ModuleComponentIdentifier) {
                             "${id.group}:${id.module}"
@@ -212,12 +236,16 @@ val verifyDependencyBoundary =
                 // No variant normalization is needed here: `…ResolvableDependenciesMetadata`
                 // resolves plain module names, and the report this task writes shows it (seven
                 // coordinates, no suffix on any of them).
-                seen.filterNot { coordinate -> coordinate in allowedProductionCoordinates }
+                seen
+                    .filterNot { coordinate -> coordinate in allowedProductionCoordinates }
                     .forEach { problems += "$sourceSet: $it is not in the allowed set" }
 
-                artifacts.failures.forEach { failure ->
-                    problems += "$sourceSet: part of the graph did not resolve — ${failure.message}"
-                }
+                resolution.allDependencies
+                    .filterIsInstance<UnresolvedDependencyResult>()
+                    .forEach { failure ->
+                        val reason = failure.failure?.message ?: failure.attempted.toString()
+                        problems += "$sourceSet: part of the graph did not resolve — $reason"
+                    }
 
                 reportLines += seen.map { "$sourceSet\t$it" }
             }

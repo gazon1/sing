@@ -5,6 +5,11 @@
 # Rule: a line without a live backlog reference is a gate failure (the symbol must have a
 # home in deferred-backlog.md or an ADR before it can be exempted).
 #
+# The second column is the SCOPE of the exemption, not a note: a row exempts the symbol
+# in that file only. A symbol name is not a place — two declarations can share a name in
+# two files, and an exemption that covered every file with that name would hide a
+# genuinely unwired symbol behind an unrelated one.
+#
 # To remove a symbol from this baseline: either wire it into production, or add an entry to
 # deferred-backlog.md and update the reference here.
 #
@@ -15,3 +20,4 @@ ReminderTile | shared/src/commonMain/kotlin/com/singularity/todo/feature/reminde
 TaskVocabulary | shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/logic/TaskVocabulary.kt | the vocabulary registry is read by its drift check and by nothing else in production; it is the thing the check keeps honest, so it has no production caller | docs/decisions/2026-11-06-one-name-one-question.md:one-name-answers-one-question-the-three-vocabularies-are-checked-in-step
 TaskDetailScreenIntrospection | shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/introspection/TaskDetailScreenIntrospection.kt | the reference adapter of the accepted screen-introspection contract: it is the Task Detail implementation of the reusable contract, and the driver that would ask an agent for it is still open — the adapter cannot be wired before the agent knows which screen is open, which the contract decision lists as an open item for issue #3040 | docs/decisions/2026-11-18-the-reusable-screen-introspection-contract.md:consequences
 AgendaScreenIntrospection | shared/src/commonMain/kotlin/com/singularity/todo/feature/agenda/presentation/introspection/AgendaScreenIntrospection.kt | the second adapter of the accepted screen-introspection contract, reached by the cross-screen journeys (#3043); exposing the list through the inspector host is a separate host session, decided against shipping in that issue | docs/decisions/2026-11-22-cross-screen-journeys-and-published-navigation.md:consequences
+CounterViewModel | mvi-consumer/src/commonMain/kotlin/com/singularity/mvi/consumer/CounterViewModel.kt | the consumer fixture's own ViewModel: the module exists to be consumed from the outside, so the only callers of its production code are the module's own tests. It cannot move to test/fakes/ - a consumer module has no test source set in its published artifact, and the fixture's production code IS the thing the fixture publishes. The exemption is scoped to this file, so a CounterViewModel elsewhere is still reported | docs/decisions/2026-11-28-a-second-module-proves-the-mvi-library-boundary.md:consequences
