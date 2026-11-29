@@ -3,6 +3,8 @@ package com.singularity.todo.core.ui.components
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * What a back press means, on a screen that can hold the keyboard.
@@ -28,6 +30,18 @@ class BackActionTest {
             BackAction.Leave,
             backAction(imeVisible = false),
             "a back press with the keyboard closed is the screen's own back press",
+        )
+    }
+
+    @Test
+    fun `a screen whose back is the navigation's back listens only for the keyboard`() {
+        assertTrue(
+            listensForBack(imeVisible = true),
+            "with the keyboard up the back press is the platform's to close it",
+        )
+        assertFalse(
+            listensForBack(imeVisible = false),
+            "with the keyboard down the navigation owns the back press, so the pop can be previewed",
         )
     }
 }

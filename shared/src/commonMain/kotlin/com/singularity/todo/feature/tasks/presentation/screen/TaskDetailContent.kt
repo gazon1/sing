@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +50,7 @@ import com.singularity.todo.core.reminders.ReminderOffsetState
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.BlockedCompletionDialog
-import com.singularity.todo.core.ui.components.ImeAwareBackHandler
+import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
@@ -62,6 +63,7 @@ import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.feature.attachments.AttachmentsIntent
 import com.singularity.todo.feature.attachments.AttachmentsUiEvent
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
+import com.singularity.todo.feature.nav.TasksRoute
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
@@ -150,6 +152,7 @@ import kotlin.time.Instant
 @Composable
 fun TaskDetailContent(
     coordinator: TaskDetailCoordinator,
+    route: TasksRoute.Detail,
     modifier: Modifier = Modifier,
     now: Instant,
 ) {
@@ -290,9 +293,20 @@ fun TaskDetailContent(
     // with the keyboard open it means "close the keyboard" first. The task
     // detail edits its title and its description in place, so a back press
     // that leaves the screen while the keyboard is up throws the edit away.
-    ImeAwareBackHandler {
-        coordinator.flushDraft()
-        navigator.back()
+    //
+    // With the keyboard down, the back press is the navigation's: the screen
+    // does not listen for it, so the navigation can preview the pop and let it
+    // follow the finger. What the screen still owes the pop — the draft that
+    // has to be written before the entry leaves — rides along with it.
+    ImeAwareNavigationBackHandler()
+
+    // The draft has to be written before this screen's entry leaves the stack —
+    // and it is *this entry's* action: the pop that leaves the task detail runs
+    // the task detail's flush, and no other screen's.
+    DisposableEffect(navigator, coordinator, route) {
+        val flushDraft: () -> Unit = { coordinator.flushDraft() }
+        navigator.registerBeforePop(route, flushDraft)
+        onDispose { navigator.unregisterBeforePop(route, flushDraft) }
     }
 
     NotificationHost(
@@ -589,7 +603,7 @@ fun TaskDetailContent(
                         callbacks =
                             TaskEditorCallbacks(
                                 onBack = {
-                                    coordinator.flushDraft()
+                                    // The flush rides along with the pop.
                                     navigator.back()
                                 },
                                 onCheckToggle = { coordinator.onIntent(TaskDetailIntent.Domain.ToggleComplete) },

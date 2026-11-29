@@ -119,6 +119,15 @@ internal class SlotFakes(
      * can be armed, and nothing can appear.
      */
     notificationsSupported: Boolean = true,
+    /**
+     * The task repository the fakes read and write through.
+     *
+     * A factory, so a test can supply a repository that behaves differently — one
+     * that holds a write open, say — and still share the fakes' current user with
+     * it. The user has to be the fakes' own: a row seeded for one user is invisible
+     * to another, so a repository with a different one would read an empty store.
+     */
+    taskRepository: (ProfileAwareCurrentUser) -> FakeTaskRepository = { FakeTaskRepository(explicitCurrentUser = it) },
 ) {
     val scheduler = RecordingReminderScheduler(isSupported = remindersSupported)
     val notifier = FakeNotifier(supported = notificationsSupported)
@@ -127,7 +136,7 @@ internal class SlotFakes(
         FakeProfileAwareCurrentUser(
             authRepository = FakeAuthRepository(Session.Anonymous(TEST_USER)),
         )
-    val taskRepo = FakeTaskRepository(explicitCurrentUser = currentUser)
+    val taskRepo: FakeTaskRepository = taskRepository(currentUser)
     val projectsRepo = FakeProjectsRepository(currentUser = currentUser)
     val tagsRepo = FakeTagsRepository(currentUser = currentUser)
     val checklistRepo = FakeChecklistRepository()

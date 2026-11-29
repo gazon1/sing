@@ -1,0 +1,208 @@
+---
+title: "The back swipe is the navigation's pop"
+date: 2026-11-28
+status: accepted
+tags: [ui, android, navigation, back]
+---
+
+# The back swipe is the navigation's pop
+
+## Context
+
+The task detail registered its own back handler: `ImeAwareBackHandler` →
+`PlatformBackHandler` → `androidx.activity.compose.BackHandler`. Its job was to
+write the draft before the screen left, and to close the keyboard when the
+keyboard was up.
+
+That handler **shadowed the navigation's**. The dispatcher picks one handler per
+press — the overlay tier first, then the default tier, each LIFO — and both the
+activity's `BackHandler` and nav3's `NavigationBackHandler` live in the default
+tier. The navigation installs its handler inside `NavDisplay`, before the scene
+content, so a handler a screen registers later wins.
+
+The consequence was not a broken navigation; it was a *silent* one. The screen's
+handler only implements `onBackCompleted`: the press is delivered when the
+finger is lifted, and nothing moves while the finger moves. The navigation's
+handler — the one that consumes `onBackStarted` / `onBackProgressed` and drives
+`predictivePopTransitionSpec` — never saw the gesture at all. On the task
+detail a back swipe showed no preview and popped at the end.
+
+The nested tasks graph had the same problem one level down: its own
+`SystemBackHandler(enabled = stack.size <= 1)` sat between the scene and the
+navigation's handler, and its action (`onExitGraph(null)` → close → go back) was
+the action the navigation's handler performs anyway.
+
+And the app never received the gesture at all. The platform only delivers
+`onBackStarted` / `onBackProgressed` to an app that opted in; on Android 15
+(API 35) the opt-in is the manifest attribute
+`android:enableOnBackInvokedCallback="true"`, and on Android 16 (API 36) it is
+the default for apps that target SDK 36. Without the attribute the platform
+keeps the legacy handling, draws its own preview and tells the app nothing
+about the gesture — measured on the device: the app's back callback was
+registered as a *non*-animation callback (`mIsAnimationCallback=false`), and
+`CoreBackPreview` drew the platform's own preview instead of the app's.
+
+## Idea
+
+A screen that owns the *meaning* of a back press owns it only when the meaning
+is not the navigation's. When the action **is** the pop, the navigation owns the
+press — and the side effects ride along with the pop instead of replacing it.
+
+## Decision
+
+**The task detail stops listening for the back press — except for the
+keyboard.** `ImeAwareNavigationBackHandler` listens only while the IME is up,
+because a back press with the keyboard up is the platform's to close it, and no
+preview means anything for that. Every other back press is the navigation's,
+and the navigation previews it and lets the pop follow the finger.
+
+**The draft rides along with the pop.** `Nav3State` carries a
+`BeforePopActions` registry; the task detail registers its flush there and
+unregisters it when the screen goes away. The registry runs on both pop paths:
+the app-level pop (`Navigator.goBack`) and the nested graph's pop
+(`TasksNavigator.back`). The registry does not clear itself — a screen that is
+still on the screen owes the next pop its side effect too — and the two paths
+never run it twice, because leaving the nested graph delegates to the app's
+pop instead of running the actions itself.
+
+**The registry is scoped to the entry that is popped.** The app keeps several
+back stacks in use at the same time (`startRoute` and `topLevelRoute`), so a
+global registry would let a pop in one stack write another stack's draft. An
+action is therefore registered under the key of the entry it belongs to, and a
+pop runs the actions of the entry it is leaving — and only those. The keys are
+compared by *identity*, not by value: two stacks can hold two equal routes (the
+same task opened from two places), and each of them is its own entry with its
+own draft.
+
+The two levels meet at a bridge. A screen inside the tasks graph registers its
+action under its own route; the app's pop leaves the graph's *entry* in the
+outer stack. So the graph registers a bridge under the graph's outer key, and
+the bridge runs the actions of the route on top of the graph's stack — the one
+that leaves with it.
+
+**The write the pop asks for does not belong to the screen it belongs to.** The
+flush runs *before* the entry leaves the stack, and then the entry is removed — and
+with it the ViewModel that owns the draft, and the scope that ViewModel cancels. A
+write that was still in flight at that moment would be cancelled with the screen,
+and the edit the person made would be thrown away by the very gesture that was
+supposed to keep it. So the flush's write goes to a scope the application owns
+(`PersistenceScope`): it is created once by the composition root, it is not
+cancelled while the process lives, and the write lands whether or not the screen
+that started it is still there. The flush itself does not block — the navigation
+does not wait for the write, it only guarantees that nobody else can cancel it.
+
+**Only that write outlives the screen.** The debounced writes of an ordinary edit
+stay on the screen's own scope: a write that belongs to the screen is cancelled
+with the screen, and that is the truth about it. Moving every write to the
+application's scope would give an edit that nobody is waiting for the same
+uninterruptible life as the one write the navigation owes — and it would hide the
+difference between "this edit was saved" and "this edit was saved on the way out".
+
+**The flush's two writes do not race each other.** A task in a series has its
+title and its description as *shared* fields, so both of the flush's writes are
+series writes — and both are launched at once. A series write reads the members,
+changes each of them and writes the whole list back, so two of them running at
+the same time both read the members as they were, and the second write silently
+reverts the first one's change: the flush would report success with one of the
+two edits gone. `UpdateTaskSeriesUseCase` therefore serialises its
+read-modify-write with a `Mutex`, the way `UpdateTaskUseCase` does for a single
+row — the second writer reads what the first one wrote. The lock covers that
+use case instance only (DI binds it as a `factory`), so a series write and an
+occurrence write of the same row still do not synchronise with each other.
+
+**A write that outlives the screen does not report to it.** The callbacks a write
+produces — the error and the "saved" pulse — belong to the screen. The flush's
+write lands after the entry is gone, so its outcome is delivered only while the
+screen's scope is still alive; a ViewModel that has been torn down is not told
+about a write it can no longer show.
+
+**The nested graph's own back handler is gone.** It shadowed the navigation's
+handler, and everything it did was already done by the navigation's handler.
+
+**The app opts into the platform's predictive back.** The manifest declares
+`android:enableOnBackInvokedCallback="true"`. Without it there is no gesture to
+preview on Android 15 and older, whatever the navigation does.
+
+**The guard screens keep their handlers.** The task create editor, the note
+editor, the project editor, the search screen and the saved agenda still
+register `ImeAwareBackHandler`: their back press is a *question* ("discard
+changes?"), and a question has no meaningful interactive preview. That is
+accepted, not overlooked. The per-screen state is written down in
+`docs/navigation.md`; the remaining screens get their own issue (#3301).
+
+**The manifest opt-in is app-wide, so the inconsistency is visible.**
+`android:enableOnBackInvokedCallback="true"` changes the back dispatch for the
+whole application, not for the task detail. The screens that still register a
+handler of their own therefore behave differently from the ones that do not —
+which is why #3301 exists rather than a silent half-migration.
+
+## Rationale
+
+The alternative was to forward the gesture progress from the screen's handler to
+the navigation (candidate 2 of issue #3292), which re-introduces exactly the
+coupling the platform seam exists to avoid: a screen would have to know that
+the navigation can preview a pop.
+
+The chosen shape keeps one owner per press. The navigation owns the press; a
+screen owns a *side effect* of the press, and hands it over through a registry
+that the navigation runs. The registry lives on `Nav3State` rather than in a
+new service so that the nested graph reaches it through the composition local
+it already has, and the screen reaches it through the navigator it already has —
+no new wiring in the shell, and the previews keep working (they provide only
+`LocalTasksNavigator`).
+
+The keyboard exception is not a compromise: it is the platform's contract, and
+ADR `2026-10-28-the-back-press-means-what-the-screen-means.md` already decided
+that a back press with the keyboard up closes the keyboard and leaves the
+screen alone.
+
+## Consequences
+
+- A back swipe on the task detail previews the pop and the pop follows the
+  finger.
+- The draft is still written before the entry leaves the stack, on both pop
+  paths, and with the same timing as before (the flush runs at pop time, not
+  after the entry's content has left the composition).
+- The draft's write survives the destruction of the screen that owned it: the flush's
+  write runs on the application's persistence scope, so cancelling the outgoing
+  ViewModel cannot cancel it. `DraftSurvivesThePopTest` holds that with a write that
+  is *in flight* while the entry is destroyed — a write that belonged to the entry
+  would be cancelled with it.
+- The debounced writes of an ordinary edit stay on the screen's scope, so they are
+  cancelled with the screen that typed them; only the flush's write outlives it.
+- A flush that changes both fields of a task in a series keeps both: the two
+  series writes are serialised, so the second one reads what the first one wrote.
+  `FlushKeepsBothFieldsTest` holds this — the repository's read of the series is
+  made slow on purpose, so the two writes of one flush overlap for certain, and
+  without the serialisation one of the two edits is lost.
+- A write that lands after its screen is gone reports to nobody: the error and the
+  "saved" pulse are delivered only while the screen is alive.
+  `DraftWriteLifecycleTest` holds both halves of that boundary.
+- The task editor's guard is untouched: `EditorBackGuardTest` still holds, and
+  the dirty draft still asks.
+- Desktop is unchanged: the seam is a no-op there, and there is no predictive
+  gesture to lose.
+- The device test (`PredictiveBackTest`) holds the interactive behaviour on a
+  gesture-navigation device; the pure decision (`BackActionTest`) and the
+  registry's own tests hold the rest.
+- The behaviour was measured on a realme RMX3938 on Android 15 (API 35) and, with
+  the same test, on emulators for Android 14 (API 34) and Android 16 (API 36). The
+  Android 14 and Android 16 runs are emulator runs, not hardware runs; #3301 still
+  carries the coverage of the remaining screens.
+
+## Links
+
+- `androidApp/src/main/AndroidManifest.xml`
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/ImeAwareBackHandler.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/nav/BeforePopActions.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/nav/Nav3State.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/nav/TasksNavGraph.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/screen/TaskDetailContent.kt`
+- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/TasksNavigatorBackTest.kt`
+- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/GraphExitBridgeTest.kt`
+- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/FlushKeepsBothFieldsTest.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/usecase/UpdateTaskSeries.kt`
+- `androidApp/src/androidTest/kotlin/com/singularity/todo/ui/PredictiveBackTest.kt`
+- `docs/decisions/2026-10-28-the-back-press-means-what-the-screen-means.md`
+- `docs/navigation.md` — "Back handling per screen"
+- issue [#3301](https://github.com/gazon1/sing/issues/3301) — the remaining screens

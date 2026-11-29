@@ -9,13 +9,14 @@ import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskDraftIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailDraft
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailDraftState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.CoroutineScope
 
 /**
  * Inline editing of the task title and description.
@@ -47,7 +48,24 @@ import kotlinx.coroutines.CoroutineScope
 class TaskDraftSlot(
     private val core: TaskCoreDeps,
     private val context: TaskContextDeps,
+    /**
+     * The screen's own scope.
+     *
+     * The debounce and the ordinary writes live here: a write that belongs to the
+     * screen is cancelled with the screen, and that is the truth about it — the
+     * screen is there while the write runs, and gone when it does not.
+     */
     private val scope: CoroutineScope,
+    /**
+     * The scope that owns the write a navigation owes.
+     *
+     * Only the flush that a pop asks for runs here. That write is different: the pop
+     * destroys the screen that typed it, so a write that belonged to that screen
+     * would be cancelled by the very pop that asked for it (#3292). This scope is the
+     * application's, and a write on it finishes whether or not the screen is still
+     * there.
+     */
+    private val persistScope: CoroutineScope,
     private val taskFlow: StateFlow<Task?>,
     private val onError: (String) -> Unit,
     /**
@@ -83,14 +101,14 @@ class TaskDraftSlot(
                     return@collect
                 }
                 val task = taskFlow.value ?: return@collect
-                write(task, edit) { copy(title = edit.title) }
+                write(scope, task, edit) { copy(title = edit.title) }
             }
         }
 
         scope.launch {
             descriptionEdits.debounce(debounceMs).collect { edit ->
                 val task = taskFlow.value ?: return@collect
-                write(task, edit) { withDescriptionHtml(edit.description) }
+                write(scope, task, edit) { withDescriptionHtml(edit.description) }
             }
         }
     }
@@ -102,25 +120,45 @@ class TaskDraftSlot(
      * Title and description describe the *work*, so in a series they belong to
      * every member: a series whose three rows carry three titles says three
      * different things about the same job, and no rule says which is right.
+     *
+     * [writeScope] says whose life the write shares: the screen's for an ordinary
+     * edit, the application's for the write a pop asks for.
      */
     private fun write(
+        writeScope: CoroutineScope,
         task: Task,
         intent: TaskDetailIntent.Domain,
         transform: Task.() -> Task,
-    ) = scope.launch {
+    ) = writeScope.launch {
         val seriesId = task.seriesId
         if (seriesId != null && sharedFieldOf(intent) != null) {
             core.updateSeries
                 .updateSeries(seriesId) { it.transform() }
-                .onFailure { onError("Save failed") }
-                .onSuccess { onSaved() }
+                .onFailure { reportError("Save failed") }
+                .onSuccess { reportSaved() }
         } else {
             core
                 .updateTask(task.id) { it.transform() }
-                .onFailure { onError("Save failed") }
-                .onSuccess { onSaved() }
+                .onFailure { reportError("Save failed") }
+                .onSuccess { reportSaved() }
         }
     }
+
+    /**
+     * Delivers a write's outcome to the screen — while there is a screen.
+     *
+     * The write a pop asks for outlives the screen that typed it: it lands after the
+     * entry is gone, and the screen it belonged to no longer exists. Its callbacks
+     * belong to that screen, so they are dropped rather than delivered to a
+     * ViewModel that has been torn down.
+     */
+    private fun reportToScreen(callback: () -> Unit) {
+        if (scope.isActive) callback()
+    }
+
+    private fun reportError(message: String) = reportToScreen { onError(message) }
+
+    private fun reportSaved() = reportToScreen { onSaved() }
 
     /**
      * Seeds the draft from the loaded task.
@@ -138,20 +176,24 @@ class TaskDraftSlot(
     /**
      * Forces a write of the current draft if it differs from the original, bypassing
      * the debounce. Used on back/navigation so a pending keystroke is not lost.
+     *
+     * The write goes to [persistScope], so it does not wait for the screen: the pop
+     * that flushes the draft destroys the screen it belonged to, and a write that was
+     * a child of that screen's scope would be cancelled by the pop that asked for it.
+     * The write is *started* here and *lands* wherever the application's scope takes
+     * it — the flush does not block, and the navigation does not wait for it.
      */
     fun flush() {
         val task = taskFlow.value ?: return
         val draft = draftState.state.value
         if (draft.title.value.isNotBlank() && draft.title.value != task.title) {
-            scope.launch {
-                write(task, TaskDetailIntent.Domain.TitleChanged(draft.title.value)) { copy(title = draft.title.value) }
+            write(persistScope, task, TaskDetailIntent.Domain.TitleChanged(draft.title.value)) {
+                copy(title = draft.title.value)
             }
         }
         if (draft.description.value != task.descriptionRichHtml) {
-            scope.launch {
-                write(task, TaskDetailIntent.Domain.DescriptionChanged(draft.description.value)) {
-                    withDescriptionHtml(draft.description.value)
-                }
+            write(persistScope, task, TaskDetailIntent.Domain.DescriptionChanged(draft.description.value)) {
+                withDescriptionHtml(draft.description.value)
             }
         }
     }

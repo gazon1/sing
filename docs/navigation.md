@@ -126,7 +126,7 @@ delegates to `Navigator.open`, which resolves via `NavigationPolicy`.
 |---|---|---|
 | Stack persistence | `rememberNavBackStack(navSavedStateConfig(), key)` (process death) | `rememberInMemoryNavBackStack(key)` (ADR `2026-09-16`) |
 | Where the difference lives | the seam `rememberAppNavBackStack` | the same seam, other side |
-| System back gesture | `SystemBackHandler` → the platform's `BackHandler` | `SystemBackHandler` → a no-op |
+| System back gesture | the platform's predictive back — the navigation's own handler (ADR `2026-11-28`) | `SystemBackHandler` → a no-op |
 | ViewModel store per entry | `rememberAppEntryDecorators` | the same — both platforms scope the store per entry |
 | Top-level graph stacks | each graph owns its own | hoisted into the shell's composition (ADR `2026-10-01-desktop-nav-followup`, Bug 3) |
 | `TasksGraph` inner stack | graph dispatch by stack top (ADR `2026-10-03-nav3-backstack-top-vs-start-dispatch`) | seeded `rememberInMemoryNavBackStack` with the requested route — the seed *is* the screen |
@@ -172,6 +172,46 @@ The tasks graph entry is the one exception: it stays in the platform assemblers,
 because the desktop seeds the graph's stack itself — with the route the outer
 graph asked for, so that the right frame renders immediately instead of a
 placeholder under the screen the person asked for.
+
+## Back handling per screen
+
+Android opts into the platform's predictive back app-wide
+(`android:enableOnBackInvokedCallback="true"`), but the *screens* decide who
+answers a back press. A screen that registers a handler of its own shadows the
+navigation's, and the navigation's handler is the one that shows the platform's
+preview — so such a screen stays non-predictive.
+
+| Screen | Answers the back press with | Predictive? |
+|---|---|---|
+| Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in `BeforePopActions` | **yes** |
+| Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no (a question has no preview) |
+| Note editor (`NoteEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
+| Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
+| Saved agenda (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no (same) |
+| Search (`SearchScreen`) | `navigator.back()` behind `ImeAwareBackHandler` | no — not migrated yet (#3301) |
+| The nested graphs of projects, calendar, notes, settings, search, agenda | their own `SystemBackHandler(enabled = stack.size <= 1)` | no — not migrated yet (#3301) |
+
+The IME exception is universal: with the keyboard up, a back press closes the
+keyboard and leaves the screen alone (`ImeAwareBackHandler` /
+`ImeAwareNavigationBackHandler`, ADR `2026-10-28`).
+
+The draft the task detail flushes on the way out is written on
+`PersistenceScope` — an application-lifetime scope, not the screen's. The pop
+destroys the screen the draft belonged to, so a write on the screen's own scope
+would be cancelled by the very pop that asked for it. Only that write outlives the
+screen: the debounced writes of an ordinary edit stay on the screen's scope, and a
+write that lands after its screen is gone reports to nobody.
+
+On a task in a series the flush writes both fields as two series writes, and both
+are launched at once. `UpdateTaskSeriesUseCase` serialises its read-modify-write
+with a `Mutex`, so the second write reads what the first one wrote and neither
+edit is lost (`FlushKeepsBothFieldsTest`).
+
+ADR `2026-11-28` — the back swipe is the navigation's pop. Follow-up issue
+[#3301](https://github.com/gazon1/sing/issues/3301) covers the remaining screens.
+The device test has been run on a realme RMX3938 (Android 15, API 35) and on
+emulators for Android 14 (API 34) and Android 16 (API 36); the two emulator runs
+are not hardware runs.
 
 ## Baseline (B0, 2026-10-04, before policy change)
 

@@ -2,6 +2,7 @@
 
 package com.singularity.todo.feature.tasks.presentation.viewmodel
 
+import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
@@ -70,6 +71,7 @@ class TaskDetailCoordinatorTest {
         taskId = TaskId("t1"),
         crashReporter = crashReporter,
         scope = testScope(scope),
+        persistence = PersistenceScope(scope),
     )
 
     @Test

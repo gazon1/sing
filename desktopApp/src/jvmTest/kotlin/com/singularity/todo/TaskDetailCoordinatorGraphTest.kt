@@ -1,5 +1,6 @@
 package com.singularity.todo
 
+import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
@@ -85,6 +86,7 @@ class TaskDetailCoordinatorGraphTest {
                         taskId = TaskId("graph-test-task-0"),
                         crashReporter = NoOpCrashReportingPort(),
                         scope = testScope(this.backgroundScope),
+                        persistence = PersistenceScope(testScope(this.backgroundScope)),
                     )
                 runCurrent()
                 val state = coordinator.state.value

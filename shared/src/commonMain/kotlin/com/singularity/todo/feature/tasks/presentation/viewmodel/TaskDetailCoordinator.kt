@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel
 
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
+import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.UserId
@@ -103,6 +104,19 @@ class TaskDetailCoordinator(
     private val sourceViewId: SavedAgendaViewId? = null,
     crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
+    /**
+     * The scope that owns the writes that must outlive this screen.
+     *
+     * The draft is flushed by the pop that destroys this screen, so the write it
+     * starts cannot belong to the screen's scope: it would be cancelled with the
+     * entry it is supposed to save (#3292). The application's persistence scope owns
+     * it instead.
+     *
+     * Required, and not defaulted: a default would build a scope here that nothing
+     * owns and nobody cancels, and the ownership of that scope would be invisible at
+     * every other place that constructs a coordinator.
+     */
+    persistence: PersistenceScope,
 ) : MviViewModel<TaskDetailUiState, TaskDetailIntent.Domain, TaskDetailUiEvent>(
         initialState = TaskDetailUiState.Loading,
         diagnostics = AppMviDiagnostics(crashReporter),
@@ -150,6 +164,7 @@ class TaskDetailCoordinator(
             core = deps.core,
             context = deps.context,
             scope = vmScope,
+            persistScope = persistence.scope,
             taskFlow = taskFlow,
             onError = ::reportError,
             // A debounced write is stored without a message of its own: the screen's
@@ -159,7 +174,12 @@ class TaskDetailCoordinator(
             onSaved = { tryEmit(TaskDetailUiEvent.SavedPulse) },
         )
 
-    /** Flushes any pending debounced title/description edits before navigation. */
+    /**
+     * Flushes any pending debounced title/description edits before navigation.
+     *
+     * The write goes to the application's persistence scope, so it lands even though
+     * the pop that asked for it destroys this screen.
+     */
     fun flushDraft() = draft.flush()
 
     private val entity =

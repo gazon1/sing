@@ -36,9 +36,25 @@
       HTTPS is unaffected — this says nothing about certificate validation, and
       every endpoint the app itself hardcodes is https.
     -->
+    <!--
+      `android:enableOnBackInvokedCallback="true"` opts the app into the
+      platform's predictive back.
+
+      On Android 16 (API 36) and newer the attribute is the default for apps
+      that target SDK 36, so it changes nothing there. On Android 15 (API 35)
+      it is the *only* way in: without it the platform keeps the legacy back
+      handling, draws its own preview and never tells the app that a gesture is
+      in progress. Navigation 3 can only animate the previous screen when it
+      receives the gesture's progress, so without this attribute the back
+      gesture pops the screen in one step and shows nothing while the finger
+      moves (issue #3292).
+
+      The attribute is ignored on platforms older than API 33.
+    -->
     <application
         android:name="${appClass}"
         android:allowBackup="true"
+        android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
