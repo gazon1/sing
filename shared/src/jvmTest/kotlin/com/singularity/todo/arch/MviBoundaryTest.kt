@@ -26,7 +26,8 @@ import kotlin.test.assertTrue
 @Tag("slow:konsist")
 class MviBoundaryTest {
     private val root: File =
-        System.getProperty("mvi.root")
+        System
+            .getProperty("mvi.root")
             ?.let(::File)
             ?: error("mvi.root system property is not set — see the jvmTest task config in shared/build.gradle.kts")
 
@@ -36,7 +37,8 @@ class MviBoundaryTest {
 
     private val imports: List<Pair<File, String>> by lazy {
         sources.flatMap { file ->
-            file.readLines()
+            file
+                .readLines()
                 .filter { it.startsWith("import ") }
                 .map { file to it.removePrefix("import ").trim() }
         }
@@ -83,7 +85,11 @@ class MviBoundaryTest {
             )
 
         assertEquals(
-            applicationTypes,
+            // `foreignImports` names the file it refused the import from, so the
+            // expectation carries the same prefix. Comparing against bare FQNs
+            // could never match: the assertion failed on every run, so the rule
+            // it guards was never actually exercised.
+            applicationTypes.map { "${FAKE_SOURCE.name}: $it" },
             foreignImports(applicationTypes.map { FAKE_SOURCE to it }),
             "an application type in the shared package must be refused, or the allow-list is a " +
                 "package prefix again",
@@ -129,8 +135,7 @@ class MviBoundaryTest {
                 // A nested type is owned when its enclosing type is: `Markers.MviIntent` and
                 // `IntentActions.Companion` are the same file's declarations.
                 LIBRARY_TYPES.any { own -> fqn == own || fqn.startsWith("$own.") }
-            }
-            .map { (file, fqn) -> "${file.name}: $fqn" }
+            }.map { (file, fqn) -> "${file.name}: $fqn" }
     }
 
     @Test
