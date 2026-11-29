@@ -44,9 +44,13 @@ import singularity_todo.shared.generated.resources.menu_restore
  *
  * Pure data projection: easy to test, no coordinator/sheet/navigation reads.
  */
-internal fun taskDetailEditorModel(state: TaskDetailEditorState): TaskEditorModel {
-    val ui = state.ui
-    return TaskEditorModel(
+internal fun taskDetailEditorModel(
+    ui: com.singularity.todo.feature.tasks.presentation.state.TaskDetailUi,
+    attachments: List<com.singularity.todo.core.attachments.Attachment>,
+    hasNotificationPermission: Boolean,
+    hiddenProperties: List<TaskOptionalProperty>,
+): TaskEditorModel =
+    TaskEditorModel(
         taskId = ui.task.id,
         priority = ui.task.priority,
         dueDate = ui.task.dueDate,
@@ -64,14 +68,21 @@ internal fun taskDetailEditorModel(state: TaskDetailEditorState): TaskEditorMode
         followsUp = ui.followsUp,
         workflowState = ui.task.workflowState,
         relatedTasks = ui.relatedTasks,
-        attachments = state.attachments.toImmutableList(),
+        attachments = attachments.toImmutableList(),
         someday = ui.task.someday,
         deadline = ui.task.endDate,
         reminderState = ReminderOffsetState.of(ui.reminders.firstOrNull()?.offsetMinutes),
-        notificationsEnabled = state.notificationPermission.hasPermissions,
-        moreParameters = state.hiddenProperties.toImmutableList(),
+        notificationsEnabled = hasNotificationPermission,
+        moreParameters = hiddenProperties.toImmutableList(),
     )
-}
+
+internal fun taskDetailEditorModel(state: TaskDetailEditorState): TaskEditorModel =
+    taskDetailEditorModel(
+        ui = state.ui,
+        attachments = state.attachments,
+        hasNotificationPermission = state.notificationPermission.hasPermissions,
+        hiddenProperties = state.hiddenProperties,
+    )
 
 /**
  * Projects task-detail intents/actions into shared editor callbacks.
