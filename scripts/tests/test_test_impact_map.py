@@ -703,5 +703,86 @@ class BaseContainsHeadTest(unittest.TestCase):
         self.assertTrue(impact.EMPTY_SELECTION.startswith('test-impact-map:'))
 
 
+class MviLibraryRootsTest(unittest.TestCase):
+    """The library's platform source roots are production roots of the map.
+
+    The library publishes ONE surface to every target it is compiled for, so a
+    public declaration written in `jvmMain` or `androidMain` is published just
+    as a `commonMain` one is. A map that does not know the platform root does
+    not select the gate that pins the surface — and the gate that would have
+    said "this is broken" is the one that did not run.
+    """
+
+    PLATFORM_SOURCE_SETS = ('jvmMain', 'androidMain')
+
+    def _path(self, source_set: str) -> str:
+        return f'mvi/src/{source_set}/kotlin/com/singularity/todo/core/ui/Platform.kt'
+
+    def _surface_gate(self) -> impact.TestClass:
+        """The gate that pins the published surface, taken from this repository.
+
+        The gate is the repository's own, not a synthetic one: the promise this
+        test makes is about the gate that actually runs.
+        """
+        gates = [
+            test
+            for test in impact.test_classes()
+            if test.qualified_name.endswith('ConsumerApiVisibilityTest')
+        ]
+        self.assertTrue(gates, 'the repository has no gate that pins the published surface')
+        return gates[0]
+
+    def test_a_platform_source_root_of_the_library_is_production(self):
+        """A source set that holds production code ends in `Main`.
+
+        The rule is the name, so a platform added tomorrow is covered the day
+        it appears; a list written down today would go stale the day a
+        platform is added, and a stale list is a map that quietly stopped
+        looking.
+        """
+        for source_set in self.PLATFORM_SOURCE_SETS:
+            path = self._path(source_set)
+            self.assertTrue(
+                impact._is_production(path),
+                f'{path} is production code',
+            )
+            self.assertEqual(
+                {'commonMain'},
+                impact._roots_for_path(path),
+                f'{path} belongs to the tree of the module\'s commonMain — it is the same '
+                'production code, and a gate that reads one can be broken by the other',
+            )
+
+    def test_a_change_in_a_platform_source_root_selects_the_surface_gate(self):
+        """The gate that pins the published surface has to run.
+
+        A public declaration added to a platform source set is published to
+        every consumer, and the gate that says so is the one that has to run.
+        """
+        gate = self._surface_gate()
+        self.assertEqual(':mvi-consumer:jvmTest', gate.task)
+
+        for source_set in self.PLATFORM_SOURCE_SETS:
+            path = self._path(source_set)
+            selected, reasons = impact.map_tests([path], [gate])
+            self.assertIn(
+                gate.qualified_name,
+                selected,
+                f'a change in {path} must select the gate that pins the published surface',
+            )
+            self.assertTrue(
+                any('reads the whole tree' in reason for reason in reasons),
+                f'the reason says why the gate was selected: {reasons}',
+            )
+
+    def test_a_test_source_set_of_the_library_is_not_production(self):
+        """A source set that holds tests ends in `Test`."""
+        path = 'mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/MviViewModelTest.kt'
+        self.assertFalse(
+            impact._is_production(path),
+            f'{path} holds tests, not production code',
+        )
+
+
 if __name__ == '__main__':
     unittest.main()

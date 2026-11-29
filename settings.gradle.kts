@@ -479,6 +479,10 @@ include(":shared")
 // The reusable MVI runtime (#3270). `:shared` depends on it; it depends on nothing of the
 // application's — no Compose, Koin, Room, Navigation or app error types.
 include(":mvi")
+// The consumer proof for `:mvi` (#3271): a module that depends on `:mvi` and on
+// nothing of the application's. It is the evidence that the runtime is reusable
+// outside `:shared` — a module that only compiles inside this application is not.
+include(":mvi-consumer")
 // The ADR toolchain's dependency chain, innermost first. `:adr-cli` depends on
 // `:adr-core` and never on `:shared` — that edge is what made a markdown lister ship
 // Compose, Room, SQLite and Koog (#522 follow-up). See ADR

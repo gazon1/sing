@@ -89,6 +89,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # `:detekt-rules` is deliberately absent: its rules are instantiated through
 # `RuleSetProvider`, which a call-site scan cannot see, so every finding there would be
 # noise. The test names it as excluded rather than leaving the absence unexplained.
+#
+# `:mvi` and `:mvi-consumer` are here because they are modules of this repository like
+# any other, and a module the gate does not read is a module whose unwired code cannot
+# be reported. The library publishes its surface on purpose, and the fixture's
+# production code is a consumer fixture, so both carry an exemption — scoped to the file
+# the row names, so an exemption cannot hide a same-named symbol anywhere else.
 SOURCE_ROOTS = [
     "shared/src",
     "androidApp/src",
@@ -100,6 +106,8 @@ SOURCE_ROOTS = [
     "core-domain/src",
     "mcp-server/src",
     "import-cli/src",
+    "mvi/src",
+    "mvi-consumer/src",
     "pro/src",
     "tools/unwritten-properties/src",
 ]
@@ -257,6 +265,7 @@ def _check_composable(
 ) -> list[tuple[str, str]]:
     findings: list[tuple[str, str]] = []
     baseline = _load_baseline()
+    files = _load_baseline_files()
     # Build one pattern for all suffixes: ^fun FooScreen(| ... / ^fun FooCard( ...
     alt = "|".join(_COMPOSABLE_SUFFIXES)
     pattern = re.compile(r"^fun ([A-Z]\w*(?:" + alt + r"))\s*\(", re.M)
@@ -273,7 +282,7 @@ def _check_composable(
             # -1: subtract the declaration itself
             refs = len(re.findall(word, corpus)) - 1
             if refs <= 0:
-                kind = "exempt" if name in baseline else "screen"
+                kind = "exempt" if _exemption_covers(baseline, files, name, path) else "screen"
                 findings.append((kind, f"{rel(path)}: {name}() has no call site"))
                 continue
             # Being called is not the question; being called by *shipped* code is.
@@ -284,7 +293,7 @@ def _check_composable(
             # previewed twice, called by nothing but those two previews.
             outside = len(re.findall(word, shipped_corpus)) - 1
             if outside <= 0:
-                kind = "exempt" if name in baseline else "preview-only"
+                kind = "exempt" if _exemption_covers(baseline, files, name, path) else "preview-only"
                 findings.append(
                     (
                         kind,
@@ -570,6 +579,7 @@ def _check_dead_symbol(
     prod_refs, test_refs = pre
     findings: list[tuple[str, str]] = []
     baseline = _load_baseline()
+    files = _load_baseline_files()
 
     prod_sources: dict[pathlib.Path, str] = {
         p: t for p, t in code.items() if not _is_test_source(p)
@@ -584,7 +594,16 @@ def _check_dead_symbol(
             test_count = test_refs.get(name, 0)
             # prod_count <= 1: the declaration itself (1) counts as a reference
             if prod_count <= 1 and test_count > 0:
-                backlog_ref = baseline.get(name, "no backlog entry")
+                exempt = _exemption_covers(baseline, files, name, path)
+                if exempt:
+                    backlog_ref = baseline[name]
+                elif name in baseline:
+                    backlog_ref = (
+                        f"the exemption recorded for {files.get(name, 'another file')} "
+                        f"does not cover this file"
+                    )
+                else:
+                    backlog_ref = "no backlog entry"
                 # Placement, added 2026-10-05 (#191). A class nothing in production
                 # calls, that only tests call, is a test double — and this repository
                 # keeps those in `test/fakes/`, which holds 13 of them. The convention
@@ -603,11 +622,57 @@ def _check_dead_symbol(
                         f"other 13 live; if it cannot move, say why in the entry"
                     )
                 findings.append((
-                    "exempt" if name in baseline else "dead-symbol",
+                    "exempt" if exempt else "dead-symbol",
                     f"{rel(path)}: {name} has {test_count} test reference(s) but "
                     f"{prod_count} production reference(s) — {backlog_ref}{placement}",
                 ))
     return findings
+
+
+def _load_baseline_files() -> dict[str, str]:
+    """Symbol name → the file the exemption was granted for.
+
+    The second column of the baseline is not a note about where the symbol lives — it is
+    the **scope** of the exemption. A symbol name is not a place: two declarations can
+    share one name in two files, and only one of them is the declaration the reviewer
+    looked at. Reading the name alone therefore let an exemption cover a symbol nobody
+    had exempted, in a file nobody had looked at.
+
+    That was not a hypothetical. The consumer fixture's `CounterViewModel` is a test
+    double in a production source set, and its exemption would have covered any symbol
+    of that name anywhere in the tree — which is exactly the shape of a defect this gate
+    exists to find.
+    """
+    path = ROOT / "scripts" / "find-unwired-surfaces-baseline.txt"
+    if not path.exists():
+        return {}
+    result: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("|")
+        if len(parts) >= 2:
+            result[parts[0].strip()] = parts[1].strip()
+    return result
+
+
+def _exemption_covers(
+    baseline: dict[str, str],
+    files: dict[str, str],
+    name: str,
+    path: pathlib.Path,
+) -> bool:
+    """Whether the exemption for `name` covers the declaration in `path`.
+
+    A row that names a file covers that file and nothing else. A row that names no file
+    covers the name everywhere — the shape the baseline had before its second column
+    became load-bearing, kept for the rows that predate it.
+    """
+    if name not in baseline:
+        return False
+    granted_for = files.get(name, "")
+    return granted_for == "" or granted_for == rel(path)
 
 
 def _load_baseline() -> dict[str, str]:
@@ -626,9 +691,8 @@ def _load_baseline() -> dict[str, str]:
     from the exit code. That is what makes the other gate load-bearing — it is the thing
     that stops "add a row" from becoming the answer to every finding.
 
-    Exemption is keyed by symbol name, not by file, because a screen or a class has one
-    home; a same-named symbol elsewhere would be exempt too, which is why the file's own
-    second column records where the exemption was granted.
+    The *reason* is read here; the *scope* is read by `_load_baseline_files`, and the two
+    are put together by `_exemption_covers`.
     """
     path = ROOT / "scripts" / "find-unwired-surfaces-baseline.txt"
     if not path.exists():

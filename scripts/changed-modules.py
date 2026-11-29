@@ -402,6 +402,7 @@ TASKS: ModuleChecks = ModuleChecks({
     'adr-cli': [':adr-cli:test', ':adr-cli:detekt'],
     'core-base': [':core-base:detekt'],
     'mvi': [':mvi:jvmTest', ':mvi:detekt', ':mvi:verifyDependencyBoundary'],
+    'mvi-consumer': [':mvi-consumer:jvmTest', ':mvi-consumer:detekt', ':mvi-consumer:verifyConsumerBoundary'],
     'detekt-rules': [
         ':detekt-rules:test',
         ':detekt-rules:koverVerify',
@@ -419,6 +420,12 @@ TASKS: ModuleChecks = ModuleChecks({
 #: it was deliberately cut off from `:shared`, so a change in `:shared` does not
 #: reach it.
 #:
+#: `:mvi-consumer` depends on `:mvi` and on nothing else, so a change in the
+#: library reaches the consumer and nothing else reaches the consumer. The
+#: consumer's API scan reads the library's sources — in every production source
+#: set, `commonMain` and the platform roots alike — so a change in any of them
+#: has to re-run it.
+#:
 #: A module that is not named here reaches nothing but itself, and that is the
 #: natural reading for a leaf: `:tools:unwritten-properties` is a KSP processor
 #: that no module compiles against, so a change in it breaks it and nothing
@@ -430,7 +437,8 @@ DOWNSTREAM: dict[str, list[str]] = {
     'adr-core': ['adr-core', 'adr-cli', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'core-domain': ['core-domain', 'core-database', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
     'core-database': ['core-database', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
-    'mvi': ['mvi', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
+    'mvi': ['mvi', 'mvi-consumer', 'shared', 'androidApp', 'desktopApp', 'mcp-server'],
+    'mvi-consumer': ['mvi-consumer'],
     'shared': ['shared', 'androidApp', 'desktopApp', 'mcp-server', 'import-cli'],
     'desktopApp': ['desktopApp'],
     'androidApp': ['androidApp'],
@@ -452,6 +460,7 @@ DETEKT_CONSUMERS: list[str] = [
     ':androidApp:detekt',
     ':core-base:detekt',
     ':mvi:detekt',
+    ':mvi-consumer:detekt',
     ':adr-core:detekt',
     ':adr-cli:detekt',
 ]
@@ -508,6 +517,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'core-database': [':core-database:compileKotlinJvm'],
     'core-base': [':core-base:compileKotlinJvm', ':core-base:compileTestKotlinJvm'],
     'mvi': [':mvi:compileKotlinJvm', ':mvi:compileTestKotlinJvm'],
+    'mvi-consumer': [':mvi-consumer:compileKotlinJvm', ':mvi-consumer:compileTestKotlinJvm'],
     'adr-core': [':adr-core:compileKotlinJvm', ':adr-core:compileTestKotlinJvm'],
     'adr-cli': [':adr-cli:compileKotlin', ':adr-cli:compileTestKotlin'],
     'detekt-rules': [':detekt-rules:compileKotlin', ':detekt-rules:compileTestKotlin'],

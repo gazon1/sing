@@ -989,6 +989,9 @@ jobs:
             :desktopApp:test \
             :mcp-server:test \
             :detekt-rules:test \
+            :mvi:jvmTest \
+            :mvi-consumer:jvmTest \
+            :mvi-consumer:testAndroidHostTest \
             :tools:unwritten-properties:test \
             -Ptest.population="$TEST_POPULATION" \
             -Pcoverage.enabled=false \
@@ -997,6 +1000,29 @@ jobs:
             ${{ github.event_name == 'pull_request' && '-Dretry.failOnPassedAfterRetry=false' || '' }} \
             ${{ github.event_name != 'pull_request' && '-Dretry.failOnPassedAfterRetry=true' || '' }} \
             2>&1 | tee build.log
+
+      # The library boundaries.
+      #
+      # Two checks, one for each module of the pair: `:mvi`'s own production graph
+      # reaches nothing but coroutines and lifecycle, and the consumer fixture
+      # reaches nothing but `:mvi`. An import list cannot see a dependency nobody
+      # has used yet, so the checks read the resolved graph — and a check that only
+      # a developer can run is a check that does not run.
+      #
+      # Their own invocation, with the configuration cache off: both tasks resolve
+      # dependency graphs, which is only knowable at execution time, so they are
+      # incompatible with the configuration cache — and an incompatible task in a
+      # build discards the cache entry for the WHOLE invocation. Running them
+      # apart keeps the suite above cached, and says plainly that these two tasks
+      # are the ones that cannot be.
+      - name: MVI library boundaries
+        run: |
+          set -o pipefail
+          ./gradlew --no-configuration-cache --no-parallel \
+            :mvi:verifyDependencyBoundary \
+            :mvi-consumer:verifyConsumerBoundary \
+            -Pcoverage.enabled=false \
+            2>&1 | tee mvi-boundaries.log
 
       # The Allure report.
       #

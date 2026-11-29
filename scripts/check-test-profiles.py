@@ -79,6 +79,13 @@ such source set cannot produce testcases at all. That is how
 `:androidApp:test` — which is NO-SOURCE, and runs zero tests — stays out of
 the expectations without a special case in the rule.
 
+One task is judged by its target rather than by its source sets:
+`testAndroidHostTest` exists only where the module declares an Android target
+with a host test. A module whose suite lives in `commonTest` runs that suite on
+the Android target *if it has one*, and the source set alone does not make the
+task exist — so naming the task where the target is missing is a finding of its
+own.
+
 Usage:
   python3 scripts/check-test-profiles.py [--verbose]
 
@@ -141,13 +148,48 @@ INCLUDE = re.compile(r'include\("(:[^"]+)"\)')
 #: that is the whole reason `:androidApp:test` — NO-SOURCE, zero tests — does
 #: not have to be declared by any profile. The table is small on purpose: it
 #: names the source sets this repository actually has.
+#:
+#: `testAndroidHostTest` draws from `commonTest` as well as `androidHostTest`:
+#: the Android host test compiles the common test sources, so a module whose
+#: suite lives in `commonTest` runs it on the Android target without an
+#: `androidHostTest` source set of its own. `:mvi-consumer` is that module, and
+#: a table that knew only `androidHostTest` could not see that its suite runs
+#: there at all.
 TASK_SOURCE_SETS: dict[str, tuple[str, ...]] = {
     "test": ("test", "jvmTest", "commonTest"),
     "jvmTest": ("jvmTest", "commonTest"),
     "archTest": ("jvmTest",),
-    "testAndroidHostTest": ("androidHostTest",),
+    "testAndroidHostTest": ("androidHostTest", "commonTest"),
     "connectedDebugAndroidTest": ("androidTest",),
 }
+
+#: The tasks whose existence is tied to a target the module has to declare, not to
+#: a source set the module happens to have.
+#:
+#: `testAndroidHostTest` is the one: the task exists only where the module declares
+#: an Android target with a host test. A module whose suite lives in `commonTest`
+#: runs it on the Android target *if it has one* — the source set says which
+#: sources the task draws from, not that the task exists. A table that read
+#: "the task draws from `commonTest`" as "the module has the task" would make a
+#: module without an Android target look like one that can run the task.
+TARGET_BACKED_TASKS = frozenset({"testAndroidHostTest"})
+
+#: How a module declares an Android target with a host test. The Kotlin DSL spells
+#: it `withHostTest { }`; the builder variant is the same declaration. The Groovy
+#: DSL spells it `withHostTest()` — the same word, so the same reading serves both.
+HOST_TEST_TARGET = re.compile(r"\bwithHostTest(?:Builder)?\b")
+
+#: The comments of a Kotlin build script. A comment says what somebody wished the
+#: module did; the code says what it does — the same rule the script reader applies
+#: to Python.
+KOTLIN_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+KOTLIN_LINE_COMMENT = re.compile(r"//[^\n]*")
+
+#: A string literal in a build script. A literal is text, not a declaration: a note
+#: that says "the host test used to be declared here" must not be read as the
+#: declaration itself. The raw forms are matched first, because they span lines.
+KOTLIN_RAW_STRING = re.compile(r'(?:"{3}|\'{3})[\s\S]*?(?:"{3}|\'{3})')
+KOTLIN_LINE_STRING = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')
 
 #: The source sets that count as "this module has tests at all".
 TEST_SOURCE_SETS = ("test", "jvmTest", "commonTest", "androidTest", "androidHostTest")
@@ -194,6 +236,59 @@ def _has_tests(module: str, task: str) -> bool:
     if wanted is None:
         return any((base / "src" / name).is_dir() for name in TEST_SOURCE_SETS)
     return any((base / "src" / name).is_dir() for name in wanted)
+
+
+def _kotlin_code(text: str) -> str:
+    """The Kotlin source without its comments and without its string literals.
+
+    A comment says what somebody wished the module did; the code says what it
+    does. A string literal is text too — a note that names `withHostTest` is not
+    a declaration of it.
+    """
+    without_blocks = KOTLIN_BLOCK_COMMENT.sub(" ", text)
+    without_lines = KOTLIN_LINE_COMMENT.sub(" ", without_blocks)
+    without_raw = KOTLIN_RAW_STRING.sub(" ", without_lines)
+    return KOTLIN_LINE_STRING.sub(" ", without_raw)
+
+
+def _declares_android_host_test(module: str) -> bool:
+    """Does the module declare an Android target with a host test?
+
+    The declaration is what makes the task exist. A module without one has no
+    `testAndroidHostTest` task at all, whatever source sets it has.
+
+    Both DSLs are read: the Kotlin one (`build.gradle.kts`) and the Groovy one
+    (`build.gradle`). The word is the same in both — `withHostTest { }` and
+    `withHostTest()` — so one reading serves both.
+    """
+    base = _module_dir(module)
+    for name in ("build.gradle.kts", "build.gradle"):
+        script = base / name
+        if not script.is_file():
+            continue
+        try:
+            text = script.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if HOST_TEST_TARGET.search(_kotlin_code(text)):
+            return True
+    return False
+
+
+def _missing_target(module: str, task: str) -> str | None:
+    """Why the task cannot exist in this module, or `None`.
+
+    `None` means the task may exist. A string is the finding: the task is named
+    somewhere, and the module does not declare the target that would make it.
+    """
+    if task not in TARGET_BACKED_TASKS:
+        return None
+    if _declares_android_host_test(module):
+        return None
+    return (
+        f"the module {module!r} declares no Android target with a host test — the task "
+        f"does not exist there, and a `commonTest` source set does not make it exist"
+    )
 
 
 def _task_module(token: str) -> tuple[str, str] | None:
@@ -477,6 +572,10 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
                 module, task = parsed
                 if module not in projects:
                     continue
+                missing = _missing_target(module, task)
+                if missing is not None:
+                    violations.append(f"{location}: the test task {token!r} runs, and {missing}")
+                    continue
                 if not _has_tests(module, task):
                     continue
                 run_tasks.setdefault(token.lstrip(":"), []).append(location)
@@ -489,6 +588,10 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
     for task in sorted(declared_all):
         module = task.rsplit(":", 1)[0]
         if module in wg.PSEUDO_MODULES:
+            continue
+        missing = _missing_target(module, task.rsplit(":", 1)[1])
+        if missing is not None:
+            violations.append(f"the profile 'all' declares the task {task!r}, and {missing}")
             continue
         if task not in run_tasks and not _script_mentions(task):
             violations.append(

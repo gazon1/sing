@@ -317,6 +317,116 @@ class ProfilesGateTest(unittest.TestCase):
         )
 
 
+class AndroidHostTestTargetTest(unittest.TestCase):
+    """The host-test task exists only where the module declares the target.
+
+    `commonTest` says which sources the task draws from, not that the task
+    exists. A module without an Android target has no `testAndroidHostTest`
+    task at all, and a table that reads the source set as the task's existence
+    makes such a module look like one that can run it.
+    """
+
+    def setUp(self) -> None:
+        mod.wg.load_profiles.cache_clear()
+        mod.wg.load_populations.cache_clear()
+
+    def _repo(self, build_file: str | None, file_name: str = "build.gradle.kts") -> FakeRepo:
+        repo = FakeRepo(
+            settings=SETTINGS + 'include(":lib")\n',
+            source_sets=dict(DEFAULT_SOURCE_SETS, **{"lib": ("commonTest",)}),
+        )
+        if build_file is not None:
+            (repo.root / "lib").mkdir(parents=True, exist_ok=True)
+            (repo.root / "lib" / file_name).write_text(build_file, encoding="utf-8")
+        repo.point_the_gate_at()
+        return repo
+
+    def test_common_test_alone_does_not_imply_the_host_test_task(self) -> None:
+        self._repo(None)
+        self.assertIsNotNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "a module with a commonTest source set and no Android target has no host-test task",
+        )
+
+    def test_a_declared_host_test_target_provides_the_task(self) -> None:
+        self._repo("android {\n    withHostTest {}\n}\n")
+        self.assertIsNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "the module declares the target, so the task exists",
+        )
+
+    def test_the_builder_variant_declares_the_target_too(self) -> None:
+        self._repo("android {\n    withHostTestBuilder {}\n}\n")
+        self.assertIsNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "the builder variant is the same declaration written another way",
+        )
+
+    def test_a_groovy_declaration_provides_the_task(self) -> None:
+        self._repo("android {\n    withHostTest()\n}\n", file_name="build.gradle")
+        self.assertIsNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "the Groovy DSL spells the same declaration, so it must be read the same way",
+        )
+
+    def test_a_groovy_builder_declaration_provides_the_task(self) -> None:
+        self._repo("android {\n    withHostTest {}\n}\n", file_name="build.gradle")
+        self.assertIsNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "the Groovy DSL spells the same declaration, so it must be read the same way",
+        )
+
+    def test_a_comment_is_not_a_declaration(self) -> None:
+        self._repo("// the host test used to be declared here\n")
+        self.assertIsNotNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "a comment says what somebody wished the module did, not what it does",
+        )
+
+    def test_a_string_literal_is_not_a_declaration(self) -> None:
+        self._repo('val note = "the host test used to be declared here"\n')
+        self.assertIsNotNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "a string literal is text, not a declaration — a note that names the task must not "
+            "make the gate believe the module declares it",
+        )
+
+    def test_a_string_literal_naming_the_declaration_is_not_a_declaration(self) -> None:
+        self._repo('val note = "we should call withHostTest here"\n')
+        self.assertIsNotNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "a string literal is text, not a declaration — the word inside it is not the word "
+            "in the code",
+        )
+
+    def test_a_groovy_string_literal_is_not_a_declaration(self) -> None:
+        self._repo(
+            "def note = 'we should call withHostTest here'\n",
+            file_name="build.gradle",
+        )
+        self.assertIsNotNone(
+            mod._missing_target("lib", "testAndroidHostTest"),
+            "a string literal is text, not a declaration — the word inside it is not the word "
+            "in the code",
+        )
+
+    def test_a_host_test_task_in_a_module_without_the_target_is_a_finding(self) -> None:
+        workflow = WORKFLOW.replace(
+            ":shared:jvmTest :desktopApp:test",
+            ":shared:jvmTest :desktopApp:test :lib:testAndroidHostTest",
+        )
+        repo = FakeRepo(
+            workflow=workflow,
+            settings=SETTINGS + 'include(":lib")\n',
+            source_sets=dict(DEFAULT_SOURCE_SETS, **{"lib": ("commonTest",)}),
+        )
+        violations = repo.violations()
+        self.assertTrue(
+            any("lib:testAndroidHostTest" in v and "host test" in v for v in violations),
+            f"the task in a module without the target was not called out: {violations}",
+        )
+
+
 class EvidenceConditionTest(unittest.TestCase):
     """The evidence of a run survives the cancellation of the job."""
 

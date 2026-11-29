@@ -95,6 +95,30 @@ hooks {
         check = "./gw :mvi:verifyDependencyBoundary --quiet"
       }
 
+      // The consumer proof (#3271): the fixture's own suite, and the check that
+      // the fixture reaches nothing but `:mvi`. Both are the evidence the library
+      // is reusable — a module whose tests nobody runs proves nothing.
+      ["mvi-consumer:jvmTest"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :mvi-consumer:jvmTest --quiet -Pcoverage.enabled=false"
+      }
+
+      // The same suite on the Android target: the fixture's tests live in
+      // `commonTest`, so the host test runs them on the Android toolchain too.
+      // "It compiles for Android" is a weaker claim than "its checks pass there".
+      ["mvi-consumer:testAndroidHostTest"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :mvi-consumer:testAndroidHostTest --quiet -Pcoverage.enabled=false"
+      }
+
+      ["mvi-consumer:verifyConsumerBoundary"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :mvi-consumer:verifyConsumerBoundary --quiet"
+      }
+
       ["affected tests"] {
         exclusive = true
         profiles = List("!full")
@@ -180,7 +204,7 @@ hooks {
       ["detekt"] {
         exclusive = true
         profiles = List("full")
-        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt --quiet"
+        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt :mvi:detekt :mvi-consumer:detekt --quiet"
       }
 
       ["detekt (changed files only)"] {
