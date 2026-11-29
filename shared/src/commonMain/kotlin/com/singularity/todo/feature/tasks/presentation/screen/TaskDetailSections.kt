@@ -39,6 +39,7 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.LogbookEnt
 import com.singularity.todo.feature.timetracking.domain.model.TaskTimeSlotState
 import com.singularity.todo.feature.timetracking.presentation.components.TimeTrackingSection
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.datetime.LocalDate
 import org.koin.compose.koinInject
@@ -62,8 +63,8 @@ internal data class TaskDetailRelations(
 internal data class TaskDetailSectionsModel(
     val taskId: TaskId,
     val relations: TaskDetailRelations,
-    val visibleProperties: Set<TaskOptionalProperty>,
-    val expandedProperties: Set<TaskOptionalProperty>,
+    val visibleProperties: ImmutableSet<TaskOptionalProperty>,
+    val expandedProperties: ImmutableSet<TaskOptionalProperty>,
     val tags: ImmutableList<Tag>,
     val recurrence: RecurrenceSpec?,
     val dueDate: LocalDate?,

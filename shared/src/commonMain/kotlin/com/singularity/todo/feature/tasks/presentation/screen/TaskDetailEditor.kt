@@ -10,13 +10,10 @@ import com.singularity.todo.core.attachments.Attachment
 import com.singularity.todo.core.files.FilePickPurpose
 import com.singularity.todo.core.files.rememberAppFilePicker
 import com.singularity.todo.core.linkpreview.LinkPreviewState
-import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.core.notifications.NotificationPermissionRequester
 import com.singularity.todo.core.notifications.NotificationSettingsPort
 import com.singularity.todo.core.notifications.rememberNotificationPermissionRequester
 import com.singularity.todo.core.platform.TimeZoneProvider
-import com.singularity.todo.core.reminders.ReminderOffsetState
-import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
@@ -26,13 +23,14 @@ import com.singularity.todo.feature.attachments.AttachmentsUiEvent
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailExtras
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
+import com.singularity.todo.feature.tasks.presentation.components.detail.RelatedTaskItemUi
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorContent
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskLinkPreview
-import com.singularity.todo.feature.tasks.presentation.components.detail.RelatedTaskItemUi
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskOptionalProperty
 import com.singularity.todo.feature.tasks.presentation.components.detail.hiddenOptionalProperties
 import com.singularity.todo.feature.tasks.presentation.components.detail.rememberSavedOptionalProperties
@@ -40,10 +38,11 @@ import com.singularity.todo.feature.tasks.presentation.nav.LocalTasksNavigator
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUi
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
-import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.feature.timetracking.domain.model.hasTrackedTime
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.channels.Channel
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -161,12 +160,12 @@ internal data class TaskDetailEditorState(
     val timeZone: TimeZone,
     val notificationPermission: NotificationPermissionRequester,
     val notificationSettings: NotificationSettingsPort,
-    val attachments: List<Attachment>,
+    val attachments: ImmutableList<Attachment>,
     val pickAttachment: () -> Unit,
     val internalLinkRepo: InternalLinkRepository,
-    val visibleProperties: Set<TaskOptionalProperty>,
-    val hiddenProperties: List<TaskOptionalProperty>,
-    val expandedProperties: Set<TaskOptionalProperty>,
+    val visibleProperties: ImmutableSet<TaskOptionalProperty>,
+    val hiddenProperties: ImmutableList<TaskOptionalProperty>,
+    val expandedProperties: ImmutableSet<TaskOptionalProperty>,
     val relations: TaskDetailRelations,
     val onToggleSection: (TaskOptionalProperty) -> Unit,
     val onMoreParameterSelected: (TaskOptionalProperty) -> Unit,
@@ -176,6 +175,81 @@ internal data class TaskDetailEditorState(
     val sectionsModel: TaskDetailSectionsModel,
     val sectionsActions: TaskDetailSectionsActions,
 )
+
+/**
+ * Which of the optional properties are on the screen, and which of them are open.
+ *
+ * The collections are persistent: the composable that hands them over must be
+ * able to skip itself, and only a persistent collection lets the Compose
+ * compiler decide that.
+ */
+internal data class TaskDetailVisibility(
+    val visibleProperties: ImmutableSet<TaskOptionalProperty>,
+    val hiddenProperties: ImmutableList<TaskOptionalProperty>,
+    val expandedProperties: ImmutableSet<TaskOptionalProperty>,
+)
+
+/**
+ * The screen state of the optional sections: which properties the user has
+ * revealed, and which of the revealed ones are open.
+ */
+internal data class TaskDetailPropertyToggles(
+    val revealedProperties: Set<TaskOptionalProperty>,
+    val expandedProperties: Set<TaskOptionalProperty>,
+    val onToggleSection: (TaskOptionalProperty) -> Unit,
+    val onMoreParameterSelected: (TaskOptionalProperty) -> Unit,
+)
+
+@Composable
+private fun rememberTaskDetailPropertyToggles(taskId: TaskId): TaskDetailPropertyToggles {
+    // The properties the user has added through the `+ Ещё` sheet, and the
+    // sections that are open. Both are screen state, not task state: saved so a
+    // rotation does not drop what the user just revealed.
+    var revealedProperties by rememberSavedOptionalProperties(taskId)
+    var expandedProperties by rememberSavedOptionalProperties(taskId)
+
+    val onToggleSection: (TaskOptionalProperty) -> Unit = { property ->
+        expandedProperties = expandedProperties.toggled(property)
+    }
+
+    // Picking a property puts it on the screen and opens it. A sheet that
+    // opened on top of the picker would be the wrong sheet, so nothing opens
+    // by itself here; WorkflowState is a row, not a section.
+    val onMoreParameterSelected: (TaskOptionalProperty) -> Unit = { property ->
+        revealedProperties = revealedProperties + property
+        if (property != TaskOptionalProperty.WorkflowState) {
+            expandedProperties = expandedProperties + property
+        }
+    }
+
+    return TaskDetailPropertyToggles(
+        revealedProperties = revealedProperties,
+        expandedProperties = expandedProperties,
+        onToggleSection = onToggleSection,
+        onMoreParameterSelected = onMoreParameterSelected,
+    )
+}
+
+/**
+ * One owner for visibility: a section with content is on the screen, the
+ * `+ Ещё` sheet offers exactly the ones that are not.
+ *
+ * The collections are built here rather than in the composable, so the
+ * composable hands over the very instance it owns.
+ */
+private fun taskDetailVisibility(
+    hasContent: Set<TaskOptionalProperty>,
+    revealed: Set<TaskOptionalProperty>,
+    expanded: Set<TaskOptionalProperty>,
+): TaskDetailVisibility {
+    val hidden = hiddenOptionalProperties(hasContent = hasContent, revealed = revealed).toImmutableList()
+    val visible = (TaskOptionalProperty.entries.toSet() - hidden.toSet()).toImmutableSet()
+    return TaskDetailVisibility(
+        visibleProperties = visible,
+        hiddenProperties = hidden,
+        expandedProperties = expanded.toImmutableSet(),
+    )
+}
 
 @Composable
 private fun rememberTaskDetailEditorState(
@@ -193,36 +267,15 @@ private fun rememberTaskDetailEditorState(
     TaskDetailAttachmentEvents(attachmentsVm = attachmentsVm, notifications = context.notifications)
     val pickAttachment = rememberAttachmentPicker(attachmentsVm = attachmentsVm, taskId = ui.task.id)
 
-    // The properties the user has added through the `+ Ещё` sheet, and the
-    // sections that are open. Both are screen state, not task state: saved so a
-    // rotation does not drop what the user just revealed.
-    var revealedProperties by rememberSavedOptionalProperties(ui.task.id)
-    var expandedProperties by rememberSavedOptionalProperties(ui.task.id)
-
-    val toggleSection: (TaskOptionalProperty) -> Unit = { property ->
-        expandedProperties = expandedProperties.toggled(property)
-    }
-
-    // Picking a property puts it on the screen and opens it. A sheet that
-    // opened on top of the picker would be the wrong sheet, so nothing opens
-    // by itself here; WorkflowState is a row, not a section.
-    val onMoreParameterSelected: (TaskOptionalProperty) -> Unit = { property ->
-        revealedProperties = revealedProperties + property
-        if (property != TaskOptionalProperty.WorkflowState) {
-            expandedProperties = expandedProperties + property
-        }
-    }
-
+    val toggles = rememberTaskDetailPropertyToggles(ui.task.id)
     val relations = rememberTaskRelations(ui)
 
-    // One owner for visibility: a section with content is on the screen, the
-    // `+ Ещё` sheet offers exactly the ones that are not.
-    val hiddenProperties =
-        hiddenOptionalProperties(
+    val visibility =
+        taskDetailVisibility(
             hasContent = propertiesWithContent(ui, attachments, relations.items),
-            revealed = revealedProperties,
+            revealed = toggles.revealedProperties,
+            expanded = toggles.expandedProperties,
         )
-    val visibleProperties = TaskOptionalProperty.entries.toSet() - hiddenProperties.toSet()
 
     val timeZone: TimeZone = koinInject<TimeZoneProvider>().current()
     val notificationPermission = rememberNotificationPermissionRequester()
@@ -231,64 +284,22 @@ private fun rememberTaskDetailEditorState(
 
     val sectionAttachments = remember(attachments) { attachments.toImmutableList() }
     val sectionsModel =
-        TaskDetailSectionsModel(
-            taskId = ui.task.id,
+        taskDetailSectionsModel(
+            ui = ui,
             relations = relations,
-            visibleProperties = visibleProperties,
-            expandedProperties = expandedProperties,
-            tags = ui.tags,
-            recurrence = ui.task.recurrence,
-            dueDate = ui.task.dueDate,
-            checklist = ui.checklist,
-            subtasks = ui.subtasks,
+            visibleProperties = visibility.visibleProperties,
+            expandedProperties = visibility.expandedProperties,
             attachments = sectionAttachments,
-            linkedNotes = ui.linkedNotes,
-            linkedTasks = ui.linkedTasks,
-            seriesMembers = ui.seriesMembers,
-            timeSlotState = ui.timeSlotState,
-            logbookEntries = ui.logbookEntries,
             now = context.now,
         )
     val sectionsActions =
-        TaskDetailSectionsActions(
-            onShowRelationsSheet = { context.sheets.show(TaskEditorSheet.Dependencies) },
-            onSetDependencyRelations = {
-                coordinator.onIntent(TaskDetailIntent.Domain.SetDependencyRelations(it))
-            },
-            onOpenTask = { navigator.openDetail(it) },
-            onRemoveTag = { coordinator.onIntent(TaskDetailIntent.Domain.RemoveTag(it)) },
-            onToggleChecklistItem = {
-                coordinator.onIntent(TaskDetailIntent.Domain.ToggleChecklistItem(it))
-            },
-            onDeleteChecklistItem = {
-                coordinator.onIntent(TaskDetailIntent.Domain.DeleteChecklistItem(it))
-            },
-            onAddChecklistItem = {
-                coordinator.onIntent(TaskDetailIntent.Domain.AddChecklistItem(it))
-            },
-            onMoveChecklistItem = { id, direction ->
-                coordinator.onIntent(TaskDetailIntent.Domain.MoveChecklistItem(id, direction))
-            },
-            onToggleSubtask = { coordinator.onIntent(TaskDetailIntent.Domain.ToggleSubtask(it)) },
-            onDeleteSubtask = { coordinator.onIntent(TaskDetailIntent.Domain.DeleteSubtask(it)) },
-            onAddSubtask = { coordinator.onIntent(TaskDetailIntent.Domain.AddSubtask(it)) },
-            onMoveSubtask = { task, direction ->
-                coordinator.onIntent(TaskDetailIntent.Domain.MoveSubtask(task.id, direction))
-            },
-            onShowAttachmentsSheet = { context.sheets.show(TaskEditorSheet.Attachments) },
-            onDeleteAttachment = { attachmentsVm.onIntent(AttachmentsIntent.Delete(it)) },
-            onOpenAttachment = { navigator.openAttachment(it) },
-            onOpenNote = { navigator.openNote(it) },
-            onCreateNoteForTask = { navigator.openCreateNote(it) },
-            onApplyToAllOccurrences = {
-                coordinator.onIntent(TaskDetailIntent.Domain.ApplyToAllOccurrences)
-            },
-            onDetachFromSeries = { coordinator.onIntent(TaskDetailIntent.Domain.DetachFromSeries) },
-            onDeleteSeries = { coordinator.onIntent(TaskDetailIntent.Domain.DeleteSeries) },
-            onStartTimeTracking = { coordinator.onIntent(TaskDetailIntent.Domain.Start) },
-            onStopTimeTracking = { coordinator.onIntent(TaskDetailIntent.Domain.Stop) },
+        taskDetailSectionsActions(
+            onIntent = { coordinator.onIntent(it) },
+            onAttachmentIntent = { attachmentsVm.onIntent(it) },
+            showSheet = { context.sheets.show(it) },
+            navigator = navigator,
             onShowTimeEntrySheet = overlays.onShowTimeEntrySheet,
-            onToggleSection = toggleSection,
+            onToggleSection = toggles.onToggleSection,
         )
 
     return TaskDetailEditorState(
@@ -299,15 +310,15 @@ private fun rememberTaskDetailEditorState(
         timeZone = timeZone,
         notificationPermission = notificationPermission,
         notificationSettings = notificationSettings,
-        attachments = attachments,
+        attachments = sectionAttachments,
         pickAttachment = pickAttachment,
         internalLinkRepo = internalLinkRepo,
-        visibleProperties = visibleProperties,
-        hiddenProperties = hiddenProperties,
-        expandedProperties = expandedProperties,
+        visibleProperties = visibility.visibleProperties,
+        hiddenProperties = visibility.hiddenProperties,
+        expandedProperties = visibility.expandedProperties,
         relations = relations,
-        onToggleSection = toggleSection,
-        onMoreParameterSelected = onMoreParameterSelected,
+        onToggleSection = toggles.onToggleSection,
+        onMoreParameterSelected = toggles.onMoreParameterSelected,
         onAskAi = overlays.onShowAiSheet,
         onShowTimeEntrySheet = overlays.onShowTimeEntrySheet,
         attachmentsVm = attachmentsVm,
