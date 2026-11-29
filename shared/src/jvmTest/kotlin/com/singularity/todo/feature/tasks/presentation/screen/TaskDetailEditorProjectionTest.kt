@@ -17,6 +17,7 @@ import com.singularity.todo.feature.reminders.ReminderType
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tags.TagId
+import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -25,6 +26,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.feature.tasks.domain.state.ScheduleChange
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
+import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorMenuItem
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskOptionalProperty
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUi
@@ -36,13 +38,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
-import org.junit.jupiter.api.Tag as JUnitTag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import org.junit.jupiter.api.Tag as JUnitTag
 
 @JUnitTag("fast")
 class TaskDetailEditorProjectionTest {
@@ -148,18 +150,19 @@ class TaskDetailEditorProjectionTest {
     }
 
     @Test
-    fun `internal link search returns notes then tasks`() = runTest {
-        val repo =
-            FakeInternalLinkRepository(
-                notes = listOf(note("n1", "Note A")),
-                tasks = listOf(task(id = "t1", title = "Task A")),
-            )
+    fun `internal link search returns notes then tasks`() =
+        runTest {
+            val repo =
+                FakeInternalLinkRepository(
+                    notes = listOf(note("n1", "Note A")),
+                    tasks = listOf(task(id = "t1", title = "Task A")),
+                )
 
-        val results = searchTaskDetailInternalLinks(repo, "a")
+            val results = searchTaskDetailInternalLinks(repo, "a")
 
-        assertEquals(listOf("n1", "t1"), results.map { it.id })
-        assertEquals(listOf("Note A", "Task A"), results.map { it.title })
-    }
+            assertEquals(listOf("n1", "t1"), results.map { it.id })
+            assertEquals(listOf("Note A", "Task A"), results.map { it.title })
+        }
 
     @Test
     fun `callbacks wire schedule reminder and attachment actions`() {
@@ -243,46 +246,10 @@ class TaskDetailEditorProjectionTest {
     }
 
     @Test
-    fun `callbacks wire rows navigation permissions and menu actions`() {
-        val intents = mutableListOf<TaskDetailIntent.Domain>()
-        val sheets = mutableListOf<TaskEditorSheet>()
-        val selectedProperties = mutableListOf<TaskOptionalProperty>()
-        var backCalls = 0
-        var askAiCalls = 0
-        var requestPermissionCalls = 0
-        var openSettingsCalls = 0
-        val callbacks =
-            taskDetailEditorCallbacks(
-                bindings =
-                    TaskDetailEditorBindings(
-                        taskId = taskId,
-                        onIntent = { intents += it },
-                        onAttachmentIntent = {},
-                        showSheet = { sheets += it },
-                        pickAttachment = {},
-                        internalLinkRepo = FakeInternalLinkRepository(emptyList(), emptyList()),
-                        hasNotificationPermission = false,
-                        requestNotificationPermission = { requestPermissionCalls++ },
-                        notificationSettingsSupported = true,
-                        openNotificationSettings = { openSettingsCalls++ },
-                        visibleProperties = setOf(TaskOptionalProperty.WorkflowState),
-                        onMoreParameterSelected = { selectedProperties += it },
-                        onAskAi = { askAiCalls++ },
-                        menuItems =
-                            persistentListOf(
-                                TaskEditorMenuItem(
-                                    label = "archive",
-                                    onClick = { intents += TaskDetailIntent.Domain.Archive },
-                                ),
-                            ),
-                    ),
-                bannerSections = null,
-                extraSections = {},
-                onBack = { backCalls++ },
-            )
+    fun `callbacks wire the rows of the editor`() {
+        val recorder = Recorder()
+        val callbacks = recorder.callbacks(visibleProperties = setOf(TaskOptionalProperty.WorkflowState))
 
-        callbacks.onBack()
-        callbacks.onCheckToggle?.invoke()
         callbacks.startDate?.onChangeDate?.invoke(LocalDate(2026, 6, 2))
         callbacks.startDate?.onChangeTime?.invoke(LocalTime(8, 0))
         callbacks.startDate?.onClick?.invoke()
@@ -299,24 +266,13 @@ class TaskDetailEditorProjectionTest {
         callbacks.estimate?.onClick?.invoke()
         callbacks.estimate?.onClear?.invoke()
         callbacks.pin?.onToggle?.invoke()
-        callbacks.dependencies?.onChange?.invoke(mapOf(TaskId("dep-1") to com.singularity.todo.feature.tasks.domain.model.DependencyVerb.BLOCKS))
+        callbacks.dependencies?.onChange?.invoke(mapOf(TaskId("dep-1") to DependencyVerb.BLOCKS))
         callbacks.priority.onChange(TaskPriority.High)
         callbacks.priority.onClick?.invoke()
         callbacks.priority.onClear?.invoke()
         callbacks.workflowState?.onChange?.invoke(TaskWorkflowState.InProgress)
         callbacks.workflowState?.onClick?.invoke()
-        callbacks.onRequestNotificationPermission?.invoke()
-        callbacks.onOpenNotificationSettings?.invoke()
-        callbacks.onMoreParameterSelected?.invoke(TaskOptionalProperty.Logbook)
-        callbacks.onAiClick?.invoke()
-        callbacks.menuItems.single().onClick()
 
-        assertEquals(1, backCalls)
-        assertEquals(1, askAiCalls)
-        assertEquals(1, requestPermissionCalls)
-        assertEquals(1, openSettingsCalls)
-        assertEquals(listOf(TaskOptionalProperty.Logbook), selectedProperties)
-        assertTrue(callbacks.extraSections != null)
         assertEquals(
             listOf(
                 TaskEditorSheet.StartDate,
@@ -327,29 +283,93 @@ class TaskDetailEditorProjectionTest {
                 TaskEditorSheet.Priority,
                 TaskEditorSheet.WorkflowState,
             ),
-            sheets,
+            recorder.sheets,
         )
-        assertTrue(TaskDetailIntent.Domain.ToggleComplete in intents)
-        assertTrue(TaskDetailIntent.Domain.SetStartDate(LocalDate(2026, 6, 2)) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetStartTime(LocalTime(8, 0)) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetStartDate(null) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetProject(ProjectId("p1")) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetProject(null) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetTags(listOf(TagId("tag-1"))) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetTags(emptyList()) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetRecurrence(null) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetEstimate(30) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetEstimate(null) in intents)
-        assertTrue(TaskDetailIntent.Domain.TogglePinned in intents)
+        assertTrue(TaskDetailIntent.Domain.SetStartDate(LocalDate(2026, 6, 2)) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetStartTime(LocalTime(8, 0)) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetStartDate(null) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetProject(ProjectId("p1")) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetProject(null) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetTags(listOf(TagId("tag-1"))) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetTags(emptyList()) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetRecurrence(null) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetEstimate(30) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetEstimate(null) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.TogglePinned in recorder.intents)
         assertTrue(
             TaskDetailIntent.Domain.SetDependencyRelations(
-                mapOf(TaskId("dep-1") to com.singularity.todo.feature.tasks.domain.model.DependencyVerb.BLOCKS),
-            ) in intents,
+                mapOf(TaskId("dep-1") to DependencyVerb.BLOCKS),
+            ) in recorder.intents,
         )
-        assertTrue(TaskDetailIntent.Domain.SetPriority(TaskPriority.High) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetPriority(TaskPriority.None) in intents)
-        assertTrue(TaskDetailIntent.Domain.SetWorkflowState(TaskWorkflowState.InProgress) in intents)
-        assertTrue(TaskDetailIntent.Domain.Archive in intents)
+        assertTrue(TaskDetailIntent.Domain.SetPriority(TaskPriority.High) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetPriority(TaskPriority.None) in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.SetWorkflowState(TaskWorkflowState.InProgress) in recorder.intents)
+    }
+
+    @Test
+    fun `callbacks wire navigation permissions and menu actions`() {
+        val recorder = Recorder()
+        val callbacks = recorder.callbacks()
+
+        callbacks.onBack()
+        callbacks.onCheckToggle?.invoke()
+        callbacks.onRequestNotificationPermission?.invoke()
+        callbacks.onOpenNotificationSettings?.invoke()
+        callbacks.onMoreParameterSelected?.invoke(TaskOptionalProperty.Logbook)
+        callbacks.onAiClick?.invoke()
+        callbacks.menuItems.single().onClick()
+
+        assertEquals(1, recorder.backCalls)
+        assertEquals(1, recorder.askAiCalls)
+        assertEquals(1, recorder.requestPermissionCalls)
+        assertEquals(1, recorder.openSettingsCalls)
+        assertEquals(listOf(TaskOptionalProperty.Logbook), recorder.selectedProperties)
+        assertTrue(callbacks.extraSections != null)
+        assertTrue(TaskDetailIntent.Domain.ToggleComplete in recorder.intents)
+        assertTrue(TaskDetailIntent.Domain.Archive in recorder.intents)
+    }
+
+    /**
+     * The wires the callbacks are bound to, and what they recorded.
+     */
+    private inner class Recorder {
+        val intents = mutableListOf<TaskDetailIntent.Domain>()
+        val sheets = mutableListOf<TaskEditorSheet>()
+        val selectedProperties = mutableListOf<TaskOptionalProperty>()
+        var backCalls = 0
+        var askAiCalls = 0
+        var requestPermissionCalls = 0
+        var openSettingsCalls = 0
+
+        fun callbacks(visibleProperties: Set<TaskOptionalProperty> = emptySet()): TaskEditorCallbacks =
+            taskDetailEditorCallbacks(
+                bindings =
+                    TaskDetailEditorBindings(
+                        taskId = taskId,
+                        onIntent = { intents += it },
+                        onAttachmentIntent = {},
+                        showSheet = { sheets += it },
+                        pickAttachment = {},
+                        internalLinkRepo = FakeInternalLinkRepository(emptyList(), emptyList()),
+                        hasNotificationPermission = false,
+                        requestNotificationPermission = { requestPermissionCalls++ },
+                        notificationSettingsSupported = true,
+                        openNotificationSettings = { openSettingsCalls++ },
+                        visibleProperties = visibleProperties,
+                        onMoreParameterSelected = { selectedProperties += it },
+                        onAskAi = { askAiCalls++ },
+                        menuItems =
+                            persistentListOf(
+                                TaskEditorMenuItem(
+                                    label = "archive",
+                                    onClick = { intents += TaskDetailIntent.Domain.Archive },
+                                ),
+                            ),
+                    ),
+                bannerSections = null,
+                extraSections = {},
+                onBack = { backCalls++ },
+            )
     }
 
     private fun detailUi(
@@ -391,7 +411,10 @@ class TaskDetailEditorProjectionTest {
             userId = userId,
         )
 
-    private fun note(id: String, title: String): Note =
+    private fun note(
+        id: String,
+        title: String,
+    ): Note =
         Note(
             id = NoteId(id),
             userId = userId,
@@ -459,13 +482,17 @@ class TaskDetailEditorProjectionTest {
             updatedAt = now,
         )
 
-    private class FakeInternalLinkRepository(
-        private val notes: List<Note>,
-        private val tasks: List<Task>,
-    ) : InternalLinkRepository {
-        override suspend fun searchNotes(query: String, mode: com.singularity.todo.core.search.SearchMode): List<Note> = notes
+    private class FakeInternalLinkRepository(private val notes: List<Note>, private val tasks: List<Task>) :
+        InternalLinkRepository {
+        override suspend fun searchNotes(
+            query: String,
+            mode: com.singularity.todo.core.search.SearchMode,
+        ): List<Note> = notes
 
-        override suspend fun searchTasks(query: String, mode: com.singularity.todo.core.search.SearchMode): List<Task> = tasks
+        override suspend fun searchTasks(
+            query: String,
+            mode: com.singularity.todo.core.search.SearchMode,
+        ): List<Task> = tasks
 
         override suspend fun getBacklinkNotes(noteId: String): List<Note> = emptyList()
 
