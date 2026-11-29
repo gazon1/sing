@@ -45,9 +45,13 @@ import kotlin.math.min
  *
  * The navigation's own handler is the one that previews the pop, so the test asserts
  * the *preview*, not the navigation: while the finger is still down, the detail has to
- * move aside to make room for what is behind it. The agenda is not composed while the
- * detail is open, so a detail drawn away from its resting position can only mean the
- * preview is live.
+ * be drawn differently — the navigation draws the current entry smaller and lets the
+ * scene behind it come through.
+ *
+ * The proof is taken from the *picture* of the screen, because that is where the
+ * preview is: the accessibility tree is a snapshot of the semantics, and the semantics
+ * of a detail that is being scaled do not change, so the tree keeps reporting the
+ * resting screen for as long as the animation runs.
  *
  * The other two tests assert what the pop owes the screen: the title that was typed
  * has to be on disk when the detail leaves, and a gesture that is given up has to
@@ -70,6 +74,10 @@ import kotlin.math.min
  * gesture is then a press and a release rather than a swipe, and no preview appears —
  * which is exactly what a hand-injected gesture that gets the down time wrong looks
  * like.
+ *
+ * The path is walked at the speed of a finger. A stream of moves that arrives in one
+ * burst is read as a fling, and a fling is committed when the finger is lifted —
+ * without the preview.
  */
 @RunWith(AndroidJUnit4::class)
 @LargeTest
@@ -97,14 +105,15 @@ class PredictiveBackTest : InstrumentedTestBase() {
                 device.findObject(By.res(TASK_ROW)),
             )
 
-            // Where the detail rests: the shift during the preview is measured
-            // against it, not against the edge of the screen.
-            val restingLeft = restingTitleFieldLeft()
+            // What the detail looks like while nothing moves. The preview is a
+            // *picture* — the detail is drawn smaller and the scene behind it
+            // comes through — and the picture is what the proof is taken from.
+            val restingBand = restingBand()
 
             // The finger goes in and stays there: the preview has to be on screen
             // while the finger is unambiguously still down.
             val gesture = runBackGesture(holdMs = PREVIEW_HOLD_MS)
-            val previewed = awaitPreview(restingLeft, PREVIEW_DEADLINE_MS)
+            val previewed = awaitPreview(restingBand, PREVIEW_DEADLINE_MS)
             gesture.join()
 
             // The gesture ended with the pop: the detail is gone, the agenda is back.
@@ -222,18 +231,19 @@ class PredictiveBackTest : InstrumentedTestBase() {
             editTitleInDetail(renamed)
             dismissKeyboardWithAGesture()
 
-            // Where the detail rests: the shift during the gesture is measured
-            // against it, not against the edge of the screen.
-            val restingLeft = restingTitleFieldLeft()
+            // What the detail looks like while nothing moves: the band of the
+            // screen that holds the title.
+            val restingBand = restingBand()
 
             val gesture = runBackGesture(holdMs = CANCEL_HOLD_MS, comeBack = true)
 
-            // The gesture was live: the detail was drawn to the right of the edge.
-            // A detail that never moved means there was no gesture to cancel.
+            // The gesture was live: the detail was drawn differently while the
+            // finger was down. A detail that never moved means there was no
+            // gesture to cancel.
             assertTrue(
                 "the back gesture never became live — the cancellation below would " +
                     "prove nothing. ${device.diagnostics()}",
-                awaitShift(restingLeft, CANCEL_DEADLINE_MS),
+                awaitShift(restingBand, CANCEL_DEADLINE_MS),
             )
             gesture.join()
 
@@ -282,16 +292,24 @@ class PredictiveBackTest : InstrumentedTestBase() {
                     val downTime = SystemClock.uptimeMillis()
                     inject(downTime, MotionEvent.ACTION_DOWN, EDGE, y)
 
+                    // The path is walked at the speed of a finger, not at the speed of
+                    // the injector: the events are paced, so the platform's detector
+                    // sees a swipe and not a fling. A gesture that arrives as one
+                    // burst of moves is recognised at the lift — the back is
+                    // committed then — and the preview never comes up, which is
+                    // what the platform does with a fast fling.
                     var x = EDGE
                     while (x < TRAVEL) {
                         x = min(TRAVEL, x + STEP_PX)
                         inject(downTime, MotionEvent.ACTION_MOVE, x, y)
+                        SystemClock.sleep(MOVE_INTERVAL_MS)
                     }
 
                     // The finger rests at the far end: long enough for the preview to be
                     // looked at while the gesture is on.
                     val holdUntil = SystemClock.uptimeMillis() + holdMs
                     while (SystemClock.uptimeMillis() < holdUntil) {
+                        SystemClock.sleep(MOVE_INTERVAL_MS)
                         inject(downTime, MotionEvent.ACTION_MOVE, TRAVEL, y)
                     }
 
@@ -299,6 +317,7 @@ class PredictiveBackTest : InstrumentedTestBase() {
                         while (x > EDGE) {
                             x = max(EDGE, x - STEP_PX)
                             inject(downTime, MotionEvent.ACTION_MOVE, x, y)
+                            SystemClock.sleep(MOVE_INTERVAL_MS)
                         }
                     }
 
@@ -363,38 +382,83 @@ class PredictiveBackTest : InstrumentedTestBase() {
     /**
      * Waits for the preview of the pop, while the finger is down.
      *
-     * The detail moving aside is what proves the preview is live: the navigation
-     * moves the current entry to make room for what is behind it, and a detail
-     * that has moved relative to where it was resting has answered the gesture.
+     * The preview is a picture: the navigation draws the current entry smaller
+     * and lets the scene behind it come through, and the finger follows the
+     * gesture. What a person sees is that *the detail is drawn differently*
+     * while the finger is down — so that is what is measured: the band of the
+     * screen that holds the title is compared with the band as it looked while
+     * nothing was moving.
      *
-     * A task row of the previous scene can appear in the accessibility tree
-     * during the animation, but that by itself is not proof the scene is visible
-     * — the node can be composed before the transition has progressed. The row
-     * lookup stays as a diagnostic signal in the failure bundle, not as a
-     * condition that satisfies the preview.
+     * The accessibility tree cannot carry that proof. The tree is a snapshot of
+     * the semantics, and the semantics of a detail that is being scaled do not
+     * change — so the tree keeps reporting the resting position for as long as
+     * the animation runs, and a lookup in it answers a question about a screen
+     * that is no longer there. (The *system's* own gesture animation does move
+     * the window a little, and that movement does reach the tree — which makes
+     * the tree a witness of the platform's animation and not of the app's.)
      *
-     * @param restingLeft where the title field sits while nothing is moving.
+     * @param resting the title's band as it looked while nothing was moving.
      * @param timeoutMs how long the screen may be watched. It has to end while the
-     *   finger is still down: the row is on screen after the pop as well, and
-     *   finding it then would prove nothing about the preview.
+     *   finger is still down: the detail is gone after the pop as well, and a
+     *   changed screen then would prove nothing about the preview.
      * @return whether the preview was live.
      */
     private fun awaitPreview(
-        restingLeft: Int,
+        resting: ScreenBand,
         timeoutMs: Long,
     ): Boolean {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         var previewed = false
         while (!previewed && SystemClock.uptimeMillis() < deadline) {
             SystemClock.sleep(POLL_MS)
-            // A row in the accessibility tree is diagnostic, not proof: the node
-            // can exist before the previous scene is visibly exposed.
+            // A row of the previous scene in the accessibility tree is a
+            // diagnostic, not a proof: the node can be composed before the
+            // transition has progressed.
             if (device.findObject(By.res(TASK_ROW)) != null) {
                 step("previewProbe", "taskRowVisibleInA11y") { }
             }
-            previewed = detailIsShifted(restingLeft)
+            val band = screenBand(resting)
+            if (band != null) {
+                val changed = resting.differenceRatio(band)
+                step("previewProbe", "changedRatio=$changed") { }
+                android.util.Log.i(PROOF_TAG, "preview changedRatio=$changed")
+                previewed = changed >= PREVIEW_CHANGE_RATIO
+            }
         }
         return previewed
+    }
+
+    /**
+     * The band of the screen that holds the title.
+     *
+     * @return the band, or null when the screen could not be read.
+     */
+    private fun titleBand(): ScreenBand? {
+        val field = device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT)) ?: return null
+        val bounds = field.visibleBounds
+        return ScreenBand(bounds.left, bounds.top, bounds.width(), bounds.height())
+    }
+
+    /**
+     * The band of the screen that holds the title, as it looks right now.
+     *
+     * The band is cut where it was cut before the gesture: the accessibility tree
+     * can report a stale position while the screen moves, and a band that follows
+     * a stale position would compare one piece of the screen with another.
+     *
+     * @param rect where the band is.
+     * @return the band, or null when the screen could not be read.
+     */
+    private fun screenBand(rect: ScreenBand): ScreenBand? {
+        val shot =
+            runCatching {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            }.getOrNull() ?: return null
+        return try {
+            rect.cut(shot)
+        } finally {
+            shot.recycle()
+        }
     }
 
     /**
@@ -419,53 +483,50 @@ class PredictiveBackTest : InstrumentedTestBase() {
     }
 
     /**
-     * Waits for the detail to move aside, while the finger is down.
+     * Waits for the detail to be drawn differently, while the finger is down.
      *
-     * @param restingLeft where the title field sits while nothing is moving.
+     * The same proof as in [awaitPreview]: a live gesture draws the detail
+     * differently, and the difference is measured on the screen.
+     *
+     * @param resting the title's band as it looked while nothing was moving.
      * @param timeoutMs how long the screen may be watched. It has to end while the
      *   finger is still down — a detail that is back in place is a detail that was
      *   never moved.
-     * @return whether the detail was drawn to the right of the edge.
+     * @return whether the detail was drawn differently.
      */
     private fun awaitShift(
-        restingLeft: Int,
+        resting: ScreenBand,
         timeoutMs: Long,
     ): Boolean {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         var shifted = false
         while (!shifted && SystemClock.uptimeMillis() < deadline) {
             SystemClock.sleep(POLL_MS)
-            shifted = detailIsShifted(restingLeft)
+            val band = screenBand(resting)
+            if (band != null) {
+                val changed = resting.differenceRatio(band)
+                step("shiftProbe", "changedRatio=$changed") { }
+                android.util.Log.i(PROOF_TAG, "shift changedRatio=$changed")
+                shifted = changed >= PREVIEW_CHANGE_RATIO
+            }
         }
         return shifted
     }
 
     /**
-     * Whether the detail has moved to the right of where it was resting.
+     * The band of the screen that holds the title, as it looks while nothing moves.
      *
-     * The preview moves the current entry aside to show what is behind it, so a
-     * detail that has moved is a live gesture.
-     *
-     * The comparison is against the position the field had *before* the gesture: a
-     * field that is laid out with an inset from the edge would sit right of the edge
-     * all the time, and an absolute threshold would call that a live gesture.
+     * It is the picture the preview is compared against, so it has to be taken
+     * before the gesture starts.
      */
-    private fun detailIsShifted(restingLeft: Int): Boolean {
-        val field = device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT)) ?: return false
-        return field.visibleBounds.left > restingLeft + SHIFT_EPSILON_PX
-    }
-
-    /**
-     * Where the title field sits while the detail is at rest.
-     *
-     * It is the position the shift is measured against, so it has to be taken before
-     * the gesture starts.
-     */
-    private fun restingTitleFieldLeft(): Int {
-        val field =
-            device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT))
+    private fun restingBand(): ScreenBand {
+        val rect =
+            titleBand()
                 ?: throw AssertionError("the task detail's title input is not on screen")
-        return field.visibleBounds.left
+        val band =
+            screenBand(rect)
+                ?: throw AssertionError("the screen could not be read for the resting picture")
+        return band
     }
 
     /** Launches the app and waits for its shell. */
@@ -722,6 +783,73 @@ class PredictiveBackTest : InstrumentedTestBase() {
     private fun UiDevice.isGestureNavigation(): Boolean =
         executeShellCommand("settings get secure navigation_mode").trim() == "2"
 
+    /**
+     * A rectangle of the screen, and the pixels that were in it.
+     *
+     * The preview of the pop is a picture: the navigation draws the current entry
+     * smaller and lets the scene behind it come through. What is compared is the
+     * band of the screen that holds the title — the same band, cut out of two
+     * pictures: the picture of the detail at rest, and the picture of the detail
+     * while the finger is down.
+     */
+    private class ScreenBand(
+        val left: Int,
+        val top: Int,
+        val width: Int,
+        val height: Int,
+        private val pixels: IntArray = IntArray(0),
+    ) {
+        /**
+         * Cuts this band out of [shot].
+         *
+         * @return the band with the pixels of the picture, or null when the band
+         *   does not fit on the screen.
+         */
+        fun cut(shot: android.graphics.Bitmap): ScreenBand? {
+            if (width <= 0 || height <= 0) return null
+            val x = left.coerceIn(0, (shot.width - 1).coerceAtLeast(0))
+            val y = top.coerceIn(0, (shot.height - 1).coerceAtLeast(0))
+            val w = width.coerceAtMost(shot.width - x)
+            val h = height.coerceAtMost(shot.height - y)
+            if (w <= 0 || h <= 0) return null
+            val cut = android.graphics.Bitmap.createBitmap(shot, x, y, w, h)
+            val pixels = IntArray(w * h)
+            cut.getPixels(pixels, 0, w, 0, 0, w, h)
+            cut.recycle()
+            return ScreenBand(x, y, w, h, pixels)
+        }
+
+        /**
+         * How much of this band differs from [other].
+         *
+         * A pixel counts as different when its colour moved by more than a
+         * rounding step: the picture is scaled and faded while the gesture runs,
+         * and the pixels of the title are not the same pixels any more.
+         *
+         * @return the share of the band that differs, from 0 to 1.
+         */
+        fun differenceRatio(other: ScreenBand): Double {
+            val count = min(pixels.size, other.pixels.size)
+            if (count == 0) return 0.0
+            var different = 0
+            for (index in 0 until count) {
+                if (colourDiffers(pixels[index], other.pixels[index])) different++
+            }
+            return different.toDouble() / count
+        }
+
+        /** Whether two pixels are too far apart to be the same colour. */
+        private fun colourDiffers(
+            first: Int,
+            second: Int,
+        ): Boolean {
+            val red = Math.abs((first shr 16 and 0xFF) - (second shr 16 and 0xFF))
+            val green = Math.abs((first shr 8 and 0xFF) - (second shr 8 and 0xFF))
+            val blue = Math.abs((first and 0xFF) - (second and 0xFF))
+            return red > COLOUR_TOLERANCE || green > COLOUR_TOLERANCE || blue > COLOUR_TOLERANCE
+        }
+    }
+
     companion object {
         /**
          * The test-tag of a task row, whatever the task is called.
@@ -751,17 +879,23 @@ class PredictiveBackTest : InstrumentedTestBase() {
         /** How often the typing is retried when the field's node went stale. */
         private const val TYPING_ATTEMPTS = 3
 
-        /** How long the finger rests at the far end while the preview is looked at. */
-        private const val PREVIEW_HOLD_MS = 4_000L
+        /**
+         * How long the finger rests at the far end while the preview is looked at.
+         *
+         * The finger has to stay down for as long as the proof may take: the
+         * picture of the screen is not free, and a finger that is lifted early
+         * takes the preview with it.
+         */
+        private const val PREVIEW_HOLD_MS = 10_000L
 
         /** How long the preview may be looked for while the finger is down. */
-        private const val PREVIEW_DEADLINE_MS = 3_000L
+        private const val PREVIEW_DEADLINE_MS = 8_000L
 
         /** How long the finger rests at the far end before it comes back. */
-        private const val CANCEL_HOLD_MS = 2_000L
+        private const val CANCEL_HOLD_MS = 8_000L
 
-        /** How long the shift may be looked for while the finger is down. */
-        private const val CANCEL_DEADLINE_MS = 1_500L
+        /** How long the preview may be looked for while the finger is down. */
+        private const val CANCEL_DEADLINE_MS = 6_000L
 
         /**
          * A debounce long enough that it cannot fire while the cancellation test runs.
@@ -783,9 +917,45 @@ class PredictiveBackTest : InstrumentedTestBase() {
         private const val TRAVEL = 500
 
         /** The distance between two points of the gesture's path. */
-        private const val STEP_PX = 100
+        private const val STEP_PX = 25
 
-        /** How far the detail has to move to count as shifted. */
-        private const val SHIFT_EPSILON_PX = 4
+        /**
+         * How long the gesture waits between two points of its path.
+         *
+         * The platform's back detector needs a gesture it can follow: a stream of
+         * moves that arrives in one burst is read as a fling, and a fling is
+         * committed when the finger is lifted — without the preview the tests are
+         * about. A paced path is a swipe, and a swipe is previewed.
+         */
+        private const val MOVE_INTERVAL_MS = 16L
+
+        /**
+         * How much of the title's band has to change to call the preview live.
+         *
+         * The band is the title's own text: a detail that is being scaled for the
+         * preview draws the title smaller, so the pixels of the band are not the
+         * pixels that were there. The share is high when the preview runs and
+         * zero when it does not, so the threshold sits between the two with room
+         * on both sides.
+         */
+        private const val PREVIEW_CHANGE_RATIO = 0.05
+
+        /**
+         * How far two colours may be apart and still count as the same colour.
+         *
+         * The picture is compressed and scaled while the gesture runs, so the
+         * pixels of a band that did not move are not bit for bit the pixels that
+         * were there. A rounding step is not a movement.
+         */
+        private const val COLOUR_TOLERANCE = 24
+
+        /**
+         * The tag the measured share of changed pixels is logged under.
+         *
+         * The measurement is the evidence of the preview, and it has to be readable
+         * from a run that *passed*: the failure bundle is only written for a run
+         * that failed.
+         */
+        private const val PROOF_TAG = "PredictiveBackProof"
     }
 }

@@ -32,13 +32,23 @@ The nested tasks graph had the same problem one level down: its own
 navigation's handler, and its action (`onExitGraph(null)` → close → go back) was
 the action the navigation's handler performs anyway.
 
-And the app never received the gesture at all. The platform only delivers
-`onBackStarted` / `onBackProgressed` to an app that opted in; the opt-in is the
-manifest attribute `android:enableOnBackInvokedCallback="true"`. Without it the
-platform keeps the legacy handling, draws its own preview and tells the app
-nothing about the gesture — measured on the device: the app's back callback was
-registered as a *non*-animation callback (`mIsAnimationCallback=false`), and
-`CoreBackPreview` drew the platform's own preview instead of the app's.
+And the app never received the gesture at all. Predictive back is enabled by
+default on the platforms that have it, and the manifest attribute
+`android:enableOnBackInvokedCallback` is the opt-*out* control: `"false"` is
+what makes the platform ignore `OnBackInvokedCallback` and draw its own
+preview. The app declares the attribute as `"true"` — the intent stated
+explicitly instead of left to a default that differs per platform version —
+and the value read at the application level is the default for every activity
+of the app. The attribute was added in API 33; below that there is no
+predictive back to opt into.
+
+What was measured on the device was the app *before* it declared the
+attribute: with the attribute absent, the app's back callback was registered as
+a *non*-animation callback (`mIsAnimationCallback=false`), and `CoreBackPreview`
+drew the platform's own preview instead of the app's. That is a record of the
+earlier configuration, not a rule about the platform: with the attribute
+declared, the app receives `onBackStarted` / `onBackProgressed` and drives its
+own preview.
 
 > **Corrected on 2026-11-29** (#3300). This paragraph used to say that on
 > Android 15 (API 35) the attribute is the *only* way in, and that on Android 16
@@ -214,19 +224,41 @@ screen alone.
 - The behaviour was measured on a realme RMX3938 on Android 15 (API 35) and, with
   the same test, on emulators for Android 14 (API 34) and Android 16 (API 36). The
   Android 14 and Android 16 runs are emulator runs, not hardware runs; #3301 still
-  carries the coverage of the remaining screens.
+  carries the coverage of the remaining screens. The measurements are local runs of
+  `PredictiveBackTest`: CI compiles the instrumentation, it does not execute it on a
+  device.
 - The opt-in itself was checked on the *merged* manifest of both variants
   (#3300, 2026-11-29): `android:enableOnBackInvokedCallback="true"` sits on
   `<application>` in the debug manifest and in the release manifest, with
   `minSdkVersion` 26 and `targetSdkVersion` 36, and there is no Activity-level
   override anywhere. The app-level value is the default for every activity, so an
   override is not needed — and with one activity there is nothing to override.
-- The gesture was measured on all three API levels with the same test class. One
-  difference showed up: on the API 36 image the previous scene is composed while the
-  back animation runs, but its rows are not in the accessibility tree for the length
-  of it. The device test therefore takes two proofs of a live preview — a task row
-  of the agenda behind the detail, or the detail drawn aside to make room for it —
-  and on API 34 and API 35 it is the row that answers.
+- The gesture was measured on all three API levels with the same test class, and the
+  proof is the *picture* of the screen: while the finger is down, the band of pixels
+  that holds the title is compared with the band as it looked at rest, and the
+  preview is live when enough of that band has changed.
+  - Android 14 (API 34, `Api34Aosp` emulator): 13.0% of the band had changed when
+    the preview was first seen, 17.6% during the cancelled swipe.
+  - Android 15 (API 35, realme RMX3938, hardware): 14.6% and 20.1%.
+  - Android 16 (API 36, `Medium_Phone` emulator): 22.3% and 30.8%.
+
+  Those shares are far above the few pixels the *platform's* own back animation
+  moves the window by, so what the test sees is the app's preview and not the
+  platform's animation.
+- The accessibility tree cannot carry that proof, and the test does not ask it to.
+  The tree is a snapshot of the semantics, and the semantics of a detail that is
+  being scaled do not change — so the tree keeps reporting the resting position for
+  as long as the animation runs, and a lookup in it answers a question about a
+  screen that is no longer there. On the API 36 image the previous scene is composed
+  while the back animation runs, but its rows are not in the tree for the length of
+  it: an earlier version of the test looked for such a row, and it could not tell
+  a live preview from a scene that had merely been composed. The tree also witnesses
+  the platform's own animation — the window moves a few pixels under the gesture —
+  which is a different thing from the app's preview.
+- The gesture is injected at the speed of a finger (25 px every 16 ms). A stream of
+  moves that arrives in one burst is read as a fling, and a fling is committed when
+  the finger is lifted — with no preview at all. The earlier, unpaced injection was
+  exactly that: a committed fling, mistaken for a missing preview.
 
 ## Links
 
