@@ -142,6 +142,8 @@ class MigrationFixture(unittest.TestCase):
     #: migration has to tell them from the bare repository's own main entry.
     with_commit = True
 
+    #: The name of the primary worktree's directory.
+    #:
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='worktree-migration-'))
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -564,10 +566,16 @@ class BareMainEntryTest(MigrationFixture):
     A `core.bare = false` written there un-bares the repository for every
     worktree at once, and nothing else in the tree would notice.
 
-    The two are told apart by the INDEX of the main entry: a work tree has
-    one, the bare repository's own main entry has none. So a migration run
-    from a LINKED worktree of a bare repository prepares the linked worktree
-    and leaves the repository's own main entry alone.
+    The two are told apart by what the shared config records: a repository
+    that claims to be bare AND records reflogs was created WITH a work tree,
+    and its bare flag is the corruption this migration repairs. A repository
+    that claims to be bare, has no index and records no reflogs was created
+    without a work tree — it is the bare repository's own main entry, and it
+    is left alone.
+
+    The VALUE of `core.logallrefupdates` is what is read, not the presence of
+    the key: a bare repository whose operator switched reflogs off says
+    nothing about how it was created, and must not be read as a checkout.
     """
 
     def setUp(self) -> None:
@@ -582,12 +590,30 @@ class BareMainEntryTest(MigrationFixture):
         )
         self._install_checkout_files(self.bare_linked)
 
-    def test_the_bare_repository_is_not_un_bared_by_the_migration(self):
-        result = subprocess.run(
+    def _migrate_from_the_linked_worktree(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
             ['bash', str(self.bare_linked / 'scripts' / 'setup-worktree.sh')],
             cwd=self.bare_linked,
             capture_output=True, text=True, env=self._env(),
         )
+
+    def _bare_main_entry(self, name: str) -> pathlib.Path:
+        """A bare repository that IS the `.git` of a directory — the main entry.
+
+        The holder is where the tools live, and the repository behind its
+        `.git` is the bare repository whose own main entry this is. A
+        migration run from here stands in the directory that holds the
+        bare repository, so the write that would un-bare it lands in the
+        bare repository's own per-worktree config.
+        """
+        holder = self.tmp / name
+        holder.mkdir()
+        _git('init', '-q', '--bare', str(holder / '.git'), cwd=holder, env=self._env())
+        self._install_checkout_files(holder)
+        return holder
+
+    def test_the_bare_repository_is_not_un_bared_by_the_migration(self):
+        result = self._migrate_from_the_linked_worktree()
 
         self.assertEqual(
             'true',
@@ -597,6 +623,94 @@ class BareMainEntryTest(MigrationFixture):
         self.assertNotEqual(
             'false',
             self._config_get(self.bare / 'config.worktree', 'core.bare'),
+            'the bare repository\'s main entry was given a core.bare = false: '
+            + result.stdout + result.stderr,
+        )
+
+    def test_a_bare_repository_with_reflogs_switched_off_is_not_un_bared(self):
+        """The key alone is not the evidence — its VALUE is.
+
+        An operator who switched reflogs off in a bare repository has said
+        nothing about how the repository was created, and the migration must
+        not read that as a checkout with a broken flag: the write would land
+        in the bare repository's own main entry.
+        """
+        _git(
+            'config', 'core.logallrefupdates', 'false',
+            cwd=self.bare, env=self._env(),
+        )
+
+        result = self._migrate_from_the_linked_worktree()
+
+        self.assertEqual(
+            'true',
+            self._config_get(self.bare / 'config', 'core.bare'),
+            'the bare repository was un-bared: ' + result.stdout + result.stderr,
+        )
+        self.assertNotEqual(
+            'false',
+            self._config_get(self.bare / 'config.worktree', 'core.bare'),
+            'the bare repository\'s main entry was given a core.bare = false: '
+            + result.stdout + result.stderr,
+        )
+
+    def test_a_migration_from_the_bare_main_entry_leaves_it_bare(self):
+        """The migration run FROM the bare main entry does not un-bare it.
+
+        Standing in the directory that holds the bare repository is the
+        closest the migration comes to the file that decides whether the
+        repository is bare at all. A `core.bare = false` written there would
+        un-bare the repository for every worktree at once — and nothing in
+        the tree would notice.
+        """
+        holder = self._bare_main_entry('holder-bare-main-entry')
+
+        result = subprocess.run(
+            ['bash', str(holder / 'scripts' / 'setup-worktree.sh')],
+            cwd=holder,
+            capture_output=True, text=True, env=self._env(),
+        )
+
+        self.assertEqual(
+            'true',
+            self._config_get(holder / '.git' / 'config', 'core.bare'),
+            'the bare repository was un-bared: ' + result.stdout + result.stderr,
+        )
+        self.assertNotEqual(
+            'false',
+            self._config_get(holder / '.git' / 'config.worktree', 'core.bare'),
+            'the bare repository\'s main entry was given a core.bare = false: '
+            + result.stdout + result.stderr,
+        )
+
+    def test_a_migration_from_a_bare_main_entry_with_reflogs_off_leaves_it_bare(self):
+        """The key's VALUE decides — and the write goes where it hurts.
+
+        A bare repository whose operator switched reflogs off says nothing
+        about how it was created. The migration must not read it as a
+        checkout with a broken flag: the write it would make lands in the
+        bare repository's own main entry and un-bares the repository.
+        """
+        holder = self._bare_main_entry('holder-bare-main-entry-no-reflogs')
+        _git(
+            'config', 'core.logallrefupdates', 'false',
+            cwd=holder / '.git', env=self._env(),
+        )
+
+        result = subprocess.run(
+            ['bash', str(holder / 'scripts' / 'setup-worktree.sh')],
+            cwd=holder,
+            capture_output=True, text=True, env=self._env(),
+        )
+
+        self.assertEqual(
+            'true',
+            self._config_get(holder / '.git' / 'config', 'core.bare'),
+            'the bare repository was un-bared: ' + result.stdout + result.stderr,
+        )
+        self.assertNotEqual(
+            'false',
+            self._config_get(holder / '.git' / 'config.worktree', 'core.bare'),
             'the bare repository\'s main entry was given a core.bare = false: '
             + result.stdout + result.stderr,
         )
@@ -820,6 +934,11 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
     claims to be bare, has no index and records no reflogs was created
     without a work tree, and it is left alone.
 
+    What is read is the VALUE of the key, not its presence: a repository
+    that records NO reflogs — the key absent, or set to false by hand — says
+    nothing about how it was created, and a bare repository whose operator
+    switched reflogs off must not be read as a checkout because of it.
+
     The two cases look ALIKE on disk: `git init` and `git init --bare` write
     the same files into the same places (measured on git 2.56), so the
     difference can only come from the config.
@@ -931,6 +1050,23 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
             cwd=holder / '.git', env=self._env(),
         )
         self.assertEqual('true', self._resolve(holder))
+
+    def test_a_bare_repository_with_reflogs_switched_off_is_not_a_work_tree(self):
+        """The VALUE of the key is the evidence — not its presence.
+
+        An operator who switched reflogs off in a bare repository said
+        nothing about how the repository was created. The key is there, so a
+        discriminator that asks "is the key set?" would read this bare
+        repository as a checkout with a broken flag — and the migration
+        would then write `core.bare = false` into the bare repository's own
+        main entry, un-baring it for every worktree at once.
+        """
+        holder = self._bare_behind_a_dot_git('holder-reflogs-off')
+        _git(
+            'config', 'core.logallrefupdates', 'false',
+            cwd=holder / '.git', env=self._env(),
+        )
+        self.assertEqual('false', self._resolve(holder))
 
 
 class SharedConfigWriteFailureTest(MigrationFixture):

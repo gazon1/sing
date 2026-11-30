@@ -178,19 +178,6 @@ git_layout_config_bool() {
     git config --file "$file" --type=bool --get "$key" 2>/dev/null
 }
 
-# git_layout_config_is_set <config file> <section.key> — whether a key is set
-# at all, whatever its value.
-#
-# The value does not matter here, only the presence: a key written without a
-# value ("[core] logallrefupdates" on a line of its own) is a key that is set,
-# and `--get` answers it with an empty line and exit code 0. It returns 1 when
-# the key is not set at all.
-git_layout_config_is_set() {
-    local file="$1" key="$2"
-    [[ -f "$file" ]] || return 1
-    git config --file "$file" --get "$key" >/dev/null 2>&1
-}
-
 # git_layout_git_dir_of <root> — the git dir the checkout at <root> uses.
 #
 # An ordinary checkout's `.git` is a directory that IS its git dir; a checkout
@@ -373,13 +360,20 @@ git_layout_resolve() {
     #
     #        - core.logallrefupdates. Git writes this key when it creates a
     #          repository WITH a work tree — `git init`, `git clone` and
-    #          `git init --separate-git-dir` all write it — and it does NOT
-    #          write it for a repository created without one: `git init
-    #          --bare`, `git clone --bare` and `git clone --mirror` leave the
-    #          key out (measured on git 2.56). The key is the repository's own
-    #          record of what it was created as, and it survives the
-    #          corruption: a checkout whose `core.bare` was set to true by
-    #          hand still records `logallrefupdates = true`.
+    #          `git init --separate-git-dir` all write it, and they write it
+    #          as the boolean true — and it does NOT write it for a
+    #          repository created without one: `git init --bare`, `git clone
+    #          --bare` and `git clone --mirror` leave the key out (measured
+    #          on git 2.56). The key is the repository's own record of what
+    #          it was created as, and it survives the corruption: a checkout
+    #          whose `core.bare` was set to true by hand still records
+    #          `logallrefupdates = true`.
+    #
+    #          The VALUE is what is read, not the presence of the key: a
+    #          repository that records no reflogs — the key absent, or set to
+    #          false by hand — says nothing about how it was created, and a
+    #          bare repository whose operator switched reflogs OFF must not be
+    #          read as a checkout because of it.
     #
     #      So a repository that claims to be bare AND records reflogs is a
     #      checkout with a broken flag, and the migration repairs it. A
@@ -401,7 +395,7 @@ git_layout_resolve() {
             shared_is_bare=true
         fi
         shared_records_reflogs=false
-        if git_layout_config_is_set "$GIT_LAYOUT_SHARED_CONFIG" core.logallrefupdates; then
+        if [[ "$(git_layout_config_bool "$GIT_LAYOUT_SHARED_CONFIG" core.logallrefupdates || true)" == "true" ]]; then
             shared_records_reflogs=true
         fi
         if [[ "$shared_is_bare" == "true" \
