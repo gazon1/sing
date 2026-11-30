@@ -197,11 +197,21 @@ changes?"), and a question has no meaningful interactive preview. That is
 accepted, not overlooked. The per-screen state is written down in
 `docs/navigation.md`; the remaining screens get their own issue (#3301).
 
+> **Corrected on 2026-11-30** (#3301, PR #3321). The search screen is no longer
+> one of them: its back press was only ever the navigation's pop — there is
+> nothing to discard and nothing to ask — so it registers no handler of its own
+> and its pop previews. The four editors named above are the screens that still
+> register one, and they keep it for the reason given. The follow-up issue
+> (#3301) has been carried out: the per-screen state in `docs/navigation.md` is
+> the record of it.
+
 **The manifest declaration is app-wide, so the inconsistency is visible.**
 `android:enableOnBackInvokedCallback="true"` changes the back dispatch for the
 whole application, not for the task detail. The screens that still register a
 handler of their own therefore behave differently from the ones that do not —
-which is why #3301 exists rather than a silent half-migration.
+which is why #3301 exists rather than a silent half-migration. (#3301 has since
+been carried out; the screens that still register a handler are the four
+editors, and each says so in the code next to it.)
 
 ## Rationale
 

@@ -199,7 +199,8 @@ each says so in the code next to its handler (#3301).
 | Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
 | Note editor (`NoteEditorScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
 | Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
-| Saved agenda (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no — it asks a question |
+| Saved agenda — the editing screen (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no — it asks a question |
+| Saved agenda — the results screen (`SavedAgendaScreen`) | the navigation's pop — that branch registers no handler of its own | **yes** |
 | The nested graphs of projects, calendar, notes, settings, search, agenda | the navigation's own pop — the graph registers no handler of its own (#3299) | **yes** |
 
 The IME exception is universal: with the keyboard up, a back press closes the
@@ -228,8 +229,10 @@ are issued inside one critical section of the writer's queue.
 with a `Mutex`, so the second write reads what the first one wrote and neither
 edit is lost (`FlushKeepsBothFieldsTest`).
 
-ADR `2026-11-28` — the back swipe is the navigation's pop. Follow-up issue
-[#3301](https://github.com/gazon1/sing/issues/3301) covers the remaining screens.
+ADR `2026-11-28` — the back swipe is the navigation's pop. The follow-up issue
+[#3301](https://github.com/gazon1/sing/issues/3301) covered the remaining
+screens and has been carried out: the search screen's pop previews, and the four
+editors keep their handlers because they ask a question.
 
 ### What was measured, and where
 
