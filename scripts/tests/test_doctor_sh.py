@@ -273,6 +273,53 @@ class DoctorShTest(unittest.TestCase):
             self._config_get(self._worktree_config(), 'core.bare'),
         )
 
+    def test_every_worktree_is_prepared_before_the_shared_switch_is_switched_on(self):
+        """The switch is repo-wide; a worktree without the bare flag breaks.
+
+        `extensions.worktreeConfig` is on or off for the WHOLE repository, and
+        the moment it is on every worktree reads `core.bare` from its own
+        config.worktree. A worktree that does not say `core.bare = false` falls
+        back to the shared value, and where the shared value says `true` that
+        worktree becomes a bare repository: `git status`, `git add` and
+        `git commit` refuse there, while the checkout that switched the
+        extension on still looks fine.
+
+        So the doctor has to prepare every linked worktree BEFORE it switches
+        the extension on — the same order scripts/setup-worktree.sh and
+        `just setup-hooks` use.
+        """
+        _git(
+            '-c', 'user.email=doctor@example.com', '-c', 'user.name=doctor',
+            'commit', '-q', '--allow-empty', '-m', 'init',
+            cwd=self.repo, env=self._env(),
+        )
+        linked = self.tmp / 'linked'
+        _git('worktree', 'add', '-q', '-b', 'linked', str(linked), cwd=self.repo, env=self._env())
+        # The shared config says the repository is bare — the case in which a
+        # worktree without its own flag turns into a bare repository.
+        _git('config', 'core.bare', 'true', cwd=self.repo, env=self._env())
+        # And the hooks are broken, so that --fix has something to repair.
+        _git('config', 'core.hooksPath', '.githooks', cwd=self.repo, env=self._env())
+
+        result = self._run('--fix')
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        linked_config = self.repo / '.git' / 'worktrees' / 'linked' / 'config.worktree'
+        self.assertTrue(
+            linked_config.exists(),
+            'the linked worktree was not prepared before the switch: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'false',
+            self._config_get(linked_config, 'core.bare'),
+            'the linked worktree reads the shared bare flag and is broken',
+        )
+        self.assertEqual(
+            'true',
+            self._config_get(self._shared_config(), 'extensions.worktreeConfig'),
+        )
+
     def test_the_verdict_does_not_depend_on_the_directory_the_doctor_started_in(self):
         """A subdirectory is another directory, but it is the same checkout."""
         from_root = self._run()

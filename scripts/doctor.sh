@@ -382,6 +382,36 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
             fi
         done
         if [[ "$missing_hook_script" != "true" ]]; then
+            # ── The migration order: every worktree first, the switch last ──
+            #
+            # `extensions.worktreeConfig` is repo-wide: the moment it is on,
+            # every worktree reads `core.bare` from its OWN config.worktree.
+            # A worktree whose file does not say `core.bare = false` falls
+            # back to the shared value, and where the shared value says `true`
+            # that worktree becomes a bare repository — `git status`, `git add`
+            # and `git commit` refuse, and the checkout that caused the damage
+            # is the one that still looks fine.
+            #
+            # So every linked worktree gets its bare flag BEFORE the switch is
+            # switched on. scripts/setup-worktree.sh and `just setup-hooks` do
+            # the same thing in the same order; a repair that changes that
+            # order breaks the worktrees nobody asked it about.
+            #
+            # The bare repository's own main entry is left alone: it is the
+            # repository, not a worktree of it, and a `core.bare = false`
+            # written there would turn the bare repository into a non-bare one.
+            if [[ "$is_bare_main_entry" != "true" ]]; then
+                write_worktree_config core.bare false 2>/dev/null || true
+            fi
+            repaired_worktrees=0
+            for linked_git_dir in "$common_dir"/worktrees/*/; do
+                [[ -d "$linked_git_dir" ]] || continue
+                git config --file "$linked_git_dir/config.worktree" core.bare false 2>/dev/null || true
+                repaired_worktrees=$((repaired_worktrees + 1))
+            done
+            if [[ "$repaired_worktrees" -gt 0 ]]; then
+                echo "        prepared: core.bare=false in $repaired_worktrees linked worktree(s) (before the switch)"
+            fi
             git config --file "$worktree_config" extensions.worktreeConfig true 2>/dev/null || true
             # git-config-shared: the extension is a repo-wide switch — it belongs in the
             # shared config of the whole repository, and the ADR that describes it says
