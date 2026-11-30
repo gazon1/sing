@@ -205,6 +205,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * alive — a failed write can still be reported to the user, who still has the
      * text on screen.
      *
+     * The result carries the draft that was written. The editor stays editable while
+     * the write runs, so a keystroke in that window is text no store holds — and the
+     * caller, which is about to leave the screen, has to know what was stored to
+     * decide whether that keystroke is still owed a write.
+     *
      * The result is an [Either], never an exception: [persist] is an open function
      * and an implementation may satisfy it by throwing rather than by returning
      * [Either.Left]. A throw that escaped here would cancel the caller's coroutine
@@ -212,9 +217,15 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * catch. Cancellation still propagates: a cancelled write is not a failed write.
      */
     @Suppress("TooGenericExceptionCaught") // a write must not lose the user's work silently
-    protected suspend fun writeNow(): Either<AppError, Unit> =
+    protected suspend fun writeNow(): Either<AppError, D> =
         try {
-            writeLock.withLock { persist(draftState.value) }
+            writeLock.withLock {
+                val snapshot = draftState.value
+                when (val outcome = persist(snapshot)) {
+                    is Either.Left -> Either.Left(outcome.error)
+                    is Either.Right -> Either.Right(snapshot)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

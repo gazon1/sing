@@ -126,6 +126,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2976,6 +2977,16 @@ open class FakeNotesRepository(
     var createWithContentOverride: Result<com.singularity.todo.feature.notes.NoteId>? = null
     var createNoteWithTitleOverride: Result<com.singularity.todo.feature.notes.NoteId>? = null
     var updateContentOverride: Result<Unit>? = null
+
+    /**
+     * How long [updateContent] suspends before it stores anything.
+     *
+     * A write that takes time is the window in which the user can still type — and
+     * the editor has to notice that the text it is about to leave behind changed
+     * while the write was in flight (#2724).
+     */
+    var updateContentDelayMs: Long = 0L
+
     var archiveOverride: Result<Unit>? = null
     var unarchiveOverride: Result<Unit>? = null
     var setPinnedOverride: Result<Unit>? = null
@@ -3247,6 +3258,9 @@ open class FakeNotesRepository(
     ): Result<Unit> {
         updateContentOverride?.let { return it }
         return runCatchingCancellable {
+            if (updateContentDelayMs > 0L) {
+                delay(updateContentDelayMs)
+            }
             store[id.value]?.let { existing ->
                 store.upsert(
                     existing.copy(

@@ -55,14 +55,23 @@ being decided.
 **Closing the note editor writes what is on screen, and the editor is left only
 after that write succeeded. The discard question is gone from this screen.**
 
-- `NoteEditor.closeEditor()` no longer calls `discard()`. It stops the rewrite
-  watcher and writes the draft.
+- `NoteEditor.closeEditor()` no longer calls `discard()`. It writes the draft
+  and stops the rewrite watcher **when it actually leaves** — a write that fails
+  leaves the editor open, and the watcher keeps running so a note rewritten from
+  outside is still noticed.
 - The write happens **before** the screen leaves. On success the ViewModel emits
   `NotesUiEvent.NavigateBack`, the screen's notification mapper turns that into
   `Notification.NavigateBack`, and the screen's existing
   `onNavigateBack = { navigator.back() }` pops. On failure the ViewModel emits
   `NotesUiEvent.SaveFailed`, the editor **stays open** with the text still on
   screen, and the next back press writes again.
+- The editor stays editable while the write runs, so a keystroke can land in
+  that window. The closing write therefore **repeats until the draft stops
+  changing**: `writeNow()` returns the draft it wrote, and the editor compares
+  the live draft against it. A draft that changed is written again — otherwise
+  the last keystrokes would be dropped exactly like the ones inside the debounce.
+  A successful write clears `isNew`, so the repeat is an UPDATE and not a second
+  CREATE of the same note.
 - The write is the same writer the autosave uses, under the same lock. The base
   class gained one `protected` seam for it — `writeNow()` — which takes
   `writeLock` and reads the draft *inside* the lock: a write already in flight
@@ -71,7 +80,8 @@ after that write succeeded. The discard question is gone from this screen.**
   that note a second time. `writeNow()` returns an `Either`, never an
   exception: `persist` is an open function and may fail by throwing, and a
   throw that escaped would cancel the caller's coroutine and fail the write
-  silently.
+  silently. Its `Right` carries the draft that was written, so the caller can
+  tell what the store holds.
 - The screen's back press flushes the editor's last keystrokes **before** it
   asks the ViewModel to close: `session.dispatchHtml()` then
   `NotesEditorIntent.Close`. Both the header's back button and the system back
@@ -107,6 +117,8 @@ the shape the bug had.
 
 - The note editor never drops a body again: a keystroke inside the debounce
   window is written by the close, and it is written *before* the screen leaves.
+  A keystroke that lands while that write runs is written too — the write repeats
+  until the draft stops changing.
 - A failed write is a visible failure, not a lost text: the editor stays open,
   the user still sees what they typed, and the next back press retries.
 - `NoteEditor` does **not** require a `PersistenceScope` any more, and
@@ -122,7 +134,8 @@ the shape the bug had.
 - `NoteEditorTest.closeEditor clears state without saving` is replaced by
   `closing the editor inside the autosave debounce writes the typed body`,
   which asserts the repository holds the typed body after the close, plus
-  `a failed closing write keeps the editor open with the typed text`.
+  `a failed closing write keeps the editor open with the typed text` and
+  `a keystroke during the closing write is written before the editor leaves`.
 - The desktop flow test that covered the discard dialog
   (`NoteEditorDiscardGuardFlowTest`) is now
   `NoteEditorBackPersistsFlowTest`: it asserts that a back press writes the

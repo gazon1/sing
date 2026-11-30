@@ -393,6 +393,64 @@ class NoteEditorTest {
             job.cancel()
         }
 
+    /**
+     * A keystroke that lands while the closing write is in flight must be written too.
+     *
+     * The editor stays editable while the write runs, so the screen can be about to
+     * leave while the text on it has already changed. The write repeats until the
+     * draft stops changing — otherwise the last keystrokes would be dropped exactly
+     * like the ones inside the autosave debounce (#2724).
+     */
+    @Test
+    fun `a keystroke during the closing write is written before the editor leaves`() =
+        runTest {
+            val notesRepo = FakeNotesRepository()
+            notesRepo.seed(testNote)
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val left = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events
+                        .filterIsInstance<NotesUiEvent.NavigateBack>()
+                        .collect { left += it }
+                }
+            runCurrent()
+
+            vm.openEditor(testNote.id.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(NotesEditorIntent.EditBody("<p>First</p>"))
+            runCurrent()
+
+            // The write takes a second, so the keystroke below lands while it runs.
+            notesRepo.updateContentDelayMs = 1_000L
+            vm.closeEditor()
+            runCurrent()
+
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Typed while the write was running</p>"))
+            runCurrent()
+
+            // The closing write repeats until the draft stops changing, and the
+            // autosave the same keystroke armed shares the writer's lock — so the
+            // writes take turns and the last one is the closing write.
+            advanceTimeBy(5_000)
+            runCurrent()
+
+            assertEquals(
+                "<p>Typed while the write was running</p>",
+                notesRepo.notes[testNote.id.value]?.bodyHtml,
+                "the keystroke that landed during the closing write is stored too",
+            )
+            assertEquals(
+                1,
+                left.size,
+                "the editor leaves once, after the newest text is stored",
+            )
+            job.cancel()
+        }
+
     @Test
     fun `saveNow emits savedPulse to UI`() =
         runTest {

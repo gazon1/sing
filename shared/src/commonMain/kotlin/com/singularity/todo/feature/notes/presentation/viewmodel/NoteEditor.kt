@@ -499,43 +499,58 @@ internal class NoteEditor(
      * - The write is the same writer the autosave uses, under the same lock — so a
      *   body that is already being written cannot land after this one and overwrite
      *   it.
+     * - The editor stays editable while the write runs, and a keystroke in that
+     *   window is text no store holds. The screen is about to leave, so the write
+     *   repeats until the draft stops changing.
      */
     fun closeEditor() {
         if (closing) return
-        // The watcher must not re-seed an editor that is on its way out.
         _noteNotFound = false
-        rewriteWatcher.stop()
         val current = draft
         if (!current.isDirty) {
             // The note already holds what the editor shows — there is nothing to
             // write, so the editor may leave right away.
+            closing = true
+            rewriteWatcher.stop()
             vmScope.launch { emit(NotesUiEvent.NavigateBack) }
             return
         }
         closing = true
         vmScope.launch {
             try {
-                when (val outcome = writeNow()) {
-                    is Either.Left -> {
-                        log.e(outcome.error.cause) {
-                            "the note editor's closing write failed: ${outcome.error.toMessage()}"
+                while (true) {
+                    when (val outcome = writeNow()) {
+                        is Either.Left -> {
+                            log.e(outcome.error.cause) {
+                                "the note editor's closing write failed: ${outcome.error.toMessage()}"
+                            }
+                            // The editor stays open, so the watcher stays too: a note
+                            // rewritten from outside must still be noticed.
+                            emit(NotesUiEvent.SaveFailed(outcome.error.toMessage("Save failed")))
+                            return@launch
                         }
-                        emit(NotesUiEvent.SaveFailed(outcome.error.toMessage("Save failed")))
-                    }
 
-                    is Either.Right -> {
-                        // The text is on disk: the note exists and holds what the user
-                        // typed. The flags say so, so a write that comes later — the
-                        // autosave the debounce still holds — updates the note instead
-                        // of creating it a second time.
-                        val unchangedSinceWrite = draft == current
-                        updateDraft {
-                            it.copy(
-                                isDirty = if (unchangedSinceWrite) false else it.isDirty,
-                                isNew = false,
-                            )
+                        is Either.Right -> {
+                            val written = outcome.value
+                            // The note exists now: a write that follows updates it
+                            // instead of creating it a second time.
+                            updateDraft { it.copy(isNew = false) }
+                            // The user typed while the write was in flight. The screen
+                            // is about to leave, and the autosave the pop would cancel
+                            // is the only other thing that could store it — so the
+                            // write repeats until the draft stops changing.
+                            if (!draft.sameContentAs(written)) continue
+                            // The text is on disk: the note holds what the user typed,
+                            // and the flags say so.
+                            rewriteWatcher.stop()
+                            updateDraft {
+                                it.copy(
+                                    isDirty = if (it.sameContentAs(written)) false else it.isDirty,
+                                )
+                            }
+                            emit(NotesUiEvent.NavigateBack)
+                            return@launch
                         }
-                        emit(NotesUiEvent.NavigateBack)
                     }
                 }
             } finally {
@@ -625,3 +640,13 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
     }
     return Either.Right(Unit)
 }
+
+/**
+ * Whether two drafts hold the same **content** — the text a write stores.
+ *
+ * The flags are not content: a write clears `isNew` and `isDirty`, so comparing whole
+ * drafts would never match the draft that was written, and the caller would read every
+ * write as a change.
+ */
+private fun Editing.sameContentAs(other: Editing): Boolean =
+    title.value == other.title.value && html.value == other.html.value
