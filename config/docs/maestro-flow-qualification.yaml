@@ -3730,6 +3730,60 @@ qualifications:
       apk_commit_sha: 6ee74df3bd00
       maestro_version: 2.10.0
       return_code: 0
+  Maestro/flows/notes/04-back-persists.yaml:
+    fingerprint: sha256:d4bc8b0ee0e9ecca9eff051d9370b9f11a515bfc06e51504656108884a98cec0
+    qualified_at: '2026-11-30'
+    environment:
+      kind: device
+      api: 35
+      device: RMX3938
+      serial: 0O65321F32204DD5
+    commit: 88bea2d77a13
+    apk_commit_sha: 88bea2d77a13
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/notes/04-back-persists/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/notes/04-back-persists/attempt-1/04-back-persists.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: 88bea2d77a13
+      apk_commit_sha: 88bea2d77a13
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/notes/04-back-persists/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/notes/04-back-persists/attempt-2/04-back-persists.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: 88bea2d77a13
+      apk_commit_sha: 88bea2d77a13
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/notes/04-back-persists/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/notes/04-back-persists/attempt-3/04-back-persists.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: 88bea2d77a13
+      apk_commit_sha: 88bea2d77a13
+      maestro_version: 2.10.0
+      return_code: 0
 exceptions:
   Maestro/flows/agenda/01-smart-lists.yaml:
     fingerprint: sha256:fc296af72e34f264d0d272c9720131283ce61e487c0fa2427f99b23ecc2ccd4b
