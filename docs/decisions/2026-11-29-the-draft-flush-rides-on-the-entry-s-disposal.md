@@ -134,6 +134,16 @@ handler, so the root pop was never previewed.
   write runs on the writer's scope, and the screen that typed it cannot cancel
   it. `DraftSurvivesThePopTest` holds that with a repository write that is *in
   flight* while the entry is destroyed.
+- One test holds the whole acceptance criterion of #3298 at once: the delayed
+  write, the disposal of the entry, the newer edit and the latest value winning
+  are a *single* scenario, not three separate ones. `DraftSurvivesThePopTest`'s
+  `the delayed write lands after the disposal and the newer edit still wins`
+  gates the repository write, closes the first detail's screen (its scope is
+  disposed), types a newer title into the second detail of the same task,
+  releases the gate and asserts that both writes land and that the *latest*
+  title is the one that survives. The individual scenarios (disposal survival,
+  delayed write against a newer edit, a flush that has not started yet) are
+  kept next to it.
 - A delayed flush cannot overwrite a newer edit of the same task:
   `DraftSurvivesThePopTest` holds the ordering with two details of one writer
   and a gated repository, and `TaskDetailDraftWriterTest` holds the order the
