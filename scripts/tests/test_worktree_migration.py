@@ -134,6 +134,14 @@ def recipe_body(justfile: pathlib.Path, name: str) -> str:
 class MigrationFixture(unittest.TestCase):
     """A repository with a primary worktree, a linked one, and the tools."""
 
+    #: Whether the primary worktree gets a commit.
+    #:
+    #: A commit is what gives an ordinary checkout its INDEX — and `git init`
+    #: creates no index at all, so a repository that was initialized and never
+    #: committed to has none. Both states are ordinary checkouts, and the
+    #: migration has to tell them from the bare repository's own main entry.
+    with_commit = True
+
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='worktree-migration-'))
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -150,16 +158,23 @@ class MigrationFixture(unittest.TestCase):
         # The hooks and the tools the scripts look for in a checkout.
         self._install_checkout_files(self.repo)
 
-        # A commit: an ordinary checkout has an INDEX, and the index is what
-        # tells it apart from the bare repository's own main entry (a work
-        # tree is what has an index).
-        (self.repo / 'README.md').write_text('# fixture\n', encoding='utf-8')
-        _git('add', 'README.md', cwd=self.repo, env=self._env())
-        _git('commit', '-q', '-m', 'init', cwd=self.repo, env=self._env())
+        if self.with_commit:
+            (self.repo / 'README.md').write_text('# fixture\n', encoding='utf-8')
+            _git('add', 'README.md', cwd=self.repo, env=self._env())
+            _git('commit', '-q', '-m', 'init', cwd=self.repo, env=self._env())
 
         # A LINKED worktree — the checkout a migration is often run from.
         self.linked = self.tmp / 'linked'
-        _git('worktree', 'add', '-q', '-b', 'linked', str(self.linked), cwd=self.repo, env=self._env())
+        if self.with_commit:
+            _git('worktree', 'add', '-q', '-b', 'linked', str(self.linked), cwd=self.repo, env=self._env())
+        else:
+            # A repository with no commits has no branch to check out, so the
+            # linked worktree is an ORPHAN — the way git itself makes a
+            # worktree of a repository that has no commit yet.
+            _git(
+                'worktree', 'add', '-q', '--orphan', '-b', 'linked', str(self.linked),
+                cwd=self.repo, env=self._env(),
+            )
         self._install_checkout_files(self.linked)
 
         self._write_sgate(self.repo, 'repo')
@@ -584,6 +599,392 @@ class BareMainEntryTest(MigrationFixture):
             self._config_get(self.bare / 'config.worktree', 'core.bare'),
             'the bare repository\'s main entry was given a core.bare = false: '
             + result.stdout + result.stderr,
+        )
+
+
+class EmptyCheckoutMigrationTest(MigrationFixture):
+    """A checkout with no commits is still a checkout, and is prepared.
+
+    `git init` creates no INDEX — the index appears when something is staged.
+    So a repository that was initialized and never committed to has none, and
+    a discriminator that reads "no index" as "bare repository" leaves the
+    primary unprepared: the migration switches `extensions.worktreeConfig`
+    on, the primary falls back to the shared `core.bare = true`, and the
+    primary becomes a repository that refuses every command.
+
+    The name of the common dir says what the index cannot: git's own
+    convention is that a work tree's git dir is the `.git` directory inside
+    the work tree, and the bare repository's own main entry is a directory
+    that IS the repository, named whatever the operator chose.
+    """
+
+    with_commit = False
+
+    def setUp(self) -> None:
+        super().setUp()
+        # The corruption this migration exists to repair: the shared config
+        # claims the repository is bare, so git refuses to work in the
+        # primary — and in the linked worktree too, until it is prepared.
+        _git('config', 'core.bare', 'true', cwd=self.repo, env=self._env())
+
+    def test_the_primary_of_an_empty_checkout_is_prepared(self):
+        result = self._run_setup_worktree(cwd=self.linked)
+
+        self.assertEqual(
+            'false',
+            self._config_get(self._primary_config(), 'core.bare'),
+            'the primary of an empty checkout was not prepared — it was read '
+            'as the bare repository\'s own main entry: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'true',
+            self._shared('extensions.worktreeConfig'),
+            'the switch did not go on: ' + result.stdout + result.stderr,
+        )
+
+    def test_the_doctor_prepares_the_primary_of_an_empty_checkout(self):
+        result = self._run_doctor('--fix', cwd=self.linked)
+
+        self.assertEqual(
+            'false',
+            self._config_get(self._primary_config(), 'core.bare'),
+            'the doctor did not prepare the primary of an empty checkout: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_setup_hooks_recipe_prepares_the_primary_of_an_empty_checkout(self):
+        result = self._run_recipe(cwd=self.linked)
+
+        self.assertEqual(
+            'false',
+            self._config_get(self._primary_config(), 'core.bare'),
+            'the recipe did not prepare the primary of an empty checkout: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_primary_of_an_empty_checkout_stays_usable(self):
+        self._run_setup_worktree(cwd=self.linked)
+
+        status = subprocess.run(
+            ['git', 'status', '--porcelain'],
+            cwd=self.repo,
+            capture_output=True, text=True, env=self._env(),
+        )
+
+        self.assertEqual(
+            0,
+            status.returncode,
+            'the primary of an empty checkout is broken after the migration: '
+            f'{status.stdout}{status.stderr}',
+        )
+
+
+class CorruptedCheckoutRepairTest(MigrationFixture):
+    """A checkout that git considers bare can still be repaired.
+
+    `just setup-hooks` and `scripts/setup-worktree.sh` are the ways a
+    checkout whose shared `core.bare` was corrupted is repaired — and a
+    recipe that asks git where the checkout is (`git rev-parse
+    --show-toplevel`) cannot repair it: git refuses to resolve a working
+    tree in a checkout it considers bare. So the repair must find the
+    checkout WITHOUT git.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _git('config', 'core.bare', 'true', cwd=self.repo, env=self._env())
+
+    def test_the_recipe_repairs_a_checkout_git_considers_bare(self):
+        result = self._run_recipe(cwd=self.repo)
+
+        self.assertEqual(
+            0,
+            result.returncode,
+            'the recipe could not repair a checkout that git considers bare: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'false',
+            self._config_get(self._primary_config(), 'core.bare'),
+            'the checkout was not prepared: ' + result.stdout + result.stderr,
+        )
+        self.assertEqual(
+            'true',
+            self._shared('extensions.worktreeConfig'),
+            'the switch did not go on: ' + result.stdout + result.stderr,
+        )
+
+    def test_the_setup_worktree_script_repairs_a_checkout_git_considers_bare(self):
+        result = self._run_setup_worktree(cwd=self.repo)
+
+        self.assertEqual(
+            0,
+            result.returncode,
+            'the script could not repair a checkout that git considers bare: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'false',
+            self._config_get(self._primary_config(), 'core.bare'),
+            'the checkout was not prepared: ' + result.stdout + result.stderr,
+        )
+
+
+class GitConfigReadingTest(unittest.TestCase):
+    """The shared config is read the way git reads it.
+
+    A hand-written parser that disagrees with git is a migration that acts on
+    a different repository than the one git sees: the LAST value of a
+    repeated key wins, a key written without a value is the boolean true,
+    and `yes`, `on` and `1` are true as well.
+
+    So the reading is compared with git's own, value by value.
+    """
+
+    def _read_with_the_helper(self, config_file: pathlib.Path) -> tuple[int, str]:
+        result = subprocess.run(
+            ['bash', '-c',
+             'GIT_LAYOUT_DEFER=1 . "$1" && git_layout_config_bool "$2" core.bare',
+             'bash', str(HELPER), str(config_file)],
+            capture_output=True, text=True,
+            env={'PATH': os.environ.get('PATH', ''), 'HOME': os.environ.get('HOME', '')},
+        )
+        return result.returncode, result.stdout.strip()
+
+    def _read_with_git(self, config_file: pathlib.Path) -> tuple[int, str]:
+        result = subprocess.run(
+            ['git', 'config', '--file', str(config_file), '--type=bool', '--get', 'core.bare'],
+            capture_output=True, text=True,
+        )
+        return result.returncode, result.stdout.strip()
+
+    def _assert_the_helper_agrees_with_git(self, content: str) -> None:
+        with tempfile.TemporaryDirectory(prefix='git-config-reading-') as directory:
+            config_file = pathlib.Path(directory) / 'config'
+            config_file.write_text(content, encoding='utf-8')
+
+            helper_code, helper_value = self._read_with_the_helper(config_file)
+            git_code, git_value = self._read_with_git(config_file)
+
+            self.assertEqual(
+                (git_code, git_value),
+                (helper_code, helper_value),
+                'the helper reads the config differently from git: '
+                f'the file was {content!r}',
+            )
+
+    def test_the_last_value_of_a_repeated_key_wins(self):
+        self._assert_the_helper_agrees_with_git(
+            '[core]\n\tbare = false\n\tbare = true\n',
+        )
+
+    def test_the_last_value_of_a_repeated_key_wins_the_other_way_too(self):
+        self._assert_the_helper_agrees_with_git(
+            '[core]\n\tbare = true\n\tbare = false\n',
+        )
+
+    def test_a_key_without_a_value_is_the_boolean_true(self):
+        self._assert_the_helper_agrees_with_git('[core]\n\tbare\n')
+
+    def test_yes_is_the_boolean_true(self):
+        self._assert_the_helper_agrees_with_git('[core]\n\tbare = yes\n')
+
+    def test_a_key_that_is_not_set_is_not_a_boolean(self):
+        self._assert_the_helper_agrees_with_git('[core]\n\tbare = false\n')
+
+
+class MainEntryDiscriminatorTest(unittest.TestCase):
+    """The main entry is told from the bare repository's own main entry.
+
+    The primary worktree's config file and the bare repository's own main
+    entry config file are THE SAME FILE — the common dir's `config.worktree`.
+    A `core.bare = false` written there un-bares the repository for every
+    worktree at once.
+
+    The two are told apart by the traces the repository leaves, and the
+    shared config holds both:
+
+      - the INDEX: a work tree that was used has one. A repository that was
+        initialized and never committed to has none — so the index alone
+        cannot decide;
+      - `core.logallrefupdates`: git writes the key when it creates a
+        repository WITH a work tree (`git init`, `git clone`) and leaves it
+        out when it creates one without (`git init --bare`, `git clone
+        --bare`, `git clone --mirror`). The key survives the corruption that
+        this migration repairs: a checkout whose `core.bare` was set to true
+        by hand still records it.
+
+    So the rule is: a repository that claims to be bare AND records reflogs
+    is a checkout with a broken flag, and it is repaired. A repository that
+    claims to be bare, has no index and records no reflogs was created
+    without a work tree, and it is left alone.
+
+    The two cases look ALIKE on disk: `git init` and `git init --bare` write
+    the same files into the same places (measured on git 2.56), so the
+    difference can only come from the config.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='main-entry-discriminator-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = self.tmp / 'home'
+        self.home.mkdir()
+
+    def _env(self) -> dict[str, str]:
+        env = sandbox_env(self.tmp)
+        env['HOME'] = str(self.home)
+        env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
+        env['GIT_CONFIG_NOSYSTEM'] = '1'
+        return env
+
+    def _resolve(self, start: pathlib.Path) -> str:
+        """What the helper says about the main entry of the checkout at `start`."""
+        script = (
+            'GIT_LAYOUT_DEFER=1 . "$1" && git_layout_resolve "$2" && '
+            'printf "%s\\n" "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE"'
+        )
+        result = subprocess.run(
+            ['bash', '-c', script, 'bash', str(HELPER), str(start)],
+            capture_output=True, text=True,
+            env=self._env(),
+        )
+        self.assertEqual(
+            0, result.returncode,
+            'the helper refused the layout: ' + result.stdout + result.stderr,
+        )
+        return result.stdout.strip()
+
+    def _ordinary_checkout(self, name: str, commit: bool) -> pathlib.Path:
+        """A checkout created by `git init` — the way a work tree is created."""
+        checkout = self.tmp / name
+        checkout.mkdir()
+        _git('init', '-q', '-b', 'main', cwd=checkout, env=self._env())
+        if commit:
+            _git('commit', '-q', '--allow-empty', '-m', 'init', cwd=checkout, env=self._env())
+        return checkout
+
+    def _bare_repository(self, name: str) -> pathlib.Path:
+        """A repository created by `git init --bare` — without a work tree."""
+        repository = self.tmp / name
+        repository.mkdir()
+        _git('init', '-q', '--bare', cwd=repository, env=self._env())
+        return repository
+
+    def test_an_ordinary_checkout_is_a_work_tree(self):
+        checkout = self._ordinary_checkout('checkout', commit=True)
+        self.assertEqual('true', self._resolve(checkout))
+
+    def test_an_unborn_ordinary_checkout_is_a_work_tree(self):
+        """No index, no commit — and still a checkout."""
+        checkout = self._ordinary_checkout('unborn', commit=False)
+        self.assertEqual('true', self._resolve(checkout))
+
+    def test_an_unborn_checkout_with_a_broken_bare_flag_is_a_work_tree(self):
+        """The corruption this migration repairs does not hide the checkout.
+
+        The index is gone — nothing was ever staged — and the shared config
+        claims the repository is bare. The repository's own record of how it
+        was created is what is left, and it says: a work tree.
+        """
+        checkout = self._ordinary_checkout('broken', commit=False)
+        _git('config', 'core.bare', 'true', cwd=checkout, env=self._env())
+        self.assertEqual('true', self._resolve(checkout))
+
+    def test_a_bare_repository_is_not_a_work_tree(self):
+        repository = self._bare_repository('bare.git')
+        self.assertEqual('false', self._resolve(repository))
+
+    def _bare_behind_a_dot_git(self, name: str) -> pathlib.Path:
+        """A bare repository that IS the `.git` directory of a directory.
+
+        The bare repository's main entry, reached the way a checkout is
+        reached — which is what makes it indistinguishable from a checkout
+        whose flag was broken.
+        """
+        holder = self.tmp / name
+        holder.mkdir()
+        _git('init', '-q', '--bare', str(holder / '.git'), cwd=holder, env=self._env())
+        return holder
+
+    def test_a_bare_repository_behind_a_dot_git_is_not_a_work_tree(self):
+        """The bare repository's main entry, reached the way a checkout is.
+
+        From the outside it is a checkout whose flag was broken — but the
+        repository's own record says it was created without a work tree, and
+        it is left alone.
+        """
+        holder = self._bare_behind_a_dot_git('holder')
+        self.assertEqual('false', self._resolve(holder))
+
+    def test_a_bare_repository_that_records_reflogs_is_read_as_a_work_tree(self):
+        """The residual risk, locked down on purpose.
+
+        A bare repository whose operator switched reflogs on records them
+        like a checkout does, and the helper reads it as a checkout with a
+        broken flag. The reading is wrong — and it is the only reading the
+        files allow, because the two cases are identical on disk.
+        """
+        holder = self._bare_behind_a_dot_git('holder-reflogs')
+        _git(
+            'config', 'core.logallrefupdates', 'true',
+            cwd=holder / '.git', env=self._env(),
+        )
+        self.assertEqual('true', self._resolve(holder))
+
+
+class SharedConfigWriteFailureTest(MigrationFixture):
+    """A switch that cannot be written is a repair that did not happen.
+
+    `extensions.worktreeConfig` is what makes the hook entries visible at
+    all: without it, every worktree keeps reading the shared config and the
+    entries written into `config.worktree` stay inert. So a migration whose
+    switch cannot be written has repaired nothing — and it says so, naming
+    the file that refused the write, instead of reporting a success that
+    leaves the checkout without hooks.
+    """
+
+    def _lock_the_shared_config(self) -> pathlib.Path:
+        """Make the shared config unwritable, and leave it readable.
+
+        The config is a symlink to a file in a directory that cannot be
+        written. Git resolves the symlink before it locks the file, so the
+        write fails — while every read still works, which is what leaves the
+        migration free to get as far as the switch.
+        """
+        shared = self.repo / '.git' / 'config'
+        locked_dir = self.tmp / 'locked'
+        locked_dir.mkdir()
+        locked_config = locked_dir / 'config'
+        locked_config.write_text(shared.read_text(encoding='utf-8'), encoding='utf-8')
+        locked_dir.chmod(0o555)
+        self.addCleanup(locked_dir.chmod, 0o755)
+        shared.unlink()
+        shared.symlink_to(locked_config)
+        return shared
+
+    def test_the_doctor_reports_a_switch_it_could_not_write(self):
+        shared = self._lock_the_shared_config()
+
+        result = self._run_doctor('--fix')
+
+        self.assertNotIn(
+            'repaired: worktree config hooks installed',
+            result.stdout,
+            'the doctor reported a repair that did not happen: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'NOT repaired',
+            result.stdout,
+            'the doctor did not say that the repair failed: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            str(shared),
+            result.stdout,
+            'the doctor did not name the file that refused the write: '
+            f'{result.stdout}{result.stderr}',
         )
 
 
