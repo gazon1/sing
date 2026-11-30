@@ -26,8 +26,11 @@ import kotlin.test.fail
  * lines of `@BeforeTest`/`@AfterTest` pairs, and every one of them closed the fixture
  * **after** the test body. The replacement has to close it at the same moment, and
  * the moment it closes it is Jupiter's business, not the test's: the field is closed
- * when the test instance is destroyed, which happens after the body — and it happens
- * whether the body passed or failed.
+ * after the test method (Jupiter's default `CloseMode.AFTER`), which happens after the
+ * body — and it happens whether the body passed or failed.
+ *
+ * Note the boundary: the close is per *method*, not per class. That is why an
+ * `@field:AutoClose` fixture may not be shared between the methods of one class.
  *
  * That last half is the half nobody reads. A teardown that only runs on the happy path
  * is a teardown that leaks exactly when a test fails, and a failing test is the moment
@@ -65,7 +68,7 @@ import kotlin.test.fail
 @Tag("fast")
 @Execution(ExecutionMode.SAME_THREAD)
 class AutoCloseFixtureGuardTest {
-    /** The fixture under test. Jupiter closes it when the test instance is destroyed. */
+    /** The fixture under test. Jupiter closes it after each test method. */
     @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
 

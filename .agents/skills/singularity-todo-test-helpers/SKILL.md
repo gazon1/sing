@@ -100,10 +100,15 @@ A fixture that a test owns for its whole body is a **field**, and Jupiter closes
 private val fixture = DatabaseTestFixture.onDisk()
 ```
 
-Jupiter closes the field when the test instance is destroyed — after the body, and
-whether the body passed or **failed**. A hand-written `@BeforeTest`/`@AfterTest` pair
+Jupiter closes the field **after each test method** (`CloseMode.AFTER` is the default) —
+after the body, and whether the body passed or **failed**. A hand-written
+`@BeforeTest`/`@AfterTest` pair
 is two places that can drift apart, and it is the one that leaks exactly when a test
 fails.
+
+The field is closed after each method, not at the end of the class — so an
+`@field:AutoClose` fixture must not be shared between methods. That is true under
+`@TestInstance(PER_CLASS)` too: the instance is shared, the close is not.
 
 Two cases stay on `use { }`, and both for the same reason — the resource does not
 belong to the whole test:

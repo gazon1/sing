@@ -88,7 +88,7 @@ state *which tasks need the skill*, not summarise its contents.
 | `singularity-todo-task-detail-ux` | 278 | Document-style vs form-style UX pattern for task detail screens. |
 | `singularity-todo-tech-debt-refactor` | 161 | High-level plan for the tech-debt refactor epic (3 epics x 10 PRs), with per-PR pointers to the skill that carries the detail. |
 | `singularity-todo-test-flaky-prevention` | 303 | Rules to prevent test flakiness in the Singularity Todo project. |
-| `singularity-todo-test-helpers` | 434 | Standardized test helpers and patterns for ViewModel tests in this project. |
+| `singularity-todo-test-helpers` | 439 | Standardized test helpers and patterns for ViewModel tests in this project. |
 | `singularity-todo-test-tag-strategy` | 273 | Decide which JUnit tag a test class carries, and how the fast/slow split is applied in Gradle, CI and local runs. |
 | `singularity-todo-testable-vm` | 490 | Testable ViewModel pattern for Singularity Todo KMP app. |
 | `singularity-todo-text-field-states` | 313 | How to add or change a text field in Singularity Todo. |
