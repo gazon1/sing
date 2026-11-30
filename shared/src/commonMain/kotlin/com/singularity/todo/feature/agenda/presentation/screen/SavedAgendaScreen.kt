@@ -139,6 +139,10 @@ private fun SavedAgendaScreenBody(
     }
     // The system back press means what the header's back button means — and
     // with the keyboard open it means "close the keyboard" first.
+    //
+    // The screen keeps its own handler, and with it stays outside the platform's
+    // predictive back: the back press *asks* ("discard changes?"), and a question
+    // has no preview to draw (#3301).
     ImeAwareBackHandler { onBack() }
 
     BackTopAppBar(

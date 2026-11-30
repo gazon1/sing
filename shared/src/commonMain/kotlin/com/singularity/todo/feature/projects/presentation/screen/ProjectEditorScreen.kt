@@ -93,6 +93,10 @@ fun ProjectEditorScreen(
     }
 
     // The system back press goes through the same guard as the header's button.
+    //
+    // The screen keeps its own handler, and with it stays outside the platform's
+    // predictive back: the back press *asks* ("discard changes?"), and a question
+    // has no preview to draw (#3301).
     ImeAwareBackHandler { guardedBack() }
 
     if (showDiscard) {
