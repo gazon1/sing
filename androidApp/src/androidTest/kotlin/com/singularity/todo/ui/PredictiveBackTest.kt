@@ -242,12 +242,18 @@ class PredictiveBackTest : InstrumentedTestBase() {
             // The gesture was live: the detail was drawn differently while the
             // finger was down. A detail that never moved means there was no
             // gesture to cancel.
+            //
+            // The measurement is taken first and asserted after the gesture has
+            // been joined: a failed assertion must not leave the gesture thread
+            // injecting touch events into a closed activity.
+            val previewed = awaitShift(restingBand, CANCEL_DEADLINE_MS)
+            gesture.join()
+
             assertTrue(
                 "the back gesture never became live — the cancellation below would " +
                     "prove nothing. ${device.diagnostics()}",
-                awaitShift(restingBand, CANCEL_DEADLINE_MS),
+                previewed,
             )
-            gesture.join()
 
             val field =
                 device.awaitTag(
