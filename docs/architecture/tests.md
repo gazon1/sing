@@ -16,10 +16,16 @@
 теста — скилл `singularity-todo-test-helpers`.
 
 `commonTest` (pure Kotlin) выполняется внутри `./gradlew :shared:jvmTest` — отдельного таска нет.
-`jvmTest` — Room + SQLite + Konsist arch tests. **Fake вместо моков** — все двойники в
-`test/fakes/FakeRepositories.kt`. Каждый тестовый класс обязан иметь `@Tag`, иначе
+`jvmTest` — Room + SQLite + Konsist arch tests. **Fake вместо моков** — двойники лежат в
+`test/fakes/` (`commonMain/.../test/fakes/`): репозиторные — в `FakeRepositories.kt`,
+остальные (`FakeClock`, `FakeIdGenerator`, `CommonFakes.kt`) — рядом.
+Каждый тестовый класс в source set, который фильтруется по тегам, обязан иметь `@Tag`,
+иначе
 `-Ptest.population=fast` в CI (и `-Ptest.population=full` в ночном прогоне) молча его
-исключит (`TestTagCoverageTest`). **`slow` = класс
+исключит (`TestTagCoverageTest`). Правило действует для `commonTest`, `jvmTest` и
+`desktopApp/src/jvmTest`; `androidHostTest` и приборные `androidTest` — JUnit 4, у них
+тегов нет (раздел «Хост-тесты Android — JUnit 4» ниже).
+**`slow` = класс
 пересекает границу процесса** (Compose-харнесс, реальный файл/БД/часы, Konsist-скан, spawn),
 не «долгий». Никаких skipped: `@Disabled` или упавший assumption guard валят `check-test-runs.py`.
 
@@ -133,7 +139,7 @@ Jupiter уже умеет то, что чаще всего пишут рукам
 
 | Идиома | Для чего | Правило проекта |
 |---|---|---|
-| `@Tag("fast")` / `@Tag("slow")` | выбор прогона | обязателен для каждого тестового класса; `slow` — «пересекает границу процесса», а не «долгий» |
+| `@Tag("fast")` / `@Tag("slow")` | выбор прогона | обязателен для каждого тестового класса в source set, который фильтруется по тегам (`commonTest`, `jvmTest`, `desktopApp/src/jvmTest`); в JUnit 4 source set'ах (`androidHostTest`, приборные `androidTest`) тегов нет; `slow` — «пересекает границу процесса», а не «долгий» |
 | `@ParameterizedTest` | один и тот же сценарий на разных данных | один метод — много кейсов; не заводить копию метода под каждый набор |
 | `@Nested` | семейство кейсов одного объекта | когда у одного класса есть «свои» сценарии, а не второй независимый класс |
 | `@TempDir` | обычные временные файлы | **не** для базы: у БД свой владелец, `DatabaseTestFixture` |
@@ -491,8 +497,8 @@ recompiles and re-executes; `--rerun-tasks` — только отладочна�
 он и стоит в гейтах; полный прогон нужен, чтобы *переписать* файл, а не чтобы
 *узнать*, что он устарел.
 
-Тесты пишутся в `shared/src/{jvmTest,commonTest}`, двойники — в
-`test/fakes/FakeRepositories.kt` (fake, не моки). Скилл
+Тесты пишутся в `shared/src/{jvmTest,commonTest}`, двойники — в `test/fakes/`
+(fake, не моки). Скилл
 `singularity-todo-test-helpers` — три формы теста; `singularity-todo-testable-vm` —
 харнесс ViewModel-тестов; `singularity-todo-test-flaky-prevention` — правила, по
 которым тест не становится плавающим.

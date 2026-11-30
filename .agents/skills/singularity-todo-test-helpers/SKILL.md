@@ -236,7 +236,10 @@ fun loaded() = runTest {
 
 ## FakeRepositories — What's Available
 
-All fakes are in `shared/src/commonMain/kotlin/com/singularity/todo/test/fakes/FakeRepositories.kt`.
+The repository fakes are in
+`shared/src/commonMain/kotlin/com/singularity/todo/test/fakes/FakeRepositories.kt`.
+The other doubles live next to them in the same `test/fakes/` package — one file
+each (`FakeClock.kt`, `FakeIdGenerator.kt`, `FakeTextGen.kt`, `CommonFakes.kt`, …).
 
 | Fake | When to use |
 |---|---|
@@ -274,7 +277,7 @@ for the full description, annotated examples, and guidance on choosing the right
 
 ## Testing AI Use Cases with FakeTextGen
 
-`FakeTextGen` lives in `test/fakes/FakeRepositories.kt` and supports both success and failure scenarios:
+`FakeTextGen` lives in `test/fakes/FakeTextGen.kt` and supports both success and failure scenarios:
 
 ```kotlin
 // Success — returns the output string verbatim

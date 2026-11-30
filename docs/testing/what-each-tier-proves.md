@@ -1,6 +1,6 @@
 # What each tier proves
 
-Three lanes run in this repository, and they answer different questions. This
+Four lanes run in this repository, and they answer different questions. This
 page says which is which, so the split is written down rather than inferred from
 which suite a test happens to live in.
 
@@ -20,11 +20,11 @@ test author.
 | **shared JVM** | `:shared:jvmTest` — the shared rules, plus `commonTest` (pure Kotlin) and the arch gates, which run in their own task | seconds | the shared rules: repositories, use cases, ViewModels, the Room schema |
 | **Desktop Compose** | `:desktopApp:test` — the Compose Multiplatform suite, mounted through `runDesktopAppTest` | seconds to a minute | the shared UI's *semantics tree* as the desktop shell renders it — no Android shell chrome, no device |
 
-The three kinds of evidence, one lane each:
+The kinds of evidence, one lane each:
 
-- **behavioural headless** — the JVM lane. Does the shared rule hold, and does
-  the shared UI produce the semantics tree it should? Nothing platform-specific is
-  in the picture: the ports are faked.
+- **behavioural headless** — the JVM lane and the Desktop Compose lane. Does the
+  shared rule hold, and does the shared UI produce the semantics tree it should?
+  Nothing platform-specific is in the picture: the ports are faked.
 - **platform headless** — the android host lane. Does the *Android
   implementation* of a port behave — under Robolectric where the framework is
   involved, on a plain JUnit 4 runner where it is not — with no device?
