@@ -96,6 +96,11 @@ private class TestDraftVm(
     }
 
     override fun onIntent(intent: TestIntent) { /* no-op for tests */ }
+
+    /** Test seam: a clear that forgets the pending autosave, like save/discard do. */
+    suspend fun forgetAndClear(draft: TestDraft = this.draft) {
+        forgetPendingAutosave(draft) { clearAutosave() }
+    }
 }
 
 /**
@@ -1604,5 +1609,317 @@ class DraftMviFailurePolicyTest {
                 autosaves,
                 "the loop is still alive: the editor keeps autosaving after a callback threw",
             )
+        }
+
+    /**
+     * A write already running when the clear lands is ordered, not cancelled (#3258).
+     *
+     * The autosave holds the write lock; the clear waits on it and then removes the draft.
+     * The write is not cancelled — the persistence boundary has no cooperative-cancel
+     * contract that guarantees no late committed write — so the clear is serialized behind
+     * it. The store ends up cleared because the clear runs after the write.
+     */
+    @Test
+    fun `a clear waits for a running autosave and removes its write`() =
+        testVm {
+            val writes = mutableListOf<String>()
+            var cleared = 0
+            val writeStarted = CompletableDeferred<Unit>()
+            val releaseWrite = CompletableDeferred<Unit>()
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = { draft ->
+                        writeStarted.complete(Unit)
+                        releaseWrite.await()
+                        writes += draft.title
+                    },
+                    hooks = TestHooks(clearAutosave = { cleared++ }),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "cleared") }
+            advanceTimeBy(50L)
+            runCurrent()
+            writeStarted.await()
+
+            val clearJob = launch { vm.forgetAndClear(TestDraft(title = "cleared")) }
+            runCurrent()
+            assertEquals(0, cleared, "clear waits behind the running write")
+
+            releaseWrite.complete(Unit)
+            advanceTimeBy(50L)
+            runCurrent()
+            clearJob.join()
+
+            assertEquals(listOf("cleared"), writes, "the running write completes — it is not cancelled")
+            assertEquals(1, cleared, "the clear runs after the write and removes it")
+        }
+
+    /**
+     * A failure from a running autosave that the editor is already clearing is not a
+     * user-visible SaveFailed (#3258). The write is no longer wanted, and the clear
+     * removes whatever landed.
+     */
+    @Test
+    fun `a failed running autosave is not reported after clear begins`() =
+        testVm {
+            val failures = mutableListOf<Throwable>()
+            var cleared = 0
+            val writeStarted = CompletableDeferred<Unit>()
+            val releaseWrite = CompletableDeferred<Unit>()
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = {
+                        writeStarted.complete(Unit)
+                        releaseWrite.await()
+                        throw IllegalStateException("store is down")
+                    },
+                    hooks =
+                        TestHooks(
+                            onAutosaveError = { failures += it },
+                            clearAutosave = { cleared++ },
+                        ),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "cleared") }
+            advanceTimeBy(50L)
+            runCurrent()
+            writeStarted.await()
+
+            val clearJob = launch { vm.forgetAndClear(TestDraft(title = "cleared")) }
+            runCurrent()
+
+            releaseWrite.complete(Unit)
+            advanceTimeBy(50L)
+            runCurrent()
+            clearJob.join()
+
+            assertTrue(failures.isEmpty(), "the user must not see SaveFailed for a draft being cleared")
+            assertEquals(1, cleared, "the clear still runs after the failed write")
+        }
+
+    /**
+     * Concurrent clears must not hide each other: a clear for draft B queued while an
+     * autosave for draft A is running must not make A's failure user-visible (#3258 review).
+     *
+     * Both clears wait on the same FIFO write lock. The post-failure obsolete check also
+     * takes the lock, so it runs after queued clears have marked their drafts.
+     */
+    @Test
+    fun `a concurrent clear does not expose a running autosave failure`() =
+        testVm {
+            val failures = mutableListOf<Throwable>()
+            val cleared = mutableListOf<String>()
+            val writeStarted = CompletableDeferred<Unit>()
+            val releaseWrite = CompletableDeferred<Unit>()
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = {
+                        writeStarted.complete(Unit)
+                        releaseWrite.await()
+                        throw IllegalStateException("store is down")
+                    },
+                    hooks =
+                        TestHooks(
+                            onAutosaveError = { failures += it },
+                            clearAutosave = { cleared += "cleared" },
+                        ),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+            writeStarted.await()
+
+            val clearA = launch { vm.forgetAndClear(TestDraft(title = "A")) }
+            runCurrent()
+            val clearB = launch { vm.forgetAndClear(TestDraft(title = "B")) }
+            runCurrent()
+
+            releaseWrite.complete(Unit)
+            advanceTimeBy(100L)
+            runCurrent()
+            clearA.join()
+            clearB.join()
+
+            assertTrue(
+                failures.isEmpty(),
+                "a concurrent clear must not make an obsolete autosave failure user-visible: $failures",
+            )
+            assertEquals(2, cleared.size, "both clears run after the running write releases the lock")
+        }
+
+    /**
+     * A cleared draft value is not poisoned forever: after a clear, editing back to that
+     * exact value must still autosave it (#3258 Role B review).
+     *
+     * The obsolete marker is scoped to the clear in progress; historical cleared values are
+     * legitimate future drafts.
+     */
+    @Test
+    fun `a previously cleared draft value can be autosaved again`() =
+        testVm {
+            val writes = mutableListOf<String>()
+            var cleared = 0
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = { writes += it.title },
+                    hooks = TestHooks(clearAutosave = { cleared++ }),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+            assertEquals(listOf("A"), writes)
+
+            vm.forgetAndClear(TestDraft(title = "A"))
+            advanceTimeBy(20L)
+            runCurrent()
+            assertEquals(1, cleared)
+
+            vm.updateDraft { it.copy(title = "B") }
+            advanceTimeBy(50L)
+            runCurrent()
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+
+            assertEquals(
+                listOf("A", "B", "A"),
+                writes,
+                "editing back to a previously cleared value must still autosave it",
+            )
+        }
+
+    /**
+     * A clear that fails must not leave an obsolete marker behind: the draft was not
+     * cleared, so a later autosave of the same value must still reach storage (#3258 re-review).
+     */
+    @Test
+    fun `a failed clear does not suppress a later autosave of the same draft`() =
+        testVm {
+            val writes = mutableListOf<String>()
+            var clearAttempts = 0
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = { writes += it.title },
+                    hooks =
+                        TestHooks(
+                            clearAutosave = {
+                                clearAttempts++
+                                throw IllegalStateException("clear failed")
+                            },
+                        ),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+            assertEquals(listOf("A"), writes)
+
+            val failure = runCatching { vm.forgetAndClear(TestDraft(title = "A")) }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException, "clear failure must propagate to the caller")
+            assertEquals(1, clearAttempts)
+
+            vm.updateDraft { it.copy(title = "B") }
+            advanceTimeBy(50L)
+            runCurrent()
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+
+            assertEquals(
+                listOf("A", "B", "A"),
+                writes,
+                "a failed clear must not poison later autosaves of the same draft value",
+            )
+        }
+
+    /**
+     * open() must not erase a clearing marker that is still needed to suppress an obsolete
+     * autosave failure (#3258 re-review).
+     *
+     * Race: autosave for A holds the write lock. clear(A) queues behind it; open(B) queues its
+     * async cleanup behind clear(A). The write fails, releasing the lock: clear(A) runs first,
+     * suspends in its clear callback, and holds the lock while open(B) and the collector's
+     * post-failure obsolete check wait in FIFO order. open(B) must not remove A's marker before
+     * the check consumes it.
+     */
+    @Test
+    fun `open does not expose an obsolete autosave failure while clear is suspended`() =
+        testVm {
+            val failures = mutableListOf<Throwable>()
+            val cleared = mutableListOf<String>()
+            val writeStarted = CompletableDeferred<Unit>()
+            val releaseWrite = CompletableDeferred<Unit>()
+            val clearStarted = CompletableDeferred<Unit>()
+            val releaseClear = CompletableDeferred<Unit>()
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = { draft ->
+                        if (draft.title == "A") {
+                            writeStarted.complete(Unit)
+                            releaseWrite.await()
+                            throw IllegalStateException("store is down")
+                        }
+                    },
+                    hooks =
+                        TestHooks(
+                            onAutosaveError = { failures += it },
+                            clearAutosave = {
+                                cleared += "cleared"
+                                clearStarted.complete(Unit)
+                                releaseClear.await()
+                            },
+                        ),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+            writeStarted.await()
+
+            val clearA = launch { vm.forgetAndClear(TestDraft(title = "A")) }
+            runCurrent()
+            vm.open(TestDraft(title = "B"))
+            runCurrent()
+
+            releaseWrite.complete(Unit)
+            runCurrent()
+            clearStarted.await()
+
+            releaseClear.complete(Unit)
+            advanceTimeBy(100L)
+            runCurrent()
+            clearA.join()
+
+            assertTrue(
+                failures.isEmpty(),
+                "open() must not make an obsolete autosave failure user-visible: $failures",
+            )
+            assertEquals(listOf("cleared"), cleared)
         }
 }

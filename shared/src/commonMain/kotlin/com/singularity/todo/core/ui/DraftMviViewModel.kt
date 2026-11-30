@@ -12,12 +12,13 @@ import com.singularity.todo.core.observability.reportingScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.concurrent.Volatile
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -148,22 +149,32 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private val writeLock = Mutex()
 
     /**
-     * The draft whose stored copy is being cleared — by an explicit [save], or by an intent
-     * that throws the draft away and navigates (the create editor's Discard). The write the
-     * debounce still holds for it lands *after* the clear and puts the draft back: the
-     * create editor then restores text the person already submitted, and saving it creates a
-     * second task, because its draft carries no entity id (#3256). Ordering is not
+     * Draft values whose stored copies are being cleared, or were cleared while an autosave
+     * emission for them was still pending/in-flight. A write the debounce still holds for one
+     * of them lands *after* the clear and puts the draft back (#3256). Ordering is not
      * cancellation — [writeLock] makes the two writes take turns, it does not cancel one.
      *
-     * A value, not a flag: only the write carrying the cleared draft is stale. Text typed
-     * while a save suspends is a *different* draft and still has to reach the store — it is
-     * the text no store holds.
+     * A set, not a single slot: several clears can be in flight at once, and overwriting one
+     * marker with another would make a failure from the earlier cleared draft user-visible
+     * again (#3258 review). Markers are consumed by the autosave collector when it skips,
+     * successfully writes, or suppresses a failure for that draft value — so a draft value
+     * edited back after a clear can be autosaved normally (#3258 Role B review). Unconsumed
+     * markers for values never emitted again are bounded per editor lifetime and cleared on
+     * [open], except markers protected by [pendingFailureCheckDrafts].
      *
-     * Volatile because [forgetPendingAutosave] runs on the caller's thread while the
-     * collector reads it on the VM's.
+     * Guarded by [writeLock].
      */
-    @Volatile
-    private var forgottenDraft: D? = null
+    private val clearingDrafts = mutableSetOf<D>()
+
+    /**
+     * Draft values whose autosave write failed and whose obsolete-failure check is still
+     * pending in the collector. The check must be a separate FIFO [writeLock] acquisition so
+     * a [forgetPendingAutosave] already queued can add its marker first (#3258); this set
+     * keeps [open] from clearing that marker in the window between failure and check.
+     *
+     * Guarded by [writeLock].
+     */
+    private val pendingFailureCheckDrafts = mutableSetOf<D>()
 
     /**
      * Forgets the autosave still scheduled for [draft], and clears its stored copy with
@@ -171,8 +182,13 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      *
      * The two happen under [writeLock] — the same lock the autosave takes. A write already
      * in flight therefore lands *before* the clear, which removes it; a write that starts
-     * afterwards sees the marker. Marking outside the lock leaves the window where a write
-     * passed the check, suspends, and lands on top of the clear (#3256).
+     * afterwards sees the marker. A pending clear that is waiting for the lock is visible
+     * to the collector's post-failure lock check because [writeLock] is FIFO: the clear runs
+     * before that check, so a failure from an already-running obsolete write is not reported
+     * to the user (#3258). The write itself is not cancelled — cancelling it would need a
+     * persistence contract that guarantees no late committed write, which the current
+     * Room/DraftStore writes do not give. The wait is the cost of keeping the no-resurrection
+     * invariant.
      *
      * Only where the store is really cleared: the base [discard] deliberately does not call
      * this — it keeps its autosave entry as a safety net, and dropping a pending write there
@@ -183,8 +199,13 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         clear: suspend () -> Unit,
     ) {
         writeLock.withLock {
-            forgottenDraft = draft
-            clear()
+            clearingDrafts += draft
+            try {
+                clear()
+            } catch (e: Throwable) {
+                clearingDrafts.remove(draft)
+                throw e
+            }
         }
     }
 
@@ -225,16 +246,36 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 .collect { current ->
                     // The decision and the write take the same lock: a clear that raced this
                     // write would otherwise be read as stale, and the draft comes back.
-                    runCatchingCancellable {
-                        writeLock.withLock {
-                            if (current == forgottenDraft) {
-                                false
-                            } else {
-                                autosave(current)
-                                true
+                    val writeResult =
+                        try {
+                            runCatchingCancellable {
+                                writeLock.withLock {
+                                    // Debounce emits only the latest value; any marker for a different
+                                    // draft was superseded and will never be consumed by the collector,
+                                    // so keep it from poisoning a future edit back to that value (#3258).
+                                    clearingDrafts.removeAll(clearingDrafts.filter { it != current }.toSet())
+                                    if (clearingDrafts.remove(current)) {
+                                        false
+                                    } else {
+                                        try {
+                                            autosave(current)
+                                            true
+                                        } catch (e: Throwable) {
+                                            // Keep open() from clearing an active clear marker while this
+                                            // failure waits for its obsolete-failure check (#3258 re-review).
+                                            pendingFailureCheckDrafts += current
+                                            throw e
+                                        }
+                                    }
+                                }
                             }
+                        } catch (t: Throwable) {
+                            withContext(NonCancellable) {
+                                writeLock.withLock { pendingFailureCheckDrafts -= current }
+                            }
+                            throw t
                         }
-                    }.fold(
+                    writeResult.fold(
                         onSuccess = { written ->
                             // A draft that was skipped never reached storage, so the subclass
                             // is not told that it did.
@@ -243,7 +284,24 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                                     .onFailure { onAutosaveError(it) }
                             }
                         },
-                        onFailure = { onAutosaveError(it) },
+                        onFailure = { error ->
+                            // A write that failed for a draft the editor is already clearing
+                            // is not an autosave failure the user can act on — the clear is
+                            // waiting for it, and it will remove whatever landed (#3258).
+                            // writeLock is FIFO: a forgetPendingAutosave waiting on the lock
+                            // runs before this check, so concurrent clears cannot hide each other.
+                            val obsolete =
+                                withContext(NonCancellable) {
+                                    writeLock.withLock {
+                                        val isObsolete = clearingDrafts.remove(current)
+                                        pendingFailureCheckDrafts -= current
+                                        isObsolete
+                                    }
+                                }
+                            if (!obsolete) {
+                                onAutosaveError(error)
+                            }
+                        },
                     )
                 }
         }
@@ -289,6 +347,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      */
     fun open(newDraft: D) {
         if (sameEntity(draftState.value, newDraft)) return
+        vmScope.launch {
+            writeLock.withLock {
+                clearingDrafts.retainAll { it in pendingFailureCheckDrafts }
+            }
+        }
         draftState.open(newDraft)
         updateState { it.copy(isSaving = false, error = null) }
         pushUiState()
