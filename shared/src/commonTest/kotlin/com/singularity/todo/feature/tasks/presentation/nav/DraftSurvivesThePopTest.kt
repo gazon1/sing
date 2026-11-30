@@ -183,6 +183,65 @@ class DraftSurvivesThePopTest {
         }
 
     /**
+     * The whole guarantee in one test: the delayed write, the entry's disposal, the
+     * newer edit, and the latest value winning.
+     *
+     * The three pieces above are separate tests, and each of them is worth having — but
+     * the property the issue asks for is their *interaction*: the old entry is gone, its
+     * write is still in flight, the task is opened again and edited, and the value that
+     * has to survive is the new one. A regression that broke only that combination — a
+     * write that stopped belonging to the writer, a queue that stopped waiting for its
+     * predecessor — would slip past the separate tests and break the guarantee.
+     *
+     * So this test holds the old write at the gate, disposes the old entry (its screen
+     * scope and everything it owns), types a newer title into the detail that is opened
+     * after it, and only then lets the old write through. The old write has to land, the
+     * newer one has to land after it, and the task has to end up with the newer title.
+     */
+    @Test
+    fun `the delayed write lands after the disposal and the newer edit still wins`() =
+        runTest {
+            val fakes = SlotFakes(taskRepository = { GatedTaskRepository(it) })
+            val repo = fakes.taskRepo as GatedTaskRepository
+            repo.seed(task("t1", title = "Original"))
+            val writer = TaskDetailDraftWriter(backgroundScope)
+
+            // Two details of the same task, one after the other.
+            val first = detailSlot(fakes, repo, writer, title = "Edited")
+            val second = detailSlot(fakes, repo, writer, title = "Edited again")
+            runCurrent()
+
+            // The first detail leaves: its write starts and waits at the gate.
+            first.slot.flush()
+            runCurrent()
+            assertEquals(1, repo.writes, "the flush has to start the write")
+
+            // The entry is gone: the screen scope that owned the draft is cancelled.
+            first.screenScope.close()
+
+            // The task is opened again and typed into while the old write waits.
+            second.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited again"))
+            advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+            assertEquals(1, repo.writes, "the newer edit has to wait for the delayed write")
+
+            // The old write is let through, and the newer one follows it.
+            repo.release()
+            pumpTheWrite()
+
+            assertEquals(
+                2,
+                repo.writes,
+                "both writes have to land — the disposal's and the newer edit's",
+            )
+            assertEquals(
+                "Edited again",
+                repo.tasks.value["t1"]?.title,
+                "the newer edit has to win, even though the old write was already in flight",
+            )
+        }
+
+    /**
      * The description is a draft of the task too, so the disposal owes it the same
      * write it owes the title.
      */
