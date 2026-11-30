@@ -171,6 +171,16 @@ after that write succeeded. The discard question is gone from this screen.**
     that completes late must mark *its own* note. A single flag would let the first
     note's late creation mark the second note as created, and the second note's
     write would then update a row that was never created.
+  - The bookkeeping is set **right after the creation succeeds and before the
+    outgoing-links write**, which is a second, separate repository operation. The
+    links are written after the row exists, and they can fail on their own — a
+    failure there leaves the note in the store while the editor reports that the
+    save failed. The retry must then UPDATE that row, and it does: the writer
+    already knows it created the note, so it takes the update branch. Moving the
+    bookkeeping after the links write would make the retry create the note a
+    second time, and the store would reject the duplicate. `NoteEditorCreationTest`
+    pins the ordering: the creation succeeds, the links write fails, the retry
+    updates the row that is already there.
 - The save hooks speak about the note they wrote. `onSaved` and `onAutosaved` clear
   the live draft's `isNew` and `isDirty` only when the live draft is the note the
   write was about; a write that finished after the editor moved on to another note
@@ -244,7 +254,11 @@ the shape the bug had.
 - `NoteEditorTest` keeps the editor-wide cases: `a keystroke during the closing
   write is written before the editor leaves`, `a save and a close at the same
   moment create the note once` and `a second new note is created even when the
-  first creation is still in flight`.
+  first creation is still in flight` (the last one lives in
+  `NoteEditorCreationTest`).
+- `NoteEditorCreationTest` also holds `a failed outgoing-links write does not
+  create the note a second time`: the creation succeeds, the outgoing-links
+  write fails, and the retry updates the row that is already there.
 - The writer's own contract is pinned by two test files:
   `DraftMviViewModelClosingWriteTest` (a save and an autosave that come after
   the closing write do not write; a keystroke during the closing write is
