@@ -144,6 +144,10 @@ class MigrationFixture(unittest.TestCase):
 
     #: The name of the primary worktree's directory.
     #:
+    #: A fixture that puts a SPACE in it gives the migration paths that a
+    #: shell splits into words — the shape a path breaks on.
+    repo_name = 'repo'
+
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='worktree-migration-'))
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -151,7 +155,7 @@ class MigrationFixture(unittest.TestCase):
         self.home = self.tmp / 'home'
         self.home.mkdir()
 
-        self.repo = self.tmp / 'repo'
+        self.repo = self.tmp / self.repo_name
         self.repo.mkdir()
         _git('init', '-q', '-b', 'main', cwd=self.repo, env=self._env())
         _git('config', 'user.email', 'migration@example.com', cwd=self.repo, env=self._env())
@@ -404,6 +408,45 @@ class FailClosedMigrationTest(MigrationFixture):
             str(broken),
             result.stdout + result.stderr,
             'the refusal did not name the worktree it could not prepare: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+
+class FailedPathWithSpacesTest(MigrationFixture):
+    """A path that contains a space is a path, not a list of words.
+
+    The doctor collects the config files it could not write and NAMES them,
+    so the operator can go and fix them by hand. A collection that is joined
+    into a single string is split on whitespace when it is printed — and a
+    config file whose path contains a space is then printed in pieces, none
+    of which is a path the operator can open.
+    """
+
+    repo_name = 'repo with space'
+
+    def test_the_doctor_names_the_whole_path_of_a_config_it_could_not_write(self):
+        broken = self._break_linked_config()
+
+        result = self._run_doctor('--fix')
+
+        self.assertIn(
+            str(broken),
+            result.stdout + result.stderr,
+            'the doctor printed the path in pieces, so none of the pieces is '
+            'a path the operator can open: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_switch_stays_off_when_the_path_cannot_be_written(self):
+        """The refusal is the same one — a path with a space changes nothing."""
+        self._break_linked_config()
+
+        result = self._run_doctor('--fix')
+
+        self.assertNotEqual(
+            'true',
+            self._shared('extensions.worktreeConfig'),
+            'the switch went on with an unprepared worktree: '
             f'{result.stdout}{result.stderr}',
         )
 

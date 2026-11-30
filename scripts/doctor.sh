@@ -461,13 +461,13 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
             # repository. So the switch is only turned on when every write
             # succeeded, and the worktrees that failed are named.
             prepared=0
-            failed=""
+            failed=()
             prepare_worktree_config() {  # <config file>
                 local config_file="$1"
                 if git config --file "$config_file" core.bare false >/dev/null 2>&1; then
                     prepared=$((prepared + 1))
                 else
-                    failed="${failed:+$failed }$config_file"
+                    failed+=("$config_file")
                 fi
             }
             if [[ "$is_bare_main_entry" != "true" ]]; then
@@ -488,9 +488,9 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                 && "$worktree_config" != "$common_dir/config.worktree" ]]; then
                 prepare_worktree_config "$common_dir/config.worktree"
             fi
-            if [[ -n "$failed" ]]; then
+            if [[ ${#failed[@]} -gt 0 ]]; then
                 echo "        NOT repaired: core.bare=false could not be written into:"
-                for failed_config in $failed; do
+                for failed_config in "${failed[@]}"; do
                     echo "                    $failed_config"
                 done
                 echo "                  the switch stays off — turning it on now would break those worktrees"
