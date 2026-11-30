@@ -150,21 +150,35 @@ set_value() {  # <file> <key> <value>
     git config --file "$1" "$2" "$3"
 }
 
+# The PREPARATION of a worktree's bare flag is fail-closed: a worktree whose
+# config file refuses the write stays broken, and switching the extension on
+# anyway would turn it into a bare repository. So every write is checked, and
+# the worktree that failed is named before the script gives up.
+prepare_worktree_config() {  # <config file>
+    local config_file="$1"
+    if ! git config --file "$config_file" core.bare false; then
+        die "could not write core.bare=false into $config_file — refusing to switch extensions.worktreeConfig on with an unprepared worktree"
+    fi
+}
+
 shared_bare_before="$(git config --file "$shared_config" --get core.bare || true)"
 
 # Is this the BARE REPOSITORY ITSELF rather than one of its worktrees?
 #
-# The two look alike from the outside: in both, the `.git` is a directory and
-# `git_dir` equals `common_dir`. They differ in the shared config: a bare
-# repository says `core.bare = true`, and the main worktree of an ordinary
-# repository does not.
+# The two look alike from the outside: in both, the git dir equals the common
+# dir, and the shared config can say the same thing. They differ in one thing
+# — the main entry of a bare repository has no INDEX, because a work tree is
+# what has an index. That is the difference between "this is a bare
+# repository, leave its flag alone" and "this is a checkout whose core.bare
+# was corrupted, and it is repairable": the second one is repaired, the first
+# one is not.
 #
 # It matters, because a `core.bare = false` written in the main entry's
 # per-worktree config turns the bare repository into a non-bare one — and
 # nothing else in the tree would notice. The bare repository's main entry is
 # not a worktree, so it is not repaired here: it is left as it is.
 is_bare_main_entry=false
-if [[ "$git_dir" == "$common_dir" && "$shared_bare_before" == "true" ]]; then
+if [[ "$git_dir" == "$common_dir" && "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" != "true" ]]; then
     is_bare_main_entry=true
 fi
 
@@ -178,7 +192,7 @@ install_hook() {  # <file> <event> <name> <command>
 if [[ "$is_bare_main_entry" == "true" ]]; then
     echo "this is the bare repository itself, not a worktree of it — its bare flag is left alone"
 else
-    set_value "$worktree_config" core.bare false
+    prepare_worktree_config "$worktree_config"
 fi
 
 git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
@@ -208,10 +222,37 @@ install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-p
 # itself after the fact. The main worktree is left alone on purpose — Git
 # reports it as `bare` in that case, and a `core.bare = false` written there
 # would turn the bare repository itself into a non-bare one.
-for linked_git_dir in "$common_dir"/worktrees/*/; do
+#
+# The PREPARATION is fail-closed: a worktree whose config file refuses the
+# write stays broken, and switching the extension on anyway would turn it
+# into a bare repository. So every write is checked, and the worktree that
+# failed is named before the script gives up.
+prepare_worktree_config() {  # <config file>
+    local config_file="$1"
+    if ! git config --file "$config_file" core.bare false; then
+        die "could not write core.bare=false into $config_file — refusing to switch extensions.worktreeConfig on with an unprepared worktree"
+    fi
+}
+
+for linked_git_dir in "$common_dir"/worktrees/*; do
     [[ -d "$linked_git_dir" ]] || continue
-    set_value "$linked_git_dir/config.worktree" core.bare false
+    prepare_worktree_config "$linked_git_dir/config.worktree"
 done
+
+# The PRIMARY worktree — the work tree the repository was cloned into. Its own
+# config file is the common dir's `config.worktree`, which the linked-worktree
+# loop above does not cover: a migration that runs from a linked worktree
+# leaves the primary reading the shared `core.bare`, and the primary breaks
+# the moment the extension is switched on.
+#
+# It is prepared only when the primary is an ordinary checkout.
+# GIT_LAYOUT_PRIMARY_WORKTREE_ROOT is empty when the primary is the bare
+# repository's own main entry — the file would then un-bare the repository for
+# every worktree at once.
+if [[ -n "$GIT_LAYOUT_PRIMARY_WORKTREE_ROOT" \
+    && "$worktree_config" != "$common_dir/config.worktree" ]]; then
+    prepare_worktree_config "$common_dir/config.worktree"
+fi
 
 # ── Switch the extension on — last ───────────────────────────────────────────
 #
@@ -257,10 +298,51 @@ if [[ "$shared_bare_before" != "$shared_bare_after" ]]; then
     die "the shared config's core.bare changed ('$shared_bare_before' -> '$shared_bare_after')"
 fi
 
+# The obsolete shared hooks path.
+#
+# The old installation wrote an ABSOLUTE `core.hooksPath` into the shared
+# config: the canonical checkout's `.githooks` (or its `.git/hooks`), resolved
+# to a real path. A migration that only knows its own checkout does not
+# recognise that value, and it survives the migration — and the gate rejects
+# EVERY absolute shared hooksPath. So the value is compared the way the old
+# installation wrote it: resolved.
+#
+# An absolute shared hooksPath is removed whatever it points at: it is a
+# defect in this model (the hooks live in the worktree's own config), and the
+# gate the migration serves says the same.
 shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
-if [[ "$shared_hooks_path" == ".githooks" || "$shared_hooks_path" == "$root/.githooks" ]]; then
-    git config --file "$shared_config" --unset-all core.hooksPath 2>/dev/null || true
-    echo "removed obsolete shared core.hooksPath ($shared_hooks_path)"
+if [[ -n "$shared_hooks_path" ]]; then
+    obsolete_shared_hooks_path=false
+    legacy_shared_hooks_path=false
+    if [[ "$shared_hooks_path" == /* ]]; then
+        obsolete_shared_hooks_path=true
+        resolved_shared="$(readlink -f "$shared_hooks_path" 2>/dev/null || printf '%s' "$shared_hooks_path")"
+        for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
+            [[ "$legacy_path" == /* ]] || continue
+            resolved_legacy="$(readlink -f "$legacy_path" 2>/dev/null || printf '%s' "$legacy_path")"
+            if [[ "$resolved_shared" == "$resolved_legacy" ]]; then
+                legacy_shared_hooks_path=true
+                break
+            fi
+        done
+    else
+        for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
+            [[ "$legacy_path" == /* ]] && continue
+            if [[ "$shared_hooks_path" == "$legacy_path" ]]; then
+                obsolete_shared_hooks_path=true
+                legacy_shared_hooks_path=true
+                break
+            fi
+        done
+    fi
+    if [[ "$obsolete_shared_hooks_path" == "true" ]]; then
+        git config --file "$shared_config" --unset-all core.hooksPath 2>/dev/null || true
+        if [[ "$legacy_shared_hooks_path" == "true" ]]; then
+            echo "removed obsolete shared core.hooksPath ($shared_hooks_path)"
+        else
+            echo "removed the shared core.hooksPath ($shared_hooks_path) — a shared hooks path is a defect in this model; restore it if it was yours"
+        fi
+    fi
 fi
 
 echo "core.bare -> false (every worktree), hooks -> worktree config ($worktree_config); shared config untouched"

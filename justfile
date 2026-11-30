@@ -143,11 +143,21 @@ setup-hooks:
     # pre-commit/post-checkout/post-merge invoke hk or the task scripts they
     # delegate to; pre-push remains the specialized .githooks/pre-push.
     ROOT="$(git rev-parse --show-toplevel)"
-    GITDIR="$(git rev-parse --git-dir)"
-    COMMONDIR="$(git -C "$ROOT" rev-parse --git-common-dir)"
-    if [[ "$COMMONDIR" != /* ]]; then
-        COMMONDIR="$(cd "$ROOT/$COMMONDIR" && pwd)"
+
+    # The layout comes from config/git-layout.sh — the same helper
+    # scripts/doctor.sh and scripts/setup-worktree.sh read, so the three
+    # cannot drift apart. The facts it holds are the ones a migration needs:
+    # where THIS worktree's own config file is, where the common dir is,
+    # where the primary worktree's root is, and which core.hooksPath values
+    # the old installation wrote.
+    if [[ ! -f "$ROOT/config/git-layout.sh" ]]; then
+        echo "ERROR: $ROOT/config/git-layout.sh is missing." >&2
+        exit 1
     fi
+    # shellcheck source=config/git-layout.sh
+    . "$ROOT/config/git-layout.sh"
+    GITDIR="$GIT_LAYOUT_GIT_DIR"
+    COMMONDIR="$GIT_LAYOUT_COMMON_DIR"
 
     # The hooks live in this checkout. Install commands that execute this
     # checkout's own .githooks scripts; never point a worktree at another
@@ -159,7 +169,6 @@ setup-hooks:
             exit 1
         fi
     done
-    HOOKS_DIR="$ROOT/.githooks"
 
     git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
     git_major="${git_version_raw%%.*}"
@@ -174,23 +183,48 @@ setup-hooks:
     echo "=== Installing worktree-scoped git hooks ==="
 
     # Worktree-local config file. --file writes exactly this file.
-    WT_CONFIG="$GITDIR/config.worktree"
+    WT_CONFIG="$GIT_LAYOUT_WORKTREE_CONFIG"
 
     # Enabling extensions.worktreeConfig makes git read core.bare from every
     # worktree's config.worktree. Repair all existing linked worktrees first
     # while the extension may still be off, so no worktree becomes unusable.
-    shared_bare="$(git config --file "$COMMONDIR/config" --get core.bare 2>/dev/null || true)"
     is_bare_main_entry=false
-    if [[ "$GITDIR" == "$COMMONDIR" && "$shared_bare" == "true" ]]; then
+    if [[ "$GITDIR" == "$COMMONDIR" && "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" != "true" ]]; then
         is_bare_main_entry=true
     fi
+
+    # The preparation is FAIL-CLOSED: a worktree whose config file refuses the
+    # write stays broken, and switching the extension on anyway turns it into
+    # a bare repository. So every write is checked, and the worktree that
+    # failed is named before the switch is touched.
+    prepare_worktree_config() {
+        local config_file="$1"
+        if ! git config --file "$config_file" core.bare false; then
+            echo "ERROR: could not write core.bare=false into $config_file — refusing to switch extensions.worktreeConfig on with an unprepared worktree." >&2
+            exit 1
+        fi
+    }
+
     if [[ "$is_bare_main_entry" != "true" ]]; then
-        git config --file "$WT_CONFIG" core.bare false
+        prepare_worktree_config "$WT_CONFIG"
     fi
-    for linked_git_dir in "$COMMONDIR"/worktrees/*/; do
+    for linked_git_dir in "$COMMONDIR"/worktrees/*; do
         [[ -d "$linked_git_dir" ]] || continue
-        git config --file "$linked_git_dir/config.worktree" core.bare false
+        prepare_worktree_config "$linked_git_dir/config.worktree"
     done
+    # The PRIMARY worktree — the work tree the repository was cloned into. Its
+    # own config file is the common dir's config.worktree, which the loop above
+    # does not cover: a migration that runs from a linked worktree leaves the
+    # primary reading the shared core.bare, and the primary breaks the moment
+    # the extension is switched on.
+    #
+    # It is prepared only when the primary is an ordinary checkout. In the
+    # bare repository's own main entry that same file would un-bare the
+    # repository for every worktree at once.
+    if [[ -n "$GIT_LAYOUT_PRIMARY_WORKTREE_ROOT" \
+        && "$WT_CONFIG" != "$COMMONDIR/config.worktree" ]]; then
+        prepare_worktree_config "$COMMONDIR/config.worktree"
+    fi
 
     # The per-worktree config is only visible when extensions.worktreeConfig is
     # true. Enable it after all worktrees have core.bare=false.
@@ -212,15 +246,52 @@ setup-hooks:
     install_hook post-merge  hk-post-merge  'bash .githooks/post-merge'
     install_hook pre-push    hk-pre-push    'bash .githooks/pre-push'
 
-    # Remove obsolete core.hooksPath from the shared config if it points at the
-    # old .githooks layout. A user-set hooksPath elsewhere is left alone.
+    # Remove the obsolete core.hooksPath from the shared config.
+    #
+    # The old installation wrote an ABSOLUTE core.hooksPath into the shared
+    # config: the canonical checkout's .githooks (or its .git/hooks), resolved
+    # to a real path. A migration that only knows its own checkout does not
+    # recognise that value, and it survives the migration — and the gate
+    # rejects EVERY absolute shared hooksPath.
+    #
+    # So an absolute shared hooksPath is removed whatever it points at: it is a
+    # defect in this model (the hooks live in the worktree's own config), and
+    # the gate this recipe serves says the same. A relative value that is not
+    # the obsolete .githooks is left alone.
     SHARED_HOOKS_PATH="$(git config --local --get core.hooksPath 2>/dev/null || true)"
-    case "$SHARED_HOOKS_PATH" in
-        .githooks|"$HOOKS_DIR")
+    if [[ -n "$SHARED_HOOKS_PATH" ]]; then
+        remove_shared_hooks_path=false
+        legacy_shared_hooks_path=false
+        if [[ "$SHARED_HOOKS_PATH" == /* ]]; then
+            remove_shared_hooks_path=true
+            resolved_shared="$(readlink -f "$SHARED_HOOKS_PATH" 2>/dev/null || printf '%s' "$SHARED_HOOKS_PATH")"
+            for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
+                [[ "$legacy_path" == /* ]] || continue
+                resolved_legacy="$(readlink -f "$legacy_path" 2>/dev/null || printf '%s' "$legacy_path")"
+                if [[ "$resolved_shared" == "$resolved_legacy" ]]; then
+                    legacy_shared_hooks_path=true
+                    break
+                fi
+            done
+        else
+            for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
+                [[ "$legacy_path" == /* ]] && continue
+                if [[ "$SHARED_HOOKS_PATH" == "$legacy_path" ]]; then
+                    remove_shared_hooks_path=true
+                    legacy_shared_hooks_path=true
+                    break
+                fi
+            done
+        fi
+        if [[ "$remove_shared_hooks_path" == "true" ]]; then
             git config --local --unset-all core.hooksPath 2>/dev/null || true
-            echo "removed obsolete shared core.hooksPath ($SHARED_HOOKS_PATH)"
-            ;;
-    esac
+            if [[ "$legacy_shared_hooks_path" == "true" ]]; then
+                echo "removed obsolete shared core.hooksPath ($SHARED_HOOKS_PATH)"
+            else
+                echo "removed the shared core.hooksPath ($SHARED_HOOKS_PATH) — a shared hooks path is a defect in this model; restore it if it was yours"
+            fi
+        fi
+    fi
 
     echo "hooks installed in $WT_CONFIG"
     git config --file "$WT_CONFIG" --get-regexp '^hook\.hk-.*\.event$' | sed 's/^/  /'
