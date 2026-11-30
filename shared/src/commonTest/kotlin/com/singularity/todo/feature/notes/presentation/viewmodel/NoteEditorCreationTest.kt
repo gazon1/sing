@@ -120,6 +120,58 @@ class NoteEditorCreationTest {
             assertNotNull(notesRepo.notes[firstId], "the first note exists")
             assertNotNull(notesRepo.notes[secondId], "the second note exists")
         }
+
+    /**
+     * A creation that succeeded must not be repeated because the write *after* it
+     * failed.
+     *
+     * The note is created, and the outgoing links are written as a second, separate
+     * repository operation. When that one fails, the editor reports the failure and
+     * stays open — and the next save must UPDATE the row the first save created, not
+     * create it a second time. The writer's bookkeeping says which notes it created,
+     * so the retry takes the update branch.
+     */
+    @Test
+    fun `a failed outgoing-links write does not create the note a second time`() =
+        runTest {
+            val notesRepo = GatedNotesRepository()
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val id = vm.createNote()
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Created once</p>"))
+            runCurrent()
+
+            // The creation succeeds; the outgoing-links write that follows it fails.
+            notesRepo.setOutgoingLinksOverride = Result.failure(IllegalStateException("links are down"))
+            vm.onIntent(NotesEditorIntent.SaveNow)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(
+                1,
+                notesRepo.createCalls,
+                "the note is created once, before the outgoing-links write fails",
+            )
+            assertNotNull(notesRepo.notes[id], "the note exists even though the save reported a failure")
+
+            // The retry: the links can be written now. The row is already there, so
+            // the note must be updated, not created a second time.
+            notesRepo.setOutgoingLinksOverride = null
+            vm.onIntent(NotesEditorIntent.SaveNow)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(
+                1,
+                notesRepo.createCalls,
+                "the retry updates the note the first save created; it does not create it again",
+            )
+            assertEquals(
+                "<p>Created once</p>",
+                notesRepo.notes[id]?.bodyHtml,
+                "the retry wrote the text to the row that was already there",
+            )
+        }
 }
 
 /** Counts the creates and can hold one of them until the test releases it. */
