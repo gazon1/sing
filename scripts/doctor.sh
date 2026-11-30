@@ -397,6 +397,18 @@ if [[ -n "$shared_hooks_path" ]]; then
     fi
 fi
 
+# The same key in THIS worktree's own config is a defect for the same
+# reason, and it is worse here: it shadows the hooks the lines above report
+# as installed. Git runs the hooks of the path this key names, so the
+# worktree config hooks never run at all — and the checkout looks healthy
+# while it runs nothing. The gate says the same about this key
+# (scripts/check-hooks-path.py), and the two have to say the same thing.
+worktree_hooks_path="$(git config --file "$worktree_config" --get core.hooksPath 2>/dev/null || true)"
+if [[ -n "$worktree_hooks_path" ]]; then
+    report bad "worktree core.hooksPath" "$worktree_hooks_path — git runs the hooks of THIS path, so the worktree config hooks never run"
+    hooks_broken=true
+fi
+
 # ── The obsolete shared hooks path ──────────────────────────────────────────
 #
 # The old installation wrote an ABSOLUTE `core.hooksPath` into the shared

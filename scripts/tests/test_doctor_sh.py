@@ -368,6 +368,55 @@ class DoctorShTest(unittest.TestCase):
         broken = [line for line in self._verdict(result.stdout) if 'core.hooksPath' in line or 'hook' in line]
         self.assertTrue(any('BROKEN' in line for line in broken), result.stdout)
 
+    def test_a_worktree_local_hookspath_is_broken(self):
+        """A worktree-local core.hooksPath shadows the hooks the doctor reports.
+
+        Git runs the hooks of the path this key names, so the worktree config
+        hooks never run — while the doctor reports them as installed, and the
+        checkout looks healthy while it runs nothing. The gate says the same
+        about this key (scripts/check-hooks-path.py), and the two have to say
+        the same thing.
+        """
+        self._make_healthy()
+        _git(
+            'config', '--file', str(self._worktree_config()), 'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+
+        result = self._run()
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        broken = [
+            line for line in self._verdict(result.stdout)
+            if 'worktree core.hooksPath' in line
+        ]
+        self.assertEqual(1, len(broken), result.stdout)
+        self.assertTrue(broken[0].startswith('  BROKEN '), broken[0])
+
+    def test_the_fix_removes_a_worktree_local_hookspath(self):
+        """The repair removes the key from THIS worktree's config.
+
+        The repair is what the doctor does with the finding it just made: a
+        key that is reported as broken and left in place is a finding the
+        operator has to resolve by hand, every time.
+        """
+        self._make_healthy()
+        _git(
+            'config', '--file', str(self._worktree_config()), 'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+
+        first = self._run('--fix')
+        self.assertEqual(1, first.returncode, first.stdout + first.stderr)
+        self.assertNotIn(
+            'core.hooksPath',
+            self._worktree_config().read_text(encoding='utf-8'),
+            f'the repair left the key in place: {first.stdout}{first.stderr}',
+        )
+
+        second = self._run()
+        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
+
     def test_a_healthy_checkout_passes(self):
         """The doctor has to be able to say that everything holds."""
         self._make_healthy()
