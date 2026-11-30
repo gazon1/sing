@@ -152,6 +152,38 @@ after that write succeeded. The discard question is gone from this screen.**
     moved on to another entity without closing this one, and that session's
     write still has to reach the store. Only a session a closing write closed
     is sealed.
+  - **The session seal alone is not enough: the snapshot also carries a
+    revision.** The closing write stores the *live* draft, and the live draft
+    may belong to a **later** session — the editor can move on to another entity
+    while the write runs — and that later session is not sealed. A write queued
+    behind the closing write would therefore pass the session check and put an
+    older snapshot of that later session back into the store. The session
+    answers *which* session produced a snapshot; it cannot answer *how old* the
+    snapshot is. The revision does: it grows with every change of the draft, the
+    closing write records the revision it stored, and a write may land only when
+    it carries a **newer** revision — whatever session it belongs to. A
+    snapshot that is newer still lands, because it carries text the closing
+    write never stored.
+    - The revision grows only on a **real change** of the draft: an edit that
+      changes nothing keeps the revision, so the draft flow does not emit and
+      no write is scheduled for it.
+    - The revision seal is raised and rolled back **with** the session seal: a
+      failed closing write stored nothing, and the autosave of the text the user
+      still sees has to be allowed to run.
+    - `DraftMviViewModelClosingWriteTest.a stale autosave of a later session
+      does not land after the closing write` pins it: the editor closes, another
+      entity is opened while the closing write is suspended, the debounce fires
+      with an older snapshot of that later session, and the stale snapshot does
+      not reach the store after the closing write.
+  - **The closing write is atomic.** The writer's lock is held for the whole
+    closing write, not for one repetition of it. A write that is queued while
+    the closing write runs used to slip in *between* two repetitions and put an
+    older snapshot into the store — the closing write then stored the newest
+    text again, so the store ended up right, but the older text had been written
+    (and synced) in between. With the lock held for the whole write, no other
+    write lands before it, and a write that is still queued when it ends lands
+    after it — where the revision seal refuses it if it carries an older
+    snapshot.
 - The screen's back press flushes the editor's last keystrokes **before** it
   asks the ViewModel to close: `session.dispatchHtml()` then
   `NotesEditorIntent.Close`. Both the header's back button and the system back
@@ -247,10 +279,12 @@ the shape the bug had.
   captured its draft before the close is refused instead of landing with an older
   snapshot. The writer state lives in the base class, next to the lock that
   makes the guarantee true.
-- The refusal is **per editing session**: the snapshot carries the session it
-  belongs to, and the seal is raised when the close is *requested* and rolled
-  back when the write fails. A failed close therefore leaves the writer open —
-  the editor keeps storing what the user still sees.
+- The refusal is **per editing session and per revision**: the snapshot carries
+  the session it belongs to and the revision that says how old it is, and a
+  write is refused when it carries a snapshot that is not newer than the one a
+  closing write stored. The seal is raised when the close is *requested* and
+  rolled back when the write fails. A failed close therefore leaves the writer
+  open — the editor keeps storing what the user still sees.
 - The note editor's back press is still answered by the screen's own
   `ImeAwareBackHandler`, so it is still not predictive (the remaining screens
   are tracked by #3301).
@@ -274,9 +308,10 @@ the shape the bug had.
   the closing write do not write; a keystroke during the closing write is
   written; an autosave queued behind the closing write does not land after it;
   an autosave queued behind the closing write does not land after the editor
-  moved on to another entity) and `NoteEditorClosingWriteTest` (an autosave in
-  flight when the editor closes does not overwrite the closing write; the two
-  cases above).
+  moved on to another entity; a stale autosave of a **later** session does not
+  land after the closing write) and `NoteEditorClosingWriteTest` (an autosave
+  in flight when the editor closes does not overwrite the closing write; the
+  two cases above).
 - The shared bridge grew one overload and one handle
   (`TextFieldFlush`); `TextFieldStateBridgeTest` pins the guard that decides
   whether an on-demand push goes out, and `TextFieldStateBridgeUiTest` pins
