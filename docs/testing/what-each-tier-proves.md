@@ -68,8 +68,10 @@ applying a filter that provably cannot select anything in the source set reads
 as "these were considered" while the class silently disappears. The exemption
 is pinned by a gate, so it cannot spread to a source set the filter does apply
 to. The default branch does configure `excludeTags("slow")`, but Vintage does
-not honour Jupiter tags, so that filter cannot exclude a JUnit 4 class either —
-there is no reliable way to keep a `slow` host test out of this lane by tag.
+not honour Jupiter tags, so that filter cannot exclude a JUnit 4 class that
+carries a Jupiter `@Tag` either — and the host tests here carry none, so nothing
+in this lane can be held back that way. JUnit 4's own `@Category` *is* mapped
+onto platform tags and would filter the lane; the lane does not use categories.
 
 The device tier's own runbook is [android-instrumentation-runbook.md](./android-instrumentation-runbook.md);
 the Maestro side of the Android story is [android-tier-runbook.md](./android-tier-runbook.md).
