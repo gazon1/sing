@@ -225,7 +225,7 @@ The `onExitGraph: (AppDestination?) -> Unit` callback handles cross-feature navi
 | Aspect | Android | Desktop |
 |---|---|---|
 | Stack storage | saved state | in memory |
-| System back | the platform's `BackHandler` | a no-op |
+| System back | Navigation 3's own pop | Navigation 3's own pop |
 | ViewModel store | per entry | per entry |
 | Top-level graph stacks | each graph owns its own | hoisted into the shell's composition |
 | Agenda context menu | a bottom sheet | a popup |
