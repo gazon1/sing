@@ -141,6 +141,34 @@ def cli(ctx: click.Context, quiet: bool) -> None:
     if not git_version_ok():
         errors.append("git must be >= 2.54 for config-based hooks (hook.<name>.command/event); upgrade git and run `just setup-hooks`")
 
+    # A shared absolute core.hooksPath pointing at another checkout is the
+    # original defect. A shared relative .githooks is also obsolete after
+    # migration but less dangerous; we warn/fail only for clearly harmful cases.
+    #
+    # This is checked FIRST and unconditionally. The worktree checks below
+    # skip themselves in CI (a CI clone installs no worktree hooks), and a
+    # skip that hides an error found before it turns a broken checkout into a
+    # green run — which is exactly what the control for this gate does to
+    # prove that the gate can fail.
+    shared_hooks_path = git("config", "--local", "--get", "core.hooksPath")
+    if shared_hooks_path:
+        if pathlib.PurePath(shared_hooks_path).is_absolute():
+            errors.append(
+                f"shared core.hooksPath is the absolute path {shared_hooks_path!r}; "
+                "it makes every worktree run hooks from another checkout. "
+                f"Remove it with `{REPAIR}`"
+            )
+        elif shared_hooks_path in {".githooks", str(ROOT / ".githooks")}:
+            errors.append(
+                f"shared core.hooksPath={shared_hooks_path!r} is obsolete; hooks are "
+                f"installed as worktree-scoped config hooks. Run `{REPAIR}`"
+            )
+
+    # The worktree-scoped hooks. In CI this checkout has none installed, so
+    # the checks below skip themselves there — a skip, not an exit: an error
+    # found above is still an error.
+    skipped = False
+    events: dict[str, str] = {}
     worktree_config_enabled = git("config", "--get", "extensions.worktreeConfig")
     wt_config = worktree_config_path()
     if not wt_config:
@@ -148,36 +176,41 @@ def cli(ctx: click.Context, quiet: bool) -> None:
     else:
         if worktree_config_enabled != "true":
             if in_ci():
+                skipped = True
                 if not quiet:
                     click.echo(
                         "check-hooks-path: SKIP — worktree config hooks are not installed in CI"
                     )
-                raise ctx.exit(CLEAN)
-            errors.append(
-                "extensions.worktreeConfig is not enabled — the per-worktree config "
-                "is invisible to git, so hooks installed there will not run"
-            )
+            else:
+                errors.append(
+                    "extensions.worktreeConfig is not enabled — the per-worktree config "
+                    "is invisible to git, so hooks installed there will not run"
+                )
 
-        if not wt_config.is_file():
+        if not skipped and not wt_config.is_file():
             if in_ci():
+                skipped = True
                 if not quiet:
                     click.echo(
                         "check-hooks-path: SKIP — worktree config hooks are not installed in CI"
                     )
-                raise ctx.exit(CLEAN)
-            errors.append(
-                f"worktree config is missing ({wt_config}) — no hooks are installed "
-                "for this worktree"
-            )
-        else:
+            else:
+                errors.append(
+                    f"worktree config is missing ({wt_config}) — no hooks are installed "
+                    "for this worktree"
+                )
+
+        if not skipped:
             events = configured_hook_events(wt_config)
             missing = [event for event in REQUIRED_HOOK_EVENTS if event not in events]
             if missing and in_ci():
+                skipped = True
                 if not quiet:
                     click.echo(
                         "check-hooks-path: SKIP — worktree config hooks are not installed in CI"
                     )
-                raise ctx.exit(CLEAN)
+
+        if not skipped:
             for event in REQUIRED_HOOK_EVENTS:
                 cmd = events.get(event)
                 if cmd is None:
@@ -198,23 +231,6 @@ def cli(ctx: click.Context, quiet: bool) -> None:
                     f"worktree config sets core.hooksPath={hooks_path!r}; hooks must be "
                     "installed as worktree-scoped config hooks, not through core.hooksPath"
                 )
-
-    # A shared absolute core.hooksPath pointing at another checkout is the
-    # original defect. A shared relative .githooks is also obsolete after
-    # migration but less dangerous; we warn/fail only for clearly harmful cases.
-    shared_hooks_path = git("config", "--local", "--get", "core.hooksPath")
-    if shared_hooks_path:
-        if pathlib.PurePath(shared_hooks_path).is_absolute():
-            errors.append(
-                f"shared core.hooksPath is the absolute path {shared_hooks_path!r}; "
-                "it makes every worktree run hooks from another checkout. "
-                f"Remove it with `{REPAIR}`"
-            )
-        elif shared_hooks_path in {".githooks", str(ROOT / ".githooks")}:
-            errors.append(
-                f"shared core.hooksPath={shared_hooks_path!r} is obsolete; hooks are "
-                f"installed as worktree-scoped config hooks. Run `{REPAIR}`"
-            )
 
     for err in errors:
         click.echo(f"ERROR: {err}")

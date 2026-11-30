@@ -44,6 +44,14 @@ class HooksRepoTest(unittest.TestCase):
         patcher = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(empty_config)})
         patcher.start()
         self.addCleanup(patcher.stop)
+        # The gate skips itself when CI is set: a CI clone has no worktree hooks
+        # installed, so requiring them there would fail every run. The tests
+        # below assert what the gate does when it DOES look, so the variable
+        # that turns the looking off is removed from their environment.
+        env_patch = unittest.mock.patch.dict(os.environ)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("CI", None)
 
     def _env(self):
         return sandbox_env(self.root)
@@ -134,6 +142,30 @@ class ObsoleteHooksPathTest(HooksRepoTest):
         code, output = self.run_gate()
         self.assertEqual(1, code, output)
         self.assertIn("core.hooksPath", output)
+
+
+class CiIndependenceTest(HooksRepoTest):
+    """The shared-hooksPath check must not be swallowed by the CI skip.
+
+    A CI clone installs no worktree hooks, so the worktree part of this gate
+    skips itself there — that part is right. The shared `core.hooksPath` is a
+    defect of the checkout in every environment, and a skip that hid it would
+    leave the gate green on the exact checkout it exists to catch.
+    """
+
+    def test_shared_absolute_hooks_path_fails_in_ci(self):
+        self.install_hooks()
+        self.git("config", "core.hooksPath", "/other/.githooks")
+        os.environ["CI"] = "true"
+        code, output = self.run_gate()
+        self.assertEqual(1, code, output)
+        self.assertIn("absolute path", output)
+
+    def test_worktree_hooks_still_skip_in_ci(self):
+        os.environ["CI"] = "true"
+        code, output = self.run_gate()
+        self.assertEqual(0, code, output)
+        self.assertIn("SKIP", output)
 
 
 class RepairAdviceTest(HooksRepoTest):

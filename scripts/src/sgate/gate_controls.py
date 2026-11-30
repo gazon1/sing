@@ -146,6 +146,21 @@ def _hooks_path_state_file(repo: Path) -> Path:
     return _git_dir_of(repo) / "sgate-sabotage" / "hooks-config-previous"
 
 
+def _hooks_path_shared_state_file(repo: Path) -> Path:
+    """Where the hooks-path sabotage keeps the shared `core.hooksPath` it replaced."""
+    return _git_dir_of(repo) / "sgate-sabotage" / "hooks-path-previous"
+
+
+#: The `core.hooksPath` the sabotage installs in the SHARED config: absolute,
+#: and pointing at a checkout that is not this one. That is the defect the
+#: gate names — hooks installed in the shared config, running out of another
+#: checkout — and it is the one the gate reports in every environment. The
+#: worktree-hook part of the sabotage is skipped in CI (a CI clone installs
+#: no worktree hooks), so a control that relied on it alone would look like
+#: it proved nothing there.
+FOREIGN_HOOKS_PATH = "/nonexistent/another-checkout/.githooks"
+
+
 def _git_dir_path(repo: Path) -> Path:
     proc = subprocess.run(
         ["git", "rev-parse", "--git-dir"],
@@ -159,14 +174,44 @@ def _git_dir_path(repo: Path) -> Path:
     return git_dir
 
 
+def _git_common_dir_path(repo: Path) -> Path:
+    """The shared git dir: the config every worktree of this clone reads."""
+    proc = subprocess.run(
+        ["git", "rev-parse", "--git-common-dir"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    common = Path(proc.stdout.strip() or str(repo / ".git"))
+    if not common.is_absolute():
+        common = (repo / common).resolve()
+    return common
+
+
 def _hooks_path_sabotage(p: Path) -> None:
     """Remove worktree hook config; hooks must be installed in config.worktree."""
     repo = p.parent.parent
     wt_config = _git_dir_path(repo) / "config.worktree"
+    shared_config = _git_common_dir_path(repo) / "config"
     state = _hooks_path_state_file(repo)
     state.parent.mkdir(parents=True, exist_ok=True)
     previous = wt_config.read_bytes() if wt_config.exists() else b""
     state.write_bytes(previous)
+    # The shared `core.hooksPath` this sabotage installs, and the value it
+    # replaces, so the restore puts the shared config back exactly.
+    shared_state = _hooks_path_shared_state_file(repo)
+    read_shared = subprocess.run(
+        ["git", "config", "--file", str(shared_config), "--get", "core.hooksPath"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    shared_state.write_text(read_shared.stdout.strip() if read_shared.returncode == 0 else "")
+    subprocess.run(
+        ["git", "config", "--file", str(shared_config), "core.hooksPath", FOREIGN_HOOKS_PATH],
+        cwd=repo,
+        check=False,
+    )
     subprocess.run(
         ["git", "config", "--file", str(wt_config), "--unset-all", "extensions.worktreeConfig"],
         cwd=repo,
@@ -204,7 +249,24 @@ def _hooks_path_restore(p: Path) -> None:
     """Restore the worktree hook config the sabotage removed."""
     repo = p.parent.parent
     wt_config = _git_dir_path(repo) / "config.worktree"
+    shared_config = _git_common_dir_path(repo) / "config"
     state = _hooks_path_state_file(repo)
+    shared_state = _hooks_path_shared_state_file(repo)
+    if shared_state.is_file():
+        previous_shared = shared_state.read_text(encoding="utf-8").strip()
+        shared_state.unlink()
+        if previous_shared:
+            subprocess.run(
+                ["git", "config", "--file", str(shared_config), "core.hooksPath", previous_shared],
+                cwd=repo,
+                check=False,
+            )
+        else:
+            subprocess.run(
+                ["git", "config", "--file", str(shared_config), "--unset-all", "core.hooksPath"],
+                cwd=repo,
+                check=False,
+            )
     if not state.is_file():
         return
     previous = state.read_bytes()

@@ -1357,8 +1357,13 @@ GATE_CONTROLS: dict[str, Control] = {
         path='config/checkout-invariants.json',
         edit=Edit(
             kind='regex',
-            pattern=r'"bare": false,\n  "hooks": \{',
-            repl='"bare": true,\n  "hooks": {',
+            # The pattern must not depend on how the declaration is
+            # formatted: a pretty-printed file and a compact one are the same
+            # declaration, and a control that only matches one of them is a
+            # control that no-ops on the other — the sabotage "would be a
+            # no-op" and the gate looked like it could not fail.
+            pattern=r'"bare":\s*false',
+            repl='"bare": true',
             flags='MULTILINE',
         ),
         why=(
