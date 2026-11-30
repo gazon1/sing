@@ -479,9 +479,12 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
             done
             # The primary worktree's config file is the common dir's own
             # config.worktree — the same file the bare repository's main entry
-            # would use, which is why the primary is prepared only when it is
-            # an ordinary checkout.
-            if [[ -n "$GIT_LAYOUT_PRIMARY_WORKTREE_ROOT" \
+            # would use, which is why the primary is prepared only when the
+            # main entry is an ordinary checkout. The FACT is what decides it
+            # (GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE); the root of the primary is
+            # only reported, and a checkout with a separate git dir has no root
+            # to report while its main entry is a work tree all the same.
+            if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" \
                 && "$worktree_config" != "$common_dir/config.worktree" ]]; then
                 prepare_worktree_config "$common_dir/config.worktree"
             fi
@@ -493,20 +496,40 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                 echo "                  the switch stays off — turning it on now would break those worktrees"
             else
                 echo "        prepared: core.bare=false in $prepared worktree config(s) (before the switch)"
+                # The switch is what makes the hook entries visible at all:
+                # without it, every worktree keeps reading the shared config
+                # and the entries written below stay inert. So a switch that
+                # cannot be written is a repair that did not happen — and it
+                # is reported as one, naming the file that refused the write.
+                #
                 # git-config-shared: the extension is a repo-wide switch — it belongs in the
                 # shared config of the whole repository, and the ADR that describes it says
                 # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
-                git config extensions.worktreeConfig true 2>/dev/null || true
-                for event in "${required_events[@]}"; do
-                    expected_cmd="$(expected_cmd_for "$event")"
-                    hook_name="hk-${event}"
-                    git config --file "$worktree_config" "hook.${hook_name}.command" "$expected_cmd"
-                    git config --file "$worktree_config" "hook.${hook_name}.event" "$event"
-                done
-                git config --file "$worktree_config" --unset-all core.hooksPath 2>/dev/null || true
-                remove_obsolete_shared_hooks_path \
-                    "$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
-                echo "        repaired: worktree config hooks installed in $worktree_config"
+                if ! git config extensions.worktreeConfig true; then
+                    echo "        NOT repaired: extensions.worktreeConfig could not be written into:"
+                    echo "                    $shared_config"
+                    echo "                  the hooks stay inert until the switch is on — fix the file and run again"
+                else
+                    hook_write_failed=""
+                    for event in "${required_events[@]}"; do
+                        expected_cmd="$(expected_cmd_for "$event")"
+                        hook_name="hk-${event}"
+                        if ! git config --file "$worktree_config" "hook.${hook_name}.command" "$expected_cmd" \
+                            || ! git config --file "$worktree_config" "hook.${hook_name}.event" "$event"; then
+                            hook_write_failed="$hook_name"
+                            break
+                        fi
+                    done
+                    if [[ -n "$hook_write_failed" ]]; then
+                        echo "        NOT repaired: the hook entry $hook_write_failed could not be written into:"
+                        echo "                    $worktree_config"
+                    else
+                        git config --file "$worktree_config" --unset-all core.hooksPath 2>/dev/null || true
+                        remove_obsolete_shared_hooks_path \
+                            "$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+                        echo "        repaired: worktree config hooks installed in $worktree_config"
+                    fi
+                fi
             fi
         fi
     fi

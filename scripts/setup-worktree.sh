@@ -245,11 +245,12 @@ done
 # leaves the primary reading the shared `core.bare`, and the primary breaks
 # the moment the extension is switched on.
 #
-# It is prepared only when the primary is an ordinary checkout.
-# GIT_LAYOUT_PRIMARY_WORKTREE_ROOT is empty when the primary is the bare
-# repository's own main entry — the file would then un-bare the repository for
-# every worktree at once.
-if [[ -n "$GIT_LAYOUT_PRIMARY_WORKTREE_ROOT" \
+# It is prepared only when the main entry is an ordinary checkout — the FACT
+# decides it (GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE), not the root: a checkout
+# with a separate git dir has no root to report while its main entry is a
+# work tree all the same. The bare repository's own main entry is left alone:
+# the file would un-bare the repository for every worktree at once.
+if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" \
     && "$worktree_config" != "$common_dir/config.worktree" ]]; then
     prepare_worktree_config "$common_dir/config.worktree"
 fi
@@ -264,7 +265,13 @@ if [[ "$(git config --file "$shared_config" --get extensions.worktreeConfig || t
     # git-config-shared: the extension is a repo-wide switch — it belongs in the
     # shared config of the whole repository, and the ADR that describes it says
     # so: docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md
-    git config extensions.worktreeConfig true
+    #
+    # A switch that cannot be written is a repair that did not happen: the
+    # hook entries written above stay inert, so the refusal names the file
+    # that refused the write.
+    if ! git config extensions.worktreeConfig true; then
+        die "could not write extensions.worktreeConfig into $shared_config — the hooks stay inert until the switch is on; fix the file and run this again"
+    fi
     echo "enabled extensions.worktreeConfig (repo-wide; every worktree kept core.bare = false)"
 fi
 
