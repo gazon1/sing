@@ -34,7 +34,7 @@ The wait is the cost of preserving the no-resurrection invariant. It is the same
 
 ## Consequences
 
-- `forgetPendingAutosave` pre-marks `forgottenDraft` before waiting for `writeLock`, then re-marks and clears under the lock. The pre-mark lets an already-running write's failure be recognized as obsolete; the in-lock mark/clear preserves the scheduled-write no-resurrection guard from #3256.
+- `forgetPendingAutosave` acquires `writeLock`, adds the draft to `clearingDrafts`, then clears storage (rolling back the marker on clear failure). Because `writeLock` is FIFO, a clear waiting behind an already-running autosave runs before the collector's post-failure obsolete check, so the check can suppress an obsolete failure for that draft. The collector also keeps a `pendingFailureCheckDrafts` marker while a failed write waits for its obsolete check, and `open()` retains only those pending markers so it cannot erase an active clear marker in that window. Marker consumption on skip/write/superseded emission keeps historical markers from poisoning future autosaves of the same value.
 - The autosave collector suppresses `onAutosaveError` only when the failed write is for the draft currently being cleared. It still reports failures for other drafts.
 - Save/discard may wait behind an already-running autosave write. This is intentional, documented, and covered by tests.
 - No `BoundedRead` timeout is added to the clear path. No cancellation API is added to `DraftStore`, `NotesRepository`, or the MVI runtime.
