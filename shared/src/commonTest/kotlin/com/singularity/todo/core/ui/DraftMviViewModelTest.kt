@@ -1759,4 +1759,50 @@ class DraftMviFailurePolicyTest {
             )
             assertEquals(2, cleared.size, "both clears run after the running write releases the lock")
         }
+
+    /**
+     * A cleared draft value is not poisoned forever: after a clear, editing back to that
+     * exact value must still autosave it (#3258 Role B review).
+     *
+     * The obsolete marker is scoped to the clear in progress; historical cleared values are
+     * legitimate future drafts.
+     */
+    @Test
+    fun `a previously cleared draft value can be autosaved again`() =
+        testVm {
+            val writes = mutableListOf<String>()
+            var cleared = 0
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = { writes += it.title },
+                    hooks = TestHooks(clearAutosave = { cleared++ }),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+            assertEquals(listOf("A"), writes)
+
+            vm.forgetAndClear(TestDraft(title = "A"))
+            advanceTimeBy(20L)
+            runCurrent()
+            assertEquals(1, cleared)
+
+            vm.updateDraft { it.copy(title = "B") }
+            advanceTimeBy(50L)
+            runCurrent()
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+
+            assertEquals(
+                listOf("A", "B", "A"),
+                writes,
+                "editing back to a previously cleared value must still autosave it",
+            )
+        }
 }
