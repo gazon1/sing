@@ -45,6 +45,12 @@ import kotlin.test.fail
  * its own. The failure lands in that listener, not in the build's report, and the
  * fixture the failing body opened is closed by the very extension under test.
  *
+ * The launcher runs the selected method as an ordinary Jupiter test — same engine,
+ * same extensions, same lifecycle — so the `@field:AutoClose` extension of the nested
+ * instance is the thing under test. Two facts make that checkable rather than
+ * assumed: the summary says one test started, and the failure is the deliberate one
+ * this body raises.
+ *
  * The body fails only when the guard asks for it ([failOnRequest]). In an ordinary run
  * the same body asserts the opposite — that the fixture is still open while the test
  * runs — so the guard is not a test that only makes sense when something else runs it.
@@ -75,6 +81,9 @@ class AutoCloseFixtureGuardTest {
 
         if (failOnRequest) {
             failingDirectory = directory.absolutePath
+            // The directory exists at the moment of the failure — so "gone afterwards"
+            // cannot be explained by "it was never there".
+            failingDirectoryExisted = directory.exists()
             fail("the guard asked this body to fail")
         }
 
@@ -107,10 +116,29 @@ class AutoCloseFixtureGuardTest {
 
         assertEquals(
             1,
+            listener.summary.testsStartedCount,
+            "the launcher must discover and run the selected method — nothing ran, nothing was proved",
+        )
+        assertEquals(
+            1,
             listener.summary.failures.size,
             "the body must fail — a body that passed would prove nothing about the failure path",
         )
 
+        val failure = listener.summary.failures.single()
+        assertTrue(
+            failure.exception.message?.contains("the guard asked this body to fail") == true,
+            "the failure must be the deliberate one, not some other error: ${failure.exception}",
+        )
+
+        assertTrue(
+            failingDirectoryExisted,
+            "the directory existed when the body failed — otherwise its absence proves nothing",
+        )
+
+        // `DatabaseTestFixture.close()` deletes the directory it owns
+        // (`directory?.deleteRecursively()`), so the directory's absence is the proof
+        // that close() ran — not merely that the connection was closed.
         val directory = File(assertNotNull(failingDirectory))
         assertFalse(
             directory.exists(),
@@ -130,5 +158,9 @@ class AutoCloseFixtureGuardTest {
         /** Where the failing body put its directory, so the guard can look for it. */
         @Volatile
         private var failingDirectory: String? = null
+
+        /** Whether that directory existed at the moment the body failed. */
+        @Volatile
+        private var failingDirectoryExisted = false
     }
 }
