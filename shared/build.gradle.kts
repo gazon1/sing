@@ -699,9 +699,10 @@ tasks.withType<Test>().configureEach {
             // exemption keeps the task honest — it runs everything it contains, which is
             // what a source set holding exactly one test means.
             //
-            // The default branch still excludes `slow`, so a plain `./gradlew
-            // :shared:testAndroidHostTest` skips it; only an explicit tag list loses the
-            // filter, which is the case CI uses.
+            // The default branch configures `excludeTags("slow")`, but that cannot exclude
+            // a JUnit4 class either: Vintage maps only `@Category` onto Platform tags, so
+            // a Jupiter `@Tag` is invisible to it. An explicit tag list drops the filter
+            // altogether, which is the case CI uses.
             //
             // The hole itself is now checked, not just documented:
             // TestTagCoverageTest.tag_filtered_source_sets_run_on_an_engine_that_honours_tags

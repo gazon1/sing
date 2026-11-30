@@ -20,7 +20,7 @@ test author.
 | **shared JVM** | `:shared:jvmTest` — the shared rules, plus `commonTest` (pure Kotlin) and the arch gates, which run in their own task | seconds | the shared rules: repositories, use cases, ViewModels, the Room schema |
 | **Desktop Compose** | `:desktopApp:test` — the Compose Multiplatform suite, mounted through `runDesktopAppTest` | seconds to a minute | the shared UI's *semantics tree* as the desktop shell renders it — no Android shell chrome, no device |
 
-The kinds of evidence, one lane each:
+The kinds of evidence:
 
 - **behavioural headless** — the JVM lane and the Desktop Compose lane. Does the
   shared rule hold, and does the shared UI produce the semantics tree it should?
@@ -67,9 +67,9 @@ That is why `:shared:testAndroidHostTest` is **exempt from the tag filter**:
 applying a filter that provably cannot select anything in the source set reads
 as "these were considered" while the class silently disappears. The exemption
 is pinned by a gate, so it cannot spread to a source set the filter does apply
-to. The default run still excludes `slow`, so a plain
-`:shared:testAndroidHostTest` skips a `@Tag("slow")` class; only an explicit tag
-list loses the filter.
+to. The default branch does configure `excludeTags("slow")`, but Vintage does
+not honour Jupiter tags, so that filter cannot exclude a JUnit 4 class either —
+there is no reliable way to keep a `slow` host test out of this lane by tag.
 
 The device tier's own runbook is [android-instrumentation-runbook.md](./android-instrumentation-runbook.md);
 the Maestro side of the Android story is [android-tier-runbook.md](./android-tier-runbook.md).
