@@ -1805,4 +1805,52 @@ class DraftMviFailurePolicyTest {
                 "editing back to a previously cleared value must still autosave it",
             )
         }
+
+    /**
+     * A clear that fails must not leave an obsolete marker behind: the draft was not
+     * cleared, so a later autosave of the same value must still reach storage (#3258 re-review).
+     */
+    @Test
+    fun `a failed clear does not suppress a later autosave of the same draft`() =
+        testVm {
+            val writes = mutableListOf<String>()
+            var clearAttempts = 0
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = { writes += it.title },
+                    hooks =
+                        TestHooks(
+                            clearAutosave = {
+                                clearAttempts++
+                                throw IllegalStateException("clear failed")
+                            },
+                        ),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+            assertEquals(listOf("A"), writes)
+
+            val failure = runCatching { vm.forgetAndClear(TestDraft(title = "A")) }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException, "clear failure must propagate to the caller")
+            assertEquals(1, clearAttempts)
+
+            vm.updateDraft { it.copy(title = "B") }
+            advanceTimeBy(50L)
+            runCurrent()
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+
+            assertEquals(
+                listOf("A", "B", "A"),
+                writes,
+                "a failed clear must not poison later autosaves of the same draft value",
+            )
+        }
 }

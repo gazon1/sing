@@ -188,7 +188,12 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     ) {
         writeLock.withLock {
             clearingDrafts += draft
-            clear()
+            try {
+                clear()
+            } catch (e: Throwable) {
+                clearingDrafts.remove(draft)
+                throw e
+            }
         }
     }
 
