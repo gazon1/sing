@@ -84,6 +84,16 @@ after that write succeeded. The discard question is gone from this screen.**
   wrote is still the draft on screen, and writes again while the answer is no.
   A successful write clears `isNew`, so the repeat is an UPDATE and not a second
   CREATE of the same note.
+- **The editor leaves once.** The navigation event is queued, not delivered, so a
+  back press can reach the editor between the write that succeeded and the pop
+  that follows it. The `closing` flag that stops a second close while the first
+  write is running therefore goes back only when the editor **stays open** — a
+  failed write, where the next back press is the retry. An editor that leaves
+  keeps the flag: a second back press in that window must not queue a second
+  navigation, or the screen pops twice and the user falls two entries back
+  instead of one. `NoteEditorClosingWriteTest.a second back press after a
+  successful close does not leave the editor twice` presses back twice after a
+  successful close and counts the navigation events.
   - The settle question is a **content** question, and the base class cannot
     answer it: a write clears the flags, so comparing whole drafts would read
     every write as a change. The caller supplies the predicate — the note
