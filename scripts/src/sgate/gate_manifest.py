@@ -222,6 +222,25 @@ the place Kover reads it: a number that nobody can check is a number nobody
 enforces. The record is a file, the build reads it, and this compares every
 test task in the tree with it.""",
     ),
+    "the build toolchain matrix is declared": Placement(
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/check-build-toolchain-matrix.py',
+        note="""The pinned Kotlin/Gradle/AGP combination is a build contract, not an
+accident of whatever resolved today. The Kotlin Multiplatform compatibility
+guide publishes supported ranges; a version outside that range may still build,
+but a successful build is not proof of upstream support.
+
+The matrix is a file: pinned versions, official evidence, and an explicit
+decision when the combination is outside a published range. This gate keeps
+the record aligned with the version catalog and Gradle wrapper, and requires
+an evidence-backed exception instead of silent drift.
+
+The Kotlin range is not the only constraint on the pair. Each AGP release has
+a minimum Gradle version of its own, and a Gradle/AGP pair can sit inside the
+published Kotlin range and still be refused by AGP. The gate checks that
+minimum separately, from the matrix' own table of them, and a missing table or
+row is missing evidence — it fails rather than passes.""",
+    ),
     "room schema integrity": Placement(
         kind=PlacementKind.STATIC,
         command='sgate room_schema_integrity',
