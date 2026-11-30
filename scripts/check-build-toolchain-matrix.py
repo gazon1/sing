@@ -20,9 +20,15 @@ The rule
    plugin, and Gradle wrapper versions must match the build sources.
 2. **The matrix names official evidence.** The Kotlin Multiplatform
    compatibility guide and AGP release notes links must be present.
-3. **Out-of-range combinations are explicit.** If the pinned Kotlin/Gradle/AGP
-   row is outside the published KMP 2.4.10 range, the matrix must say so and
-   record an evidence-backed decision.
+3. **Out-of-range combinations are explicit.** The matrix declares the
+   published compatibility ranges (the guide's rows, checked on a date) in its
+   own table. The pinned Kotlin version is judged against the row that covers
+   it, so a Kotlin line the guide publishes is not mistaken for a line it does
+   not. If the pinned Kotlin/Gradle/AGP combination falls outside that row,
+   the decision must say so and record an evidence-backed decision — and it
+   must name the versions it judges, so a moved build cannot be covered by a
+   stale decision. A combination inside the published range must not carry the
+   out-of-range claim at all.
 
 Usage
 -----
@@ -76,6 +82,15 @@ REQUIRED_EXCEPTION_PHRASES = (
     "not a claim of upstream support",
 )
 
+# The same words are false for a combination that is inside the published
+# range, so their presence in the decision is itself a finding. The markers
+# are deliberately short: a decision that says "outside the published range"
+# in a shorter form is still the out-of-range claim.
+FORBIDDEN_IN_RANGE_PHRASES = (
+    "outside the published",
+    "evidence-backed exception",
+)
+
 
 class Problem(Exception):
     pass
@@ -116,12 +131,17 @@ def _matrix_has(matrix: str, needle: str, label: str, problems: list[str]) -> No
         problems.append(f"{label}: matrix is missing `{needle}`")
 
 
-def _pinned_section(matrix: str) -> str:
-    """The matrix' pinned-versions section — the rows that claim what is pinned."""
-    parts = matrix.split("## Pinned versions", 1)
+def _section(matrix: str, heading: str) -> str:
+    """The body of one `## heading` section of the matrix document."""
+    parts = matrix.split(heading, 1)
     if len(parts) == 1:
         return ""
     return parts[1].split("\n## ", 1)[0]
+
+
+def _pinned_section(matrix: str) -> str:
+    """The matrix' pinned-versions section — the rows that claim what is pinned."""
+    return _section(matrix, "## Pinned versions")
 
 
 def _pinned_rows(matrix: str) -> dict[str, str]:
@@ -151,6 +171,44 @@ def _pinned_version(rows: dict[str, str], keywords: tuple[str, ...]) -> str | No
     for label, version in rows.items():
         if all(keyword in label for keyword in keywords):
             return version
+    return None
+
+
+def _published_ranges(matrix: str) -> list[tuple[str, str, str, str, str, str]]:
+    """The published compatibility rows the matrix declares.
+
+    Each row is (kotlin_min, kotlin_max, gradle_min, gradle_max, agp_min,
+    agp_max). The gate reads them from the document instead of hardcoding one
+    Kotlin line: the guide publishes a row per Kotlin line, and a line it
+    publishes is not a line it does not.
+    """
+    section = _section(matrix, "## Published compatibility ranges")
+    rows: list[tuple[str, str, str, str, str, str]] = []
+    for line in section.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip().strip("`") for cell in line.strip("|").split("|")]
+        if len(cells) != 3:
+            continue
+        bounds: list[str] = []
+        for cell in cells:
+            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)*)\s*-\s*([0-9]+(?:\.[0-9]+)*)", cell)
+            if not match:
+                break
+            bounds.extend(match.groups())
+        if len(bounds) == 6:
+            rows.append((bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]))
+    return rows
+
+
+def _covering_row(
+    version: str, rows: list[tuple[str, str, str, str, str, str]]
+) -> tuple[str, str, str, str, str, str] | None:
+    """The published row whose Kotlin line covers `version`, if any."""
+    for row in rows:
+        if _in_range(version, row[0], row[1]):
+            return row
     return None
 
 
@@ -207,35 +265,72 @@ def check(verbose: bool = False) -> list[str]:
                 f"matrix pinned table says {label} is {declared}, the build says {built}"
             )
 
-    # Published KMP compatibility range for Kotlin 2.4.0-2.4.10, as checked on
-    # 2026-11-30 from the official Kotlin Multiplatform compatibility guide.
-    # The gate requires the matrix to acknowledge drift when outside this range;
-    # it does not fetch the web during a normal run.
-    published = {
-        "kotlin_min": "2.4.0",
-        "kotlin_max": "2.4.10",
-        "gradle_min": "7.6.3",
-        "gradle_max": "9.5.0",
-        "agp_min": "8.5.2",
-        "agp_max": "9.1.0",
-    }
-    in_kotlin_line = _in_range(kotlin, published["kotlin_min"], published["kotlin_max"])
-    gradle_ok = _in_range(gradle, published["gradle_min"], published["gradle_max"])
-    agp_ok = _in_range(agp, published["agp_min"], published["agp_max"])
+    # The published compatibility ranges live in the matrix document, in the
+    # table the guide's rows were transcribed into. The gate does not fetch the
+    # web during a normal run; it checks that the document declares the ranges
+    # and that the pinned combination is judged against the row covering its
+    # Kotlin line.
+    published_section = _section(matrix, "## Published compatibility ranges")
+    published_rows = _published_ranges(matrix)
+    if not published_rows:
+        problems.append("matrix has no 'Published compatibility ranges' rows to judge the pinned build against")
+    _matrix_has(
+        published_section,
+        KMP_COMPAT_URL,
+        "published compatibility ranges source (guide link)",
+        problems,
+    )
+
+    decision = _section(matrix, "## Contract decision")
+    if not decision:
+        problems.append("matrix has no '## Contract decision' section")
+
+    # The decision is about the current build. If the build moves and the
+    # decision keeps naming the old versions, the decision is stale — and a
+    # stale decision is not a decision.
+    for label, version in (
+        ("Kotlin", kotlin),
+        ("Gradle", gradle),
+        ("AGP", agp),
+    ):
+        if decision and version not in decision:
+            problems.append(
+                f"contract decision does not name the pinned {label} version {version}; "
+                "the decision is stale"
+            )
+
+    covering = _covering_row(kotlin, published_rows) if published_rows else None
+    if covering is None:
+        out_of_range = True
+        range_text = f"no published range covers Kotlin {kotlin}"
+    else:
+        gradle_ok = _in_range(gradle, covering[2], covering[3])
+        agp_ok = _in_range(agp, covering[4], covering[5])
+        out_of_range = not (gradle_ok and agp_ok)
+        range_text = (
+            f"Kotlin {covering[0]}-{covering[1]}, "
+            f"Gradle {covering[2]}-{covering[3]}, "
+            f"AGP {covering[4]}-{covering[5]}"
+        )
 
     # Every combination that is not inside the published range needs the same
     # words — a Kotlin line the guide does not publish ranges for is out of
     # range too, and the evidence-backed exception is what the matrix owes
     # then. The rule is one rule, not one per branch.
-    if not (in_kotlin_line and gradle_ok and agp_ok):
+    if out_of_range:
         for phrase in REQUIRED_EXCEPTION_PHRASES:
-            if phrase.lower() not in matrix.lower():
+            if phrase.lower() not in decision.lower():
                 problems.append(
-                    "Pinned toolchain is outside the published Kotlin Multiplatform range "
-                    f"(Kotlin {published['kotlin_min']}-{published['kotlin_max']}, "
-                    f"Gradle {published['gradle_min']}-{published['gradle_max']}, "
-                    f"AGP {published['agp_min']}-{published['agp_max']}); matrix must record an "
+                    f"Pinned toolchain is outside the published Kotlin Multiplatform range "
+                    f"({range_text}); the contract decision must record an "
                     f"evidence-backed exception containing: {phrase!r}"
+                )
+    else:
+        for phrase in FORBIDDEN_IN_RANGE_PHRASES:
+            if phrase.lower() in decision.lower():
+                problems.append(
+                    f"Pinned toolchain is inside the published Kotlin Multiplatform range "
+                    f"({range_text}); the contract decision must not claim {phrase!r}"
                 )
 
     return problems

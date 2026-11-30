@@ -23,9 +23,12 @@ library plugin 9.5.1 (`com.android.kotlin.multiplatform.library`), Gradle
 with Gradle 7.6.3-9.5.0 and AGP 8.5.2-9.1.0; the repository is outside that
 published range. The matrix decision is recorded in
 `docs/architecture/build-toolchain-matrix.md` and enforced by
-`scripts/check-build-toolchain-matrix.py`. The ABI evaluation below is based on
-the pinned KGP 2.4.10 behavior observed on this repository; it is not a claim
-of upstream support for the out-of-range Gradle/AGP combination.
+`scripts/check-build-toolchain-matrix.py`; that gate reads the guide's rows
+from the matrix's own "Published compatibility ranges" table and judges the
+pinned Kotlin against the row that covers it, so a Kotlin line the guide
+publishes is not mistaken for a line it does not. The ABI evaluation below is
+based on the pinned KGP 2.4.10 behavior observed on this repository; it is not
+a claim of upstream support for the out-of-range Gradle/AGP combination.
 
 ## Idea
 
