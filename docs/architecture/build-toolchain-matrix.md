@@ -72,12 +72,18 @@ check the pinned AGP against the pinned wrapper independently of the Kotlin row.
 | 9.3 | 9.5.0 |
 | 9.4 | 9.6.0 |
 | 9.5 | 9.6.0 |
+| 9.6 | 9.8.2 |
 
 Source: the 8.x rows come from the AGP/Gradle compatibility page
 (https://developer.android.com/build/releases/gradle-plugin); the 9.x rows come
 from each release's own compatibility table
-(https://developer.android.com/build/releases/agp-9-5-0-release-notes and
-https://developer.android.com/build/releases/agp-9-1-0-release-notes), checked on
+(https://developer.android.com/build/releases/agp-9-0-0-release-notes,
+https://developer.android.com/build/releases/agp-9-1-0-release-notes,
+https://developer.android.com/build/releases/agp-9-2-0-release-notes,
+https://developer.android.com/build/releases/agp-9-3-0-release-notes,
+https://developer.android.com/build/releases/agp-9-4-0-release-notes,
+https://developer.android.com/build/releases/agp-9-5-0-release-notes,
+https://developer.android.com/build/releases/agp-9-6-0-release-notes), checked on
 2026-11-30.
 
 The gate reads the row that covers the pinned AGP (9.5 covers 9.5.1) and

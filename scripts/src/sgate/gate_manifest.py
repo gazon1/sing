@@ -233,7 +233,13 @@ but a successful build is not proof of upstream support.
 The matrix is a file: pinned versions, official evidence, and an explicit
 decision when the combination is outside a published range. This gate keeps
 the record aligned with the version catalog and Gradle wrapper, and requires
-an evidence-backed exception instead of silent drift.""",
+an evidence-backed exception instead of silent drift.
+
+The Kotlin range is not the only constraint on the pair. Each AGP release has
+a minimum Gradle version of its own, and a Gradle/AGP pair can sit inside the
+published Kotlin range and still be refused by AGP. The gate checks that
+minimum separately, from the matrix' own table of them, and a missing table or
+row is missing evidence — it fails rather than passes.""",
     ),
     "room schema integrity": Placement(
         kind=PlacementKind.STATIC,

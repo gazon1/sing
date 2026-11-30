@@ -308,6 +308,12 @@ gate blocking "the memory budget is one record" python3 scripts/check-memory-bud
 # decision when the combination is outside a published range. This gate keeps
 # the record aligned with the version catalog and Gradle wrapper, and requires
 # an evidence-backed exception instead of silent drift.
+#
+# The Kotlin range is not the only constraint on the pair. Each AGP release has
+# a minimum Gradle version of its own, and a Gradle/AGP pair can sit inside the
+# published Kotlin range and still be refused by AGP. The gate checks that
+# minimum separately, from the matrix' own table of them, and a missing table or
+# row is missing evidence — it fails rather than passes.
 gate blocking "the build toolchain matrix is declared" python3 scripts/check-build-toolchain-matrix.py
 gate blocking "room schema integrity" sgate room_schema_integrity
 gate blocking "tag entity constructions include nameNormalized" python3 scripts/ci/check-tag-entity-normalized.py

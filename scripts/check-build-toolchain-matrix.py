@@ -221,15 +221,20 @@ def _covering_row(
     return None
 
 
-def _agp_min_gradle_rows(matrix: str) -> list[tuple[str, str]]:
+def _agp_min_gradle_rows(matrix: str) -> tuple[list[tuple[str, str]], list[str]]:
     """The AGP minimum Gradle versions the matrix declares.
 
     Each row is (agp, minimum Gradle). The AGP column names a release line
     ("9.5"), the way the release notes name it, so a patch release of that
     line (9.5.1) is covered by the row for the line.
+
+    A row that starts like a version but does not parse is returned as
+    unreadable rather than dropped: a dropped row is a silently weaker
+    enforcement, and the pinned AGP would fall back to a broader row.
     """
     section = _section(matrix, "## AGP minimum Gradle versions")
     rows: list[tuple[str, str]] = []
+    unreadable: list[str] = []
     for line in section.splitlines():
         line = line.strip()
         if not line.startswith("|"):
@@ -239,11 +244,14 @@ def _agp_min_gradle_rows(matrix: str) -> list[tuple[str, str]]:
             continue
         agp, gradle = cells[0], cells[1]
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", agp):
+            if re.match(r"[0-9]", agp):
+                unreadable.append(f"| {agp} | {gradle} |")
             continue
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", gradle):
+            unreadable.append(f"| {agp} | {gradle} |")
             continue
         rows.append((agp, gradle))
-    return rows
+    return rows, unreadable
 
 
 def _covering_agp_row(version: str, rows: list[tuple[str, str]]) -> tuple[str, str] | None:
@@ -340,19 +348,27 @@ def check(verbose: bool = False) -> list[str]:
     # matrix declares the minimums, and the gate checks the pinned wrapper
     # against the pinned AGP — inside the published range or outside it.
     agp_section = _section(matrix, "## AGP minimum Gradle versions")
-    agp_rows = _agp_min_gradle_rows(matrix)
+    agp_rows, unreadable_agp_rows = _agp_min_gradle_rows(matrix)
     if not agp_section:
         problems.append("matrix has no 'AGP minimum Gradle versions' section")
-    elif not agp_rows:
+    elif not agp_rows and not unreadable_agp_rows:
         problems.append("matrix has no 'AGP minimum Gradle versions' rows")
     else:
-        _matrix_has(
-            agp_section,
-            AGP_GRADLE_COMPAT_URL,
-            "AGP minimum Gradle versions source (compatibility page link)",
-            problems,
-        )
-        covering_agp = _covering_agp_row(agp, agp_rows)
+        for row in unreadable_agp_rows:
+            problems.append(
+                f"matrix row {row} in 'AGP minimum Gradle versions' is not readable; "
+                "a row the gate cannot read is a row the gate cannot enforce"
+            )
+        if not agp_rows:
+            covering_agp = None
+        else:
+            _matrix_has(
+                agp_section,
+                AGP_GRADLE_COMPAT_URL,
+                "AGP minimum Gradle versions source (compatibility page link)",
+                problems,
+            )
+            covering_agp = _covering_agp_row(agp, agp_rows)
         if covering_agp is None:
             problems.append(
                 f"matrix has no AGP minimum Gradle version covering the pinned AGP {agp}"

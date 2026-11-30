@@ -301,7 +301,8 @@ class BuildToolchainMatrixTest(unittest.TestCase):
     def test_the_pinned_agp_row_exists_and_the_wrapper_satisfies_it(self) -> None:
         # The pinned AGP 9.5.1 needs Gradle 9.6.0; the pinned wrapper 9.9.1
         # satisfies it, so the repository passes.
-        rows = mod._agp_min_gradle_rows(mod._read(mod.MATRIX))
+        rows, unreadable = mod._agp_min_gradle_rows(mod._read(mod.MATRIX))
+        self.assertEqual([], unreadable)
         row = mod._covering_agp_row("9.5.1", rows)
         self.assertIsNotNone(row)
         agp_line, minimum = row  # type: ignore[misc]
@@ -309,12 +310,21 @@ class BuildToolchainMatrixTest(unittest.TestCase):
         self.assertGreaterEqual(mod._version_tuple("9.9.1"), mod._version_tuple(minimum))
 
     def test_an_agp_without_a_minimum_gradle_row_fails(self) -> None:
-        # AGP 9.6.0 has no row in the table: missing evidence is a failure,
+        # AGP 9.7.0 has no row in the table: missing evidence is a failure,
         # not a pass.
-        catalog, wrapper, matrix = _scenario("9.6.0", "9.5.0", out_of_range=True)
+        catalog, wrapper, matrix = _scenario("9.7.0", "9.5.0", out_of_range=True)
         problems = _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix)
         self.assertTrue(
-            any("no AGP minimum Gradle version covering the pinned AGP 9.6.0" in p for p in problems),
+            any("no AGP minimum Gradle version covering the pinned AGP 9.7.0" in p for p in problems),
+            problems,
+        )
+
+    def test_a_released_agp_line_is_in_the_table(self) -> None:
+        # AGP 9.6 requires Gradle 9.8.2 — a wrapper below that is refused.
+        catalog, wrapper, matrix = _scenario("9.6.0", "9.8.1", out_of_range=True)
+        problems = _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix)
+        self.assertTrue(
+            any("minimum Gradle 9.8.2 that AGP 9.6 requires" in p for p in problems),
             problems,
         )
 
@@ -351,6 +361,27 @@ class BuildToolchainMatrixTest(unittest.TestCase):
     def test_the_most_specific_agp_row_wins(self) -> None:
         rows = [("9", "9.1.0"), ("9.5", "9.6.0")]
         self.assertEqual(("9.5", "9.6.0"), mod._covering_agp_row("9.5.1", rows))
+
+    def test_agp_lines_that_share_a_prefix_do_not_collide(self) -> None:
+        # "8.1" is not a prefix of "8.10", and "9.1" is not a prefix of
+        # "9.10": a line must not borrow another line's minimum.
+        rows = [("8.1", "8.0"), ("8.10", "8.11.1"), ("9.1", "9.3.1"), ("9.10", "9.11.0")]
+        self.assertEqual(("8.10", "8.11.1"), mod._covering_agp_row("8.10.1", rows))
+        self.assertEqual(("9.10", "9.11.0"), mod._covering_agp_row("9.10.0", rows))
+        self.assertEqual(("8.1", "8.0"), mod._covering_agp_row("8.1.0", rows))
+
+    def test_an_unreadable_agp_row_fails_instead_of_being_dropped(self) -> None:
+        # A malformed row the gate cannot read must be reported: dropped
+        # silently, the pinned AGP would fall back to a broader row and the
+        # enforcement would quietly weaken.
+        matrix = mod._read(mod.MATRIX).replace(
+            "| 9.5 | 9.6.0 |", "| 9.5 | Gradle 9.6.0 |"
+        )
+        problems = _check_with(matrix=matrix)
+        self.assertTrue(
+            any("is not readable" in p and "9.5" in p for p in problems),
+            problems,
+        )
 
 
 if __name__ == "__main__":
