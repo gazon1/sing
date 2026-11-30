@@ -127,6 +127,7 @@ delegates to `Navigator.open`, which resolves via `NavigationPolicy`.
 | Stack persistence | `rememberNavBackStack(navSavedStateConfig(), key)` (process death) | `rememberInMemoryNavBackStack(key)` (ADR `2026-09-16`) |
 | Where the difference lives | the seam `rememberAppNavBackStack` | the same seam, other side |
 | System back gesture | the platform's predictive back — the navigation's own handler (ADR `2026-11-28`) | the navigation's own handler — there is no system gesture |
+| Predictive back preview | the app's own preview on every supported level (API 34, 35, 36) — measured, see "Back handling per screen" | no gesture, so no preview: the seam is a no-op |
 | ViewModel store per entry | `rememberAppEntryDecorators` | the same — both platforms scope the store per entry |
 | Top-level graph stacks | each graph owns its own | hoisted into the shell's composition (ADR `2026-10-01-desktop-nav-followup`, Bug 3) |
 | `TasksGraph` inner stack | graph dispatch by stack top (ADR `2026-10-03-nav3-backstack-top-vs-start-dispatch`) | seeded `rememberInMemoryNavBackStack` with the requested route — the seed *is* the screen |
@@ -183,14 +184,23 @@ screen that registers a handler of its own shadows the navigation's, and the
 navigation's handler is the one that shows the platform's preview — so such a
 screen stays non-predictive.
 
+The rule is one line long. **A screen whose back press is only the navigation's
+pop registers no handler at all** — the navigation previews the pop and lets it
+follow the finger. **A screen whose back press asks something keeps its
+handler**: a dirty draft opens a "discard changes?" dialog, and a question has
+no preview to draw — the preview of a question would be a dialog that cannot be
+answered with a finger. The four editors below are in the second group, and
+each says so in the code next to its handler (#3301).
+
 | Screen | Answers the back press with | Predictive? |
 |---|---|---|
 | Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in the entry's disposal | **yes** |
-| Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no (a question has no preview) |
-| Note editor (`NoteEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
-| Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
-| Saved agenda (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no (same) |
-| Search (`SearchScreen`) | `navigator.back()` behind `ImeAwareBackHandler` | no — not migrated yet (#3301) |
+| Search (`SearchScreen`) | the navigation's pop — the screen registers no handler of its own | **yes** (#3301) |
+| Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
+| Note editor (`NoteEditorScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
+| Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
+| Saved agenda — the editing screen (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no — it asks a question |
+| Saved agenda — the results screen (`SavedAgendaScreen`) | the navigation's pop — that branch registers no handler of its own | **yes** |
 | The nested graphs of projects, calendar, notes, settings, search, agenda | the navigation's own pop — the graph registers no handler of its own (#3299) | **yes** |
 
 The IME exception is universal: with the keyboard up, a back press closes the
@@ -219,11 +229,39 @@ are issued inside one critical section of the writer's queue.
 with a `Mutex`, so the second write reads what the first one wrote and neither
 edit is lost (`FlushKeepsBothFieldsTest`).
 
-ADR `2026-11-28` — the back swipe is the navigation's pop. Follow-up issue
-[#3301](https://github.com/gazon1/sing/issues/3301) covers the remaining screens.
-The device test has been run on a realme RMX3938 (Android 15, API 35) and on
-emulators for Android 14 (API 34) and Android 16 (API 36); the two emulator runs
-are not hardware runs.
+ADR `2026-11-28` — the back swipe is the navigation's pop. The follow-up issue
+[#3301](https://github.com/gazon1/sing/issues/3301) covered the remaining
+screens and has been carried out: the search screen's pop previews, and the four
+editors keep their handlers because they ask a question.
+
+### What was measured, and where
+
+The preview is a picture, not a state: while the finger is down, the screen is
+drawn differently, and the share of the screen's own band that changed is what
+the proof measures (`BackGestureDriver`; the measurements are logged under the
+tag `BackGestureProof`). A preview that does not run leaves the band at 0.0%;
+the threshold is 5%.
+
+| Screen that previews its pop | API 34 | API 35 | API 36 |
+|---|---|---|---|
+| Search (`SearchScreen`) — #3301 | 96.8% | 55.4% | 37.6% |
+| Task detail (`TaskDetailContent`) | 12.5% | 21.0% | 11.8% |
+| The root of a nested graph (projects, calendar, notes, settings, search, agenda) | 7.2% | 12.3% | 12.3% |
+
+Every completed gesture delivered its pop **once** on every level: it left the
+screen it was on and landed on the screen under it. A second pop would have
+gone from the root of the app and closed it — the tests assert the shell's
+title after the gesture, and the app was still there. The four editors are not
+in the table: their back press asks a question, and a question has no preview
+(#3301).
+
+The runs: a realme RMX3938 (Android 15, API 35) — hardware; an AOSP emulator
+(Android 14, API 34) and a `google_apis_playstore` emulator (Android 16,
+API 36) — **not** hardware. The classes are `SearchPredictiveBackTest` (the one
+this issue adds), `PredictiveBackTest` (the task detail),
+`NestedGraphRootBackTest`, `PrimaryTabRootBackTest`, `EditorBackGuardTest` and
+`SearchBackTest` — 34 cases, all green. `SearchBackTest` needs a keyboard that
+the API 34 image does not have, so it ran on API 35 and API 36 only.
 
 ## Baseline (B0, 2026-10-04, before policy change)
 
