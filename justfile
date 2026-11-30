@@ -142,7 +142,15 @@ setup-hooks:
     # The hooks still run through the repository's hk/pre-push machinery:
     # pre-commit/post-checkout/post-merge invoke hk or the task scripts they
     # delegate to; pre-push remains the specialized .githooks/pre-push.
-    ROOT="$(git rev-parse --show-toplevel)"
+    #
+    # The checkout root is the directory the JUSTFILE lives in — and NOT the
+    # output of `git rev-parse --show-toplevel`: a checkout whose shared
+    # config was corrupted to `core.bare = true` refuses that command, and
+    # this recipe is one of the ways such a checkout is repaired. `just` runs
+    # a recipe in the justfile's own directory, so `justfile_directory()`
+    # answers the question without asking git anything.
+    ROOT="$(justfile_directory)"
+    cd "$ROOT"
 
     # The layout comes from config/git-layout.sh — the same helper
     # scripts/doctor.sh and scripts/setup-worktree.sh read, so the three
@@ -218,17 +226,32 @@ setup-hooks:
     # primary reading the shared core.bare, and the primary breaks the moment
     # the extension is switched on.
     #
-    # It is prepared only when the primary is an ordinary checkout. In the
-    # bare repository's own main entry that same file would un-bare the
-    # repository for every worktree at once.
-    if [[ -n "$GIT_LAYOUT_PRIMARY_WORKTREE_ROOT" \
+    # It is prepared only when the main entry is an ordinary checkout — the
+    # FACT decides it (GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE), not the root: a
+    # checkout with a separate git dir has no root to report while its main
+    # entry is a work tree all the same. In the bare repository's own main
+    # entry that same file would un-bare the repository for every worktree at
+    # once.
+    if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" \
         && "$WT_CONFIG" != "$COMMONDIR/config.worktree" ]]; then
         prepare_worktree_config "$COMMONDIR/config.worktree"
     fi
 
     # The per-worktree config is only visible when extensions.worktreeConfig is
     # true. Enable it after all worktrees have core.bare=false.
-    git config extensions.worktreeConfig true
+    #
+    # A switch that cannot be written is a repair that did not happen: the
+    # hook entries written below stay inert, so the refusal names the file
+    # that refused the write instead of letting the recipe report success.
+    #
+    # git-config-shared: the extension is a repo-wide switch — it belongs in the
+    # shared config of the whole repository, and the ADR that describes it says
+    # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
+    if ! git config extensions.worktreeConfig true; then
+        echo "ERROR: extensions.worktreeConfig could not be written into $COMMONDIR/config." >&2
+        echo "The hooks stay inert until the switch is on — fix the file and run this again." >&2
+        exit 1
+    fi
 
     # Remove obsolete core.hooksPath from worktree config; the shared value, if
     # any, is handled separately below after we know hooks are installed.

@@ -79,6 +79,18 @@ echo "$(mktemp -d)"
 #: it is executed here — through bash, in a throwaway repository.
 RECIPE_SETUP_HOOKS = 'setup-hooks'
 
+#: `just`'s own answer to "where is the justfile", stubbed for the same
+#: reason: `just` itself is not here to answer it.
+#:
+#: `just` runs a recipe in the justfile's own directory and hands the recipe
+#: that directory through `justfile_directory()`. The stub says the same
+#: thing — the directory the recipe runs in IS the justfile's directory — so
+#: the body runs exactly as `just` would run it. What the stub does NOT do
+#: is hide a recipe that asks git where the checkout is: in a checkout that
+#: git considers bare, `git rev-parse --show-toplevel` fails, and the recipe
+#: dies before it repairs anything.
+JUSTFILE_DIRECTORY_STUB = 'justfile_directory() { pwd; }\n'
+
 
 def recipe_body(justfile: pathlib.Path, name: str) -> str:
     """The body of the recipe `name`, dedented and without its shebang.
@@ -239,7 +251,7 @@ class MigrationFixture(unittest.TestCase):
         """The `just setup-hooks` recipe's body, run under bash."""
         checkout = cwd or self.repo
         return subprocess.run(
-            ['bash', '-c', recipe_body(JUSTFILE, RECIPE_SETUP_HOOKS)],
+            ['bash', '-c', JUSTFILE_DIRECTORY_STUB + recipe_body(JUSTFILE, RECIPE_SETUP_HOOKS)],
             cwd=checkout,
             capture_output=True,
             text=True,
