@@ -383,6 +383,9 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
         done
         if [[ "$missing_hook_script" != "true" ]]; then
             git config --file "$worktree_config" extensions.worktreeConfig true 2>/dev/null || true
+            # git-config-shared: the extension is a repo-wide switch — it belongs in the
+            # shared config of the whole repository, and the ADR that describes it says
+            # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
             git config extensions.worktreeConfig true 2>/dev/null || true
             for event in "${required_events[@]}"; do
                 expected_cmd="$(expected_cmd_for "$event")"
