@@ -255,6 +255,23 @@ screen alone.
   gesture-navigation device; the pure decision (`BackActionTest`) and the
   registry's own tests hold the rest. *(The registry's tests are gone with the
   registry — see 2026-11-29.)*
+- **The nested graph's root exit is proven on a device too**
+  (`NestedGraphRootBackTest`, #3299). The graph under test is the projects graph,
+  opened from the app menu and standing at its root. That is the only place
+  where the gesture can mean "leave the graph" — one entry deeper it pops that
+  entry instead — and the graph's own handler is disabled at its root, because
+  there is nothing behind the root entry to pop: the navigation that owns the
+  *outer* stack is the one that takes the gesture, and a preview at the root of
+  the graph can therefore only be the outer pop's preview. The test measures the
+  preview the same way the task detail's is measured, through the shared
+  `BackGestureDriver` — the threshold is a measurement, and a measurement two
+  files hold separately is a measurement with two answers — and then checks what
+  the completed gesture did: the graph is gone and the shell's bar names the
+  screen underneath it again. The cancelled gesture is held to the same bar: the
+  graph and its route are unchanged. Measured on the API 36 (`Medium_Phone`)
+  emulator: 11.1% of the band's pixels had changed when the preview was first
+  seen and 8.6% during the cancelled swipe — above the 5% threshold in both
+  cases; the same test passed on API 35 hardware (realme RMX3938).
 - The behaviour was measured on a realme RMX3938 on Android 15 (API 35) and, with
   the same test, on emulators for Android 14 (API 34) and Android 16 (API 36). The
   Android 14 and Android 16 runs are emulator runs, not hardware runs; #3301 still
@@ -352,6 +369,11 @@ screen alone.
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/presentation/nav/FlushKeepsBothFieldsTest.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/usecase/UpdateTaskSeries.kt`
 - `androidApp/src/androidTest/kotlin/com/singularity/todo/ui/PredictiveBackTest.kt`
+- `androidApp/src/androidTest/kotlin/com/singularity/todo/ui/BackGestureDriver.kt` —
+  the injected gesture and the picture that says whether it was live, shared by
+  the two device tests that need it
+- `androidApp/src/androidTest/kotlin/com/singularity/todo/ui/NestedGraphRootBackTest.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/projects/presentation/nav/ProjectsNavGraph.kt`
 - `docs/decisions/2026-10-28-the-back-press-means-what-the-screen-means.md`
 - `docs/decisions/2026-11-29-the-draft-flush-rides-on-the-entry-s-disposal.md` — the
   successor of the registry, the bridge and the nested graphs' back handlers

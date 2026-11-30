@@ -6,8 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Direction
-import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import com.singularity.todo.MainActivity
 import com.singularity.todo.core.ui.TestTags
@@ -19,12 +17,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-
-/** How many times the menu sheet is scrolled before an entry is given up on. */
-private const val MENU_SCROLL_ATTEMPTS = 6
-
-/** How much of the sheet one scroll gesture covers. */
-private const val MENU_SCROLL_PERCENT = 0.5f
 
 /**
  * Smoke tests for the Android shell — app cold-start and bottom navigation reachability.
@@ -214,30 +206,6 @@ class NavigationSmokeTest : InstrumentedTestBase() {
     private fun openMenuDestination(tag: String) {
         device.tapTag(TestTags.NAV_MENU_BUTTON)
         val sheet = device.awaitTag(TestTags.MENU_SHEET, "the app menu sheet", TAB_TIMEOUT_MS)
-        menuEntry(sheet, tag).tap()
-    }
-
-    /**
-     * The menu entry with [tag], scrolled into view.
-     *
-     * `scroll(Direction.DOWN)` is a swipe towards the top of the screen, and that
-     * is what moves the content of the sheet up and brings the later entries into
-     * it — the same direction a thumb moves to read further down a list.
-     */
-    private fun menuEntry(
-        sheet: UiObject2,
-        tag: String,
-    ): UiObject2 {
-        var attempts = 0
-        while (true) {
-            val entry = device.findObject(By.res(tag))
-            if (entry != null && !entry.visibleBounds.isEmpty) return entry
-            if (attempts >= MENU_SCROLL_ATTEMPTS) break
-            sheet.scroll(Direction.DOWN, MENU_SCROLL_PERCENT)
-            attempts++
-        }
-        throw AssertionError(
-            "the menu entry $tag is not on the menu sheet: " + device.diagnostics(),
-        )
+        device.menuEntry(sheet, tag).tap()
     }
 }

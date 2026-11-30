@@ -60,6 +60,12 @@
 # that lags the suite is what the "the fixture is a picture of `androidTest`"
 # check exists to catch.
 #
+# `NestedGraphRootBackTest` — the back gesture at the root of a nested graph
+# (#3299) — is the twenty-first class and two more tests, and the floor moved
+# with it: twenty classes and fifty-nine tests became twenty-one classes and
+# sixty-one tests. The fixture moved with the floor, for the same reason it
+# moved the last time.
+#
 # **Two known instabilities in this tier, measured rather than assumed.**
 # `MenuSheetBoundsTest` fails 2/2 on this device with
 # `TaskDetailOverflowActionsTest` removed from the test APK entirely, and it
@@ -71,11 +77,19 @@
 # Nothing in the app's change touches the task detail's fields, the insets or
 # the menu, so a red instrumented run on this device is not this change's.
 #
+# The run the block below comes from delivered twenty-one classes and
+# sixty-one tests with three classes failing on the emulator it ran on:
+# `MenuSheetBoundsTest` (2), `TaskDetailOverflowActionsTest` (2, the overflow
+# menu that did not open) and `DebugSeedOrderTest` (2, an `ActivityScenario`
+# that outlived its activity). None of the three touches the back gesture, and
+# the two tests this change adds passed on that emulator and on API 35
+# hardware.
+#
 # The floor records what the suite *delivered*, not what passed: the run the
 # numbers below come from delivered them with those failures in it.
 #
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
-classes 20
-tests 59
+classes 21
+tests 61
 skipped 0
 # GENERATED:END
