@@ -100,22 +100,25 @@ A fixture that a test owns for its whole body is a **field**, and Jupiter closes
 private val fixture = DatabaseTestFixture.onDisk()
 ```
 
-Jupiter closes the field **after each test method** (`CloseMode.AFTER` is the default) —
-after the body, and whether the body passed or **failed**. A hand-written
-`@BeforeTest`/`@AfterTest` pair
-is two places that can drift apart, and it is the one that leaks exactly when a test
-fails.
+Jupiter closes the field **after each test method** — after the body, and whether the
+body passed or **failed**. A hand-written `@BeforeTest`/`@AfterTest` pair
+spreads the same rule over two places that can drift apart, and it hides the resource
+behind a field the test has to know about.
 
-The field is closed after each method, not at the end of the class — so an
-`@field:AutoClose` fixture must not be shared between methods. That is true under
-`@TestInstance(PER_CLASS)` too: the instance is shared, the close is not.
+The close point depends on the instance lifecycle. Under the default `PER_METHOD`,
+each method gets its own instance, its own fixture, and its own close. Under
+`@TestInstance(PER_CLASS)` there is one instance for the class, and the field is
+closed when the instance is no longer needed — after `@AfterAll`.
 
 Two cases stay on `use { }`, and both for the same reason — the resource does not
 belong to the whole test:
 
-- a **lazy** fixture (`by lazy`, `lateinit`): the extension reads the field to close
-  it, and a lazy or `lateinit` field is not there to read;
+- a **lazy** fixture (`by lazy`): the annotated field holds the `Lazy` delegate, not
+  the resource, so the extension would close the wrong thing;
 - a **method-scoped** fixture, or a raw connection.
+
+A `lateinit` field can be closed, as long as it is initialised by the time it is
+closed — an uninitialised one is `null`, and Jupiter skips it with a warning.
 
 ```kotlin
 @Test
