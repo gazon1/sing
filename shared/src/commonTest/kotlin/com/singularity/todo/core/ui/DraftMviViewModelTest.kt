@@ -1704,4 +1704,59 @@ class DraftMviFailurePolicyTest {
             assertTrue(failures.isEmpty(), "the user must not see SaveFailed for a draft being cleared")
             assertEquals(1, cleared, "the clear still runs after the failed write")
         }
+
+    /**
+     * Concurrent clears must not hide each other: a clear for draft B queued while an
+     * autosave for draft A is running must not make A's failure user-visible (#3258 review).
+     *
+     * Both clears wait on the same FIFO write lock. The post-failure obsolete check also
+     * takes the lock, so it runs after queued clears have marked their drafts.
+     */
+    @Test
+    fun `a concurrent clear does not expose a running autosave failure`() =
+        testVm {
+            val failures = mutableListOf<Throwable>()
+            val cleared = mutableListOf<String>()
+            val writeStarted = CompletableDeferred<Unit>()
+            val releaseWrite = CompletableDeferred<Unit>()
+            val vm =
+                testVm(
+                    initialDraft = TestDraft(title = "original"),
+                    autosaveBlock = {
+                        writeStarted.complete(Unit)
+                        releaseWrite.await()
+                        throw IllegalStateException("store is down")
+                    },
+                    hooks =
+                        TestHooks(
+                            onAutosaveError = { failures += it },
+                            clearAutosave = { cleared += "cleared" },
+                        ),
+                    autosaveDebounceMs = 10L,
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "A") }
+            advanceTimeBy(50L)
+            runCurrent()
+            writeStarted.await()
+
+            val clearA = launch { vm.forgetAndClear(TestDraft(title = "A")) }
+            runCurrent()
+            val clearB = launch { vm.forgetAndClear(TestDraft(title = "B")) }
+            runCurrent()
+
+            releaseWrite.complete(Unit)
+            advanceTimeBy(100L)
+            runCurrent()
+            clearA.join()
+            clearB.join()
+
+            assertTrue(
+                failures.isEmpty(),
+                "a concurrent clear must not make an obsolete autosave failure user-visible: $failures",
+            )
+            assertEquals(2, cleared.size, "both clears run after the running write releases the lock")
+        }
 }
