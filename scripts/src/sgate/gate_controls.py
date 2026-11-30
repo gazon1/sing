@@ -355,6 +355,17 @@ SCRIPT_GATES = [
         ),
     ),
     ScriptGate(
+        name="build-toolchain-matrix",
+        cmd=[sys.executable, "scripts/check-build-toolchain-matrix.py"],
+        sabotage_path="docs/architecture/build-toolchain-matrix.md",
+        sabotage=None,  # filled from _registry.GATE_CONTROLS by _prefer_registry_controls
+        why=(
+            "a pinned Kotlin/Gradle/AGP combination outside a published "
+            "compatibility range must stay an explicit, evidence-backed "
+            "exception rather than silently reading as upstream support"
+        ),
+    ),
+    ScriptGate(
         name="coverage-timeout",
         cmd=[sys.executable, "scripts/check-coverage-timeout.py", "--quiet"],
         sabotage_path=".github/workflows/ci.yml",

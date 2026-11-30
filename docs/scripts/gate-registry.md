@@ -21,6 +21,7 @@ its helper tools — and the gates are described here, once.
 | the edge functions' own tests | blocking | `.` | the edge functions' own tests | — | — |
 | build-output readers precede the invocations that rewrite them | blocking | `scripts/check-build-output-readers.py` | check-build-output-readers.py — a step that reads build output must read it f... | — | — |
 | the memory budget is one record | blocking | `scripts/check-memory-budget.py` | check-memory-budget.py — every test task runs with the heap the record holds. | — | — |
+| the build toolchain matrix is declared | blocking | `scripts/check-build-toolchain-matrix.py` | check-build-toolchain-matrix.py — pinned Kotlin/Gradle/AGP contract is explicit. | — | — |
 | gradle invocations keep one test population | blocking | `scripts/check-gradle-test-population.py` | check-gradle-test-population.py — one test population per job, or the gate is... | — | — |
 | published measurements match the record | blocking | `scripts/check-published-measurements.py` | check-published-measurements.py — a published coverage number matches the mea... | — | — |
 | the recorded CI jobs are still jobs | blocking | `scripts/check-recorded-ci-jobs.py` | check-recorded-ci-jobs.py — the recorded CI run still names jobs the workflow... | — | — |
