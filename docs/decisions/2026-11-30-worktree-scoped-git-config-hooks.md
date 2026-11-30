@@ -42,7 +42,18 @@ So the migration, in every place that performs it (`just setup-hooks`, `scripts/
 - is FAIL-CLOSED: a worktree whose config file refuses the write keeps the switch off, and the migration names the file it could not write. A repair that leaves the switch on anyway is a repair that breaks the worktrees it did not prepare;
 - refuses to write `core.bare = false` into the main entry of a BARE repository: that file is the common dir's own `config.worktree`, and the write would un-bare the repository for every worktree at once.
 
-The primary worktree is the work tree the repository was cloned into, and its own config file is the common dir's `config.worktree` — the same file the bare repository's own main entry would use. The two are told apart by the INDEX of the main entry: a work tree has one, the bare repository's own main entry has none. `config/git-layout.sh` resolves that fact (`GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE`, `GIT_LAYOUT_PRIMARY_WORKTREE_ROOT`) without asking Git, so a checkout Git already considers bare still resolves.
+The primary worktree is the work tree the repository was cloned into, and its own config file is the common dir's `config.worktree` — the same file the bare repository's own main entry would use. The two are told apart by the traces the repository leaves, and the shared config holds both:
+
+- the INDEX of the main entry: a work tree that was used has one — it appears when something is staged. A bare repository's own main entry has none. But a checkout that was initialized and never committed to has none either, so the index alone cannot decide.
+- `core.logallrefupdates`: Git writes this key when it creates a repository WITH a work tree (`git init`, `git clone`, `git init --separate-git-dir`) and does NOT write it for a repository created without one (`git init --bare`, `git clone --bare`, `git clone --mirror` — measured on git 2.56). The key is the repository's own record of what it was created as, and it survives the corruption this migration repairs: a checkout whose `core.bare` was set to `true` by hand still records it.
+
+So a repository that claims to be bare AND records reflogs is a checkout with a broken flag, and the migration repairs it. A repository that claims to be bare, has no index and records no reflogs was created without a work tree: that is the bare repository's own main entry, and it is left alone. `config/git-layout.sh` resolves that fact (`GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE`, `GIT_LAYOUT_PRIMARY_WORKTREE_ROOT`) without asking Git, so a checkout Git already considers bare still resolves.
+
+The two cases are IDENTICAL on disk: `git init` and `git init --bare` write the same files into the same places, so the reading can only come from the config. The residual risk is therefore named: a bare repository whose operator switched reflogs on (`core.logallrefupdates = true`) is read as a checkout with a broken flag, and its main entry is prepared. The opposite — a checkout that recorded no reflogs at all — is read as a bare repository and left alone.
+
+### The shared config is read with Git's own parser
+
+The migration reads the shared config with `git config --file <path>`, never with a hand-written parser. `git config --file` resolves no repository, reads no global and no system config, and works in a checkout Git already considers bare — the checkout the migration exists for. What it buys is Git's OWN reading of a config file: the LAST value of a repeated key, a key written without a value is the boolean true, and `yes`, `on` and `1` are true as well. A parser that disagrees with Git about any of that is a migration that acts on a different repository than the one Git sees.
 
 ### An absolute shared `core.hooksPath` is removed, not only a recognised one
 
@@ -62,6 +73,7 @@ Config hooks give worktree-local hook installation without hk install's worktree
 - `check-checkout-invariants.py` validates worktree hook installation outside CI and still rejects shared absolute hooksPath.
 - Pre-push behavior remains in `.githooks/pre-push`; do not route pushed-ref stdin through a wrapper that loses stdin/args semantics.
 - Post-checkout/post-merge task scripts receive git hook args directly; do not reintroduce `hk run post-* "$@"` unless hk forwards args.
+- The main entry of a bare repository is told from a checkout with a broken bare flag by the repository's own record of how it was created (`core.logallrefupdates`) together with the index. The two are identical on disk, so a bare repository with reflogs switched on is read as a checkout — and is prepared.
 
 ## Links
 
@@ -73,3 +85,5 @@ Config hooks give worktree-local hook installation without hk install's worktree
 - `scripts/setup-worktree.sh`
 - `scripts/src/sgate/gate_controls.py`
 - `docs/decisions/2026-10-19-core-hookspath-absolute-only.md`
+- `docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md`
+- `config/git-layout.sh`
