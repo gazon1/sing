@@ -1,58 +1,48 @@
 #!/usr/bin/env python3
-"""check-hooks-path.py — `core.hooksPath` must not point at another checkout (#519).
+"""check-hooks-path.py — git hooks must be installed in this worktree's own config.
 
 What went wrong
 ---------------
-    $ git config core.hooksPath
-    /home/max/AndroidStudioProjects/singularity_cllone_kmp/.githooks
-
-An absolute path, pointing at the *main clone* — while the work was happening in a
-worktree whose `.githooks/` was a different directory. Git keeps `config` in the
-shared `.git/`, so every worktree inherited it and every worktree ran hooks out of a
-checkout it was not working in. Editing a hook in the worktree did nothing until the
-change landed on main, and until then every agent believed it had a `pre-push` gate.
-
-That is the same shape as the merge-driver trap: **`.gitattributes` and hooks travel
-with the repository, local `git config` does not.** A repository cannot ship its own
-`core.hooksPath`, so the honest thing is to make the wrong value loud.
+`core.hooksPath` was set to an absolute path pointing at the main clone's
+`.githooks` while the work was happening in a worktree. Git keeps `config` in
+the shared `.git/`, so every worktree inherited it and every worktree ran hooks
+out of a checkout it was not working in. A relative `core.hooksPath` avoided
+the cross-checkout path but still installed hooks through a single shared
+config value, which conflicted with per-worktree isolation.
 
 The rule
 --------
-`core.hooksPath` must be relative. Git resolves a relative value against each
-working tree's own top level, so one setting is correct in every worktree; an
-absolute value is correct in exactly one of them.
+Hooks are installed as Git config hooks (`hook.<name>.command` +
+`hook.<name>.event`) in THIS worktree's own `config.worktree`. The worktree
+config is only visible when `extensions.worktreeConfig=true`. This makes hook
+installation worktree-scoped and repo-local: no shared absolute
+`core.hooksPath`, no global git config.
 
-Measured, not assumed:
+Config-based hooks require Git >= 2.54. This gate fails fast on older Git
+versions before reporting hook installation status.
 
-    absolute, wrong path    -> hook silently does not run, commit succeeds
-    relative `.githooks`    -> hook runs
-    relative, from a subdir -> hook still runs
+The required hooks are `pre-commit`, `post-checkout`, `post-merge`, and
+`pre-push`. Each must be configured in the worktree config and point at the
+worktree's own `.githooks/` scripts.
 
 Usage:
-    python3 scripts/check-hooks-path.py            # report
+    python3 scripts/check-hooks-path.py
     python3 scripts/check-hooks-path.py --quiet
 
-The repair this gate names is `scripts/doctor.sh --fix`, never a plain
-`git config core.hooksPath`: a plain `git config` writes the shared config,
-which every worktree of this clone shares.
+The repair this gate names is `scripts/doctor.sh --fix` or `just setup-hooks`.
 """
 
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
 
-# `scripts/src` on sys.path, and it has to be there *before* the first import
-# that uses it: this gate must resolve `sgate` against *this* checkout, not
-# against whatever `sgate` happens to be installed — an editable install of a
-# sibling worktree is a different tree under the same package name, and an
-# import that happens first is already bound to it. When this file is loaded by
-# a test harness via importlib, sys.path[0] is `scripts/tests` and the package
-# is invisible; this file's own location is authoritative.
+# `scripts/src` on sys.path before the first sgate import: this gate must
+# resolve `sgate` against *this* checkout.
 _scripts_src = str(pathlib.Path(__file__).resolve().parent / "src")
-_added = _scripts_src not in sys.path
-if _added:
+if _scripts_src not in sys.path:
     sys.path.insert(0, _scripts_src)
 
 import click
@@ -63,102 +53,182 @@ CLEAN = 0
 VALIDATION_FAILURE = 1
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-EXPECTED = '.githooks'
-
-# The repair this gate recommends.
-#
-# A plain `git config core.hooksPath .githooks` always lands in the SHARED
-# config — the common directory's `config` — from any worktree of this clone.
-# The worktrees here share that one file, so the "repair" would change the
-# behaviour of every one of them: a repair applied to twenty checkouts, none of
-# which asked for it (ADR
-# `docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md`).
-#
-# `scripts/doctor.sh --fix` writes THIS worktree's own `config.worktree` with
-# `git config --file`, and the value it installs is the DECLARED relative one
-# (`.githooks`), read from `config/checkout-invariants.json` — the same
-# declaration this gate expects.
-REPAIR = 'scripts/doctor.sh --fix'
-REPAIR_WHY = ('a plain `git config` writes the shared config, '
-              'which every worktree of this clone shares')
+REQUIRED_HOOK_EVENTS = ("pre-commit", "post-checkout", "post-merge", "pre-push")
+REPAIR = "just setup-hooks"
+REPAIR_WHY = "hooks must be installed in this worktree's own config.worktree"
 
 
-def config(key: str) -> str | None:
+def in_ci() -> bool:
+    return os.environ.get("CI", "").lower() in {"true", "1"}
+
+
+def git(*args: str, cwd: pathlib.Path | None = None) -> str | None:
     proc = subprocess.run(
-        ['git', 'config', '--get', key], cwd=ROOT, capture_output=True, text=True,
+        ["git", *args],
+        cwd=cwd or ROOT,
+        capture_output=True,
+        text=True,
         env=tree_env(),
     )
+    if proc.returncode != 0:
+        return None
     value = proc.stdout.strip()
     return value or None
 
 
+def worktree_config_path() -> pathlib.Path | None:
+    git_dir = git("rev-parse", "--git-dir")
+    if not git_dir:
+        return None
+    path = pathlib.Path(git_dir)
+    if not path.is_absolute():
+        path = (ROOT / path).resolve()
+    return path / "config.worktree"
+
+
+def configured_hook_events(wt_config: pathlib.Path) -> dict[str, str]:
+    """Map hook event -> command for hk-* hooks configured in worktree config."""
+    proc = subprocess.run(
+        ["git", "config", "--file", str(wt_config), "--get-regexp", r"^hook\.hk-.*\.event$"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env=tree_env(),
+    )
+    if proc.returncode != 0:
+        return {}
+    events: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        key, event = parts
+        # key is hook.<name>.event; command key is hook.<name>.command
+        name = key.removeprefix("hook.").removesuffix(".event")
+        cmd = git("config", "--file", str(wt_config), "--get", f"hook.{name}.command") or ""
+        events[event] = cmd
+    return events
+
+
+def expected_command(event: str) -> str:
+    return f"bash .githooks/{event}"
+
+
+def git_version_ok() -> bool:
+    raw = git("--version") or ""
+    match = None
+    for part in raw.split():
+        bits = part.split(".")
+        if len(bits) >= 2 and bits[0].isdigit() and bits[1].isdigit():
+            try:
+                major, minor = int(bits[0]), int(bits[1])
+            except ValueError:
+                continue
+            match = (major, minor)
+            break
+    if not match:
+        return True
+    major, minor = match
+    return major > 2 or (major == 2 and minor >= 54)
+
+
 @click.command()
-@click.option('--quiet', is_flag=True)
+@click.option("--quiet", is_flag=True)
 @click.pass_context
 def cli(ctx: click.Context, quiet: bool) -> None:
-    hooks_path = config('core.hooksPath')
     errors: list[str] = []
 
-    if hooks_path is None:
-        # Not an error: git defaults to .git/hooks, and the repository ships
-        # .githooks/ deliberately. The advice names the repair that writes
-        # this worktree's own config, never a plain `git config` — see REPAIR.
-        if not quiet:
-            click.echo('check-hooks-path: core.hooksPath is unset — git will use .git/hooks; '
-                       f'the tracked hooks in {EXPECTED}/ are inactive until you run')
-            click.echo(f'  {REPAIR}  ({REPAIR_WHY})')
-        raise ctx.exit(CLEAN)
+    if not git_version_ok():
+        errors.append("git must be >= 2.54 for config-based hooks (hook.<name>.command/event); upgrade git and run `just setup-hooks`")
 
-    if pathlib.PurePath(hooks_path).is_absolute():
-        errors.append(
-            f'core.hooksPath is the absolute path {hooks_path!r}. It can only be correct '
-            f'in the one checkout that lives there; every other worktree silently runs '
-            f'hooks from a directory it is not working in. Set a relative value instead:'
-        )
-    elif hooks_path != EXPECTED:
-        errors.append(
-            f'core.hooksPath is {hooks_path!r}, but this repository tracks its hooks in '
-            f'{EXPECTED}/. A relative value is what makes the setting correct in every '
-            f'worktree; the name has to match the directory that is committed.'
-        )
-
-    if pathlib.PurePath(hooks_path).is_absolute():
-        hooks_dir = pathlib.Path(hooks_path)
+    worktree_config_enabled = git("config", "--get", "extensions.worktreeConfig")
+    wt_config = worktree_config_path()
+    if not wt_config:
+        errors.append("could not resolve this worktree's git dir")
     else:
-        hooks_dir = ROOT / hooks_path
-    if hooks_path and not hooks_dir.is_dir():
-        errors.append(f'core.hooksPath points at {hooks_dir}, which does not exist in this checkout.')
-    elif hooks_dir.is_dir() and hooks_dir.is_relative_to(ROOT):
-        # A configured hooks path is only worth anything if the hooks are *tracked*.
-        # This is #519's actual subject one level in: hooks that exist in the main
-        # clone but were never committed are hooks that no worktree, and no CI run,
-        # can rely on — and the configuration looks completely healthy.
-        tracked = subprocess.run(
-            ['git', 'ls-files', str(hooks_dir.relative_to(ROOT) / '')],
-            cwd=ROOT, capture_output=True, text=True,
-            env=tree_env(),
-        ).stdout.split()
-        if not tracked:
+        if worktree_config_enabled != "true":
+            if in_ci():
+                if not quiet:
+                    click.echo(
+                        "check-hooks-path: SKIP — worktree config hooks are not installed in CI"
+                    )
+                raise ctx.exit(CLEAN)
             errors.append(
-                f'{hooks_dir.relative_to(ROOT)}/ is configured as the hooks path but '
-                f'contains no tracked files. Git will run whatever is there, and this '
-                f'clone may hold hooks nobody else has.'
+                "extensions.worktreeConfig is not enabled — the per-worktree config "
+                "is invisible to git, so hooks installed there will not run"
+            )
+
+        if not wt_config.is_file():
+            if in_ci():
+                if not quiet:
+                    click.echo(
+                        "check-hooks-path: SKIP — worktree config hooks are not installed in CI"
+                    )
+                raise ctx.exit(CLEAN)
+            errors.append(
+                f"worktree config is missing ({wt_config}) — no hooks are installed "
+                "for this worktree"
+            )
+        else:
+            events = configured_hook_events(wt_config)
+            missing = [event for event in REQUIRED_HOOK_EVENTS if event not in events]
+            if missing and in_ci():
+                if not quiet:
+                    click.echo(
+                        "check-hooks-path: SKIP — worktree config hooks are not installed in CI"
+                    )
+                raise ctx.exit(CLEAN)
+            for event in REQUIRED_HOOK_EVENTS:
+                cmd = events.get(event)
+                if cmd is None:
+                    errors.append(
+                        f"missing worktree hook for {event}; install it with `{REPAIR}`"
+                    )
+                    continue
+                expected = expected_command(event)
+                if cmd != expected:
+                    errors.append(
+                        f"worktree hook for {event} runs {cmd!r}, expected {expected!r}"
+                    )
+
+            # core.hooksPath in worktree config is obsolete in this model.
+            hooks_path = git("config", "--file", str(wt_config), "--get", "core.hooksPath")
+            if hooks_path:
+                errors.append(
+                    f"worktree config sets core.hooksPath={hooks_path!r}; hooks must be "
+                    "installed as worktree-scoped config hooks, not through core.hooksPath"
+                )
+
+    # A shared absolute core.hooksPath pointing at another checkout is the
+    # original defect. A shared relative .githooks is also obsolete after
+    # migration but less dangerous; we warn/fail only for clearly harmful cases.
+    shared_hooks_path = git("config", "--local", "--get", "core.hooksPath")
+    if shared_hooks_path:
+        if pathlib.PurePath(shared_hooks_path).is_absolute():
+            errors.append(
+                f"shared core.hooksPath is the absolute path {shared_hooks_path!r}; "
+                "it makes every worktree run hooks from another checkout. "
+                f"Remove it with `{REPAIR}`"
+            )
+        elif shared_hooks_path in {".githooks", str(ROOT / ".githooks")}:
+            errors.append(
+                f"shared core.hooksPath={shared_hooks_path!r} is obsolete; hooks are "
+                f"installed as worktree-scoped config hooks. Run `{REPAIR}`"
             )
 
     for err in errors:
-        click.echo(f'ERROR: {err}')
+        click.echo(f"ERROR: {err}")
     if errors:
-        click.echo('')
-        click.echo(f'check-hooks-path: fix with — {REPAIR}  ({REPAIR_WHY})')
+        click.echo("")
+        click.echo(f"check-hooks-path: fix with — {REPAIR}  ({REPAIR_WHY})")
         raise ctx.exit(VALIDATION_FAILURE)
 
     if not quiet:
-        click.echo(f'check-hooks-path: OK — core.hooksPath is {hooks_path!r} (relative), '
-                   f'so every worktree resolves it against its own tree')
+        click.echo(
+            "check-hooks-path: OK — required hooks are installed in this worktree's config.worktree"
+        )
     raise ctx.exit(CLEAN)
 
 
-
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(run(cli))

@@ -93,7 +93,7 @@ are sequential for that reason.
       the worktree is created on `agent/issue-<N>` from the base commit — and then this
       repository's `scripts/setup-worktree.sh` runs in it before any other command there, because
       that script does what a generic extension cannot: the `core.bare` repair, the per-worktree
-      `core.hooksPath`, the `.env` copy and the private Gradle home. The checkout's layout is
+      worktree-scoped Git config hooks, the `.env` copy and the private Gradle home. The checkout's layout is
       resolved through `config/git-layout.sh` rather than re-derived.
       - Files: `src/runner.ts`, `src/git.ts`, `test/runner.test.ts`
       - Depends on: T003

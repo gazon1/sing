@@ -31,9 +31,10 @@
 # or wrongness has already cost a session:
 #
 #   1. the checkout is not bare;
-#   2. core.hooksPath, when set, is the relative path the repository declares
-#      (config/checkout-invariants.json) and points at a directory that HOLDS
-#      the hooks (git runs no hooks at all when the path does not exist);
+#   2. required hooks are installed in THIS worktree's own config.worktree as
+#      Git config hooks (hook.<name>.command/event), and extensions.worktreeConfig
+#      is enabled so git can see them; a shared absolute core.hooksPath is the
+#      old cross-worktree defect, and no installed hooks means git runs none;
 #   3. core.sshCommand, when set, carries the keepalive;
 #   4. the remote is configured;
 #   5. the Gradle wrapper is private per worktree (./gw), so one worktree's
@@ -43,11 +44,11 @@
 #      measures that tree and reports the verdict as this one's.
 #
 # Exit code: 0 when every invariant holds, 1 when at least one does not.
-# `--fix` repairs the two that are safe to repair (bare, hooksPath) and only
-# when the target is known to exist. It never touches core.sshCommand when a
-# value is already there: a configured value may carry a different binary, a
-# port or an identity, and overwriting it would break the push in a way
-# nobody would read as this.
+# `--fix` repairs the worktree-local invariants it can prove safe (bare flag,
+# worktree config hook installation) and only when the target is known to
+# exist. It never touches core.sshCommand when a value is already there: a
+# configured value may carry a different binary, a port or an identity, and
+# overwriting it would break the push in a way nobody would read as this.
 #
 # WHERE THE REPAIRS ARE WRITTEN — per worktree, never the shared config
 #
@@ -96,6 +97,10 @@ for arg in "$@"; do
 done
 
 problems=0
+
+in_ci() {
+    [[ "${CI:-}" == "true" || "${CI:-}" == "1" ]]
+}
 
 report() {
     # report <ok|bad> <what> <detail>
@@ -219,26 +224,9 @@ print(value if isinstance(value, str) else "")
     printf '%s' "$value"
 }
 
-declared_hooks_path() {
-    # The hooks path this repository declares. The declaration belongs to the
-    # repository, so the checkout's own copy comes first; the copy that ships
-    # with this script is the fallback for a checkout that does not have one.
-    local file value=""
-    for file in "$repo_root/config/checkout-invariants.json" \
-                "$script_root/config/checkout-invariants.json"; do
-        [[ -f "$file" ]] || continue
-        value="$(read_json_string "$file" hooks_path)"
-        if [[ -n "$value" ]]; then
-            printf '%s' "$value"
-            return 0
-        fi
-    done
-    printf '%s' ".githooks"
-}
-
 resolve_against_root() {
-    # A relative hooks path is resolved by Git against the top level of the
-    # work tree — never against the directory the doctor happens to run in.
+    # A relative path is resolved by Git against the top level of the work
+    # tree — never against the directory the doctor happens to run in.
     local path="$1"
     if [[ "$path" == /* ]]; then
         printf '%s' "$path"
@@ -321,34 +309,94 @@ else
     fi
 fi
 
-# ── 2. the hooks are where they say they are ─────────────────────────────────
-expected_hooks="$(declared_hooks_path)"
-hooks_path="$(read_config core.hooksPath)"
+# ── 2. the hooks are installed in this worktree's own config ───────────────
+required_events=(pre-commit post-checkout post-merge pre-push)
+expected_cmd_for() {
+    case "$1" in
+        pre-commit)   echo 'bash .githooks/pre-commit' ;;
+        post-checkout) echo 'bash .githooks/post-checkout' ;;
+        post-merge)   echo 'bash .githooks/post-merge' ;;
+        pre-push)     echo 'bash .githooks/pre-push' ;;
+        *)            echo '' ;;
+    esac
+}
+
 hooks_broken=false
-if [[ -z "$hooks_path" ]]; then
-    report bad "core.hooksPath" "not set — git runs NO hooks (the pre-push verdict never happens)"
+wt_config_enabled="$(git config --file "$shared_config" --get extensions.worktreeConfig 2>/dev/null || true)"
+if [[ "$wt_config_enabled" != "true" ]] && ! in_ci; then
+    report bad "worktree hooks" "extensions.worktreeConfig is not enabled — git cannot see config.worktree hook installation"
     hooks_broken=true
-elif [[ ! -x "$(resolve_against_root "$hooks_path")/pre-push" ]]; then
-    report bad "core.hooksPath" "$hooks_path — no executable pre-push there (resolved against the repository root), so git runs no hooks"
-    hooks_broken=true
-elif [[ "$hooks_path" != "$expected_hooks" ]]; then
-    report bad "core.hooksPath" "$hooks_path — the declaration says $expected_hooks, and only a relative value is right in every worktree"
-    hooks_broken=true
-else
-    report ok "core.hooksPath" "$hooks_path"
+fi
+
+for event in "${required_events[@]}"; do
+    expected_cmd="$(expected_cmd_for "$event")"
+    found_cmd=""
+    if [[ -f "$worktree_config" ]]; then
+        # Find hook.<name>.event == $event, then read hook.<name>.command.
+        while IFS= read -r line; do
+            key="${line%% *}"
+            val="${line#* }"
+            [[ "$val" == "$event" ]] || continue
+            name="${key#hook.}"; name="${name%.event}"
+            found_cmd="$(git config --file "$worktree_config" --get "hook.${name}.command" 2>/dev/null || true)"
+            break
+        done < <(git config --file "$worktree_config" --get-regexp '^hook\.hk-.*\.event$' 2>/dev/null || true)
+    fi
+    if [[ -z "$found_cmd" ]]; then
+        if ! in_ci; then
+            report bad "hook $event" "not installed in $worktree_config"
+            hooks_broken=true
+        fi
+    elif [[ "$found_cmd" != "$expected_cmd" ]]; then
+        report bad "hook $event" "$found_cmd (expected $expected_cmd)"
+        hooks_broken=true
+    else
+        report ok "hook $event" "worktree config"
+    fi
+done
+
+shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+if [[ -n "$shared_hooks_path" ]]; then
+    if [[ "$shared_hooks_path" == /* ]]; then
+        report bad "shared core.hooksPath" "$shared_hooks_path — absolute path makes every worktree run another checkout's hooks"
+        hooks_broken=true
+    elif [[ "$shared_hooks_path" == ".githooks" ]]; then
+        report bad "shared core.hooksPath" "$shared_hooks_path — obsolete; hooks are installed as worktree config hooks"
+        hooks_broken=true
+    fi
 fi
 
 if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
-    expected_dir="$(resolve_against_root "$expected_hooks")"
-    if [[ -x "$expected_dir/pre-push" ]]; then
-        if write_worktree_config core.hooksPath "$expected_hooks"; then
-            echo "        written: core.hooksPath=$expected_hooks (in $worktree_config — the shared config is untouched)"
-            note_inert_worktree_config
-        else
-            echo "        NOT fixed: git refused the write to $worktree_config"
-        fi
+    git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+    git_major="${git_version_raw%%.*}"
+    git_minor_patch="${git_version_raw#*.}"
+    git_minor="${git_minor_patch%%.*}"
+    if [[ "$git_major" -lt 2 || ( "$git_major" -eq 2 && "$git_minor" -lt 54 ) ]]; then
+        echo "        NOT repaired: git $git_version_raw does not support config-based hooks (needs Git >= 2.54)"
     else
-        echo "        NOT fixed: $expected_dir holds no executable pre-push — there is nothing safe to point at"
+        missing_hook_script=false
+        for event in "${required_events[@]}"; do
+            if [[ ! -x "$repo_root/.githooks/$event" ]]; then
+                echo "        NOT repaired: $repo_root/.githooks/$event is missing or not executable"
+                missing_hook_script=true
+            fi
+        done
+        if [[ "$missing_hook_script" != "true" ]]; then
+            git config --file "$worktree_config" extensions.worktreeConfig true 2>/dev/null || true
+            git config extensions.worktreeConfig true 2>/dev/null || true
+            for event in "${required_events[@]}"; do
+                expected_cmd="$(expected_cmd_for "$event")"
+                hook_name="hk-${event}"
+                git config --file "$worktree_config" "hook.${hook_name}.command" "$expected_cmd"
+                git config --file "$worktree_config" "hook.${hook_name}.event" "$event"
+            done
+            git config --file "$worktree_config" --unset-all core.hooksPath 2>/dev/null || true
+            shared_hooks_path_now="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+            if [[ "$shared_hooks_path_now" == ".githooks" || "$shared_hooks_path_now" == "$repo_root/.githooks" ]]; then
+                git config --file "$shared_config" --unset-all core.hooksPath 2>/dev/null || true
+            fi
+            echo "        repaired: worktree config hooks installed in $worktree_config"
+        fi
     fi
 fi
 

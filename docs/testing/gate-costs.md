@@ -95,7 +95,7 @@ Recorded on 2026-11-03T15:13:39Z — cpus=16, javaHome=/usr/lib/jvm/java-25-open
 | Gate: doc links | 573 ms |
 | Gate: gate registries agree | 300 ms |
 | Gate: gate registry is current | 710 ms |
-| Gate: git hooks path is per-worktree | 674 ms |
+| Gate: git hooks are installed in this worktree | 674 ms |
 | Gate: maestro flow catalogue is current | 880 ms |
 | Gate: maestro selectors valid | 809 ms |
 | Gate: pro licence boundary | 558 ms |

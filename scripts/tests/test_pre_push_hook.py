@@ -517,7 +517,11 @@ class PrePushHookTest(unittest.TestCase):
 
     def _install_hook(self) -> None:
         self._write('.githooks/pre-push', HOOK.read_text(encoding='utf-8'), executable=True)
-        _git('config', 'core.hooksPath', '.githooks', cwd=self.repo)
+        _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo)
+        wt = self.repo / '.git' / 'config.worktree'
+        wt.write_text('[core]\n\tbare = false\n', encoding='utf-8')
+        _git('config', '--file', str(wt), 'hook.hk-pre-push.command', 'bash .githooks/pre-push', cwd=self.repo)
+        _git('config', '--file', str(wt), 'hook.hk-pre-push.event', 'pre-push', cwd=self.repo)
 
     def _install_stubs(self, *, with_runner: bool = True) -> None:
         """The scripts the hook calls, and a Gradle wrapper that reports findings.
@@ -1330,6 +1334,102 @@ class PrePushHookTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, output)
         asked = gh_log.read_text(encoding='utf-8') if gh_log.exists() else ''
         self.assertEqual('', asked, 'nobody was asked about a repository the remote is not')
+
+    def test_multiple_pushed_refs_are_evaluated(self):
+        """A push that carries more than one ref must evaluate every ref.
+
+        Git sends one stdin line per ref to pre-push. The hook must not stop
+        after the first ref or silently ignore later refs.
+        """
+        self._install_hook()
+        self._install_stubs()
+        self._commit_source(CLEAN_SOURCE, 'a clean file')
+        # First push establishes remote main.
+        first = self._push()
+        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+
+        # Create a second branch with a clean commit.
+        _git('checkout', '-q', '-b', 'feature-clean', cwd=self.repo)
+        self._write('feature.txt', 'clean\n')
+        _git('add', '-A', cwd=self.repo)
+        _git('commit', '-q', '-m', 'feature clean', cwd=self.repo)
+
+        # Create a third branch with a violation.
+        _git('checkout', '-q', 'main', cwd=self.repo)
+        _git('checkout', '-q', '-b', 'feature-bad', cwd=self.repo)
+        self._write('shared/src/main/kotlin/Bad.kt', SOURCE)
+        _git('add', '-A', cwd=self.repo)
+        _git('commit', '-q', '-m', 'feature bad', cwd=self.repo)
+
+        _git('checkout', '-q', 'main', cwd=self.repo)
+
+        # Push both feature branches in one git push invocation.
+        if 'origin' not in _git('remote', cwd=self.repo).stdout.split():
+            _git('remote', 'add', 'origin', str(self.remote), cwd=self.repo)
+        result = subprocess.run(
+            ['git', 'push', 'origin', 'feature-clean:refs/heads/feature-clean',
+             'feature-bad:refs/heads/feature-bad'],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=_clean_git_env(),
+        )
+
+        output = result.stdout + result.stderr
+        self.assertNotEqual(0, result.returncode, output)
+        self.assertIn('FAILED', output)
+        # The bad ref must not be pushed.
+        remote_bad = subprocess.run(
+            ['git', '--git-dir', str(self.remote), 'rev-parse', '--verify', 'refs/heads/feature-bad'],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(0, remote_bad.returncode, 'bad ref was pushed despite violation')
+
+    def test_config_hook_pre_push_receives_args_stdin_and_propagates_exit(self):
+        """Native config-hook installation must preserve pre-push semantics.
+
+        Git passes remote name/url as args and pushed refs as stdin; a nonzero
+        hook exit must block the push. This runs through real git push with the
+        config-hook model installed by the fixture.
+        """
+        self._install_hook()
+        self._install_stubs()
+        # Install a wrapper script that records args/stdin and exits nonzero.
+        record = self.tmp / 'pre-push-record.txt'
+        self._write(
+            '.githooks/pre-push',
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            f'printf "ARGS=%s|%s\\n" "$1" "${{2:-}}" > "{record}"\n'
+            f'cat >> "{record}"\n'
+            'exit 7\n',
+            executable=True,
+        )
+        self._commit_source(CLEAN_SOURCE, 'a clean file')
+        if 'origin' not in _git('remote', cwd=self.repo).stdout.split():
+            _git('remote', 'add', 'origin', str(self.remote), cwd=self.repo)
+        main_sha = _git('rev-parse', 'HEAD', cwd=self.repo).stdout.strip()
+        remote_sha = _git('rev-parse', 'HEAD', cwd=self.repo).stdout.strip()
+        # Make remote have a different sha so push has work? No, easier push a new commit.
+        self._write('another.txt', 'x\n')
+        _git('add', '-A', cwd=self.repo)
+        _git('commit', '-q', '-m', 'another', cwd=self.repo)
+        local_sha = _git('rev-parse', 'HEAD', cwd=self.repo).stdout.strip()
+
+        result = subprocess.run(
+            ['git', 'push', 'origin', 'main'],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=_clean_git_env(),
+        )
+
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue(record.exists(), 'pre-push hook did not run')
+        recorded = record.read_text(encoding='utf-8')
+        self.assertIn('ARGS=origin|', recorded)
+        self.assertIn(f'refs/heads/main {local_sha} refs/heads/main ', recorded)
+        self.assertRegex(recorded, r'refs/heads/main [0-9a-f]{40} refs/heads/main ([0-9a-f]{40}|0{40})')
 
     def test_a_violation_in_the_pushed_tree_fails_the_push(self):
         self._install_hook()

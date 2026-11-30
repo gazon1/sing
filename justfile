@@ -127,88 +127,112 @@ alias baseline := scripts::baseline-composition
 # 🔧 Setup
 # ==============================================================================
 
-[doc('Install git hooks (pre-commit, pre-push, post-checkout)')]
+[doc('Install git hooks (pre-commit, pre-push, post-checkout, post-merge)')]
 [group('setup')]
 setup-hooks:
     #!/bin/bash
     set -euo pipefail
 
-    # Hooks are version-controlled in .githooks/ at the main checkout and shared by
-    # every worktree through core.hooksPath. Pointing core.hooksPath at a directory
-    # that does not exist does NOT error — git silently runs no hooks at all — so
-    # the existence check below is the load-bearing part of this recipe.
+    # Hooks are version-controlled in .githooks/ and installed as Git config
+    # hooks in THIS worktree's own config.worktree (extensions.worktreeConfig).
+    # This keeps installation worktree-scoped and repo-local: no shared absolute
+    # core.hooksPath, no global git config, no hook directory shared across
+    # worktrees through a single config value.
+    #
+    # The hooks still run through the repository's hk/pre-push machinery:
+    # pre-commit/post-checkout/post-merge invoke hk or the task scripts they
+    # delegate to; pre-push remains the specialized .githooks/pre-push.
+    ROOT="$(git rev-parse --show-toplevel)"
     GITDIR="$(git rev-parse --git-dir)"
-    if [[ "$GITDIR" == */worktrees/* ]]; then
-        # Worktree: --git-dir is <main-root>/.git/worktrees/<name>, so the main
-        # checkout is three levels up from the worktree git-dir.
-        MAIN_ROOT="$(dirname "$(dirname "$(dirname "$GITDIR")")")"
-    else
-        MAIN_ROOT="$(git rev-parse --show-toplevel)"
+    COMMONDIR="$(git -C "$ROOT" rev-parse --git-common-dir)"
+    if [[ "$COMMONDIR" != /* ]]; then
+        COMMONDIR="$(cd "$ROOT/$COMMONDIR" && pwd)"
     fi
 
-    # Prefer the version-controlled .githooks/; fall back to the live .git/hooks/
-    # until the versioned copy has landed everywhere. Either way, verify the
-    # directory actually holds the hook before pointing core.hooksPath at it —
-    # git silently runs NO hooks when hooksPath does not exist.
-    HOOKS_SOURCE=""
-    for CANDIDATE in "$MAIN_ROOT/.githooks" "$MAIN_ROOT/.git/hooks"; do
-        if [[ -x "$CANDIDATE/pre-commit" ]]; then
-            HOOKS_SOURCE="$CANDIDATE"
-            break
+    # The hooks live in this checkout. Install commands that execute this
+    # checkout's own .githooks scripts; never point a worktree at another
+    # checkout's hook directory.
+    for required in pre-commit pre-push post-checkout post-merge; do
+        if [[ ! -x "$ROOT/.githooks/$required" ]]; then
+            echo "ERROR: $ROOT/.githooks/$required is missing or not executable." >&2
+            echo "Refusing to install hooks: this worktree must carry its own hook scripts." >&2
+            exit 1
         fi
     done
+    HOOKS_DIR="$ROOT/.githooks"
 
-    if [[ -z "$HOOKS_SOURCE" ]]; then
-        echo "ERROR: no hook directory with an executable pre-commit found under $MAIN_ROOT." >&2
-        echo "Refusing to set core.hooksPath: git would silently run NO hooks." >&2
+    git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+    git_major="${git_version_raw%%.*}"
+    git_minor_patch="${git_version_raw#*.}"
+    git_minor="${git_minor_patch%%.*}"
+    if [[ "$git_major" -lt 2 || ( "$git_major" -eq 2 && "$git_minor" -lt 54 ) ]]; then
+        echo "ERROR: git $git_version_raw does not support config-based hooks (hook.<name>.command/event, needs Git >= 2.54)." >&2
+        echo "Refusing to install hooks: upgrade git to >= 2.54, then rerun \`just setup-hooks\`." >&2
         exit 1
     fi
 
-    # Resolve to absolute path: a relative core.hooksPath is resolved from the
-    # *repository root* at hook-execution time, not from CWD.  In a worktree,
-    # repository root != MAIN_ROOT, so ".githooks" would silently resolve to
-    # <worktree-root>/.githooks (which does not exist) instead of the shared
-    # <main-root>/.githooks.  Storing an absolute path avoids this entirely.
-    HOOKS_SOURCE="$(realpath "$HOOKS_SOURCE")"
+    echo "=== Installing worktree-scoped git hooks ==="
 
-    echo "=== Installing hooks from $HOOKS_SOURCE ==="
+    # Worktree-local config file. --file writes exactly this file.
+    WT_CONFIG="$GITDIR/config.worktree"
 
-    # Set for current repo (works for both main checkout and worktrees)
-    git config core.hooksPath "$HOOKS_SOURCE"
-
-    # Also configure any attached worktrees to use the same hooks path.
-    # This handles the case where `just setup-hooks` is run from the main checkout —
-    # all worktrees get the same shared hooks.
-    for WT in $(git worktree list --porcelain 2>/dev/null | awk '{if ($1=="gitdir") print $2}'); do
-        # For a worktree, .git is a FILE (not a directory) containing
-        # "gitdir: <gitdir-path>", so --git-dir returns the actual gitdir.
-        WT_GITDIR="$(git -C "$WT" rev-parse --git-dir)"
-        git -C "$WT_GITDIR" config core.hooksPath "$HOOKS_SOURCE" 2>/dev/null || true
+    # Enabling extensions.worktreeConfig makes git read core.bare from every
+    # worktree's config.worktree. Repair all existing linked worktrees first
+    # while the extension may still be off, so no worktree becomes unusable.
+    shared_bare="$(git config --file "$COMMONDIR/config" --get core.bare 2>/dev/null || true)"
+    is_bare_main_entry=false
+    if [[ "$GITDIR" == "$COMMONDIR" && "$shared_bare" == "true" ]]; then
+        is_bare_main_entry=true
+    fi
+    if [[ "$is_bare_main_entry" != "true" ]]; then
+        git config --file "$WT_CONFIG" core.bare false
+    fi
+    for linked_git_dir in "$COMMONDIR"/worktrees/*/; do
+        [[ -d "$linked_git_dir" ]] || continue
+        git config --file "$linked_git_dir/config.worktree" core.bare false
     done
 
-    echo "=== Hooks installed: $HOOKS_SOURCE ==="
-    ls -la "$HOOKS_SOURCE"/pre-* "$HOOKS_SOURCE"/post-* | awk '{print "  " $NF}'
+    # The per-worktree config is only visible when extensions.worktreeConfig is
+    # true. Enable it after all worktrees have core.bare=false.
+    git config extensions.worktreeConfig true
 
-    # A long pre-push holds git's SSH connection to the remote open and idle.
-    # Git opens the connection BEFORE the hook runs, and the detekt verdict in
-    # the hook takes minutes — so the connection sits there with nothing on it,
-    # GitHub closes it, and the push fails with 141 *after* the hook printed its
-    # own verdict and said the tree was clean.
-    #
-    # The keepalive belongs to the SHARED config, not to a worktree: it is
-    # harmless everywhere, and the per-worktree copy had to be applied by hand
-    # in every worktree — so a fresh worktree or the canonical checkout could
-    # still lose the connection. This recipe already writes the shared config
-    # (core.hooksPath above), so the keepalive is written next to it.
-    #
-    # Only set it when the shared config has no core.sshCommand: a configured
-    # value may carry a different binary, a port or an identity, and
-    # overwriting it would break the push in a way nobody would read as this.
-    # --local is the SHARED config file (the worktree file is --worktree).
+    # Remove obsolete core.hooksPath from worktree config; the shared value, if
+    # any, is handled separately below after we know hooks are installed.
+    git config --file "$WT_CONFIG" --unset-all core.hooksPath 2>/dev/null || true
+
+    install_hook() {
+        local event="$1" name="$2" command="$3"
+        git config --file "$WT_CONFIG" "hook.$name.command" "$command"
+        git config --file "$WT_CONFIG" "hook.$name.event" "$event"
+    }
+
+    # Hook commands run from the worktree root. Paths are relative to it.
+    install_hook pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
+    install_hook post-checkout hk-post-checkout 'bash .githooks/post-checkout'
+    install_hook post-merge  hk-post-merge  'bash .githooks/post-merge'
+    install_hook pre-push    hk-pre-push    'bash .githooks/pre-push'
+
+    # Remove obsolete core.hooksPath from the shared config if it points at the
+    # old .githooks layout. A user-set hooksPath elsewhere is left alone.
+    SHARED_HOOKS_PATH="$(git config --local --get core.hooksPath 2>/dev/null || true)"
+    case "$SHARED_HOOKS_PATH" in
+        .githooks|"$HOOKS_DIR")
+            git config --local --unset-all core.hooksPath 2>/dev/null || true
+            echo "removed obsolete shared core.hooksPath ($SHARED_HOOKS_PATH)"
+            ;;
+    esac
+
+    echo "hooks installed in $WT_CONFIG"
+    git config --file "$WT_CONFIG" --get-regexp '^hook\.hk-.*\.event$' | sed 's/^/  /'
+
+    # SSH keepalive is separate from hook installation: it prevents a long
+    # pre-push from losing its SSH connection, but it is not a hook. It belongs
+    # in the shared config so all worktrees benefit. Do not overwrite a custom
+    # core.sshCommand — it may carry a port, identity, or proxy.
     if [[ -z "$(git config --local --get core.sshCommand || true)" ]]; then
         git config --local core.sshCommand \
             "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
-        echo "core.sshCommand -> ssh with a keepalive (a long pre-push must not outlive the connection)"
+        echo "core.sshCommand -> ssh keepalive (shared config)"
     else
-        echo "core.sshCommand already configured -> left alone (it may carry a binary, port or identity)"
+        echo "core.sshCommand already configured -> left alone"
     fi

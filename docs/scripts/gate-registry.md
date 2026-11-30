@@ -35,7 +35,7 @@ its helper tools — and the gates are described here, once.
 | maestro flow catalogue is current | blocking | `scripts/check-maestro-flow-catalogue.py` | check-maestro-flow-catalogue.py — the flow catalogue must match the tree. | — | — |
 | maestro flows are qualified for blocking scopes | blocking | `scripts/check-maestro-flow-qualification.py` | check-maestro-flow-qualification.py — a flow in a blocking scope is qualified. | — | — |
 | ui wait budgets are consistent | blocking | `scripts/check-ui-wait-budgets.py` | check-ui-wait-budgets.py — one number for the wait, in every layer that waits. | — | — |
-| git hooks path is per-worktree | advisory | `scripts/check-hooks-path.py` | check-hooks-path.py — `core.hooksPath` must not point at another checkout (#5... | — | — |
+| git hooks are installed in this worktree | blocking | `scripts/check-hooks-path.py` | check-hooks-path.py — git hooks must be installed in this worktree's own config. | — | — |
 | the cheat sheet stays a cheat sheet | blocking | `scripts/check-agents-size.py` | check-agents-size.py — AGENTS.md is a cheat sheet, and a cheat sheet has a size. | — | — |
 | a git command that reads a tree controls its environment | blocking | `scripts/check-git-environment.py` | check-git-environment.py — a git command that reads a tree must not inherit G... | — | — |
 | the checkout can work | blocking | `scripts/check-checkout-invariants.py` | check-checkout-invariants.py — the checkout has to be able to work. | — | — |

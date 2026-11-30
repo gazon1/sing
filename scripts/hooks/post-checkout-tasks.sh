@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# post-checkout tasks (called by hk)
+# post-checkout tasks
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
-# Only regenerate when checking out a branch (not individual files).
-# $1 = previous HEAD, $2 = new HEAD, $3 = 1 if checking out branch, 0 if checking out file
+# Args from git: $1 previous HEAD, $2 new HEAD, $3 1 for branch checkout, 0 for file checkout.
 if [[ "${3:-0}" != "1" ]]; then
     exit 0
 fi

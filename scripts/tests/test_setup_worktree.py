@@ -64,6 +64,12 @@ class SetupWorktreeTest(unittest.TestCase):
         helper = self.repo / 'config' / 'git-layout.sh'
         helper.parent.mkdir(exist_ok=True)
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
+        hooks = self.repo / '.githooks'
+        hooks.mkdir(exist_ok=True)
+        for name in ('pre-commit', 'post-checkout', 'post-merge', 'pre-push'):
+            hook = hooks / name
+            hook.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+            hook.chmod(0o755)
         self.script = target
         assert_own_repository(self, self.repo, self._env())
 
@@ -122,6 +128,39 @@ class SetupWorktreeTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual('ssh -p 2222 -i /home/me/key', self._ssh_command())
 
+    def test_missing_hook_script_refuses_installation(self):
+        for name in ('pre-commit', 'post-checkout', 'post-merge', 'pre-push'):
+            with self.subTest(missing=name):
+                repo = self.repo / f'missing-{name}'
+                repo.mkdir()
+                subprocess.run(['git', 'init', '-q', str(repo)], check=True, capture_output=True, text=True, env=self._env())
+                scripts = repo / 'scripts'
+                scripts.mkdir(exist_ok=True)
+                (scripts / 'setup-gradle-home.sh').write_text(STUB_GRADLE_HOME, encoding='utf-8')
+                (scripts / 'setup-gradle-home.sh').chmod(0o755)
+                target = scripts / 'setup-worktree.sh'
+                target.write_text(SCRIPT.read_text(encoding='utf-8'), encoding='utf-8')
+                target.chmod(0o755)
+                helper = repo / 'config' / 'git-layout.sh'
+                helper.parent.mkdir(exist_ok=True)
+                helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
+                hooks = repo / '.githooks'
+                hooks.mkdir(exist_ok=True)
+                for hook_name in ('pre-commit', 'post-checkout', 'post-merge', 'pre-push'):
+                    if hook_name == name:
+                        continue
+                    hook = hooks / hook_name
+                    hook.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+                    hook.chmod(0o755)
+                result = subprocess.run(
+                    ['bash', str(target)], cwd=repo, capture_output=True, text=True, env=self._env(),
+                )
+                self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertIn(name, result.stdout + result.stderr)
+                wt_config = repo / '.git' / 'config.worktree'
+                if wt_config.exists():
+                    self.assertNotIn(f'hook.hk-{name}.command', wt_config.read_text(encoding='utf-8'))
+
 
 class SetupWorktreeBareRepoTest(unittest.TestCase):
     """The bare flag — a repo-wide switch that breaks every worktree at once.
@@ -179,6 +218,12 @@ class SetupWorktreeBareRepoTest(unittest.TestCase):
         helper = worktree / 'config' / 'git-layout.sh'
         helper.parent.mkdir(exist_ok=True)
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
+        hooks = worktree / '.githooks'
+        hooks.mkdir(exist_ok=True)
+        for name in ('pre-commit', 'post-checkout', 'post-merge', 'pre-push'):
+            hook = hooks / name
+            hook.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+            hook.chmod(0o755)
         return target
 
     def _run(self, worktree: pathlib.Path) -> subprocess.CompletedProcess:
@@ -229,7 +274,8 @@ class SetupWorktreeBareRepoTest(unittest.TestCase):
         self.assertEqual(0, repaired.returncode, repaired.stdout + repaired.stderr)
         config = self._worktree_config('wt1')
         self.assertEqual('false', self._config_get(config, 'core.bare'))
-        self.assertEqual('.githooks', self._config_get(config, 'core.hooksPath'))
+        self.assertEqual('', self._config_get(config, 'core.hooksPath'))
+        self.assertEqual('bash .githooks/pre-push', self._config_get(config, 'hook.hk-pre-push.command'))
 
     def test_the_other_worktrees_keep_working(self):
         """Turning the extension on must not break the worktrees it did not touch."""
@@ -343,6 +389,12 @@ class SetupWorktreeBareMainEntryTest(unittest.TestCase):
         helper = root / 'config' / 'git-layout.sh'
         helper.parent.mkdir(exist_ok=True)
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
+        hooks = root / '.githooks'
+        hooks.mkdir(exist_ok=True)
+        for name in ('pre-commit', 'post-checkout', 'post-merge', 'pre-push'):
+            hook = hooks / name
+            hook.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+            hook.chmod(0o755)
 
     def _run(self) -> subprocess.CompletedProcess:
         return subprocess.run(

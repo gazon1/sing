@@ -150,7 +150,7 @@ Facts, cited.
   (`scripts/ci/check-agent-review.py:313-354`,
   `scripts/src/sgate/gatekit/verdicts.py:195-220`).
 - The worktree recipe is mandatory once per worktree and performs the `core.bare` repair, the
-  per-worktree `core.hooksPath`, the `.env` copy, the per-checkout venv and the private Gradle
+  worktree-scoped Git config hooks in `config.worktree`, the `.env` copy, the per-checkout venv and the private Gradle
   home (`scripts/setup-worktree.sh:5-8`, `:182-183`, `:268-333`, `:335`). `./gw` exports the
   private `GRADLE_USER_HOME` (`gw:84-85`).
 - `gh issue list` returns **30** results by default; `--search '-label:X'` excludes a label while

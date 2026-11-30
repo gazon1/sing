@@ -279,26 +279,14 @@ each other. A table nobody decided about fails; a table the document names and
 the schema no longer has fails; a table the code wipes and the document calls
 "not profile content" fails.""",
     ),
-    "git hooks path is per-worktree": Placement(
+    "git hooks are installed in this worktree": Placement(
         kind=PlacementKind.STATIC,
-        command='sgate git_hooks_path_is_per_worktree',
-        note="""A gate that dies instead of reporting is indistinguishable from a gate that
-passes, for every consumer that reads only the exit code. This found a real
-one on its first run: check-kiwi-inventory-ratchet.py crashed with
-"NoneType has no attribute loader" and had been dead since #430 (#529).
-
-The question "did this gate die or did it report?" is answered by the runner
-that dispatched it: `sgate run-all` holds each gate's stdout, stderr and exit
-code, so it tells a traceback from a finding without running the corpus a
-second time. The separate probe that answered it is gone for the same reason
-the JSON-contract probe is gone — the runner already holds the answer.
-
-A skill is a hand-written description of code nobody diffs against it, so it is
-always the stale one and always reads like documentation rather than like a bug.
-The "ADR tools" section is generated from AdrSurface.kt and McpToolCatalog.kt;
-this compares the committed text with what the code says today (#526).
-An absolute core.hooksPath is correct in exactly one checkout and silently wrong in
-every worktree, and git config does not travel with the repo (#519).""",
+        command='sgate git_hooks_are_installed_in_this_worktree',
+        note="""Hooks must be installed as Git config hooks in this worktree's own
+`config.worktree`. A shared absolute `core.hooksPath` is correct in exactly one
+checkout and silently wrong in every other worktree; an unset or missing
+worktree hook configuration means git runs no hooks at all. This gate fails
+when required hooks are not installed in the current worktree's config.""",
     ),
     "hook gates are declared once": Placement(
         kind=PlacementKind.STATIC,
@@ -639,7 +627,7 @@ those variables from the environment the command inherits.""",
         command='python3 scripts/check-checkout-invariants.py',
         note="""The checkout has to be able to commit, to run its hooks, and to
 keep the SSH connection alive through a long pre-push hook. A bare checkout
-refuses every command, a hooks path that leads nowhere runs no hooks at all,
+refuses every command, missing worktree hook installation runs no hooks at all,
 and a lost keepalive kills the push after the hook said the tree was clean.
 
 The expected values are written down in config/checkout-invariants.json, and

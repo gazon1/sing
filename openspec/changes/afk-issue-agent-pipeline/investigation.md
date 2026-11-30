@@ -52,8 +52,8 @@ contract with a named format**, not a convention.
 `scripts/setup-worktree.sh:5-8` states the contract in its own header: "Run once per worktree,
 right after creating it." The script performs four repairs, each with a stated reason:
 
-- `scripts/setup-worktree.sh:182-183` — writes `core.bare = false` and `core.hooksPath = .githooks`
-  into the *per-worktree* config, by `--file`, never `--worktree` (`:51-69`).
+- `scripts/setup-worktree.sh` — writes `core.bare = false` and installs required Git config hooks
+  into the *per-worktree* `config.worktree`, by `--file`, never `--worktree`.
 - `scripts/setup-worktree.sh:268-286` — copies `.env` from the canonical checkout, refusing to
   overwrite one that already exists.
 - `scripts/setup-worktree.sh:311-333` — creates a per-checkout Python venv for the gate tooling.
@@ -307,11 +307,10 @@ Every item below was read in the code or observed in a command's output.
 6. The agent brief is the authoritative specification and has four binding rules plus a fixed
    template. (`.agents/skills/triage/AGENT-BRIEF.md:3,9-68`)
 7. `scripts/setup-worktree.sh` is documented as mandatory once per worktree and performs the
-   `core.bare` repair, the `core.hooksPath` repair, the `.env` copy, the per-checkout venv and the
-   private Gradle home. (`scripts/setup-worktree.sh:5-8,182-183,268-286,311-333,335`)
-8. `core.hooksPath` is set **per worktree** via `git config --file`, never `--worktree`, and the
-   extension `extensions.worktreeConfig` is switched on last.
-   (`scripts/setup-worktree.sh:51-69,197-209`)
+   `core.bare` repair, worktree-scoped Git config hook installation in `config.worktree`, the `.env`
+   copy, the per-checkout venv and the private Gradle home.
+8. Hook installation is **per worktree** via `git config --file <config.worktree>`, never
+   `--worktree`, and the extension `extensions.worktreeConfig` is switched on so git sees it.
 9. `./gw` exports a worktree-private `GRADLE_USER_HOME` when one is not already set. (`gw:84-85`)
 10. The agent-review marker must be the **first non-blank line** of the comment; a comment that
     quotes the format is not a review. (`scripts/ci/check-agent-review.py:164-178`)

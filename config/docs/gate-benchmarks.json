@@ -95,7 +95,7 @@
         710
       ]
     },
-    "git hooks path is per-worktree": {
+    "git hooks are installed in this worktree": {
       "medianMs": 674,
       "samples": [
         674

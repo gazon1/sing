@@ -142,50 +142,77 @@ def _git_dir_of(repo: Path) -> Path:
 
 
 def _hooks_path_state_file(repo: Path) -> Path:
-    """Where the hooks-path sabotage keeps the config value it replaced."""
-    return _git_dir_of(repo) / "sgate-sabotage" / "hooks-path-previous-value"
+    """Where the hooks-path sabotage keeps the worktree config it replaced."""
+    return _git_dir_of(repo) / "sgate-sabotage" / "hooks-config-previous"
 
 
-def _hooks_path_sabotage(p: Path) -> None:
-    """Set `core.hooksPath` and untrack the hooks; content alone cannot undo it."""
-    repo = p.parent.parent
-    previous = subprocess.run(
-        ["git", "config", "--get", "core.hooksPath"],
+def _git_dir_path(repo: Path) -> Path:
+    proc = subprocess.run(
+        ["git", "rev-parse", "--git-dir"],
         cwd=repo,
         capture_output=True,
         text=True,
-    ).stdout.strip()
+    )
+    git_dir = Path(proc.stdout.strip() or str(repo / ".git"))
+    if not git_dir.is_absolute():
+        git_dir = (repo / git_dir).resolve()
+    return git_dir
+
+
+def _hooks_path_sabotage(p: Path) -> None:
+    """Remove worktree hook config; hooks must be installed in config.worktree."""
+    repo = p.parent.parent
+    wt_config = _git_dir_path(repo) / "config.worktree"
     state = _hooks_path_state_file(repo)
     state.parent.mkdir(parents=True, exist_ok=True)
-    state.write_text(previous, encoding="utf-8")
-    # git-config-shared: the control has to reproduce the defect in the config
-    # Git actually reads, and that is the shared config of this clone. The value
-    # is put back by `_hooks_path_restore`: a control that leaves the shared
-    # config changed is a control that damages the machine it ran on.
-    subprocess.run(["git", "config", "core.hooksPath", ".githooks"], cwd=repo, check=True)
-    subprocess.run(["git", "rm", "-r", "--cached", "-q", ".githooks"], cwd=repo, check=True)
+    previous = wt_config.read_bytes() if wt_config.exists() else b""
+    state.write_bytes(previous)
+    subprocess.run(
+        ["git", "config", "--file", str(wt_config), "--unset-all", "extensions.worktreeConfig"],
+        cwd=repo,
+        check=False,
+    )
+    for event in ("pre-commit", "post-checkout", "post-merge", "pre-push"):
+        # Remove hk-* hook names for these events.
+        proc = subprocess.run(
+            ["git", "config", "--file", str(wt_config), "--get-regexp", r"^hook\.hk-.*\.event$"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+        )
+        for line in proc.stdout.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) != 2 or parts[1] != event:
+                continue
+            name = parts[0].removeprefix("hook.").removesuffix(".event")
+            subprocess.run(
+                ["git", "config", "--file", str(wt_config), "--unset-all", f"hook.{name}.command"],
+                cwd=repo,
+                check=False,
+            )
+            subprocess.run(
+                ["git", "config", "--file", str(wt_config), "--unset-all", f"hook.{name}.event"],
+                cwd=repo,
+                check=False,
+            )
+    # Also leave the old shared hooksPath absent/harmful state untouched; the
+    # gate must fail because this worktree has no installed config hooks.
+    if wt_config.exists() and wt_config.stat().st_size == 0:
+        wt_config.unlink()
 
 def _hooks_path_restore(p: Path) -> None:
-    """Put the hooks back in the index — and the config value back where it was."""
+    """Restore the worktree hook config the sabotage removed."""
     repo = p.parent.parent
-    subprocess.run(["git", "add", "--", ".githooks"], cwd=repo, check=True)
+    wt_config = _git_dir_path(repo) / "config.worktree"
     state = _hooks_path_state_file(repo)
     if not state.is_file():
         return
-    previous = state.read_text(encoding="utf-8")
+    previous = state.read_bytes()
     state.unlink()
     if previous:
-        # git-config-shared: the value goes back into the same shared config the
-        # sabotage took it from — not into a per-worktree config that would
-        # shadow it and leave the shared one changed.
-        subprocess.run(["git", "config", "core.hooksPath", previous], cwd=repo, check=True)
-    else:
-        # Nothing was configured before, so nothing must be configured after.
-        subprocess.run(
-            ["git", "config", "--unset", "core.hooksPath"],
-            cwd=repo,
-            check=False,
-        )
+        wt_config.write_bytes(previous)
+    elif wt_config.exists():
+        wt_config.unlink()
 
 def _strip_suppression_reason(p: Path) -> None:
     """suppression-intent: remove the comment justification under `@file:Suppress`."""
@@ -439,23 +466,12 @@ SCRIPT_GATES = [
     ScriptGate(
         name="hooks-path",
         cmd=[sys.executable, "scripts/check-hooks-path.py", "--quiet"],
-        # Untrack *every* hook, not one. The gate asks "does the configured hooks
-        # directory contain tracked files?", so removing a single hook while three
-        # others stay tracked is a state the gate is right to accept — and a control
-        # that expects it to fail proves nothing. The first version of this control
-        # emptied one file, which the gate correctly ignored.
-        # Set core.hooksPath as part of the sabotage: on a CI runner the config
-        # is unset, so the gate takes its "unset → advisory, exit 0" branch and
-        # passes no matter what — the control would prove nothing (and did, on
-        # the first CI run that reached it, 2026-10-11). Setting it to .githooks
-        # is what a correctly configured machine already has; the restore puts
-        # the previous value back, so the clone is left exactly as it was found.
-        # Content restore alone cannot undo this one — see `sabotage_restore`.
+        # Remove the worktree's config-hook installation: a checkout with no
+        # hooks installed in config.worktree silently runs no hooks.
         sabotage_restore=_hooks_path_restore,
         why=(
-            "hooks travel with the repository; local git config does not. A configured "
-            "hooks path with nothing tracked under it is a gate that reports success "
-            "because nothing ever asked it a question"
+            "hooks must be installed in this worktree's own config.worktree. "
+            "A worktree with no installed config hooks is a checkout that silently runs no hooks"
         ),
     ),
     ScriptGate(

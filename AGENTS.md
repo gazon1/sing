@@ -16,7 +16,7 @@
 
 **Pre-commit через hk.** Локальные проверки гонятся через `hk` (закреплён в `mise.toml`): `ktlint` → `compile-changed`.
 Файлы для ktlint выбирает hk (`glob` + `{{files}}` в `hk.pkl`), модули для компиляции — `scripts/compile-changed.py`. Изоляция unstaged-изменений — `stash = "git"` (untracked-файлы хук не прячет). ADR — `docs/decisions/2026-11-05-the-commit-runs-hk-steps-over-staged-files.md`.
-Установка: `mise install` (либо `mise exec -- git commit ...`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.sh`), равенство генератора и файла держит `scripts/tests/test_hk_config.py`. `just setup-hooks` остаётся источником установки хуков (`core.hooksPath`), без `hk install`.
+Установка: `mise install` (либо `mise exec -- git commit ...`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.sh`), равенство генератора и файла держит `scripts/tests/test_hk_config.py`. `just setup-hooks` устанавливает хуки как Git config hooks в `config.worktree` этого checkout (worktree-scoped, без `core.hooksPath` и без `hk install`); `pre-push` остаётся специализированным `.githooks/pre-push`.
 
 **`./check.sh` — тот же декларатор.** Шаги локального цикла — `check` hook в `hk.pkl`; полосы `full` / `affected` / `fast` — профили, обёртка только выбирает профиль, пишет стоимость цикла и гоняет шаги с устройством. CI умеет тот же набор: `hk check --all`. ADR — `docs/decisions/2026-11-05-check-sh-is-an-hk-pipeline.md`.
 

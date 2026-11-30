@@ -525,8 +525,8 @@ _REGISTERED: tuple[GateSpec, ...] = (
         script=Path("scripts/check-ui-wait-budgets.py"),
     ),
     GateSpec(
-        name="git hooks path is per-worktree",
-        mode=GateMode.ADVISORY,
+        name="git hooks are installed in this worktree",
+        mode=GateMode.BLOCKING,
         cmd_type=CmdType.PYTHON3,
         script=Path("scripts/check-hooks-path.py"),
         script_args=("--quiet",),
@@ -1291,7 +1291,7 @@ GATE_CONTROLS: dict[str, Control] = {
         ),
         needs_clean_run=False,
     ),
-    'hooks-path': Control(kind='sabotage', proves='scripts/check-hooks-path.py', argv=('{python}', 'scripts/check-hooks-path.py', '--quiet'), path='.githooks/pre-push', edit=Edit(kind='hooks_path'), why='hooks travel with the repository; local git config does not. A configured hooks path with nothing tracked under it is a gate that reports success because nothing ever asked it a question'),
+    'hooks-path': Control(kind='sabotage', proves='scripts/check-hooks-path.py', argv=('{python}', 'scripts/check-hooks-path.py', '--quiet'), path='.githooks/pre-push', edit=Edit(kind='hooks_path'), why='hooks must be installed in this worktree’s own config.worktree; a worktree with no installed config hooks silently runs no hooks'),
     # git-environment: a git command that reads a tree that is not this
     # checkout's root inherits GIT_DIR from whatever hook started it, and then
     # reads the wrong tree. The damage is not theoretical — on 2026-10-23 one
@@ -1350,16 +1350,6 @@ GATE_CONTROLS: dict[str, Control] = {
     # hooks and to keep the SSH connection alive through a long hook. The
     # probe changes the declaration, so the live checkout no longer matches
     # the promise it is held to.
-    #
-    # It changes BOTH invariants that the declaration states, because the
-    # hooks check is deliberately skipped in CI (a CI checkout has no hooks
-    # installed) — a probe that broke only the hooks path proved the gate can
-    # fail in a developer's checkout and in no CI runner at all. It used to
-    # pass in CI only because ANOTHER control had left `core.hooksPath` set in
-    # the shared config: a control that proved the gate can fail thanks to a
-    # side effect of a different control is a control that proves nothing.
-    # The `bare` invariant is checked everywhere, so the probe breaks that one
-    # too and stands on its own.
     'checkout-invariants': Control(
         kind='sabotage',
         proves='scripts/check-checkout-invariants.py',
@@ -1367,15 +1357,14 @@ GATE_CONTROLS: dict[str, Control] = {
         path='config/checkout-invariants.json',
         edit=Edit(
             kind='regex',
-            pattern='"bare": false,\n  "hooks_path": "\\.githooks"',
-            repl='"bare": true,\n  "hooks_path": ".hooks"',
+            pattern=r'"bare": false,\n  "hooks": \{',
+            repl='"bare": true,\n  "hooks": {',
             flags='MULTILINE',
         ),
         why=(
-            'a bare checkout refuses every command, a lost hooks path runs no hooks at '
-            'all, and a lost keepalive kills the push after the hook said the tree was '
-            'clean. Each of them was diagnosed from scratch, because the symptom names '
-            'the failure and never the cause'
+            'a bare checkout refuses every command, missing worktree hook installation '
+            'runs no hooks at all, and a lost keepalive kills the push after the hook '
+            'said the tree was clean'
         ),
     ),
     # hook-gates: the record of what the hook judges drifts away from the hook

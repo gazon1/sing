@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Make a worktree use its OWN .githooks, and prepare its private Gradle home.
+# Make a worktree use its OWN hooks, and prepare its private Gradle home.
 #
 # Run once per worktree, right after creating it:
 #
@@ -9,21 +9,16 @@
 #
 # Why the second step is manual
 #
-# Git resolves `core.hooksPath` before any hook runs, so a hook cannot fix its
-# own path. Worse, the config that *should* be correct is usually not: a single
-# absolute `core.hooksPath` in the shared config makes every worktree execute the
-# hooks of whichever checkout that path names, and a hook that acts on the wrong
-# worktree is silent — no error, just the wrong directory being modified.
+# Hooks are installed as Git config hooks in THIS worktree's own
+# `config.worktree` (hook.<name>.command/event). That keeps installation
+# worktree-scoped and repo-local: no shared absolute core.hooksPath, no global
+# git config, no hook directory shared across worktrees through one config
+# value. The old core.hooksPath model was wrong for worktrees because a shared
+# config value made every worktree run hooks from one checkout.
 #
-# The obvious global fix is `core.hooksPath = .githooks` (relative, resolved per
-# worktree). It is deliberately not applied here: some of this repository's
-# worktrees are on branches that predate the .githooks directory, and switching
-# the shared value would silently leave those with no hooks at all — trading one
-# silent misdirection for a larger silent absence.
-#
-# So the value is set per worktree, through the worktree-scoped config Git
-# provides for exactly this. It overrides the shared value here and touches
-# nothing else.
+# Git resolves hook configuration before any hook runs, so a hook cannot
+# install itself. The value is therefore written per worktree, through the
+# worktree-scoped config Git provides for exactly this.
 #
 # The bare flag — the other half of the same switch
 #
@@ -45,7 +40,7 @@
 #
 #   1. every worktree's per-worktree config gets `core.bare = false` FIRST,
 #      while the extension is still off and those files are inert;
-#   2. this worktree's per-worktree config also gets `core.hooksPath`;
+#   2. this worktree's per-worktree config gets its hook commands;
 #   3. the extension is switched on LAST — nothing is broken at any point.
 #
 # The per-worktree config is written with `git config --file <path>`, never
@@ -173,15 +168,39 @@ if [[ "$git_dir" == "$common_dir" && "$shared_bare_before" == "true" ]]; then
     is_bare_main_entry=true
 fi
 
+install_hook() {  # <file> <event> <name> <command>
+    set_value "$1" "hook.$3.command" "$4"
+    set_value "$1" "hook.$3.event" "$2"
+}
+
 # This worktree: the bare flag first (a bare worktree cannot run Git at all),
-# then the hooks path.
+# then its own hook commands.
 if [[ "$is_bare_main_entry" == "true" ]]; then
-    set_value "$worktree_config" core.hooksPath .githooks
     echo "this is the bare repository itself, not a worktree of it — its bare flag is left alone"
 else
     set_value "$worktree_config" core.bare false
-    set_value "$worktree_config" core.hooksPath .githooks
 fi
+
+git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+git_major="${git_version_raw%%.*}"
+git_minor_patch="${git_version_raw#*.}"
+git_minor="${git_minor_patch%%.*}"
+if [[ "$git_major" -lt 2 || ( "$git_major" -eq 2 && "$git_minor" -lt 54 ) ]]; then
+    die "git $git_version_raw does not support config-based hooks (hook.<name>.command/event, needs Git >= 2.54); upgrade git, then rerun scripts/setup-worktree.sh"
+fi
+
+for required in pre-commit pre-push post-checkout post-merge; do
+    if [[ ! -x "$root/.githooks/$required" ]]; then
+        die "$root/.githooks/$required is missing or not executable; refusing to install incomplete hook configuration"
+    fi
+done
+
+# Install hooks in THIS worktree's config. This does not touch other worktrees.
+git config --file "$worktree_config" --unset-all core.hooksPath 2>/dev/null || true
+install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
+install_hook "$worktree_config" post-checkout hk-post-checkout 'bash .githooks/post-checkout'
+install_hook "$worktree_config" post-merge  hk-post-merge  'bash .githooks/post-merge'
+install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-push' 
 
 # Every OTHER worktree of the repository needs the bare flag too, and it needs
 # it before the extension is switched on: a worktree that Git considers bare
@@ -220,17 +239,31 @@ elif [[ "$(git rev-parse --is-bare-repository 2>/dev/null || echo unknown)" != "
     die "this worktree is still treated as a bare repository — check $worktree_config"
 fi
 
-effective_hooks="$(git config --get core.hooksPath 2>/dev/null || true)"
-if [[ "$effective_hooks" != ".githooks" ]]; then
-    die "core.hooksPath is '${effective_hooks:-<unset>}' here, expected .githooks"
-fi
+for event in pre-commit post-checkout post-merge pre-push; do
+    found=false
+    while IFS= read -r line; do
+        key="${line%% *}"; val="${line#* }"
+        [[ "$val" == "$event" ]] || continue
+        found=true
+        break
+    done < <(git config --file "$worktree_config" --get-regexp '^hook\.hk-.*\.event$' 2>/dev/null || true)
+    if [[ "$found" != "true" ]]; then
+        die "hook $event is not installed in $worktree_config"
+    fi
+done
 
 shared_bare_after="$(git config --file "$shared_config" --get core.bare || true)"
 if [[ "$shared_bare_before" != "$shared_bare_after" ]]; then
     die "the shared config's core.bare changed ('$shared_bare_before' -> '$shared_bare_after')"
 fi
 
-echo "core.bare -> false (every worktree), core.hooksPath -> .githooks (this worktree); shared config untouched"
+shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+if [[ "$shared_hooks_path" == ".githooks" || "$shared_hooks_path" == "$root/.githooks" ]]; then
+    git config --file "$shared_config" --unset-all core.hooksPath 2>/dev/null || true
+    echo "removed obsolete shared core.hooksPath ($shared_hooks_path)"
+fi
+
+echo "core.bare -> false (every worktree), hooks -> worktree config ($worktree_config); shared config untouched"
 
 # The SSH keepalive for the pre-push hook is NOT set here: it lives in the
 # SHARED config, written by `just setup-hooks`, because it is harmless in every
