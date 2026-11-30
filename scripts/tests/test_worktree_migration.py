@@ -1271,6 +1271,182 @@ class SharedConfigWriteFailureTest(MigrationFixture):
         )
 
 
+class ConfigKeyRemovalTest(unittest.TestCase):
+    """Removing a key is checked, not assumed.
+
+    `git config --unset-all` answers 5 when the key is not in the file — that
+    is the state a migration wants — and 255 when the file refuses the write.
+    The second answer used to be swallowed, and the migration reported success
+    while the old value was still in place.
+
+    So the helper answers 0 only when the key is GONE afterwards: the file is
+    read back, because a removal that reports success and leaves the value
+    behind is the failure this replaces.
+    """
+
+    def _remove(self, config_file: pathlib.Path) -> subprocess.CompletedProcess:
+        script = (
+            'GIT_LAYOUT_DEFER=1 . "$1" && '
+            'git_layout_unset_config_key "$2" core.hooksPath'
+        )
+        return subprocess.run(
+            ['bash', '-c', script, 'bash', str(HELPER), str(config_file)],
+            capture_output=True, text=True,
+            env={'PATH': os.environ.get('PATH', ''), 'HOME': os.environ.get('HOME', '')},
+        )
+
+    def _read(self, config_file: pathlib.Path, key: str) -> str:
+        result = subprocess.run(
+            ['git', 'config', '--file', str(config_file), '--get', key],
+            capture_output=True, text=True,
+        )
+        return result.stdout.strip()
+
+    def test_a_key_that_is_there_is_removed(self):
+        with tempfile.TemporaryDirectory(prefix='config-removal-') as directory:
+            config_file = pathlib.Path(directory) / 'config'
+            config_file.write_text('[core]\n\thooksPath = /old/hooks\n', encoding='utf-8')
+
+            result = self._remove(config_file)
+
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertEqual('', self._read(config_file, 'core.hooksPath'))
+
+    def test_a_key_that_is_not_there_is_a_success(self):
+        """Git answers 5 for "nothing to remove" — and that is the wanted state."""
+        with tempfile.TemporaryDirectory(prefix='config-removal-') as directory:
+            config_file = pathlib.Path(directory) / 'config'
+            config_file.write_text('[core]\n\tbare = false\n', encoding='utf-8')
+
+            result = self._remove(config_file)
+
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_file_that_refuses_the_write_is_a_failure(self):
+        directory = pathlib.Path(tempfile.mkdtemp(prefix='config-removal-'))
+        self.addCleanup(shutil.rmtree, directory, True)
+        locked = directory / 'locked'
+        locked.mkdir()
+        config_file = locked / 'config'
+        config_file.write_text('[core]\n\thooksPath = /old/hooks\n', encoding='utf-8')
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+
+        result = self._remove(config_file)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the removal of a key that could not be removed reported success: '
+            + result.stdout + result.stderr,
+        )
+        self.assertEqual(
+            '/old/hooks', self._read(config_file, 'core.hooksPath'),
+            'the key was removed even though the file refused the write',
+        )
+
+
+class SharedHooksPathRemovalTest(MigrationFixture):
+    """The old shared hooks path is removed — or the migration says it stayed.
+
+    The removal used to be swallowed: `git config --unset-all core.hooksPath
+    2>/dev/null || true` answers 255 when the shared config refuses the
+    write, and all three implementations reported success while the old
+    absolute path was still there. Every worktree of the repository kept
+    running another checkout's hooks, and the gate rejects every absolute
+    shared hooksPath.
+
+    So the removal is checked in all three implementations, and the file that
+    refused the write is named.
+    """
+
+    def _prepare(self) -> pathlib.Path:
+        """An absolute shared hooks path, and a shared config that refuses writes.
+
+        The switch is already on, so the migration does not try to write it:
+        the write that has to fail here is the removal, and nothing else.
+        """
+        hooks_path = str(self.tmp / 'other-checkout' / '.githooks')
+        _git('config', 'core.hooksPath', hooks_path, cwd=self.repo, env=self._env())
+        _git(
+            'config', 'extensions.worktreeConfig', 'true',
+            cwd=self.repo, env=self._env(),
+        )
+        return self._lock_the_shared_config()
+
+    def _the_hooks_path_is_still_there(self, shared: pathlib.Path) -> bool:
+        return bool(self._config_get(shared, 'core.hooksPath'))
+
+    def test_the_doctor_says_the_shared_hooks_path_stayed(self):
+        shared = self._prepare()
+
+        result = self._run_doctor('--fix')
+
+        self.assertIn(
+            'NOT repaired',
+            result.stdout,
+            'the doctor did not say that the removal failed: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            str(shared),
+            result.stdout,
+            'the doctor did not name the file that refused the removal: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertNotIn(
+            'repaired: worktree config hooks installed',
+            result.stdout,
+            'the doctor reported a repair it could not make: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertTrue(
+            self._the_hooks_path_is_still_there(shared),
+            'the old shared hooks path is gone even though the write was refused',
+        )
+
+    def test_the_setup_worktree_script_fails_when_the_hooks_path_stays(self):
+        shared = self._prepare()
+
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the migration reported success over a shared hooks path it could '
+            f'not remove: {result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            str(shared),
+            result.stdout + result.stderr,
+            'the failure does not name the file that refused the removal: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertTrue(
+            self._the_hooks_path_is_still_there(shared),
+            'the old shared hooks path is gone even though the write was refused',
+        )
+
+    def test_the_recipe_fails_when_the_hooks_path_stays(self):
+        shared = self._prepare()
+
+        result = self._run_recipe()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe reported success over a shared hooks path it could not '
+            f'remove: {result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            str(shared),
+            result.stdout + result.stderr,
+            'the failure does not name the file that refused the removal: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertTrue(
+            self._the_hooks_path_is_still_there(shared),
+            'the old shared hooks path is gone even though the write was refused',
+        )
+
+
 class WorktreeConfigSwitchTest(MigrationFixture):
     """The switch is read the way Git reads it, before it is written.
 

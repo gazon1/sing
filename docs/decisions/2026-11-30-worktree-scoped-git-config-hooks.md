@@ -68,6 +68,8 @@ The old installation wrote an ABSOLUTE path into the shared config: the canonica
 
 So the migration removes an absolute shared `core.hooksPath` whatever it names, and removes the relative `.githooks` as the obsolete value it is. A relative value that is neither is left alone. The removed value is printed, so a value that was somebody's own can be restored.
 
+The removal is CHECKED, in all three implementations (`just setup-hooks`, `scripts/setup-worktree.sh`, `scripts/doctor.sh --fix`). `git config --unset-all` answers 5 when the key is not there — that is the state the migration wants — and 255 when the file refuses the write. The second answer used to be swallowed (`2>/dev/null || true`), and the migration reported success while the old absolute path was still in place: every worktree of the repository kept running another checkout's hooks, and the gate kept rejecting every absolute shared hooksPath. So the key is removed, the file is read back, and a removal that did not happen names the file that refused it and fails.
+
 The switch `extensions.worktreeConfig` is read the way Git reads it — "yes", "on" and "1" are the boolean true — before it is written. A repository that already has the switch on is not written to again, so a shared config that refuses writes is not a failure there, and a repair does not report a failure that did not happen.
 
 ## Rationale
@@ -83,6 +85,7 @@ Config hooks give worktree-local hook installation without hk install's worktree
 - Pre-push behavior remains in `.githooks/pre-push`; do not route pushed-ref stdin through a wrapper that loses stdin/args semantics.
 - Post-checkout/post-merge task scripts receive git hook args directly; do not reintroduce `hk run post-* "$@"` unless hk forwards args.
 - The main entry of a bare repository is told from a checkout with a broken bare flag by the repository's own record of how it was created (`core.logallrefupdates`). The two are identical on disk, so a bare repository with reflogs switched on is read as a checkout — and is prepared. The record is read as a VALUE: "always" counts as recording reflogs, a bare repository with reflogs switched off is left bare, and the index is not evidence at all. The repair is made only on positive evidence; an ambiguous case is left alone, and a repository whose `core.bare` Git cannot read is refused outright rather than guessed about.
+- The removal of an obsolete `core.hooksPath` is checked in all three implementations: a shared config that refuses the write is named, and the migration fails instead of reporting a success it did not achieve.
 
 ## Links
 

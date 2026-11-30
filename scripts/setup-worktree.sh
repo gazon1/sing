@@ -210,7 +210,9 @@ for required in pre-commit pre-push post-checkout post-merge; do
 done
 
 # Install hooks in THIS worktree's config. This does not touch other worktrees.
-git config --file "$worktree_config" --unset-all core.hooksPath 2>/dev/null || true
+if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
+    die "could not remove core.hooksPath from $worktree_config — the old hooks path is still in place; fix the file and run this again"
+fi
 install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
 install_hook "$worktree_config" post-checkout hk-post-checkout 'bash .githooks/post-checkout'
 install_hook "$worktree_config" post-merge  hk-post-merge  'bash .githooks/post-merge'
@@ -348,7 +350,14 @@ if [[ -n "$shared_hooks_path" ]]; then
         done
     fi
     if [[ "$obsolete_shared_hooks_path" == "true" ]]; then
-        git config --file "$shared_config" --unset-all core.hooksPath 2>/dev/null || true
+        # The removal is CHECKED: a shared config that refuses the write
+        # leaves the old absolute hooksPath exactly where it was, and every
+        # worktree of the repository keeps running another checkout's hooks
+        # while the migration reports success. So the file that refused the
+        # write is named, and the migration fails.
+        if ! git_layout_unset_config_key "$shared_config" core.hooksPath; then
+            die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it; fix the file and run this again"
+        fi
         if [[ "$legacy_shared_hooks_path" == "true" ]]; then
             echo "removed obsolete shared core.hooksPath ($shared_hooks_path)"
         else

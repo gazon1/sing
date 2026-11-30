@@ -403,13 +403,24 @@ remove_obsolete_shared_hooks_path() {
     local value="$1"
     [[ -n "$value" ]] || return 0
     if [[ "$value" == /* ]] || is_obsolete_shared_hooks_path "$value"; then
-        git config --file "$shared_config" --unset-all core.hooksPath 2>/dev/null || true
+        # The removal is CHECKED, not assumed: a shared config that refuses
+        # the write leaves the old absolute hooksPath exactly where it was,
+        # and every worktree of the repository keeps running another
+        # checkout's hooks while the repair reports success. The file that
+        # refused the write is named.
+        if ! git_layout_unset_config_key "$shared_config" core.hooksPath; then
+            echo "        NOT repaired: core.hooksPath could not be removed from:"
+            echo "                    $shared_config"
+            echo "                  the old hooks path is still in place — fix the file and run again"
+            return 1
+        fi
         if is_obsolete_shared_hooks_path "$value"; then
             echo "        removed the shared core.hooksPath=$value (the old installation wrote it; hooks are installed as worktree config hooks now)"
         else
             echo "        removed the shared core.hooksPath=$value (a shared hooks path is a defect in this model — restore it if it was yours)"
         fi
     fi
+    return 0
 }
 
 if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
@@ -543,10 +554,20 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                         echo "        NOT repaired: the hook entry $hook_write_failed could not be written into:"
                         echo "                    $worktree_config"
                     else
-                        git config --file "$worktree_config" --unset-all core.hooksPath 2>/dev/null || true
-                        remove_obsolete_shared_hooks_path \
-                            "$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
-                        echo "        repaired: worktree config hooks installed in $worktree_config"
+                        hooks_path_removed=true
+                        if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
+                            hooks_path_removed=false
+                            echo "        NOT repaired: core.hooksPath could not be removed from:"
+                            echo "                    $worktree_config"
+                            echo "                  the old hooks path is still in place — fix the file and run again"
+                        fi
+                        if [[ "$hooks_path_removed" == "true" ]] && ! remove_obsolete_shared_hooks_path \
+                            "$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"; then
+                            hooks_path_removed=false
+                        fi
+                        if [[ "$hooks_path_removed" == "true" ]]; then
+                            echo "        repaired: worktree config hooks installed in $worktree_config"
+                        fi
                     fi
                 fi
             fi

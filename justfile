@@ -261,7 +261,15 @@ setup-hooks:
 
     # Remove obsolete core.hooksPath from worktree config; the shared value, if
     # any, is handled separately below after we know hooks are installed.
-    git config --file "$WT_CONFIG" --unset-all core.hooksPath 2>/dev/null || true
+    #
+    # The removal is CHECKED: a config file that refuses the write leaves the
+    # old hooks path in place, and the migration would report success over a
+    # checkout that keeps running another checkout's hooks.
+    if ! git_layout_unset_config_key "$WT_CONFIG" core.hooksPath; then
+        echo "ERROR: could not remove core.hooksPath from $WT_CONFIG." >&2
+        echo "The old hooks path is still in place — fix the file and run this again." >&2
+        exit 1
+    fi
 
     install_hook() {
         local event="$1" name="$2" command="$3"
@@ -287,7 +295,7 @@ setup-hooks:
     # defect in this model (the hooks live in the worktree's own config), and
     # the gate this recipe serves says the same. A relative value that is not
     # the obsolete .githooks is left alone.
-    SHARED_HOOKS_PATH="$(git config --local --get core.hooksPath 2>/dev/null || true)"
+    SHARED_HOOKS_PATH="$(git config --file "$GIT_LAYOUT_SHARED_CONFIG" --get core.hooksPath 2>/dev/null || true)"
     if [[ -n "$SHARED_HOOKS_PATH" ]]; then
         remove_shared_hooks_path=false
         legacy_shared_hooks_path=false
@@ -313,7 +321,15 @@ setup-hooks:
             done
         fi
         if [[ "$remove_shared_hooks_path" == "true" ]]; then
-            git config --local --unset-all core.hooksPath 2>/dev/null || true
+            # The removal is CHECKED: a shared config that refuses the write
+            # leaves the old absolute hooksPath in place, and every worktree
+            # of the repository keeps running it while the recipe reports
+            # success. The file that refused the write is named.
+            if ! git_layout_unset_config_key "$GIT_LAYOUT_SHARED_CONFIG" core.hooksPath; then
+                echo "ERROR: could not remove core.hooksPath from $GIT_LAYOUT_SHARED_CONFIG." >&2
+                echo "The old hooks path is still in place — fix the file and run this again." >&2
+                exit 1
+            fi
             if [[ "$legacy_shared_hooks_path" == "true" ]]; then
                 echo "removed obsolete shared core.hooksPath ($SHARED_HOOKS_PATH)"
             else

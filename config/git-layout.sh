@@ -244,6 +244,31 @@ git_layout_config_reflogs_state() {
     printf 'invalid\n'
 }
 
+# git_layout_unset_config_key <config file> <section.key> — remove a key from
+# a config file, or report that it is still there.
+#
+# `git config --unset-all` answers 5 when the key is not in the file at all —
+# that is the state the migration wants, so it is a success. Every other
+# failure is a refusal to write (a file that cannot be locked, a directory
+# that cannot be written), and then the value stays where it was.
+#
+# So the result is checked, and not only the exit code: the key is read back
+# afterwards. A migration that reports success while the old absolute
+# hooksPath is still in the shared config leaves every worktree of the
+# repository running another checkout's hooks — and the gate rejects every
+# absolute shared hooksPath.
+git_layout_unset_config_key() {
+    local file="$1" key="$2" rc=0 remaining
+    [[ -f "$file" ]] || return 0
+    git config --file "$file" --unset-all "$key" 2>/dev/null || rc=$?
+    if [[ "$rc" != "0" && "$rc" != "5" ]]; then
+        return 1
+    fi
+    remaining="$(git config --file "$file" --get "$key" 2>/dev/null || true)"
+    [[ -z "$remaining" ]] || return 1
+    return 0
+}
+
 # git_layout_git_dir_of <root> — the git dir the checkout at <root> uses.
 #
 # An ordinary checkout's `.git` is a directory that IS its git dir; a checkout
