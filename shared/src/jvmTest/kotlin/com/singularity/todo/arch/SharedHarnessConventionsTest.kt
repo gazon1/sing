@@ -200,7 +200,7 @@ class SharedHarnessConventionsTest {
 
         if (violations.isEmpty()) return
         fail(
-            "Test files hand-rolling TestScope instead of using runVmTest:\n" +
+            "Test files hand-rolling TestScope instead of using testVm:\n" +
                 violations.joinToString("\n") { "  - $it" } +
                 "\n\nUse `testVm { }` from " +
                 "`shared/src/commonTest/kotlin/com/singularity/todo/test/helpers/RunVmTest.kt`. " +
