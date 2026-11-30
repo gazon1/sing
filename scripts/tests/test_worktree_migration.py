@@ -1270,5 +1270,76 @@ class SharedConfigWriteFailureTest(MigrationFixture):
             f'{result.stdout}{result.stderr}',
         )
 
+
+class WorktreeConfigSwitchTest(MigrationFixture):
+    """The switch is read the way Git reads it, before it is written.
+
+    `extensions.worktreeConfig` is a boolean for Git, so "yes", "on" and "1"
+    are the boolean true — a repository that already has it on is not written
+    to again. The write is a write into the SHARED config, and a shared
+    config that refuses writes is a repository that cannot be repaired that
+    way; a migration that writes the switch again would report a failure that
+    did not happen.
+    """
+
+    def _the_switch_is_on(self) -> None:
+        _git(
+            'config', 'extensions.worktreeConfig', 'yes',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def test_the_doctor_leaves_a_switch_that_is_already_on_alone(self):
+        self._the_switch_is_on()
+        shared = self._lock_the_shared_config()
+
+        result = self._run_doctor('--fix')
+
+        self.assertNotIn(
+            'extensions.worktreeConfig could not be written',
+            result.stdout,
+            'the doctor tried to write a switch that was already on: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'yes', self._config_get(shared, 'extensions.worktreeConfig'),
+            'the switch was rewritten: ' + result.stdout + result.stderr,
+        )
+
+    def test_the_setup_worktree_script_leaves_a_switch_that_is_already_on_alone(self):
+        self._the_switch_is_on()
+        shared = self._lock_the_shared_config()
+
+        result = self._run_setup_worktree()
+
+        self.assertNotIn(
+            'could not write extensions.worktreeConfig',
+            result.stdout + result.stderr,
+            'the script tried to write a switch that was already on: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'yes', self._config_get(shared, 'extensions.worktreeConfig'),
+            'the switch was rewritten: ' + result.stdout + result.stderr,
+        )
+
+    def test_the_recipe_leaves_a_switch_that_is_already_on_alone(self):
+        self._the_switch_is_on()
+        shared = self._lock_the_shared_config()
+
+        result = self._run_recipe()
+
+        self.assertNotIn(
+            'extensions.worktreeConfig could not be written',
+            result.stdout + result.stderr,
+            'the recipe tried to write a switch that was already on: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'yes', self._config_get(shared, 'extensions.worktreeConfig'),
+            'the switch was rewritten: ' + result.stdout + result.stderr,
+        )
+
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -502,14 +502,33 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                 # cannot be written is a repair that did not happen — and it
                 # is reported as one, naming the file that refused the write.
                 #
-                # git-config-shared: the extension is a repo-wide switch — it belongs in the
-                # shared config of the whole repository, and the ADR that describes it says
-                # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
-                if ! git config extensions.worktreeConfig true; then
-                    echo "        NOT repaired: extensions.worktreeConfig could not be written into:"
-                    echo "                    $shared_config"
-                    echo "                  the hooks stay inert until the switch is on — fix the file and run again"
+                # The switch is read the way Git reads it: "yes", "on" and "1"
+                # are the boolean true, so a repository that already has it on
+                # is not written to again — a write that cannot land is not
+                # an error then, and the repair does not report a failure
+                # that did not happen.
+                worktree_config_switch_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
+                switch_is_on=false
+                if [[ "$worktree_config_switch_state" == "true" ]]; then
+                    echo "        extensions.worktreeConfig is already on in $shared_config"
+                    switch_is_on=true
                 else
+                    # git-config-shared: the extension is a repo-wide switch — it belongs in the
+                    # shared config of the whole repository, and the ADR that describes it says
+                    # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
+                    #
+                    # A switch that cannot be written is a repair that did not happen: the
+                    # hook entries written below stay inert, so the refusal names the file
+                    # that refused the write.
+                    if ! git config extensions.worktreeConfig true; then
+                        echo "        NOT repaired: extensions.worktreeConfig could not be written into:"
+                        echo "                    $shared_config"
+                        echo "                  the hooks stay inert until the switch is on — fix the file and run again"
+                    else
+                        switch_is_on=true
+                    fi
+                fi
+                if [[ "$switch_is_on" == "true" ]]; then
                     hook_write_failed=""
                     for event in "${required_events[@]}"; do
                         expected_cmd="$(expected_cmd_for "$event")"

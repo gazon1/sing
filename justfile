@@ -244,13 +244,19 @@ setup-hooks:
     # hook entries written below stay inert, so the refusal names the file
     # that refused the write instead of letting the recipe report success.
     #
-    # git-config-shared: the extension is a repo-wide switch — it belongs in the
-    # shared config of the whole repository, and the ADR that describes it says
-    # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
-    if ! git config extensions.worktreeConfig true; then
-        echo "ERROR: extensions.worktreeConfig could not be written into $COMMONDIR/config." >&2
-        echo "The hooks stay inert until the switch is on — fix the file and run this again." >&2
-        exit 1
+    # The switch is read the way Git reads it: "yes", "on" and "1" are the
+    # boolean true, so a repository that already has it on is not written to
+    # again.
+    worktree_config_switch_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" extensions.worktreeConfig)"
+    if [[ "$worktree_config_switch_state" != "true" ]]; then
+        # git-config-shared: the extension is a repo-wide switch — it belongs in the
+        # shared config of the whole repository, and the ADR that describes it says
+        # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
+        if ! git config extensions.worktreeConfig true; then
+            echo "ERROR: extensions.worktreeConfig could not be written into $GIT_LAYOUT_SHARED_CONFIG." >&2
+            echo "The hooks stay inert until the switch is on — fix the file and run this again." >&2
+            exit 1
+        fi
     fi
 
     # Remove obsolete core.hooksPath from worktree config; the shared value, if

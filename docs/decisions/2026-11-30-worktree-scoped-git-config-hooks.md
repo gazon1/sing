@@ -68,6 +68,8 @@ The old installation wrote an ABSOLUTE path into the shared config: the canonica
 
 So the migration removes an absolute shared `core.hooksPath` whatever it names, and removes the relative `.githooks` as the obsolete value it is. A relative value that is neither is left alone. The removed value is printed, so a value that was somebody's own can be restored.
 
+The switch `extensions.worktreeConfig` is read the way Git reads it — "yes", "on" and "1" are the boolean true — before it is written. A repository that already has the switch on is not written to again, so a shared config that refuses writes is not a failure there, and a repair does not report a failure that did not happen.
+
 ## Rationale
 
 Config hooks give worktree-local hook installation without hk install's worktree incompatibilities and without shared `core.hooksPath` coupling. Keeping hook scripts in `.githooks/` preserves existing hook behavior and makes the pre-push stdin/ref semantics explicit. SSH keepalive remains separate because it is connection hardening, not hook installation.

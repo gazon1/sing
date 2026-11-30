@@ -261,7 +261,12 @@ fi
 # worktree still reads the shared config exactly as before. With the bare flag
 # already in place, it stays inert: every worktree reads `core.bare = false`
 # from its own config, which is what it said before the switch.
-if [[ "$(git config --file "$shared_config" --get extensions.worktreeConfig || true)" != "true" ]]; then
+# The switch is read the way Git reads it: "yes", "on" and "1" are the
+# boolean true, so a repository that already has it on is not written to
+# again. The write is what the shared config is for, and it is checked — a
+# switch that cannot be written leaves the hook entries below inert.
+worktree_config_switch_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
+if [[ "$worktree_config_switch_state" != "true" ]]; then
     # git-config-shared: the extension is a repo-wide switch — it belongs in the
     # shared config of the whole repository, and the ADR that describes it says
     # so: docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md
