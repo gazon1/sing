@@ -1193,20 +1193,35 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         )
         self.assertEqual('false', self._resolve(holder))
 
-    def test_a_bare_repository_with_an_unreadable_reflog_value_is_not_a_work_tree(self):
+    def test_a_bare_repository_with_an_unreadable_reflog_value_refuses_the_layout(self):
         """A value git cannot read is not a record of anything.
 
         The conversion refuses the value, and the refusal is not evidence that
-        the repository records no reflogs — it is evidence that the repository
-        is broken. So the bare repository is left alone: an unreadable value
-        must not become a negative witness that un-bares it.
+        the repository records no reflogs — it is evidence that the record
+        cannot be read at all. So the helper refuses: it does not turn an
+        unreadable value into a negative witness, and it does not guess about
+        a repository it cannot read. Nothing is written, and the operator is
+        told which value to fix.
         """
         holder = self._bare_behind_a_dot_git('holder-bogus-reflogs')
         _git(
             'config', 'core.logallrefupdates', 'bogus',
             cwd=holder / '.git', env=self._env(),
         )
-        self.assertEqual('false', self._resolve(holder))
+
+        result = self._resolve_result(holder)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the helper decided about a repository it cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'core.logallrefupdates',
+            result.stderr,
+            'the refusal does not say which value is broken: '
+            f'{result.stdout}{result.stderr}',
+        )
 
     def test_a_bare_flag_git_cannot_read_refuses_the_layout(self):
         """A broken repository is not a repository this migration decides about.
@@ -1221,6 +1236,32 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         _git('config', 'core.bare', 'bogus', cwd=checkout, env=self._env())
 
         result = self._resolve_result(checkout)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the helper decided about a repository git itself refuses: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'core.bare',
+            result.stderr,
+            'the refusal does not say which value is broken: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_a_bare_flag_git_cannot_read_refuses_the_layout_of_the_bare_main_entry(self):
+        """The refusal does not depend on WHICH layout the caller stands in.
+
+        The bare repository's own main entry holds the shared config, so a
+        `core.bare` that git cannot read is read from the very file the
+        migration is about to write into. The check is therefore made before
+        the layout is decided at all: a repository git refuses to start in is
+        refused here too, and nothing is written into it.
+        """
+        repository = self._bare_repository('broken-bare.git')
+        _git('config', 'core.bare', 'bogus', cwd=repository, env=self._env())
+
+        result = self._resolve_result(repository)
 
         self.assertNotEqual(
             0, result.returncode,

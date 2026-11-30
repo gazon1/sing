@@ -56,6 +56,10 @@ The INDEX of the main entry is NOT evidence. A bare repository can have one — 
 
 A value Git cannot read at all is not an answer either. Git itself refuses to start in a repository whose `core.bare` is not a boolean it can read ("fatal: bad boolean config value"), so the migration REFUSES there as well and writes nothing: a guess made about a repository Git cannot read is how a bare repository gets un-bared for every worktree at once.
 
+The bare flag is validated in EVERY layout, not only in the branch that reads it: the bare repository's own main entry holds the very file the migration is about to write into, so a `core.bare` that Git cannot read is refused there too, and nothing is written into a repository Git itself refuses to start in.
+
+The same is true of the reflog record. A `core.logallrefupdates` that Git cannot read is not the absence of a record — it is a record that cannot be READ, and the difference decides whether a checkout is repaired or a bare repository is left alone. So the migration refuses there as well, names the value that has to be fixed, and writes nothing. (Git itself tolerates such a value in this key; the refusal is the migration's own — it will not decide about a record it cannot read.)
+
 The two cases are IDENTICAL on disk: `git init` and `git init --bare` write the same files into the same places, so the reading can only come from the config. The residual risk is therefore named: a bare repository whose operator switched reflogs on (`core.logallrefupdates = true`) is read as a checkout with a broken flag, and its main entry is prepared. The opposite — a checkout that recorded no reflogs at all — is read as a bare repository and left alone. Both readings are locked down by tests: a bare repository with reflogs switched off keeps its bare flag through a migration run from its own main entry, and through a migration run from a linked worktree of it.
 
 ### The shared config is read with Git's own parser

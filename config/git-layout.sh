@@ -461,11 +461,17 @@ git_layout_resolve() {
     #     decided and nothing is written: a bare repository whose operator
     #     switched reflogs off says nothing about how it was created, and must
     #     not be read as a checkout;
-    #   - a value Git cannot read at all — the repository is broken, and so is
-    #     the decision about it. Git itself refuses to start there ("fatal:
-    #     bad boolean config value"), so this migration refuses as well and
-    #     writes NOTHING: a guess made about a repository Git cannot read is
-    #     how a bare repository gets un-bared for every worktree at once.
+    #   - a value Git cannot read at all — the record cannot be READ, and that
+    #     is not the same as the record being absent. A decision made about a
+    #     repository whose record cannot be read is a guess, and a guess made
+    #     here is how a bare repository gets un-bared for every worktree at
+    #     once. So this migration refuses as well and writes NOTHING.
+    #
+    # The BARE FLAG itself is validated the same way, and in EVERY layout: a
+    # `core.bare` that Git cannot read makes the repository itself unusable
+    # ("fatal: bad boolean config value"), so the layout of such a repository
+    # is not decided here — not even in the bare repository's own main entry,
+    # which holds the very file the migration is about to write into.
     #
     # Nothing else decides. In particular the INDEX does not: a bare
     # repository can have one — a `git add` run with a work tree points at
@@ -478,19 +484,40 @@ git_layout_resolve() {
     # entry IS is a property of the repository, and a linked worktree asks
     # about a main entry it cannot see.
     GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=true
+
+    # The bare flag is validated FIRST, in every layout — not only in the
+    # branch below. A `core.bare` that git cannot read makes the repository
+    # itself unusable ("fatal: bad boolean config value"), and the layout of
+    # a repository git refuses to start in is not something this helper
+    # decides: it writes into that repository's config, and a decision made
+    # about a broken repository lands in the main entry.
+    bare_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" core.bare)"
+    if [[ "$bare_state" == "invalid" ]]; then
+        echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a core.bare that git cannot read — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
+        return 1
+    fi
+
     if [[ "$GIT_LAYOUT_ROOT_IS_GIT_DIR" == "true" ]]; then
         # The caller stands IN the repository: this is the bare repository's
         # own main entry — the repository, not a work tree of it.
         GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
-    else
-        bare_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" core.bare)"
-        if [[ "$bare_state" == "invalid" ]]; then
-            echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a core.bare that git cannot read — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
-            return 1
-        fi
-        if [[ "$bare_state" == "true" ]]; then
-            reflogs_state="$(git_layout_config_reflogs_state "$GIT_LAYOUT_SHARED_CONFIG")"
-            if [[ "$reflogs_state" != "recorded" ]]; then
+    elif [[ "$bare_state" == "true" ]]; then
+        reflogs_state="$(git_layout_config_reflogs_state "$GIT_LAYOUT_SHARED_CONFIG")"
+        case "$reflogs_state" in
+            recorded)
+                # The repository records reflogs: it was created WITH a work
+                # tree, so the "bare" claim is a corrupted flag.
+                ;;
+            invalid)
+                # The record cannot be read. It is not the absence of a record
+                # — it is a record that says nothing — and the difference
+                # decides whether a checkout is repaired or a bare repository
+                # is left alone. So this is a refusal, not a guess: nothing is
+                # written, and the operator is told which value to fix.
+                echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a core.logallrefupdates that git cannot read — the record that tells a checkout from a bare repository is unreadable, so nothing is written here; fix the value by hand and run this again" >&2
+                return 1
+                ;;
+            *)
                 # The shared config claims the repository is bare, and nothing
                 # records that it was created with a work tree. That is either
                 # the bare repository's own main entry or a repository whose
@@ -498,8 +525,8 @@ git_layout_resolve() {
                 # writing here would un-bare the repository for every worktree
                 # at once, and nothing in the tree would notice.
                 GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
-            fi
-        fi
+                ;;
+        esac
     fi
     if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" ]]; then
         for candidate in "${GIT_LAYOUT_CANONICAL_ROOTS[@]}"; do

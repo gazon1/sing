@@ -674,13 +674,19 @@ class GitLayoutHelperTest(unittest.TestCase):
         self.assertEqual(str(self.bare.resolve()), resolved['GIT_LAYOUT_COMMON_DIR'])
         self.assertEqual('true', resolved['GIT_LAYOUT_ROOT_IS_GIT_DIR'])
 
-    def test_the_resolution_does_not_call_git(self):
-        """The helper reads the FILES. A git on the PATH is never asked.
+    def test_the_resolution_asks_git_about_files_only(self):
+        """The helper reads the FILES. Git is never asked to RESOLVE A REPOSITORY.
 
-        The stub below records every call; the resolution of a bare
-        repository — the case where `git rev-parse` refuses — must not
-        produce a single record.
+        The stub below records every call. It answers the ONE documented git
+        call — `git config --file`, which asks a FILE a question and resolves
+        no repository — with the real git, so a resolution that only asks
+        about files still succeeds. Every other call is a repository-resolving
+        one (`git rev-parse`, `git status`, …), and the resolution must not
+        make any: a checkout that git already considers bare answers no
+        questions.
         """
+        real_git = shutil.which('git')
+        self.assertIsNotNone(real_git, 'the tests need a git on the PATH')
         marker = self.tmp / 'git-was-called'
         stub_dir = self.tmp / 'bin'
         stub_dir.mkdir()
@@ -688,6 +694,9 @@ class GitLayoutHelperTest(unittest.TestCase):
         stub.write_text(
             '#!/usr/bin/env bash\n'
             f'echo "$*" >> "{marker}"\n'
+            'if [[ "$1" == "config" && "$2" == "--file" ]]; then\n'
+            f'  exec "{real_git}" "$@"\n'
+            'fi\n'
             'exit 1\n',
             encoding='utf-8',
         )
@@ -698,10 +707,12 @@ class GitLayoutHelperTest(unittest.TestCase):
         result = self._resolve(self.bare, env=env)
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertFalse(
-            marker.exists(),
-            'the resolution asked git: ' + (marker.read_text(encoding='utf-8') if marker.exists() else ''),
-        )
+        calls = marker.read_text(encoding='utf-8').splitlines() if marker.exists() else []
+        for call in calls:
+            self.assertTrue(
+                call.startswith('config --file '),
+                'the resolution asked git to resolve a repository: ' + call,
+            )
 
 
 class DoctorShBareRepositoryTest(unittest.TestCase):
