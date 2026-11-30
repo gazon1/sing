@@ -26,7 +26,10 @@ published range. The matrix decision is recorded in
 `scripts/check-build-toolchain-matrix.py`; that gate reads the guide's rows
 from the matrix's own "Published compatibility ranges" table and judges the
 pinned Kotlin against the row that covers it, so a Kotlin line the guide
-publishes is not mistaken for a line it does not. The ABI evaluation below is
+publishes is not mistaken for a line it does not. The gate also checks AGP's own
+minimum Gradle version, from the matrix's "AGP minimum Gradle versions" table,
+because that constraint is independent of the Kotlin row: a Gradle/AGP pair can
+sit inside the published range and still be refused by AGP. The ABI evaluation below is
 based on the pinned KGP 2.4.10 behavior observed on this repository; it is not
 a claim of upstream support for the out-of-range Gradle/AGP combination.
 

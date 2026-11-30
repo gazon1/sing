@@ -49,6 +49,43 @@ with Gradle 9.5.0 and AGP 9.1.0 is listed by the guide.
 """
 
 
+def _scenario(agp: str, gradle: str, out_of_range: bool = False) -> tuple[str, str, str]:
+    """A build with the given AGP and Gradle, with the matrix edited to agree.
+
+    The matrix is edited to agree with the build, so the only thing left for
+    the gate to catch is a constraint the Kotlin row does not express.
+    """
+    catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', f'agp = "{agp}"')
+    wrapper = mod._read(mod.WRAPPER).replace(
+        "gradle-9.9.1-bin.zip", f"gradle-{gradle}-bin.zip"
+    )
+    matrix = (
+        mod._read(mod.MATRIX)
+        .replace("| Android Gradle Plugin | 9.5.1 |", f"| Android Gradle Plugin | {agp} |")
+        .replace(
+            "| Android KMP library plugin | 9.5.1 |",
+            f"| Android KMP library plugin | {agp} |",
+        )
+        .replace("| Gradle wrapper | 9.9.1 |", f"| Gradle wrapper | {gradle} |")
+    )
+    if out_of_range:
+        decision = (
+            "\nThe pinned combination is outside the published Kotlin Multiplatform "
+            "compatibility range: judged against the published row "
+            "`2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0`, AGP "
+            f"{agp} is above the listed 9.1.0 maximum. Kotlin 2.4.10 with Gradle "
+            f"{gradle} and AGP {agp} is retained as an evidence-backed exception, "
+            "not a claim of upstream support.\n"
+        )
+    else:
+        decision = (
+            "\nThe pinned combination is inside the published Kotlin Multiplatform range:\n"
+            "judged against the published row `2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0`, "
+            f"Kotlin 2.4.10 with Gradle {gradle} and AGP {agp} is listed by the guide.\n"
+        )
+    return catalog, wrapper, _set_decision(matrix, decision)
+
+
 class BuildToolchainMatrixTest(unittest.TestCase):
     def test_current_repository_passes(self) -> None:
         self.assertEqual([], mod.check())
@@ -241,6 +278,79 @@ class BuildToolchainMatrixTest(unittest.TestCase):
         matrix = matrix.replace("| 2.4.20-2.4.21 | 7.6.3-9.7.0 | 8.5.2-9.3.1 |", "")
         problems = _check_with(matrix=matrix)
         self.assertTrue(any("Published compatibility ranges" in p for p in problems), problems)
+
+    # AGP has a minimum Gradle version of its own. The Kotlin compatibility
+    # range does not express it, so a pair can sit inside the published row and
+    # still be refused by AGP.
+
+    def test_a_gradle_below_the_agp_minimum_fails_even_inside_the_published_range(self) -> None:
+        # Kotlin 2.4.10 + AGP 9.1.0 + Gradle 8.13: the Kotlin row permits
+        # Gradle 7.6.3-9.5.0 and AGP 8.5.2-9.1.0, but AGP 9.1 requires
+        # Gradle 9.3.1 or newer.
+        catalog, wrapper, matrix = _scenario("9.1.0", "8.13")
+        problems = _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix)
+        self.assertTrue(
+            any(
+                "Gradle 8.13 is below the minimum Gradle 9.3.1" in p
+                and "AGP 9.1" in p
+                for p in problems
+            ),
+            problems,
+        )
+
+    def test_the_pinned_agp_row_exists_and_the_wrapper_satisfies_it(self) -> None:
+        # The pinned AGP 9.5.1 needs Gradle 9.6.0; the pinned wrapper 9.9.1
+        # satisfies it, so the repository passes.
+        rows = mod._agp_min_gradle_rows(mod._read(mod.MATRIX))
+        row = mod._covering_agp_row("9.5.1", rows)
+        self.assertIsNotNone(row)
+        agp_line, minimum = row  # type: ignore[misc]
+        self.assertEqual("9.5", agp_line)
+        self.assertGreaterEqual(mod._version_tuple("9.9.1"), mod._version_tuple(minimum))
+
+    def test_an_agp_without_a_minimum_gradle_row_fails(self) -> None:
+        # AGP 9.6.0 has no row in the table: missing evidence is a failure,
+        # not a pass.
+        catalog, wrapper, matrix = _scenario("9.6.0", "9.5.0", out_of_range=True)
+        problems = _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix)
+        self.assertTrue(
+            any("no AGP minimum Gradle version covering the pinned AGP 9.6.0" in p for p in problems),
+            problems,
+        )
+
+    def test_a_missing_agp_minimum_gradle_section_fails(self) -> None:
+        matrix = mod._read(mod.MATRIX).replace(
+            "## AGP minimum Gradle versions", "## AGP Gradle notes"
+        )
+        problems = _check_with(matrix=matrix)
+        self.assertTrue(
+            any("no 'AGP minimum Gradle versions' section" in p for p in problems),
+            problems,
+        )
+
+    def test_an_unsourced_agp_minimum_gradle_table_fails(self) -> None:
+        matrix = mod._read(mod.MATRIX).replace(
+            "https://developer.android.com/build/releases/gradle-plugin",
+            "https://example.invalid/gradle-compatibility",
+        )
+        problems = _check_with(matrix=matrix)
+        self.assertTrue(
+            any("AGP minimum Gradle versions source" in p for p in problems),
+            problems,
+        )
+
+    def test_the_agp_row_covers_the_patch_release(self) -> None:
+        # The table names release lines ("9.5"); a patch release of that line
+        # is covered by it, and a different line is not.
+        rows = [("9.5", "9.6.0"), ("9.1", "9.3.1")]
+        self.assertEqual(("9.5", "9.6.0"), mod._covering_agp_row("9.5.1", rows))
+        self.assertEqual(("9.1", "9.3.1"), mod._covering_agp_row("9.1.0", rows))
+        self.assertIsNone(mod._covering_agp_row("9.50", rows))
+        self.assertIsNone(mod._covering_agp_row("9.6.0", rows))
+
+    def test_the_most_specific_agp_row_wins(self) -> None:
+        rows = [("9", "9.1.0"), ("9.5", "9.6.0")]
+        self.assertEqual(("9.5", "9.6.0"), mod._covering_agp_row("9.5.1", rows))
 
 
 if __name__ == "__main__":

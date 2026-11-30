@@ -29,6 +29,12 @@ The rule
    must name the versions it judges, so a moved build cannot be covered by a
    stale decision. A combination inside the published range must not carry the
    out-of-range claim at all.
+4. **AGP's own minimum Gradle version holds.** The Kotlin range does not
+   license every Gradle/AGP pair inside it: each AGP release requires a
+   minimum Gradle version of its own. The matrix declares those minimums in
+   the "AGP minimum Gradle versions" table, and the gate requires the pinned
+   wrapper to satisfy the minimum for the pinned AGP — independently of the
+   Kotlin row, and whether the combination is inside or outside it.
 
 Usage
 -----
@@ -72,6 +78,7 @@ MATRIX = ROOT / "docs/architecture/build-toolchain-matrix.md"
 
 KMP_COMPAT_URL = "https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html"
 AGP_RELEASE_NOTES_URL = "https://developer.android.com/build/releases/agp-9-5-0-release-notes"
+AGP_GRADLE_COMPAT_URL = "https://developer.android.com/build/releases/gradle-plugin"
 
 # The words an out-of-range matrix owes its reader. They are literals, not
 # synonyms: a matrix that says something close to them is a matrix that says
@@ -214,6 +221,46 @@ def _covering_row(
     return None
 
 
+def _agp_min_gradle_rows(matrix: str) -> list[tuple[str, str]]:
+    """The AGP minimum Gradle versions the matrix declares.
+
+    Each row is (agp, minimum Gradle). The AGP column names a release line
+    ("9.5"), the way the release notes name it, so a patch release of that
+    line (9.5.1) is covered by the row for the line.
+    """
+    section = _section(matrix, "## AGP minimum Gradle versions")
+    rows: list[tuple[str, str]] = []
+    for line in section.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip().strip("`") for cell in line.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        agp, gradle = cells[0], cells[1]
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", agp):
+            continue
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", gradle):
+            continue
+        rows.append((agp, gradle))
+    return rows
+
+
+def _covering_agp_row(version: str, rows: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """The row whose AGP line covers `version`, if any.
+
+    A row covers an AGP version when the version is that line or a patch of
+    it: "9.5" covers "9.5" and "9.5.1", but not "9.50". The most specific row
+    wins, so a table that carries both "9" and "9.5" picks "9.5".
+    """
+    best: tuple[str, str] | None = None
+    for agp, gradle in rows:
+        if version == agp or version.startswith(f"{agp}."):
+            if best is None or len(agp) > len(best[0]):
+                best = (agp, gradle)
+    return best
+
+
 def check(verbose: bool = False) -> list[str]:
     problems: list[str] = []
     catalog = _read(CATALOG)
@@ -286,6 +333,35 @@ def check(verbose: bool = False) -> list[str]:
     decision = _section(matrix, "## Contract decision")
     if not decision:
         problems.append("matrix has no '## Contract decision' section")
+
+    # AGP has a minimum Gradle version of its own, and the Kotlin range does
+    # not license every pair inside it: Kotlin 2.4.10 + AGP 9.1.0 + Gradle
+    # 8.13 sits inside the published row and is still refused by AGP. The
+    # matrix declares the minimums, and the gate checks the pinned wrapper
+    # against the pinned AGP — inside the published range or outside it.
+    agp_section = _section(matrix, "## AGP minimum Gradle versions")
+    agp_rows = _agp_min_gradle_rows(matrix)
+    if not agp_section:
+        problems.append("matrix has no 'AGP minimum Gradle versions' section")
+    elif not agp_rows:
+        problems.append("matrix has no 'AGP minimum Gradle versions' rows")
+    else:
+        _matrix_has(
+            agp_section,
+            AGP_GRADLE_COMPAT_URL,
+            "AGP minimum Gradle versions source (compatibility page link)",
+            problems,
+        )
+        covering_agp = _covering_agp_row(agp, agp_rows)
+        if covering_agp is None:
+            problems.append(
+                f"matrix has no AGP minimum Gradle version covering the pinned AGP {agp}"
+            )
+        elif _version_tuple(gradle) < _version_tuple(covering_agp[1]):
+            problems.append(
+                f"pinned Gradle {gradle} is below the minimum Gradle {covering_agp[1]} "
+                f"that AGP {covering_agp[0]} requires"
+            )
 
     # The decision is about the current build. If the build moves and the
     # decision keeps naming the old versions, the decision is stale — and a
