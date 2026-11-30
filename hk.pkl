@@ -89,6 +89,12 @@ hooks {
         check = "./gw :mvi:jvmTest --quiet -Pcoverage.enabled=false"
       }
 
+      ["mvi:checkKotlinAbi"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :mvi:checkKotlinAbi --quiet"
+      }
+
       ["mvi:dependencyBoundary"] {
         exclusive = true
         profiles = List("!fast")

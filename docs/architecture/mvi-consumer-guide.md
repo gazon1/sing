@@ -165,6 +165,13 @@ of the library — `commonMain` and the platform roots alike — because a publi
 no iOS target, and no native target — the library's `expect`/`actual` seam is a single
 `platformModule()`, which this module does not use.
 
+KGP ABI validation complements this scan for the JVM target: `:mvi:checkKotlinAbi`
+compares `mvi/api/jvm/mvi.api` and catches JVM public member/signature changes
+that the top-level source scan does not model. It does not replace the
+cross-source-set top-level inventory, fixture import checks, or dependency
+boundary checks. The comparison and decision are in
+`docs/decisions/2026-11-30-mvi-jvm-abi-dump-complements-source-scan.md`.
+
 ## A consumer ViewModel, end to end
 
 Nothing below comes from the application. The counter's state, intent, event and diagnostics are
@@ -435,9 +442,10 @@ library, and the answer is that it needs its own version of that concept.
 | Property | Check | Where |
 |---|---|---|
 | The published **top-level** declarations are exactly the nine types above | Source scan of every production source set of `:mvi` — `commonMain` and the platform roots alike. A declaration is identified by its kind and its fully qualified name, so a type that shares a simple name with a published one is still a new published type. A member inside a type is outside the scan's reach, and a top-level line the scan cannot read fails the check | `mvi-consumer/src/jvmTest/…/ConsumerApiVisibilityTest.kt` |
-| The base class's helpers (`updateState`, `emit`, `catchTo`, …) are not public | Source scan of `MviViewModel.kt` | same |
+| The JVM public ABI members/signatures stay intentional | KGP ABI dump compared against `mvi/api/jvm/mvi.api`. Covers JVM-target public members more strongly than the source scan; does not replace top-level cross-source-set inventory, fixture imports, or dependency boundaries. Update intentional changes with `:mvi:updateKotlinAbi` | `:mvi:checkKotlinAbi` |
+| The base class's helpers (`updateState`, `emit`, `catchTo`, …) are not public | Source scan of `MviViewModel.kt` | `ConsumerApiVisibilityTest` |
 | The fixture imports nothing outside the published API | Import scan of the fixture's own sources | same |
-| The consumer reaches nothing but `:mvi` | Resolution of the **component** graph of every production source set — a platform/BOM produces no artifact and would be invisible to an artifact list — judged against the allow-list by `scripts/verify-consumer-boundary.py` | `mvi-consumer:verifyConsumerBoundary` |
+| The consumer reaches nothing but `:mvi` | Resolution of the **component** graph of every production source set — a platform/BOM produces no artifact and would be invisible to an artifact list — judged against the allow-list by `scripts/verify-consumer-boundary.py` | `:mvi-consumer:verifyConsumerBoundary` |
 | The library reaches nothing but coroutines and lifecycle | The same component-graph resolution, checked inline | `:mvi:verifyDependencyBoundary` |
 | The scope contract holds on both targets | State, event, error, teardown, parent-cancellation and construction tests | `mvi-consumer/src/commonTest/…/CounterViewModelTest.kt` |
 | The bus has one consumer, and a close is graceful | Two collectors split the events; the buffer is drained after the close | `mvi-consumer/src/commonTest/…/EventBusConsumerTest.kt` |

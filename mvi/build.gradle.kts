@@ -50,6 +50,17 @@ kotlin {
         }
     }
 
+    // The JVM ABI dump is the member-level contract KGP can check. The dump lives
+    // under `mvi/api/jvm/` and is compared by `checkKotlinAbi`; update it with
+    // `updateKotlinAbi` when an intentional public API change is made. It covers
+    // JVM-target public members — stronger than the source scan for member
+    // visibility — but it does not see androidMain-only declarations, it does not
+    // scan top-level declarations across every production source set by
+    // kind+FQN, and it does not prove the fixture/import or dependency-graph
+    // boundary. Those focused checks remain below. #3313 records the comparison.
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
+
     sourceSets {
         commonMain.dependencies {
             api(libs.kotlinx.coroutines.core)
