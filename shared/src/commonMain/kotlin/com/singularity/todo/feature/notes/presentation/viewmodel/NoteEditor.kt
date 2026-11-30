@@ -559,6 +559,9 @@ internal class NoteEditor(
         }
         closing = true
         vmScope.launch {
+            // Whether the editor is on its way out. It decides what happens to the
+            // `closing` flag below.
+            var leaving = false
             try {
                 when (val outcome = writeNowAndClose { written, live -> live.sameNoteContentAs(written) }) {
                     is Either.Left -> {
@@ -584,12 +587,20 @@ internal class NoteEditor(
                                 isDirty = if (it.sameNoteContentAs(written)) false else it.isDirty,
                             )
                         }
+                        leaving = true
                         emit(NotesUiEvent.NavigateBack)
                         return@launch
                     }
                 }
             } finally {
-                closing = false
+                // The editor that leaves keeps the flag: the navigation event is
+                // queued, not delivered, and a second back press in that window must
+                // not queue a second navigation — the screen would pop twice. A
+                // failed write leaves the editor open, and the next back press is
+                // the retry, so the flag goes back.
+                if (!leaving) {
+                    closing = false
+                }
             }
         }
     }

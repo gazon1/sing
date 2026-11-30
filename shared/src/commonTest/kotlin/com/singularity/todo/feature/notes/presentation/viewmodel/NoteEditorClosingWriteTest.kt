@@ -205,6 +205,55 @@ class NoteEditorClosingWriteTest {
         }
 
     /**
+     * The editor leaves once.
+     *
+     * The navigation event is queued, not delivered: between the write that
+     * succeeded and the pop that follows it, a second back press can still reach
+     * the editor. It must not queue a second navigation — the screen would pop
+     * twice, and the user would fall two entries back instead of one.
+     */
+    @Test
+    fun `a second back press after a successful close does not leave the editor twice`() =
+        runTest {
+            val notesRepo = FakeNotesRepository()
+            notesRepo.seed(testNote)
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val events = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events.collect { events += it }
+                }
+            runCurrent()
+
+            vm.openEditor(testNote.id.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Written once</p>"))
+            runCurrent()
+
+            vm.closeEditor()
+            runCurrent()
+
+            assertEquals(
+                1,
+                events.count { it is NotesUiEvent.NavigateBack },
+                "the editor leaves after the write that succeeded",
+            )
+
+            // The screen has not been popped yet — the event is still in flight.
+            vm.closeEditor()
+            runCurrent()
+
+            assertEquals(
+                1,
+                events.count { it is NotesUiEvent.NavigateBack },
+                "the second back press does not queue a second navigation",
+            )
+            job.cancel()
+        }
+
+    /**
      * A closing write that fails must not take the text with it.
      *
      * The write happens before the screen leaves, so a failure can still be reported
