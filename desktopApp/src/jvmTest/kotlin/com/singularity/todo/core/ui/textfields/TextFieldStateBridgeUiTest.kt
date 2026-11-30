@@ -5,6 +5,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -269,6 +270,47 @@ class TextFieldStateBridgeUiTest {
             assertTagTextEquals(FIELD, "abc")
         }
 
+    /**
+     * The screen that writes the draft asks for the push instead of waiting for it.
+     *
+     * The bridge's own push is observed, so it lands a beat after the keystroke. A
+     * screen that writes the draft in the same frame as the keystroke — the note
+     * editor, on the way out — would write the text from *before* that keystroke
+     * unless it asks for the push to happen now (#2724).
+     */
+    @Test
+    fun the_flush_pushes_the_text_the_field_holds() =
+        runIsolatedComposeTest {
+            val upstream = OwnedUpstream()
+            val flush = TextFieldFlush()
+            setContent { OwnedBridgeField(upstream, flush = flush) }
+
+            awaitTag(FIELD).performTextInput("Buy milk")
+            flush.flush()
+
+            assert(upstream.value == "Buy milk") {
+                "the flush must push what the field holds, got: ${upstream.value}"
+            }
+        }
+
+    @Test
+    fun the_flush_does_not_push_a_value_the_upstream_already_holds() =
+        runIsolatedComposeTest {
+            val upstream = OwnedUpstream()
+            val flush = TextFieldFlush()
+            setContent { OwnedBridgeField(upstream, flush = flush) }
+
+            awaitTag(FIELD).performTextInput("Buy milk")
+            waitForIdle()
+            val pushesAfterTheEdit = upstream.pushes
+
+            flush.flush()
+
+            assert(upstream.pushes == pushesAfterTheEdit) {
+                "a flush must not push what the upstream already holds, pushes: ${upstream.pushes}"
+            }
+        }
+
     @Test
     fun a_rewrite_that_lands_on_a_value_the_field_produced_reaches_the_field_only_for_an_owned_source() =
         runIsolatedComposeTest {
@@ -349,11 +391,16 @@ class TextFieldStateBridgeUiTest {
 
         var revision: Long by mutableStateOf(0L)
 
+        /** How many times the field wrote to this upstream. */
+        var pushes: Int = 0
+            private set
+
         /** The value as the field's source; the count of the replacements travels with it. */
         val source: OwnedText get() = OwnedText(value, revision)
 
         /** The field's own write: the upstream takes the value, and the count does not move. */
         fun push(text: String) {
+            pushes++
             value = text
         }
 
@@ -389,11 +436,16 @@ class TextFieldStateBridgeUiTest {
     private fun OwnedBridgeField(
         upstream: OwnedUpstream,
         tag: String = FIELD,
+        flush: TextFieldFlush? = null,
     ) {
+        // The fallback handle is never flushed: it exists so that the field is wired
+        // through one call site, whatever the test asks for.
+        val fallback = remember { TextFieldFlush() }
         val state =
             rememberBridgedTextFieldState(
                 source = upstream.source,
                 onTextChanged = { newText -> upstream.push(newText) },
+                flush = flush ?: fallback,
             )
         OutlinedTextField(
             state = state,

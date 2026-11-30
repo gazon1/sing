@@ -25,6 +25,7 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
@@ -449,6 +450,46 @@ class NoteEditorTest {
                 "the editor leaves once, after the newest text is stored",
             )
             job.cancel()
+        }
+
+    /**
+     * A save and a close at the same moment create the note **once**.
+     *
+     * The save writes the note and then clears the draft's "new" flag — but the flag
+     * is cleared by the save *hook*, which runs after the write gave the writer's lock
+     * back. A close that queued behind that write read a draft that still said "new"
+     * and created the note a second time: an upsert that overwrites whatever the note
+     * holds and enqueues a second sync for the same row.
+     *
+     * The writer owns the fact instead: it knows what it created.
+     */
+    @Test
+    fun `a save and a close at the same moment create the note once`() =
+        runTest {
+            val notesRepo = CountingNotesRepository()
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            vm.createNote()
+            runCurrent()
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Typed once</p>"))
+            runCurrent()
+
+            // The create takes a second, so the closing write queues behind it.
+            notesRepo.createDelayMs = 1_000L
+
+            vm.onIntent(NotesEditorIntent.SaveNow)
+            runCurrent()
+            vm.closeEditor()
+            runCurrent()
+
+            advanceTimeBy(5_000)
+            runCurrent()
+
+            assertEquals(
+                1,
+                notesRepo.createCalls,
+                "the note is created once, no matter how many writes queued behind it",
+            )
         }
 
     @Test
@@ -926,6 +967,14 @@ class NoteEditorTest {
 private open class CountingNotesRepository : FakeNotesRepository() {
     var createCalls = 0
 
+    /**
+     * How long a create takes.
+     *
+     * A create that takes time is the window in which a second write queues behind
+     * it — and the writer has to know that the note exists by then.
+     */
+    var createDelayMs: Long = 0L
+
     override suspend fun createWithContent(
         id: NoteId,
         title: String,
@@ -933,6 +982,9 @@ private open class CountingNotesRepository : FakeNotesRepository() {
         bodyHtml: String,
     ): Result<NoteId> {
         createCalls += 1
+        if (createDelayMs > 0L) {
+            delay(createDelayMs)
+        }
         return super.createWithContent(id, title, bodyMarkdown, bodyHtml)
     }
 }

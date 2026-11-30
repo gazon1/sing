@@ -36,6 +36,18 @@ which is asynchronous — the last keystrokes may still be on their way to the
 ViewModel when the back press arrives. The Save button already closes that gap
 by dispatching the HTML synchronously before it asks for the write.
 
+The **title** has the same shape, one layer further down. It is a bridged text
+field: the field owns the text, and the bridge pushes it to the ViewModel
+through a `snapshotFlow` of its own. A back press in the same frame as the last
+keystroke therefore wrote the title from *before* that keystroke — the body was
+safe and the title was not, which is the same bug in a different field.
+
+And a write is not the only thing that can be lost. The draft's `isNew` flag is
+cleared by the *save hook*, which runs after the write gave the writer's lock
+back: a close that queued behind that write read a draft that still said "new"
+and **created the note a second time** — an upsert that overwrites whatever the
+note holds and enqueues a second sync for the same row.
+
 ## Idea
 
 The note editor's editor *is* the note. There is nothing to discard that is not
@@ -88,6 +100,24 @@ after that write succeeded. The discard question is gone from this screen.**
   press go through that one function. The editor session is therefore created in
   the screen's entry point, not in its content — only the entry point holds both
   the session and the ViewModel.
+- The **title** is flushed the same way, through the shared bridge instead of a
+  note-editor-local copy of it. `rememberBridgedTextFieldState` gained an
+  overload that takes a `TextFieldFlush` handle: the screen holds the handle,
+  the bridge fills it in, and `flush()` pushes what the field holds *now* —
+  before the write reads the draft. The handle is asked, not awaited, because
+  the write cannot wait for a frame.
+  - The push is declined in one case: when the upstream replaced the value and
+    the field has not taken it yet. The field is then *behind*, and pushing what
+    it holds would undo the replacement. The owned source's replacement count is
+    what tells the two cases apart.
+  - The handle is filled by the bridge and released when the field leaves the
+    composition, so a flush after the screen is gone pushes nothing.
+- The writer owns the fact that the note **exists**. `AutosaveContext` carries a
+  `noteCreated` flag, set under the writer's lock right after a successful
+  create, and a write creates the note only when the draft says "new" *and* the
+  writer has not created it yet. The draft's `isNew` flag is cleared later, by
+  the save hook, and cannot be the truth: it is cleared outside the lock, so a
+  write that queued behind the save read a draft that still said "new".
 - `NoteEditorScreen` has no dialog, no `isDirty` check and no
   `DiscardChangesDialog`. The task create editor and the project editor keep
   theirs: their drafts are *not* the entity, so there is something there to
@@ -119,6 +149,11 @@ the shape the bug had.
   window is written by the close, and it is written *before* the screen leaves.
   A keystroke that lands while that write runs is written too — the write repeats
   until the draft stops changing.
+- The title is safe in the same way. The flush is the bridge's own push, asked
+  for at the moment the screen writes the draft, so it cannot be "one frame
+  late" the way the awaited push was.
+- A note is created **once**. A save and a close at the same moment, or a close
+  that queued behind a save, no longer creates the note a second time.
 - A failed write is a visible failure, not a lost text: the editor stays open,
   the user still sees what they typed, and the next back press retries.
 - `NoteEditor` does **not** require a `PersistenceScope` any more, and
@@ -134,12 +169,18 @@ the shape the bug had.
 - `NoteEditorTest.closeEditor clears state without saving` is replaced by
   `closing the editor inside the autosave debounce writes the typed body`,
   which asserts the repository holds the typed body after the close, plus
-  `a failed closing write keeps the editor open with the typed text` and
-  `a keystroke during the closing write is written before the editor leaves`.
+  `a failed closing write keeps the editor open with the typed text`,
+  `a keystroke during the closing write is written before the editor leaves` and
+  `a save and a close at the same moment create the note once`.
+- The shared bridge grew one overload and one handle
+  (`TextFieldFlush`); `TextFieldStateBridgeTest` pins the guard that decides
+  whether an on-demand push goes out, and `TextFieldStateBridgeUiTest` pins
+  that the flush pushes what the field holds — and does not push twice.
 - The desktop flow test that covered the discard dialog
   (`NoteEditorDiscardGuardFlowTest`) is now
   `NoteEditorBackPersistsFlowTest`: it asserts that a back press writes the
-  body and that nothing is asked.
+  body and that nothing is asked, plus that it writes the **title** that was on
+  screen.
 - `Maestro/flows/notes/01-edit-body.yaml` leaves the editor with the back
   button instead of the save button — the path the bug lived on — and waits for
   the note's snippet to appear before it kills the process.
@@ -156,6 +197,8 @@ the shape the bug had.
   this entry is why.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/DraftMviViewModel.kt`
   — `writeNow()`.
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridge.kt`
+  — the flush handle and the overload that fills it in.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/notes/presentation/viewmodel/NoteEditor.kt`
   — `closeEditor()`.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/notes/presentation/screen/NoteEditorScreen.kt`

@@ -51,6 +51,7 @@ import com.singularity.todo.core.ui.rich.InternalLinkPickerSheet
 import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.core.ui.rich.LinkUrlDialog
 import com.singularity.todo.core.ui.rich.urlFor
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.nav.NotesRoute
 import com.singularity.todo.feature.notes.EditorState
@@ -129,7 +130,16 @@ internal fun NoteEditorScreen(
     // the dispatch to the ViewModel is asynchronous — a back press in the same frame
     // as the last keystroke would otherwise write the *previous* body, exactly the
     // race the Save button already closes with the same call.
+    // The title's field pushes its text to the ViewModel asynchronously — the push
+    // is observed, so it lands a beat after the keystroke. The close writes the
+    // draft, so it has to ask for that push to happen *now*: a back press in the
+    // same frame as the last keystroke would otherwise write the title from before
+    // that keystroke (#2724). The handle lives here because both back paths (the
+    // header's button and the system gesture) flush through it.
+    val titleFlush = remember { TextFieldFlush() }
+
     val onBack: () -> Unit = {
+        titleFlush.flush()
         session.dispatchHtml()
         viewModel.onIntent(NotesEditorIntent.Close)
     }
@@ -139,6 +149,7 @@ internal fun NoteEditorScreen(
     NoteEditorScreenContent(
         editorState = editorState,
         session = session,
+        titleFlush = titleFlush,
         noteNotFound = viewModel.noteNotFound,
         onTitleChange = { title -> viewModel.onIntent(NotesEditorIntent.EditTitle(title)) },
         onSaveNow = { viewModel.onIntent(NotesEditorIntent.SaveNow) },
@@ -225,6 +236,7 @@ private fun EditorNotifications(
 fun NoteEditorScreenContent(
     editorState: DraftUiStateCompat,
     session: EditorSession,
+    titleFlush: TextFieldFlush,
     onTitleChange: (title: String) -> Unit,
     onSaveNow: () -> Unit,
     onBack: () -> Unit,
@@ -262,6 +274,7 @@ fun NoteEditorScreenContent(
         rememberBridgedTextFieldState(
             source = draft.titleSource,
             onTextChanged = onTitleChange,
+            flush = titleFlush,
         )
 
     Scaffold(
@@ -283,11 +296,13 @@ fun NoteEditorScreenContent(
                             // Flush the editor before the save reads the draft.
                             //
                             // The body lives inside the editor's state object, and the
-                            // dispatch to the ViewModel is asynchronous: a save issued in
-                            // the same frame as the last keystroke would otherwise persist
-                            // the *previous* body — the user typed, pressed save, and the
-                            // note came back without the text. The flush is a no-op when
-                            // the dispatch has already happened.
+                            // title inside the title's field, and both reach the
+                            // ViewModel asynchronously: a save issued in the same frame
+                            // as the last keystroke would otherwise persist the
+                            // *previous* text — the user typed, pressed save, and the
+                            // note came back without it. The flushes are no-ops when the
+                            // dispatches have already happened.
+                            titleFlush.flush()
                             session.dispatchHtml()
                             onSaveNow()
                         },
@@ -450,6 +465,7 @@ private fun NoteEditorScreenEditingPreview() =
             NoteEditorScreenContent(
                 editorState = DraftUiStateCompat(draft = draft),
                 session = session,
+                titleFlush = remember { TextFieldFlush() },
                 onTitleChange = { },
                 onSaveNow = {},
                 onBack = {},
@@ -478,6 +494,7 @@ private fun NoteEditorScreenDirtyPreview() =
             NoteEditorScreenContent(
                 editorState = DraftUiStateCompat(draft = draft),
                 session = session,
+                titleFlush = remember { TextFieldFlush() },
                 onTitleChange = { },
                 onSaveNow = {},
                 onBack = {},

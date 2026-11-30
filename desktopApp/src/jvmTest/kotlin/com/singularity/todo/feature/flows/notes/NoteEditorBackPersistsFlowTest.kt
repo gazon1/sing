@@ -84,6 +84,48 @@ class NoteEditorBackPersistsFlowTest {
             )
         }
 
+    /**
+     * The title is a field of its own, and it reaches the draft asynchronously.
+     *
+     * The body is dispatched by the editor's session, the title by the text field's
+     * bridge — and both land a beat after the keystroke. The close writes the draft,
+     * so the title has to be pushed before the write, or the note keeps the title from
+     * before the last keystroke (#2724).
+     */
+    @Test
+    fun back_writes_the_title_that_was_on_screen() =
+        runDesktopAppTest(checkA11y = true) { koin ->
+            tapTab("Notes")
+            typeIntoTag(TestTags.NOTES_QUICK_ADD_INPUT, "Groceries")
+            submitTag(TestTags.NOTES_QUICK_ADD_INPUT)
+            assertTagDisplayed(TestTags.NOTE_EDITOR_BODY)
+
+            typeIntoTag(TestTags.NOTE_EDITOR_TITLE_INPUT, "Groceries and chores")
+            clickTag(TestTags.NOTE_EDITOR_BACK)
+
+            assertTagNotExists(TestTags.Dialog.title("Discard changes?"))
+            awaitTagGone(TestTags.NOTE_EDITOR_BODY)
+
+            val repository = koin.get<NotesRepository>()
+            var lastSeen: String? = null
+            val title =
+                withContext(Dispatchers.Default) {
+                    withTimeoutOrNull(10.seconds) {
+                        repository
+                            .watchRootNotes()
+                            .map { notes ->
+                                notes.firstOrNull { it.title == "Groceries and chores" }?.title.also { text ->
+                                    lastSeen = text
+                                }
+                            }.firstOrNull { it == "Groceries and chores" }
+                    }
+                }
+            assertTrue(
+                title == "Groceries and chores",
+                "the title did not reach the note; the note's title was: $lastSeen",
+            )
+        }
+
     @Test
     fun back_with_a_stored_draft_leaves_without_asking() =
         runDesktopAppTest(checkA11y = true) {

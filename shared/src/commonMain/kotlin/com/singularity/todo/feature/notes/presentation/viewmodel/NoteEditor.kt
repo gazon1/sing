@@ -131,7 +131,19 @@ internal class NoteEditor(
         val repo: NotesRepository,
         val currentUser: ProfileAwareCurrentUser,
         val log: Logger,
-    )
+    ) {
+        /**
+         * True once this writer has created the note in the store.
+         *
+         * The fact belongs to the writer, not to the draft. The draft's `isNew` flag
+         * is cleared by the *save hook*, which runs after the write gave the lock
+         * back — so a write that queued behind that save read a draft that still
+         * said "new" and created the note a second time. The writer knows what it
+         * created, and the two writers are serialised by the same lock, so the flag
+         * cannot disagree with the store.
+         */
+        var noteCreated: Boolean = false
+    }
 
     /** The writer's dependencies, for the code paths that write outside the autosave lambda. */
     val autosaveContext: AutosaveContext get() = autosaveCtx
@@ -176,6 +188,9 @@ internal class NoteEditor(
             // updateDraft first would make open() a no-op (sameEntity early-return),
             // leaving baseline at the empty initial draft — closeEditor (discard)
             // would then revert to an empty editor instead of the opened note.
+            //
+            // The note exists: the writer updates it, it never creates it.
+            autosaveCtx.noteCreated = true
             open(opened)
             updateDraft { opened }
             rewriteWatcher.start(NoteId.fromString(noteId), { draft }) { note, html ->
@@ -205,6 +220,8 @@ internal class NoteEditor(
      */
     fun createNote(): String {
         _noteNotFound = false
+        // A new note, a new id: nothing has been created for it yet.
+        autosaveCtx.noteCreated = false
         val id = NoteId.fromString(idGen.next())
         val draft =
             Editing(
@@ -590,8 +607,15 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
     // The one writer. A new note is *created* — already attached to its task, if it
     // came from a logbook — and every later save is a targeted UPDATE that touches
     // the content columns only, so it cannot detach the note again.
+    //
+    // The draft's `isNew` flag alone cannot decide this: it is cleared by the save
+    // hook, which runs after the write gave the lock back, so a write that queued
+    // behind that save would read a draft that still says "new" and create the note
+    // a second time. The writer's own flag is the truth: it created the note, so it
+    // knows.
+    val isCreate = draft.isNew && !noteCreated
     val written =
-        if (draft.isNew) {
+        if (isCreate) {
             val taskId = draft.taskId
             if (taskId != null) {
                 repo.createForTask(
@@ -622,6 +646,11 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
     val writeFailure = written.exceptionOrNull()
     if (writeFailure != null) {
         return Either.Left(AppError.Persistence(writeFailure.toMessage(), code = "notes.editor.persist_failed"))
+    }
+    // The note exists now. The flag is set here, under the writer's lock, and not by
+    // the save hook: the hook runs later and may be overtaken by the next write.
+    if (isCreate) {
+        noteCreated = true
     }
     // Extract outgoing links from the rendered HTML and persist them.
     // This is the write path for the backlinks feature: without this, outgoing_links
