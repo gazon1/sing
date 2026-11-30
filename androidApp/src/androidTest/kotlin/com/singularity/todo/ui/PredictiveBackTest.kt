@@ -2,16 +2,12 @@ package com.singularity.todo.ui
 
 import android.content.Intent
 import android.os.SystemClock
-import android.view.InputDevice
-import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.StaleObjectException
-import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import com.singularity.todo.MainActivity
 import com.singularity.todo.core.ui.TestTags
@@ -28,10 +24,7 @@ import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 import org.koin.dsl.module
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * The back swipe on the task detail is *interactive* (#3292).
@@ -82,6 +75,15 @@ import kotlin.math.min
 @RunWith(AndroidJUnit4::class)
 @LargeTest
 class PredictiveBackTest : InstrumentedTestBase() {
+    /**
+     * The machinery of the injected back gesture.
+     *
+     * It is shared with the nested graph's root-exit test: the threshold of the
+     * preview is a measurement, and a measurement that two files hold separately
+     * is a measurement with two answers.
+     */
+    private val driver by lazy { BackGestureDriver(device) }
+
     @Test
     fun the_back_swipe_on_the_task_detail_previews_the_pop() {
         assumeTrue(
@@ -279,104 +281,19 @@ class PredictiveBackTest : InstrumentedTestBase() {
      *   is what the platform calls a cancelled back.
      * @return the gesture; join it to wait for the finger to be up.
      */
-    @Suppress("TooGenericExceptionCaught")
     private fun runBackGesture(
         holdMs: Long = 0L,
         comeBack: Boolean = false,
-    ): BackGesture {
-        val y = device.displayHeight / 2
-        val failure = AtomicReference<Throwable?>(null)
-        val gesture =
-            Thread {
-                try {
-                    val downTime = SystemClock.uptimeMillis()
-                    inject(downTime, MotionEvent.ACTION_DOWN, EDGE, y)
-
-                    // The path is walked at the speed of a finger, not at the speed of
-                    // the injector: the events are paced, so the platform's detector
-                    // sees a swipe and not a fling. A gesture that arrives as one
-                    // burst of moves is recognised at the lift — the back is
-                    // committed then — and the preview never comes up, which is
-                    // what the platform does with a fast fling.
-                    var x = EDGE
-                    while (x < TRAVEL) {
-                        x = min(TRAVEL, x + STEP_PX)
-                        inject(downTime, MotionEvent.ACTION_MOVE, x, y)
-                        SystemClock.sleep(MOVE_INTERVAL_MS)
-                    }
-
-                    // The finger rests at the far end: long enough for the preview to be
-                    // looked at while the gesture is on.
-                    val holdUntil = SystemClock.uptimeMillis() + holdMs
-                    while (SystemClock.uptimeMillis() < holdUntil) {
-                        SystemClock.sleep(MOVE_INTERVAL_MS)
-                        inject(downTime, MotionEvent.ACTION_MOVE, TRAVEL, y)
-                    }
-
-                    if (comeBack) {
-                        while (x > EDGE) {
-                            x = max(EDGE, x - STEP_PX)
-                            inject(downTime, MotionEvent.ACTION_MOVE, x, y)
-                            SystemClock.sleep(MOVE_INTERVAL_MS)
-                        }
-                    }
-
-                    inject(downTime, MotionEvent.ACTION_UP, x, y)
-                } catch (error: Throwable) {
-                    // The gesture failed on its own thread. Kept, not swallowed: the
-                    // caller rethrows it on the test's thread, where the report shows it.
-                    failure.set(error)
-                }
-            }
-        gesture.start()
-        return BackGesture(gesture, failure)
-    }
+    ): BackGesture = driver.runBackGesture(holdMs = holdMs, comeBack = comeBack)
 
     /**
-     * The back gesture, and whatever it failed with.
+     * The band of the screen that holds the title.
      *
-     * The gesture runs on a thread of its own — the tests look at the screen while the
-     * finger is down, so the gesture has to be able to run beside them. A failure on
-     * that thread would otherwise stay there: the thread dies, the test goes on to
-     * assert about a gesture that never happened, and the failure is nowhere in the
-     * report. So the failure is kept here and rethrown on the test's own thread when
-     * the caller joins the gesture.
+     * @return the band, or null when the screen could not be read.
      */
-    private class BackGesture(private val thread: Thread, private val failure: AtomicReference<Throwable?>) {
-        /** Waits for the finger to be up, and rethrows whatever the gesture failed with. */
-        fun join() {
-            thread.join()
-            failure.get()?.let { throw it }
-        }
-    }
-
-    /**
-     * Injects one event of the back gesture.
-     *
-     * The down time is the gesture's, not the event's: that is what makes the stream
-     * a gesture instead of a series of presses.
-     */
-    private fun inject(
-        downTime: Long,
-        action: Int,
-        x: Int,
-        y: Int,
-    ) {
-        val event =
-            MotionEvent.obtain(
-                downTime,
-                SystemClock.uptimeMillis(),
-                action,
-                x.toFloat(),
-                y.toFloat(),
-                0,
-            )
-        event.source = InputDevice.SOURCE_TOUCHSCREEN
-        try {
-            InstrumentationRegistry.getInstrumentation().uiAutomation.injectInputEvent(event, true)
-        } finally {
-            event.recycle()
-        }
+    private fun titleBand(): ScreenBand? {
+        val field = device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT)) ?: return null
+        return driver.bandOf(field)
     }
 
     /**
@@ -413,59 +330,46 @@ class PredictiveBackTest : InstrumentedTestBase() {
     private fun awaitPreview(
         resting: ScreenBand,
         timeoutMs: Long,
-    ): Boolean {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        var previewed = false
-        while (!previewed && SystemClock.uptimeMillis() < deadline) {
-            SystemClock.sleep(POLL_MS)
+    ): Boolean =
+        driver.awaitChangedRatio(resting, timeoutMs, probeName = "previewProbe") {
             // A row of the previous scene in the accessibility tree is a
             // diagnostic, not a proof: the node can be composed before the
             // transition has progressed.
             if (device.findObject(By.res(TASK_ROW)) != null) {
                 step("previewProbe", "taskRowVisibleInA11y") { }
             }
-            val band = screenBand(resting)
-            if (band != null) {
-                val changed = resting.differenceRatio(band)
-                step("previewProbe", "changedRatio=$changed") { }
-                android.util.Log.i(PROOF_TAG, "preview changedRatio=$changed")
-                previewed = changed >= PREVIEW_CHANGE_RATIO
-            }
-        }
-        return previewed
-    }
+        } >= BackGestureDriver.PREVIEW_CHANGE_RATIO
 
     /**
-     * The band of the screen that holds the title.
+     * Waits for the detail to be drawn differently, while the finger is down.
      *
-     * @return the band, or null when the screen could not be read.
+     * The same proof as in [awaitPreview]: a live gesture draws the detail
+     * differently, and the difference is measured on the screen.
+     *
+     * @param resting the title's band as it looked while nothing was moving.
+     * @param timeoutMs how long the screen may be watched. It has to end while the
+     *   finger is still down — a detail that is back in place is a detail that was
+     *   never moved.
+     * @return whether the detail was drawn differently.
      */
-    private fun titleBand(): ScreenBand? {
-        val field = device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT)) ?: return null
-        val bounds = field.visibleBounds
-        return ScreenBand(bounds.left, bounds.top, bounds.width(), bounds.height())
-    }
+    private fun awaitShift(
+        resting: ScreenBand,
+        timeoutMs: Long,
+    ): Boolean =
+        driver.awaitChangedRatio(resting, timeoutMs, probeName = "shiftProbe") >=
+            BackGestureDriver.PREVIEW_CHANGE_RATIO
 
     /**
-     * The band of the screen that holds the title, as it looks right now.
+     * The band of the screen that holds the title, as it looks while nothing moves.
      *
-     * The band is cut where it was cut before the gesture: the accessibility tree
-     * can report a stale position while the screen moves, and a band that follows
-     * a stale position would compare one piece of the screen with another.
-     *
-     * @param rect where the band is.
-     * @return the band, or null when the screen could not be read.
+     * It is the picture the preview is compared against, so it has to be taken
+     * before the gesture starts.
      */
-    private fun screenBand(rect: ScreenBand): ScreenBand? {
-        val shot =
-            runCatching {
-                InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-            }.getOrNull() ?: return null
-        return try {
-            rect.cut(shot)
-        } finally {
-            shot.recycle()
-        }
+    private fun restingBand(): ScreenBand {
+        val rect =
+            titleBand()
+                ?: throw AssertionError("the task detail's title input is not on screen")
+        return driver.restingBand(rect)
     }
 
     /**
@@ -487,53 +391,6 @@ class PredictiveBackTest : InstrumentedTestBase() {
             found = device.findObject(By.res(tag)) != null
         }
         return found
-    }
-
-    /**
-     * Waits for the detail to be drawn differently, while the finger is down.
-     *
-     * The same proof as in [awaitPreview]: a live gesture draws the detail
-     * differently, and the difference is measured on the screen.
-     *
-     * @param resting the title's band as it looked while nothing was moving.
-     * @param timeoutMs how long the screen may be watched. It has to end while the
-     *   finger is still down — a detail that is back in place is a detail that was
-     *   never moved.
-     * @return whether the detail was drawn differently.
-     */
-    private fun awaitShift(
-        resting: ScreenBand,
-        timeoutMs: Long,
-    ): Boolean {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        var shifted = false
-        while (!shifted && SystemClock.uptimeMillis() < deadline) {
-            SystemClock.sleep(POLL_MS)
-            val band = screenBand(resting)
-            if (band != null) {
-                val changed = resting.differenceRatio(band)
-                step("shiftProbe", "changedRatio=$changed") { }
-                android.util.Log.i(PROOF_TAG, "shift changedRatio=$changed")
-                shifted = changed >= PREVIEW_CHANGE_RATIO
-            }
-        }
-        return shifted
-    }
-
-    /**
-     * The band of the screen that holds the title, as it looks while nothing moves.
-     *
-     * It is the picture the preview is compared against, so it has to be taken
-     * before the gesture starts.
-     */
-    private fun restingBand(): ScreenBand {
-        val rect =
-            titleBand()
-                ?: throw AssertionError("the task detail's title input is not on screen")
-        val band =
-            screenBand(rect)
-                ?: throw AssertionError("the screen could not be read for the resting picture")
-        return band
     }
 
     /** Launches the app and waits for its shell. */
@@ -777,85 +634,11 @@ class PredictiveBackTest : InstrumentedTestBase() {
         return null
     }
 
-    /** Whether the keyboard is on the screen. */
+    /**
+     * Whether the keyboard is on the screen.
+     */
     private fun keyboardIsUp(): Boolean =
         device.executeShellCommand("dumpsys input_method | grep mInputShown").contains("mInputShown=true")
-
-    /**
-     * Whether the device drives the back gesture.
-     *
-     * `navigation_mode` is the platform's own setting: `2` is the gesture navigation,
-     * `0` the three-button one.
-     */
-    private fun UiDevice.isGestureNavigation(): Boolean =
-        executeShellCommand("settings get secure navigation_mode").trim() == "2"
-
-    /**
-     * A rectangle of the screen, and the pixels that were in it.
-     *
-     * The preview of the pop is a picture: the navigation draws the current entry
-     * smaller and lets the scene behind it come through. What is compared is the
-     * band of the screen that holds the title — the same band, cut out of two
-     * pictures: the picture of the detail at rest, and the picture of the detail
-     * while the finger is down.
-     */
-    private class ScreenBand(
-        val left: Int,
-        val top: Int,
-        val width: Int,
-        val height: Int,
-        private val pixels: IntArray = IntArray(0),
-    ) {
-        /**
-         * Cuts this band out of [shot].
-         *
-         * @return the band with the pixels of the picture, or null when the band
-         *   does not fit on the screen.
-         */
-        fun cut(shot: android.graphics.Bitmap): ScreenBand? {
-            if (width <= 0 || height <= 0) return null
-            val x = left.coerceIn(0, (shot.width - 1).coerceAtLeast(0))
-            val y = top.coerceIn(0, (shot.height - 1).coerceAtLeast(0))
-            val w = width.coerceAtMost(shot.width - x)
-            val h = height.coerceAtMost(shot.height - y)
-            if (w <= 0 || h <= 0) return null
-            val cut = android.graphics.Bitmap.createBitmap(shot, x, y, w, h)
-            val pixels = IntArray(w * h)
-            cut.getPixels(pixels, 0, w, 0, 0, w, h)
-            cut.recycle()
-            return ScreenBand(x, y, w, h, pixels)
-        }
-
-        /**
-         * How much of this band differs from [other].
-         *
-         * A pixel counts as different when its colour moved by more than a
-         * rounding step: the picture is scaled and faded while the gesture runs,
-         * and the pixels of the title are not the same pixels any more.
-         *
-         * @return the share of the band that differs, from 0 to 1.
-         */
-        fun differenceRatio(other: ScreenBand): Double {
-            val count = min(pixels.size, other.pixels.size)
-            if (count == 0) return 0.0
-            var different = 0
-            for (index in 0 until count) {
-                if (colourDiffers(pixels[index], other.pixels[index])) different++
-            }
-            return different.toDouble() / count
-        }
-
-        /** Whether two pixels are too far apart to be the same colour. */
-        private fun colourDiffers(
-            first: Int,
-            second: Int,
-        ): Boolean {
-            val red = Math.abs((first shr 16 and 0xFF) - (second shr 16 and 0xFF))
-            val green = Math.abs((first shr 8 and 0xFF) - (second shr 8 and 0xFF))
-            val blue = Math.abs((first and 0xFF) - (second and 0xFF))
-            return red > COLOUR_TOLERANCE || green > COLOUR_TOLERANCE || blue > COLOUR_TOLERANCE
-        }
-    }
 
     companion object {
         /**
@@ -916,53 +699,5 @@ class PredictiveBackTest : InstrumentedTestBase() {
 
         /** The tab a task without a due date lands in. */
         private const val INBOX_TAB = "nav_tab_inbox"
-
-        /** Where the back gesture starts. */
-        private const val EDGE = 2
-
-        /** How far into the screen the finger travels. */
-        private const val TRAVEL = 500
-
-        /** The distance between two points of the gesture's path. */
-        private const val STEP_PX = 25
-
-        /**
-         * How long the gesture waits between two points of its path.
-         *
-         * The platform's back detector needs a gesture it can follow: a stream of
-         * moves that arrives in one burst is read as a fling, and a fling is
-         * committed when the finger is lifted — without the preview the tests are
-         * about. A paced path is a swipe, and a swipe is previewed.
-         */
-        private const val MOVE_INTERVAL_MS = 16L
-
-        /**
-         * How much of the title's band has to change to call the preview live.
-         *
-         * The band is the title's own text: a detail that is being scaled for the
-         * preview draws the title smaller, so the pixels of the band are not the
-         * pixels that were there. The share is high when the preview runs and
-         * zero when it does not, so the threshold sits between the two with room
-         * on both sides.
-         */
-        private const val PREVIEW_CHANGE_RATIO = 0.05
-
-        /**
-         * How far two colours may be apart and still count as the same colour.
-         *
-         * The picture is compressed and scaled while the gesture runs, so the
-         * pixels of a band that did not move are not bit for bit the pixels that
-         * were there. A rounding step is not a movement.
-         */
-        private const val COLOUR_TOLERANCE = 24
-
-        /**
-         * The tag the measured share of changed pixels is logged under.
-         *
-         * The measurement is the evidence of the preview, and it has to be readable
-         * from a run that *passed*: the failure bundle is only written for a run
-         * that failed.
-         */
-        private const val PROOF_TAG = "PredictiveBackProof"
     }
 }
