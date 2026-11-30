@@ -203,11 +203,7 @@ cd "$repo_root" || {
 # A value Git cannot read is not read as "off" either: the layout above
 # refuses such a repository and names the value, so the doctor reports the
 # broken repository instead of a switch that is switched off.
-worktree_config_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
-worktree_config_on=false
-if [[ "$worktree_config_state" == "true" ]]; then
-    worktree_config_on=true
-fi
+worktree_config_on="$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH"
 
 read_config() {
     # read_config <key> — the effective value, in the order Git reads them.
@@ -361,7 +357,7 @@ hooks_broken=false
 # resolved before, and the layout refuses a repository whose config holds a
 # value git cannot read — it names the value in git's own words. So the state
 # here is an answer or silence, and silence is the only thing to report.
-if [[ "$worktree_config_state" != "true" ]] && ! in_ci; then
+if [[ "$worktree_config_on" != "true" ]] && ! in_ci; then
     report bad "worktree hooks" "extensions.worktreeConfig is not enabled — git cannot see config.worktree hook installation"
     hooks_broken=true
 fi

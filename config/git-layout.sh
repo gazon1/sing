@@ -330,6 +330,7 @@ git_layout_resolve() {
     local start="${1:-$PWD}"
     local dir entry gitdir_line relative_common common_base common_parent
     local candidate resolved bare_state bare_reason reflogs_state reflogs_reason main_work_tree_root
+    local switch_state switch_reason
 
     GIT_LAYOUT_ROOT=""
     GIT_LAYOUT_GIT_DIR=""
@@ -341,6 +342,7 @@ git_layout_resolve() {
     GIT_LAYOUT_ROOT_IS_GIT_DIR=false
     GIT_LAYOUT_PRIMARY_WORKTREE_ROOT=""
     GIT_LAYOUT_LEGACY_HOOKS_PATHS=()
+    GIT_LAYOUT_WORKTREE_CONFIG_SWITCH=false
 
     if [[ ! -d "$start" ]]; then
         echo "ERROR: $start is not a directory" >&2
@@ -424,6 +426,33 @@ git_layout_resolve() {
     # ── The two configs, and the canonical checkout ─────────────────────────
     GIT_LAYOUT_SHARED_CONFIG="$GIT_LAYOUT_COMMON_DIR/config"
     GIT_LAYOUT_WORKTREE_CONFIG="$GIT_LAYOUT_GIT_DIR/config.worktree"
+
+    # ── The switch that makes the per-worktree config visible ───────────────
+    #
+    # `extensions.worktreeConfig` is repo-wide: it is the switch that makes
+    # every per-worktree config visible to Git at all. A value Git cannot read
+    # is NOT a switch that is off — it is a repository Git refuses to start in
+    # ("fatal: bad boolean config value"), so a migration that reads it as
+    # "off" writes into a repository that does not work, and the write it
+    # cannot make (Git refuses that one too) comes after the writes it could.
+    #
+    # So the value is validated HERE, in the one place every implementation
+    # reads it from, and the three implementations use the answer from here
+    # instead of reading it again: three readers that each decide on their own
+    # are three readers that can disagree.
+    switch_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" extensions.worktreeConfig)"
+    if [[ "$switch_state" == "invalid" ]]; then
+        # Git's own words: the value has to be fixed by hand, and the operator
+        # is the only one who can decide what it should have been.
+        switch_reason="$(git_layout_config_bool_reason "$GIT_LAYOUT_SHARED_CONFIG" extensions.worktreeConfig)"
+        echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a value git cannot read${switch_reason:+: $switch_reason} — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
+        return 1
+    fi
+    if [[ "$switch_state" == "true" ]]; then
+        GIT_LAYOUT_WORKTREE_CONFIG_SWITCH=true
+    else
+        GIT_LAYOUT_WORKTREE_CONFIG_SWITCH=false
+    fi
 
     common_base="$(basename "$GIT_LAYOUT_COMMON_DIR")"
     common_parent="$(cd "$(dirname "$GIT_LAYOUT_COMMON_DIR")" && pwd)"

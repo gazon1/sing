@@ -1645,5 +1645,110 @@ class WorktreeConfigSwitchTest(MigrationFixture):
 
 
 
+class UnreadableSwitchTest(MigrationFixture):
+    """A switch Git cannot read stops the migration before it writes anything.
+
+    `extensions.worktreeConfig` is a boolean for Git, and a value Git cannot
+    read is NOT a switch that is off: Git refuses to START in such a
+    repository ("fatal: bad boolean config value"), so every write the
+    migration makes is a write into a repository that does not work — and the
+    write of the switch itself fails too, AFTER the writes that came before
+    it.
+
+    So the switch is validated in the ONE place all three implementations read
+    it from, and the migration refuses there: before the first write, and
+    before any implementation reads the unreadable value as "off" and tries to
+    write it.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'extensions.worktreeConfig', 'bogus',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def _config_snapshot(self) -> dict[str, str]:
+        """The content of every config file the migration may write."""
+        snapshot: dict[str, str] = {}
+        for path in (self._shared_config(), self._primary_config(), self._linked_config()):
+            if path.exists():
+                snapshot[str(path)] = path.read_text(encoding='utf-8')
+        return snapshot
+
+    def test_the_doctor_refuses_a_switch_git_cannot_read(self):
+        result = self._run_doctor('--fix')
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the doctor accepted a switch git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'bad boolean config value', result.stdout + result.stderr,
+            'the refusal did not name the value in git\'s own words: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_setup_worktree_script_refuses_a_switch_git_cannot_read(self):
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script accepted a switch git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_recipe_refuses_a_switch_git_cannot_read(self):
+        result = self._run_recipe()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe accepted a switch git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_no_config_file_is_written(self):
+        """The refusal comes BEFORE the first write — not after it."""
+        before = self._config_snapshot()
+
+        self._run_doctor('--fix')
+        self._run_setup_worktree()
+        self._run_recipe()
+
+        self.assertEqual(
+            before, self._config_snapshot(),
+            'a migration wrote into a repository git itself refuses to start in',
+        )
+
+    def test_the_switch_is_not_rewritten_as_the_boolean_true(self):
+        """The unreadable value is not "off" — so it is not written over."""
+        self._run_doctor('--fix')
+        self._run_setup_worktree()
+        self._run_recipe()
+
+        self.assertEqual(
+            'bogus',
+            self._shared('extensions.worktreeConfig'),
+            'the unreadable switch was overwritten: the operator\'s value is gone',
+        )
+
+
 if __name__ == '__main__':
     unittest.main()

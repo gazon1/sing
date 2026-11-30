@@ -272,10 +272,11 @@ fi
 # from its own config, which is what it said before the switch.
 # The switch is read the way Git reads it: "yes", "on" and "1" are the
 # boolean true, so a repository that already has it on is not written to
-# again. The write is what the shared config is for, and it is checked — a
-# switch that cannot be written leaves the hook entries below inert.
-worktree_config_switch_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
-if [[ "$worktree_config_switch_state" != "true" ]]; then
+# again. The read happens in the layout helper, which refuses a value Git
+# cannot read — so the value this script acts on is one Git accepts. The
+# write is what the shared config is for, and it is checked — a switch that
+# cannot be written leaves the hook entries below inert.
+if [[ "$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH" != "true" ]]; then
     # git-config-shared: the extension is a repo-wide switch — it belongs in the
     # shared config of the whole repository, and the ADR that describes it says
     # so: docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md

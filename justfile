@@ -246,9 +246,9 @@ setup-hooks:
     #
     # The switch is read the way Git reads it: "yes", "on" and "1" are the
     # boolean true, so a repository that already has it on is not written to
-    # again.
-    worktree_config_switch_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" extensions.worktreeConfig)"
-    if [[ "$worktree_config_switch_state" != "true" ]]; then
+    # again. The read happens in the layout helper, which refuses a value Git
+    # cannot read — so the value this recipe acts on is one Git accepts.
+    if [[ "$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH" != "true" ]]; then
         # git-config-shared: the extension is a repo-wide switch — it belongs in the
         # shared config of the whole repository, and the ADR that describes it says
         # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
