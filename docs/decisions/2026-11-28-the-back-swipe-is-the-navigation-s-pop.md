@@ -50,6 +50,12 @@ earlier configuration, not a rule about the platform: with the attribute
 declared, the app receives `onBackStarted` / `onBackProgressed` and drives its
 own preview.
 
+> **Corrected on 2026-11-30** (#3300). This paragraph used to imply that an
+> *absent* attribute is the same thing as an opt-out. It is not: the platform's
+> documented default for the attribute is "enabled", so removing it is not an
+> opt-out experiment. The three configurations were measured separately — the
+> attribute `"true"`, the attribute `"false"`, and the attribute absent — and
+> they behave differently. See "Consequences".
 > **Corrected on 2026-11-29** (#3300). This paragraph used to say that on
 > Android 15 (API 35) the attribute is the *only* way in, and that on Android 16
 > (API 36) it is the default for apps that target SDK 36. Neither is what the
@@ -146,21 +152,40 @@ handler, and everything it did was already done by the navigation's handler.
 *(Implemented on 2026-11-29, #3299 — the six graphs had kept it, and the agenda
 graph's `onBack` left the whole graph instead of popping its own stack.)*
 
-**The app opts into the platform's predictive back.** The manifest declares
-`android:enableOnBackInvokedCallback="true"`. Predictive back is enabled by
-default and the flag is the opt-*out* control, so declaring "true" states the
-intent explicitly instead of relying on a default. *(Corrected on
+**The app states its intent explicitly: `android:enableOnBackInvokedCallback="true"`.**
+The manifest declares it on `<application>`. Predictive back is enabled by default
+and the flag is the opt-*out* control, so declaring "true" states the intent
+explicitly instead of relying on a per-version default. *(Corrected on
 2026-11-29, #3300 — this paragraph used to say that without the attribute
 there is no gesture to preview on Android 15 and older.)*
 
-**The opt-in is what makes the app's preview the app's preview.** This is not a
-preference; it was measured. With the attribute *removed* — the platform takes
-the gesture and draws its own preview — the app's own preview does not exist
-on any of the three supported levels: on API 34 and API 35 the platform's
-animation moves the title band by 0.0%, and on API 36 it moves it by 14.4%,
-which is the platform's legacy window-scale animation and not the navigation's
-pop. The attribute is also what delivers `onBackStarted` / `onBackProgressed`
-to the app at all. See the measurements in "Consequences".
+**The declaration is retained as a deliberate statement of intent, and the
+measurements say exactly what it buys.** The app-level declaration is what makes
+the app's own preview the thing that moves on every supported level:
+
+| configuration | API 34 | API 35 | API 36 |
+|---|---|---|---|
+| attribute `"true"` (shipped) | 12.9% | 21.0% | 21.8% |
+| attribute `"false"` (the documented opt-out) | 0.0% | 0.0% | 0.0% |
+| attribute omitted | 0.0% | 0.0% | 14.4% |
+
+The explicit opt-out is the control that matters: with `"false"` the platform
+takes the gesture away from the app and the title band does not move at all on
+any of the three levels — the app's preview is gone.
+
+The *omitted* row is a different experiment and is not read as one. An absent
+attribute is not the same thing as `"false"`: the platform's documented default
+is "enabled", so omitting the attribute is not an opt-out experiment, and the
+omitted configuration behaves per platform version — on API 36 the platform
+draws its own legacy window-scale animation (14.4%, *above* the test's
+threshold, so the test would have passed for the wrong reason there), while on
+API 34 and API 35 nothing in the band moves.
+
+So the declaration is kept because it is the app's own explicit statement of
+what it wants on every level it supports, and because the measurements show
+that only the declared-`"true"` configuration gives the app's own preview on all
+three. It is *not* claimed that removing the attribute disables the preview —
+that is not what the omitted row shows. See "Consequences" for the raw numbers.
 
 **The guard screens keep their handlers.** The task create editor, the note
 editor, the project editor, the search screen and the saved agenda still
@@ -270,24 +295,37 @@ screen alone.
   comes from the app's preview and not from anything that moves on its own. The
   threshold therefore stands five points above the control's measured maximum
   (0.0%), not above a number that was assumed.
-- **The opt-in is not decorative, and the platform's own animation is not a
-  "few pixels".** A second control — the app with the manifest attribute
-  *removed*, so the platform takes the gesture and draws its own preview — was
-  measured on the same three levels:
-  - API 34: 46 samples, all **0.0%**.
-  - API 35: 36 samples, all **0.0%**.
-  - API 36: **14.4%** — the platform's own legacy window-scale animation.
+- **The manifest attribute was measured in three configurations**, not two. All
+  three are measurement-time builds; none of them is a committed test.
 
-  Two things follow, and both are recorded here rather than smoothed over. On
-  API 34 and API 35 the platform's animation does not move the title band at
-  all, so the picture cannot distinguish the two configurations there. On
-  API 36 it moves the band by *more* than the 5% threshold — so on API 36 the
-  test would have passed for the wrong reason in a configuration without the
-  opt-in. The app's opt-in is what makes the measurement mean what it claims:
-  with the attribute declared the platform delegates the gesture to the app,
-  and the 12.9%–21.8% that the test sees is the app's own preview. Without it
-  the same test would be measuring the platform's animation on API 36 and
-  nothing at all on API 34/35.
+  | configuration | API 34 | API 35 | API 36 |
+  |---|---|---|---|
+  | `android:enableOnBackInvokedCallback="true"` (shipped) | 12.9% | 21.0% | 21.8% |
+  | `android:enableOnBackInvokedCallback="false"` (the documented opt-out) | 0.0% | 0.0% | 0.0% |
+  | attribute omitted | 0.0% | 0.0% | 14.4% |
+
+  - The **explicit opt-out** (`"false"`) is the control that isolates the app's
+    contribution: the platform ignores `OnBackInvokedCallback` and draws its own
+    preview, and the title band does not move at all — 0.0% on every level. The
+    test fails there, as it must.
+  - The **omitted** configuration is a *different* experiment and is not read as
+    an opt-out. The platform's documented default for the attribute is
+    "enabled", so an absent attribute is not the same thing as `"false"`, and
+    the two configurations behave differently: on API 36 the platform draws its
+    own legacy window-scale animation (14.4%, *above* the 5% threshold, so the
+    test would have passed for the wrong reason there), while on API 34 and
+    API 35 nothing in the band moves.
+
+  Two consequences are recorded rather than smoothed over. First, the platform's
+  own animation is **not** "a few pixels" — on API 36 it moves the title band by
+  more than the threshold, so on that level the picture can only tell the app's
+  preview from the platform's because the app declares `"true"` and the platform
+  therefore delegates the gesture to it. Second, the omitted row does **not**
+  prove that removing the attribute disables the app's preview; the explicit
+  `"false"` row is the one that does. What the three rows together support is
+  the decision the app actually made: declare the attribute explicitly, so that
+  the app's own preview is what moves on every supported level instead of a
+  per-version default deciding it.
 - The accessibility tree cannot carry that proof, and the test does not ask it to.
   The tree is a snapshot of the semantics, and the semantics of a detail that is
   being scaled do not change — so the tree keeps reporting the resting position for

@@ -396,11 +396,13 @@ class PredictiveBackTest : InstrumentedTestBase() {
      * that is no longer there. (The *system's* own gesture animation does move
      * the window, and that movement does reach the tree — which makes the tree
      * a witness of the platform's animation and not of the app's. How far it
-     * moves is a measured question, not an assumption: on API 36 the platform's
-     * own preview moves the title band by 14.4%, which is *more* than this
-     * test's threshold — so on that level the picture cannot tell the two apart
-     * unless the app keeps the opt-in that makes the platform delegate the
-     * gesture to it.)
+     * moves is a measured question, not an assumption: with the manifest
+     * attribute set to "false" the platform's own preview moves the title band
+     * by 0.0% on every level, but with the attribute *absent* it moves it by
+     * 14.4% on API 36 — which is *more* than this test's threshold. So on that
+     * level the picture can only tell the app's preview from the platform's
+     * because the app declares the attribute explicitly, and the platform
+     * therefore delegates the gesture to it.)
      *
      * @param resting the title's band as it looked while nothing was moving.
      * @param timeoutMs how long the screen may be watched. It has to end while the
