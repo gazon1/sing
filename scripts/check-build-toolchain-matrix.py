@@ -193,7 +193,9 @@ def _published_ranges(matrix: str) -> list[tuple[str, str, str, str, str, str]]:
             continue
         bounds: list[str] = []
         for cell in cells:
-            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)*)\s*-\s*([0-9]+(?:\.[0-9]+)*)", cell)
+            # The guide marks some rows with a footnote `*`; the marker is not
+            # part of the version.
+            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)*)\s*-\s*([0-9]+(?:\.[0-9]+)*)\*?", cell)
             if not match:
                 break
             bounds.extend(match.groups())
@@ -288,12 +290,18 @@ def check(verbose: bool = False) -> list[str]:
     # The decision is about the current build. If the build moves and the
     # decision keeps naming the old versions, the decision is stale — and a
     # stale decision is not a decision.
+    #
+    # The version has to be named as the version the decision judges —
+    # "Kotlin 2.4.10", not a "2.4.10" that appears somewhere in the text.
+    # The decision quotes the published range, and that quote contains other
+    # version numbers: a plain substring search finds the pinned version in
+    # the quote of a *different* line and calls a stale decision fresh.
     for label, version in (
         ("Kotlin", kotlin),
         ("Gradle", gradle),
         ("AGP", agp),
     ):
-        if decision and version not in decision:
+        if decision and not re.search(rf"{label} {re.escape(version)}(?![0-9])", decision):
             problems.append(
                 f"contract decision does not name the pinned {label} version {version}; "
                 "the decision is stale"
