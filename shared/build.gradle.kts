@@ -463,6 +463,11 @@ kotlin {
             // is checked against, address by address, over a table of ranges. A second
             // hand-written classifier would only agree with the first by construction.
             implementation(libs.ipaddress)
+            // The `@AutoClose` guard runs a deliberately failing body through the JUnit
+            // Platform launcher, inside this JVM, so the failure lands in a listener of
+            // its own instead of in the build's report. The launcher already sits on the
+            // test runtime classpath — only the compile-time declaration is new.
+            implementation(libs.junit.platform.launcher)
         }
     }
 }

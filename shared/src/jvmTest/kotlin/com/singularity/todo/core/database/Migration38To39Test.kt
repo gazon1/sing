@@ -3,9 +3,8 @@ package com.singularity.todo.core.database
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -33,17 +32,8 @@ import kotlin.test.assertNull
 @Tag("slow")
 @Tag("slow:migration")
 class Migration38To39Test {
-    private lateinit var fixture: DatabaseTestFixture
-
-    @BeforeTest
-    fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
 
     /** A profile as it existed at v38: no owner, because the column did not exist. */
     private fun seedProfile(

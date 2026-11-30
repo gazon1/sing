@@ -19,8 +19,8 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -59,7 +59,8 @@ import kotlin.time.Clock
 class SeedTaskWriterTest {
     private val user = UserId("u1")
 
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
     private lateinit var sync: FakeSyncRepository
     private lateinit var repo: TaskRepositoryImpl
@@ -68,7 +69,6 @@ class SeedTaskWriterTest {
     @BeforeTest
     fun setUp() =
         runTest {
-            fixture = DatabaseTestFixture.inMemory()
             db = fixture.database()
             sync = FakeSyncRepository(this)
             val currentUser =
@@ -89,11 +89,6 @@ class SeedTaskWriterTest {
             seeds =
                 SeedTaskDaoWriter(taskDao = db.taskDao(), currentUser = currentUser, unitOfWork = RoomUnitOfWork(db))
         }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
 
     private fun task(
         id: String,

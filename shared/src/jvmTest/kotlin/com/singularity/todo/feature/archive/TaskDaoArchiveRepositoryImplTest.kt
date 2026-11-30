@@ -15,8 +15,8 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +37,8 @@ import kotlin.time.Clock
 class TaskDaoArchiveRepositoryImplTest {
     private val user = UserId("u1")
 
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
     private lateinit var sync: FakeSyncRepository
     private lateinit var repo: TaskDaoArchiveRepositoryImpl
@@ -45,7 +46,6 @@ class TaskDaoArchiveRepositoryImplTest {
     @BeforeTest
     fun setUp() =
         runTest {
-            fixture = DatabaseTestFixture.inMemory()
             db = fixture.database()
             sync = FakeSyncRepository(this)
             repo =
@@ -61,11 +61,6 @@ class TaskDaoArchiveRepositoryImplTest {
                     unitOfWork = FakeUnitOfWork(),
                 )
         }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
 
     private fun task(
         id: String,

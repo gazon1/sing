@@ -4,8 +4,8 @@ package com.singularity.todo.core.database
 
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,18 +24,13 @@ import kotlin.test.assertEquals
 @Tag("slow")
 @Tag("slow:data")
 class BlockingTasksReadSeamTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var db: AppDatabase
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
         db = fixture.database()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     @Test

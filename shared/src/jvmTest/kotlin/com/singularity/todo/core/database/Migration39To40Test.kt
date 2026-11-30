@@ -6,9 +6,8 @@ import com.singularity.todo.feature.calendarSync.data.CalendarSyncTaskMapEntity
 import com.singularity.todo.feature.calendarSync.data.GoogleEventShadowEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -39,17 +38,8 @@ import kotlin.test.assertNull
 @Tag("slow")
 @Tag("slow:migration")
 class Migration39To40Test {
-    private lateinit var fixture: DatabaseTestFixture
-
-    @BeforeTest
-    fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
 
     private fun openMigrated(): AppDatabase {
         fixture.connect().use { applyExportedSchema(39, it) }
