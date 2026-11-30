@@ -103,15 +103,40 @@ after that write succeeded. The discard question is gone from this screen.**
   captured its draft before the close — carries an **older** snapshot, and
   landing it after the close would put the older text back into the store with
   the editor already gone. The base class therefore keeps an explicit writer
-  state: the closing write sets it **inside the same lock hold as the last
-  write**, and every writer reads it inside the lock hold of its own write. A
-  write that is already running lands before the closing write (the lock makes
-  them take turns); a write that starts afterwards sees the state and refuses.
-  The guarantee does not rest on the order in which the queued writers happened
-  to ask for the lock.
-  - A new entity is a new editing session, and `open()` opens the writer again:
-    the note editor's route reuses one ViewModel for every *new* note, and a
-    writer that stayed closed would store nothing at all.
+  state: the closing write sets it, and every writer reads it inside the lock
+  hold of its own write. A write that is already running lands before the
+  closing write (the lock makes them take turns); a write that starts
+  afterwards sees the state and refuses. The guarantee does not rest on the
+  order in which the queued writers happened to ask for the lock.
+  - The state is a **session number**, not a flag. One ViewModel outlives one
+    editing session — the note editor's route reuses a single ViewModel for
+    every *new* note — and a flag that `open()` cleared would be cleared while
+    a write of the closed session was still queued. That write would then land
+    with its older snapshot, which is the very defect the state exists to
+    prevent. `open()` starts a new session, and a write is refused when the
+    session it captured is not newer than the newest closed one.
+  - **The session travels with the snapshot.** A write carries the draft it
+    wrote, and a draft belongs to the session that produced it: the snapshot
+    itself carries the session number, so a queued write knows whose text it
+    holds. A session read at write time cannot tell two sessions apart — by
+    then the editor may already hold another entity, and the queued snapshot
+    would pass for the current session's and land after the closing write.
+    `DraftState` therefore compares **content**, not whole snapshots: moving to
+    another session does not make the draft dirty.
+  - **The seal goes up with the request, not with the last write.** The close
+    is a request, and the request seals the writer for the session it belongs
+    to — so the writes queued behind it cannot land, not even when the editor
+    moves on to another entity while the write runs. A seal raised only at the
+    *end* of the write would leave that window open.
+  - **A failed close rolls the seal back.** A write that stored nothing leaves
+    the editor open with the text on screen, and the autosave of that text has
+    to be allowed to run: a seal that outlived the failure would refuse it for
+    the rest of the editor's life, and the edits would be lost one debounce at
+    a time — the very defect #2724 is about.
+  - A session that was **never** closed is not refused: the editor may have
+    moved on to another entity without closing this one, and that session's
+    write still has to reach the store. Only a session a closing write closed
+    is sealed.
 - The screen's back press flushes the editor's last keystrokes **before** it
   asks the ViewModel to close: `session.dispatchHtml()` then
   `NotesEditorIntent.Close`. Both the header's back button and the system back
@@ -189,14 +214,18 @@ the shape the bug had.
 - `NoteEditor` does **not** require a `PersistenceScope` any more, and
   `NotesDiModule` does not supply one. The scope problem is gone with the pop
   that caused it.
-- `DraftMviViewModel` gains exactly one member, `writeNowAndClose()` —
+- `DraftMviViewModel` gains exactly one **protected** member, `writeNowAndClose()` —
   `protected`, and documented as "the write a navigation owes". The mutation path
-  stays final. The class now carries 17 functions, one over detekt's per-class
+  stays final. The class now carries 21 functions, well over detekt's per-class
   limit, so it suppresses `TooManyFunctions` the way the other big view models do.
 - The closing write is the **last** write: a queued autosave or a save that
   captured its draft before the close is refused instead of landing with an older
   snapshot. The writer state lives in the base class, next to the lock that
   makes the guarantee true.
+- The refusal is **per editing session**: the snapshot carries the session it
+  belongs to, and the seal is raised when the close is *requested* and rolled
+  back when the write fails. A failed close therefore leaves the writer open —
+  the editor keeps storing what the user still sees.
 - The note editor's back press is still answered by the screen's own
   `ImeAwareBackHandler`, so it is still not predictive (the remaining screens
   are tracked by #3301).
@@ -210,9 +239,10 @@ the shape the bug had.
 - The writer's own contract is pinned by two new test files:
   `DraftMviViewModelClosingWriteTest` (a save and an autosave that come after
   the closing write do not write; a keystroke during the closing write is
-  written; an autosave queued behind the closing write does not land after it)
-  and `NoteEditorClosingWriteTest` (an autosave in flight when the editor
-  closes does not overwrite the closing write).
+  written; an autosave queued behind the closing write does not land after it;
+  an autosave queued behind the closing write does not land after the editor
+  moved on to another entity) and `NoteEditorClosingWriteTest` (an autosave in
+  flight when the editor closes does not overwrite the closing write).
 - The shared bridge grew one overload and one handle
   (`TextFieldFlush`); `TextFieldStateBridgeTest` pins the guard that decides
   whether an on-demand push goes out, and `TextFieldStateBridgeUiTest` pins
@@ -237,7 +267,10 @@ the shape the bug had.
   described the note editor's contract at the time; it does not hold any more, and
   this entry is why.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/DraftMviViewModel.kt`
-  — `writeNowAndClose()` and the writer state.
+  — `writeNowAndClose()`, the session seal and the writer state.
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/DraftState.kt`
+  — the snapshot that carries its session, and the content comparator that keeps
+    `isDirty` honest across a session change.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridge.kt`
   — the flush handle and the overload that fills it in.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/notes/presentation/viewmodel/NoteEditor.kt`

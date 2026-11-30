@@ -16,10 +16,11 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import com.singularity.todo.test.helpers.testVm as harnessTestVm
 
 /** The draft the closing-write tests write. */
-private data class ClosingDraft(val title: String = "")
+private data class ClosingDraft(val title: String = "", val entity: String = "note")
 
 private sealed interface ClosingIntent : MviIntent
 
@@ -50,10 +51,12 @@ private class ClosingDraftVm(
     /**
      * The closing write, as the screen asks for it.
      *
-     * The draft is settled when it still holds what was written — the flags are not
-     * content, and a write clears them.
+     * The draft is settled when it still holds what was written — the title is the
+     * content, and the identity is not: a write clears the flags, and another entity
+     * is another entity even when the text is the same.
      */
-    suspend fun closeByWriting(): Either<AppError, ClosingDraft> = writeNowAndClose { written, live -> written == live }
+    suspend fun closeByWriting(): Either<AppError, ClosingDraft> =
+        writeNowAndClose { written, live -> written.title == live.title }
 }
 
 /**
@@ -243,6 +246,110 @@ class DraftMviViewModelClosingWriteTest {
                 listOf(ClosingDraft(title = "typed")),
                 written.toList(),
                 "the closing write is the last write: the queued autosave does not land after it",
+            )
+        }
+
+    /**
+     * An autosave that was queued behind the closing write does not land after the
+     * editor moved on to another entity.
+     *
+     * This is the case the seal has to survive across editing sessions: one
+     * ViewModel serves more than one session — the note editor's route reuses it for
+     * every *new* note — so the closing write of the first session and the writes of
+     * the second one share a writer.
+     *
+     * The autosave the debounce emitted is still waiting for the lock when the
+     * editor moves on. It carries an older snapshot of the closed session, and the
+     * editor that could have shown what it wrote is gone. It must not land.
+     */
+    @Test
+    fun `an autosave queued behind the closing write does not land after the editor moves on`() =
+        runTest {
+            val written = mutableListOf<ClosingDraft>()
+            val release = CompletableDeferred<Unit>()
+            val vm =
+                closingVm(
+                    autosaveBlock = { draft -> written += draft },
+                    persistBlock = { draft ->
+                        written += draft
+                        // The write takes a moment, so the debounce fires while it runs.
+                        release.await()
+                        Either.Right(Unit)
+                    },
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "typed") }
+            // The closing write takes the lock and holds it.
+            val closing = backgroundScope.launch { vm.closeByWriting() }
+            runCurrent()
+            // The debounce fires now: the autosave is emitted and queues behind the
+            // closing write. It belongs to the session that is closing.
+            advanceTimeBy(50L)
+            runCurrent()
+
+            // The editor moves on to another entity while the queued write waits.
+            vm.open(ClosingDraft(title = "typed", entity = "other"))
+            release.complete(Unit)
+            advanceTimeBy(50L)
+            runCurrent()
+            closing.join()
+
+            assertEquals(
+                listOf(
+                    ClosingDraft(title = "typed", entity = "note"),
+                    ClosingDraft(title = "typed", entity = "other"),
+                ),
+                written.toList(),
+                "the queued write of the closed session does not land; the new session writes its own",
+            )
+        }
+
+    /**
+     * A closing write that failed leaves the writer open.
+     *
+     * The close is a request, and the request seals the writer so that the writes
+     * queued behind it cannot land afterwards. But a **failed** write stored nothing:
+     * the editor stays open, the text the user still sees is in nobody's store, and the
+     * autosave that would store it has to be allowed to run. A seal that outlived the
+     * failure would refuse that autosave for the rest of the editor's life — the edits
+     * would be lost one debounce at a time, which is the very defect #2724 is about.
+     */
+    @Test
+    fun `a failed closing write leaves the writer open`() =
+        runTest {
+            val autosaved = mutableListOf<ClosingDraft>()
+            val persisted = mutableListOf<ClosingDraft>()
+            val vm =
+                closingVm(
+                    autosaveBlock = { draft -> autosaved += draft },
+                    persistBlock = { draft ->
+                        persisted += draft
+                        Either.Left(AppError.Persistence("boom", code = "test.write_failed"))
+                    },
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "typed") }
+            val outcome = vm.closeByWriting()
+            // The editor stays open: the write failed and the user still sees the text.
+            assertTrue(outcome is Either.Left, "the failed write is reported to the caller")
+            assertEquals(
+                listOf(ClosingDraft(title = "typed")),
+                persisted.toList(),
+                "the closing write was attempted once",
+            )
+
+            // The autosave of the text the user still sees has to reach the store.
+            advanceTimeBy(50L)
+            runCurrent()
+
+            assertEquals(
+                listOf(ClosingDraft(title = "typed")),
+                autosaved.toList(),
+                "the writer is still open after a failed close: the autosave stores the text",
             )
         }
 }

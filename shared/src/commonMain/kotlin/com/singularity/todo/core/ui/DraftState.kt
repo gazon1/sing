@@ -36,8 +36,11 @@ import kotlinx.coroutines.flow.update
  *
  * @param S The draft's value type.
  * @param initial Starting value, used as both `current` and the initial checkpoint.
+ * @param sameContent Whether two values hold the same *content*. The base compares the
+ *   content of a draft, not the whole snapshot: the snapshot carries the editing
+ *   session it belongs to, and moving to another session does not make the draft dirty.
  */
-internal class DraftState<S>(initial: S) {
+internal class DraftState<S>(initial: S, private val sameContent: (S, S) -> Boolean = { a, b -> a == b }) {
     private val _current = MutableStateFlow(initial)
 
     /** Reactive view of the current draft value. */
@@ -49,7 +52,7 @@ internal class DraftState<S>(initial: S) {
     val value: S get() = _current.value
 
     /** True when [value] differs from the last [checkpoint]. */
-    val isDirty: Boolean get() = _current.value != checkpointValue
+    val isDirty: Boolean get() = !sameContent(_current.value, checkpointValue)
 
     /** Mutates the current value via [reducer]. Does not move the checkpoint. */
     fun edit(reducer: (S) -> S) {

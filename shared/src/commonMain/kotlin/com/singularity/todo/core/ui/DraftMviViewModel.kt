@@ -21,6 +21,19 @@ import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
+ * A draft value together with the editing session it belongs to.
+ *
+ * The session travels with the value because a write carries a *snapshot*, and a
+ * snapshot belongs to the session that produced it. The editor can move on to
+ * another entity while a write of the previous session is still queued, and such a
+ * write has to be recognisable as the previous session's. A session read at write
+ * time cannot tell the two apart: by then the editor may already hold another
+ * entity, and the queued snapshot would pass for the current session's and land
+ * after the closing write.
+ */
+private data class Sessioned<D : Any>(val value: D, val session: Int)
+
+/**
  * MVI base for editor/draft screens. Encapsulates:
  * - A [draft] value (backed by [DraftState]) mutated via [updateDraft]
  * - Debounced silent autosave (no "Saved" event from autosave)
@@ -107,7 +120,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param scope Coroutine scope for collectors and async work.
  */
 @OptIn(FlowPreview::class)
-@Suppress("TooManyFunctions") // 17 functions: the write a navigation owes (writeNowAndClose) added one
+@Suppress("TooManyFunctions") // 21 functions: the write a navigation owes (writeNowAndClose) and its seal added three
 abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private val initialDraft: D,
     private val autosave: suspend (D) -> Unit,
@@ -121,7 +134,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         diagnostics = AppMviDiagnostics(crashReporter),
         scope = scope,
     ) {
-    private val draftState = DraftState(initialDraft)
+    private val draftState =
+        DraftState(
+            initial = Sessioned(initialDraft, 0),
+            sameContent = { a, b -> a.value == b.value },
+        )
 
     /**
      * In-flight draft effects, keyed by the [launchDraftEffect] key that started them.
@@ -148,6 +165,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      */
     private val writeLock = Mutex()
 
+    private companion object {
+        /** No writer was closed yet. */
+        const val NO_SESSION: Int = -1
+    }
+
     /**
      * The draft whose stored copy is being cleared — by an explicit [save], or by an intent
      * that throws the draft away and navigates (the create editor's Discard). The write the
@@ -167,25 +189,58 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private var forgottenDraft: D? = null
 
     /**
-     * True once the closing write has landed: the writer is closed for the editor that
-     * is leaving.
+     * The editing session the writer belongs to.
+     *
+     * [open] starts a new one: the drafts of two sessions are two editing sessions, and
+     * a write that belongs to the previous one must not be counted for this one. The
+     * number is what a write remembers when it captures its snapshot, and what it
+     * compares against under the lock.
+     *
+     * Volatile because [open] runs on the caller's thread while the writers read it on
+     * the VM's.
+     */
+    @Volatile
+    private var writerSession: Int = 0
+
+    /**
+     * The newest session whose writer a closing write closed, or [NO_SESSION] while no
+     * writer was closed.
      *
      * A write that is queued behind the closing write — an autosave the debounce had
      * already emitted, or an explicit save that captured its draft before the close —
      * carries an **older** snapshot. Writing it after the close would put the older
      * text back into the store, and the editor is gone: nobody would see it happen.
      *
-     * The flag is set inside the same lock hold as the last write and read inside the
-     * lock hold of every write. A write that is already running lands *before* the
-     * closing write — [writeLock] makes them take turns — and a write that starts
-     * afterwards sees the flag and refuses. That is the whole guarantee, and it does
-     * not depend on the order in which the queued writers asked for the lock.
+     * It is set when the close is **requested** and read inside the lock hold of every
+     * write. A write that is already running lands *before* the closing write —
+     * [writeLock] makes them take turns — and a write that starts afterwards sees the
+     * seal and refuses. That is the whole guarantee, and it does not depend on the
+     * order in which the queued writers asked for the lock.
      *
-     * Opened again by [open]: a new entity is a new editing session, and it needs a
-     * writer that writes.
+     * A **session number** and not a flag, because one ViewModel outlives one editing
+     * session: the note editor's route reuses a single ViewModel for every *new* note.
+     * A flag that [open] cleared would be cleared while a write of the closed session
+     * was still queued, and that write would land with its older snapshot — the very
+     * defect the seal exists to prevent. The number keeps the seal attached to the
+     * session it closed.
      */
     @Volatile
-    private var writerClosed = false
+    private var closedWriterSession: Int = NO_SESSION
+
+    /**
+     * Whether a write that captured [session] may still land.
+     *
+     * It may not when the session it captured is not newer than the newest closed one:
+     * the closing write already stored that session's draft, and a write that lands
+     * after it would put an older text back into the store.
+     *
+     * A session that was never closed is not affected: the editor may have moved on to
+     * another entity without closing this one, and that session's write still has to
+     * reach the store.
+     */
+    private fun isClosed(session: Int): Boolean = session <= closedWriterSession
+
+    private fun mayWrite(session: Int): Boolean = !isClosed(session)
 
     /**
      * Forgets the autosave still scheduled for [draft], and clears its stored copy with
@@ -233,11 +288,14 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * because the flags are not content: a write clears them, so comparing whole
      * drafts would read every write as a change.
      *
-     * The writer closes inside the same lock hold as the last write. That is what
-     * makes the closing write the **last** write: a write that was queued behind it
+     * The writer of the session the close was asked for is sealed **when the close is
+     * requested**, not when the last write completes. That is what makes the closing
+     * write the **last** write of its session: a write that was queued behind it
      * carries an older snapshot, and it is refused instead of landing on top of the
-     * text the editor just stored. Without the flag the guarantee would rest on the
-     * order in which the queued writers happened to ask for the lock.
+     * text the editor just stored. The seal belongs to the editing session the close
+     * was asked for, so it survives the editor moving on to another entity — and a
+     * write that fails rolls the seal back, because the editor stays open and the
+     * text the user still sees has to reach the store.
      *
      * The result carries the draft that was written, so the caller can tell what is
      * on disk. The result is an [Either], never an exception: [persist] is an open
@@ -265,26 +323,57 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
 
     /**
      * The write [writeNowAndClose] performs: it repeats until the draft stops changing
-     * under the write, and it closes the writer with the last write.
+     * under the write, and it closes the writer of the session it was asked for.
      */
     private suspend fun closingWrite(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> {
+        // The session this close belongs to, captured with the request: the seal it sets
+        // belongs to the session that asked for the close, not to whatever session happens
+        // to be current when the lock is granted.
+        val session = writerSession
+        // The seal goes up with the *request*, not with the last write. A write that is
+        // queued behind the closing write carries an older snapshot, and it must not land
+        // after the closing write — not even when the editor moves on to another entity
+        // while the write runs, and not even when the seal is the only thing that keeps
+        // it out.
+        val sealedBefore = closedWriterSession
+        closedWriterSession = maxOf(sealedBefore, session)
+        var written = false
+        return try {
+            val outcome = closeLoop(isSettled)
+            written = outcome is Either.Right
+            outcome
+        } finally {
+            if (!written) {
+                // The write failed: the editor stays open, so the writer has to stay open
+                // too — otherwise the autosave of the text the user still sees would be
+                // refused for the rest of the editor's life.
+                closedWriterSession = sealedBefore
+            }
+        }
+    }
+
+    /**
+     * The loop of the closing write: it writes the live draft until the draft stops
+     * changing under the write.
+     *
+     * The draft is read **inside** the lock: a write that is already in flight may have
+     * changed what the draft says, and a draft built from the copy taken before the
+     * lock would write the older text.
+     */
+    private suspend fun closeLoop(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> {
         while (true) {
             var settled = false
             val outcome =
                 writeLock.withLock {
                     val snapshot = draftState.value
-                    when (val result = persist(snapshot)) {
+                    when (val result = persist(snapshot.value)) {
                         is Either.Left -> {
                             Either.Left(result.error)
                         }
 
                         is Either.Right -> {
-                            settled = isSettled(snapshot, draftState.value)
-                            // The writer closes with the last write, under the same
-                            // lock: a write queued behind it sees the flag and
-                            // refuses, so nothing lands after the closing write.
-                            if (settled) writerClosed = true
-                            Either.Right(snapshot)
+                            settled = isSettled(snapshot.value, draftState.value.value)
+                            Either.Right(snapshot.value)
                         }
                     }
                 }
@@ -294,7 +383,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     }
 
     /** Current draft value. Use inside [updateDraft] transforms. */
-    protected val draft: D get() = draftState.value
+    protected val draft: D get() = draftState.value.value
 
     init {
         vmScope.launch {
@@ -302,8 +391,8 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
             //    before autosave starts so a slow restore can't lose a race to the
             //    user's first keystroke (see `restore` kdoc above).
             val restored = restore()
-            if (restored != null && draftState.value == initialDraft && !draftState.isDirty) {
-                draftState.open(restored)
+            if (restored != null && draftState.value.value == initialDraft && !draftState.isDirty) {
+                draftState.open(Sessioned(restored, writerSession))
             }
 
             // 2. First evaluation of the UI state. It cannot happen in the
@@ -327,14 +416,21 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
             draftState.current
                 .drop(1)
                 .debounce(autosaveDebounceMs.milliseconds)
-                .collect { current ->
+                .collect { snapshot ->
+                    // The session the snapshot belongs to, carried by the snapshot itself.
+                    // The editor can move on to another entity while this write waits for
+                    // the lock, and a write of the previous session must not pass for a
+                    // write of the current one: that is what would let it land after the
+                    // closing write and put the older text back into the store.
+                    val current = snapshot.value
+                    val session = snapshot.session
                     // The decision and the write take the same lock: a clear that raced this
                     // write would otherwise be read as stale, and the draft comes back.
                     runCatchingCancellable {
                         writeLock.withLock {
-                            if (writerClosed) {
-                                // The editor is leaving: the closing write stored the
-                                // draft, and this write carries an older snapshot.
+                            if (!mayWrite(session)) {
+                                // The closing write stored this session's draft, and this
+                                // write carries an older snapshot.
                                 false
                             } else if (current == forgottenDraft) {
                                 false
@@ -366,7 +462,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      *   needs [DraftUiState.isSaveEnabled] / [DraftUiState.isDirty].
      */
     private fun pushUiState(includeValidationError: Boolean = true) {
-        val current = draftState.value
+        val current = draftState.value.value
         val validationError = safeValidate(current)
         updateState { state ->
             state.copy(
@@ -387,7 +483,9 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * stale error flag.
      */
     fun updateDraft(transform: (D) -> D) {
-        draftState.edit(transform)
+        // The value carries the session it belongs to: a write that carries this
+        // snapshot has to know which session produced it.
+        draftState.edit { Sessioned(transform(it.value), writerSession) }
         pushUiState()
     }
 
@@ -397,11 +495,21 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * Caller is responsible for checking [isDirty] and prompting save if needed.
      */
     fun open(newDraft: D) {
-        if (sameEntity(draftState.value, newDraft)) return
-        draftState.open(newDraft)
-        // A new entity is a new editing session: a writer that was closed for the old
-        // one opens again, or this editor would store nothing at all.
-        writerClosed = false
+        if (sameEntity(draftState.value.value, newDraft) && !isClosed(writerSession)) {
+            // The same entity, and the session that holds it is still open: nothing
+            // changes, so nothing is emitted and no write is scheduled.
+            return
+        }
+        // A new editing session: the drafts of two sessions are two sessions, and a
+        // write that belongs to the previous one must not be counted for this one. The
+        // number is what the writers remember when they capture their snapshot.
+        //
+        // The session advances even when the entity is the same one: the editor may have
+        // closed that entity — the closing write sealed its session — and opened it
+        // again, and a write of the new session must not be refused because of the seal
+        // the closed one left behind.
+        writerSession++
+        draftState.open(Sessioned(newDraft, writerSession))
         updateState { it.copy(isSaving = false, error = null) }
         pushUiState()
     }
@@ -529,7 +637,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         vmScope.launch {
             try {
                 val currentDraft = draftState.value
-                val validationError = safeValidate(currentDraft)
+                // The session the draft belongs to, captured with it: the writer compares
+                // it under the lock, so a save that was queued before the editor closed is
+                // refused even if the editor has already moved on to another entity.
+                val session = currentDraft.session
+                val validationError = safeValidate(currentDraft.value)
                 if (validationError != null) {
                     // Logged, like the throw arm below. Only the throw arm used to
                     // write anything, so a draft rejected by validation or refused by
@@ -547,7 +659,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 // A closed writer refuses the save: the closing write already stored the
                 // live draft, which holds everything this save captured, and writing the
                 // captured copy now would put the older text back into the store.
-                when (val result = writeLock.withLock { if (writerClosed) null else persist(currentDraft) }) {
+                val result =
+                    writeLock.withLock {
+                        if (mayWrite(session)) persist(currentDraft.value) else null
+                    }
+                when (result) {
                     null -> {
                         // Nothing was written, and nothing has to be: the closing write
                         // is the last one, and it stored the draft this save captured.
@@ -571,15 +687,15 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                         pushUiState()
                         // With the clear, under one lock: the write the debounce may still
                         // hold for this draft would otherwise put it back.
-                        forgetPendingAutosave(currentDraft) { clearAutosave() }
+                        forgetPendingAutosave(currentDraft.value) { clearAutosave() }
                         // The hook tells us what to compare against, and can only speak
                         // about the draft it was given — never about the live one. That is
                         // how NoteEditor's own dirty-flag adjustment is still honoured while
                         // a keystroke during the same hook stays unsaved
                         // (`2026-11-09-the-saved-draft-is-the-one-the-save-left.md`).
-                        val asSaved = onSaved(currentDraft)
+                        val asSaved = onSaved(currentDraft.value)
                         if (asSaved != null) {
-                            draftState.checkpoint(asSaved)
+                            draftState.checkpoint(Sessioned(asSaved, session))
                             pushUiState()
                         }
                     }
@@ -618,6 +734,8 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      */
     fun discard() {
         draftState.discard()
+        // The reverted value belongs to the session that is current now.
+        draftState.edit { Sessioned(it.value, writerSession) }
         updateState { it.copy(isSaving = false, error = null) }
         pushUiState()
     }
@@ -648,7 +766,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
             ?.cancel()
         effectJobs[key] =
             vmScope.launch {
-                val before = draftState.value
+                val before = draftState.value.value
                 val result = operation(before)
                 onResult(before, result)?.let { updateDraft { _ -> it } }
                 onEvent(result)?.let { emit(it) }
