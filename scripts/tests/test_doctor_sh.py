@@ -154,6 +154,12 @@ class DoctorShTest(unittest.TestCase):
         env['XDG_CONFIG_HOME'] = str(self.home / '.config')
         env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        # The doctor keeps quiet about missing hooks when CI is set: a CI clone
+        # has no worktree hooks installed, so the finding would be about the
+        # runner, not about the checkout. These tests assert what the doctor
+        # does when it DOES look — and repairs — so the variable that turns
+        # the looking off is removed from their environment.
+        env.pop('CI', None)
         # The venv of THIS checkout, named: the doctor asks the tooling whose
         # service is in question, and the ambient environment must not decide
         # which tooling that is.
@@ -492,6 +498,12 @@ class GitLayoutHelperTest(unittest.TestCase):
         env['XDG_CONFIG_HOME'] = str(self.home / '.config')
         env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        # The doctor keeps quiet about missing hooks when CI is set: a CI clone
+        # has no worktree hooks installed, so the finding would be about the
+        # runner, not about the checkout. These tests assert what the doctor
+        # does when it DOES look — and repairs — so the variable that turns
+        # the looking off is removed from their environment.
+        env.pop('CI', None)
         return env
 
     def _resolve(self, cwd: pathlib.Path, env: dict[str, str] | None = None):
@@ -696,6 +708,12 @@ class DoctorShBareRepositoryTest(unittest.TestCase):
         env['XDG_CONFIG_HOME'] = str(self.home / '.config')
         env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        # The doctor keeps quiet about missing hooks when CI is set: a CI clone
+        # has no worktree hooks installed, so the finding would be about the
+        # runner, not about the checkout. These tests assert what the doctor
+        # does when it DOES look — and repairs — so the variable that turns
+        # the looking off is removed from their environment.
+        env.pop('CI', None)
         env['GIT_LAYOUT_HELPER'] = str(self.bare / 'scripts' / 'git-layout.sh')
         return env
 

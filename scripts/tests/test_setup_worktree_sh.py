@@ -51,6 +51,27 @@ echo "$(mktemp -d)"
 #: The contents of the canonical checkout's `.env`.
 CANONICAL_ENV = 'API_TOKEN=canonical-secret\n'
 
+#: The hook events the script installs, and the files it refuses to install
+#: without. The script checks that each one exists and is executable.
+REQUIRED_HOOK_EVENTS = ('pre-commit', 'pre-push', 'post-checkout', 'post-merge')
+
+
+def install_hook_scripts(root: pathlib.Path) -> None:
+    """Copy the repository's hook scripts into a throwaway checkout.
+
+    The script refuses to install an incomplete hook configuration, so a
+    checkout without the four required hooks is not a checkout it can work
+    with. The real hooks are copied, not stubbed: the script only checks that
+    they exist and are executable, and a stub would say nothing about that.
+    """
+    hooks = root / '.githooks'
+    hooks.mkdir(exist_ok=True)
+    for event in REQUIRED_HOOK_EVENTS:
+        source = REPO_ROOT / '.githooks' / event
+        target = hooks / event
+        target.write_text(source.read_text(encoding='utf-8'), encoding='utf-8')
+        target.chmod(0o755)
+
 
 class SetupWorktreeShTest(unittest.TestCase):
     """The knobs the script documents, and the `.env` it copies."""
@@ -90,6 +111,7 @@ class SetupWorktreeShTest(unittest.TestCase):
         helper = root / 'config' / 'git-layout.sh'
         helper.parent.mkdir(exist_ok=True)
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
+        install_hook_scripts(root)
 
     def _run(self, **extra_env: str) -> subprocess.CompletedProcess:
         env = self._env()
@@ -226,6 +248,7 @@ class SetupWorktreeSeparateGitDirTest(unittest.TestCase):
         helper = root / 'config' / 'git-layout.sh'
         helper.parent.mkdir(exist_ok=True)
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
+        install_hook_scripts(root)
 
     def _run(self) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -302,6 +325,7 @@ class SetupWorktreeBareRepositoryTest(unittest.TestCase):
         target.chmod(0o755)
         helper = scripts / 'git-layout.sh'
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
+        install_hook_scripts(root)
 
     def _run(self) -> subprocess.CompletedProcess:
         env = self._env()
