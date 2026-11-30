@@ -20,10 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
@@ -38,7 +35,6 @@ import com.singularity.todo.core.text.Revisioned
 import com.singularity.todo.core.ui.DraftUiState
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ButtonSpinner
-import com.singularity.todo.core.ui.components.DiscardChangesDialog
 import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
 import com.singularity.todo.core.ui.components.Notification
@@ -116,31 +112,25 @@ internal fun NoteEditorScreen(
         }
     val proposalsState by proposalsViewModel.stateFlow.collectAsStateWithLifecycle()
 
-    // Leaving with text the editor has not stored yet asks first. `isDirty` stands
-    // until the text has been written (NoteEditor clears it in onAutosaved and in
-    // onSaved), so the guard asks only while a back press would really drop keystrokes.
-    var showDiscard by rememberSaveable { mutableStateOf(false) }
+    // Leaving the editor writes what the user typed: the editor autosaves, so the
+    // text on screen *is* the note, and the back gesture is not a discard. The draft
+    // is written by the ViewModel's close, on a scope that outlives this screen, so
+    // the body typed inside the autosave's debounce window is on disk before the
+    // screen is gone (#2724).
     val onBack: () -> Unit = {
         viewModel.onIntent(NotesEditorIntent.Close)
         navigator.back()
     }
-    val guardedBack: () -> Unit = {
-        if (editorState.draft.isDirty) {
-            showDiscard = true
-        } else {
-            onBack()
-        }
-    }
     // The system back press means what the header's back button means — and
     // with the keyboard open it means "close the keyboard" first.
-    ImeAwareBackHandler { guardedBack() }
+    ImeAwareBackHandler { onBack() }
     NoteEditorScreenContent(
         editorState = editorState,
         noteNotFound = viewModel.noteNotFound,
         onTitleChange = { title -> viewModel.onIntent(NotesEditorIntent.EditTitle(title)) },
         onBodyChange = { html -> viewModel.onIntent(NotesEditorIntent.EditBody(html)) },
         onSaveNow = { viewModel.onIntent(NotesEditorIntent.SaveNow) },
-        onBack = guardedBack,
+        onBack = onBack,
         savedVisible = savedPill.visible,
         searchNotesForLink = viewModel::searchNotesForLink,
         searchTasksForLink = viewModel::searchTasksForLink,
@@ -163,18 +153,6 @@ internal fun NoteEditorScreen(
         },
         proposalFailures = proposalsState.failures,
     )
-
-    // "Discard" leaves and drops the text — the same thing Close has always done —
-    // but the user says so first.
-    if (showDiscard) {
-        DiscardChangesDialog(
-            onDiscard = {
-                showDiscard = false
-                onBack()
-            },
-            onKeepEditing = { showDiscard = false },
-        )
-    }
 
     // The proposals carry their own failures, on their own bus. They are merged into
     // the editor's notification stream rather than hosted separately: two hosts over

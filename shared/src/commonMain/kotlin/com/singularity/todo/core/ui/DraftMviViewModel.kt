@@ -107,6 +107,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param scope Coroutine scope for collectors and async work.
  */
 @OptIn(FlowPreview::class)
+@Suppress("TooManyFunctions") // 17 functions: the write a navigation owes (writeNow) added one
 abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private val initialDraft: D,
     private val autosave: suspend (D) -> Unit,
@@ -187,6 +188,23 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
             clear()
         }
     }
+
+    /**
+     * Writes the current draft to the store now.
+     *
+     * Under the same lock the debounced autosave and the explicit [save] take: two
+     * writes of the same entity must not overtake each other, or the *older* text is
+     * the one that lands last.
+     *
+     * The draft is read **inside** the lock. A write that is already in flight may
+     * have changed what the draft says — a note this editor created now exists — and
+     * a write built from the copy taken before the lock would create it a second time.
+     *
+     * This is the write a navigation owes: the screen that holds the draft is
+     * destroyed by the very pop that asks for the write, so the caller runs it on a
+     * scope that outlives the screen.
+     */
+    protected suspend fun writeNow(): Either<AppError, Unit> = writeLock.withLock { persist(draftState.value) }
 
     /** Current draft value. Use inside [updateDraft] transforms. */
     protected val draft: D get() = draftState.value

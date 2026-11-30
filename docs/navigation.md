@@ -185,7 +185,7 @@ preview — so such a screen stays non-predictive.
 |---|---|---|
 | Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in `BeforePopActions` | **yes** |
 | Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no (a question has no preview) |
-| Note editor (`NoteEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
+| Note editor (`NoteEditorScreen`) | `onBack()` — the closing write rides along on `PersistenceScope` | no (the screen answers the press itself) |
 | Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
 | Saved agenda (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no (same) |
 | Search (`SearchScreen`) | `navigator.back()` behind `ImeAwareBackHandler` | no — not migrated yet (#3301) |
@@ -201,6 +201,12 @@ destroys the screen the draft belonged to, so a write on the screen's own scope
 would be cancelled by the very pop that asked for it. Only that write outlives the
 screen: the debounced writes of an ordinary edit stay on the screen's scope, and a
 write that lands after its screen is gone reports to nobody.
+
+The note editor closes the same way (#2724). It has no "discard" question to ask:
+the editor *is* the note — it autosaves into it — so leaving it writes what is on
+screen rather than dropping it, and that write rides on `PersistenceScope` for the
+same reason the task detail's flush does. The question used to sit in front of the
+back press, and it asked about text that was about to be written anyway.
 
 On a task in a series the flush writes both fields as two series writes, and both
 are launched at once. `UpdateTaskSeriesUseCase` serialises its read-modify-write

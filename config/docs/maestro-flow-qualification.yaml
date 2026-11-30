@@ -3676,6 +3676,60 @@ qualifications:
       apk_commit_sha: 3c637206d564
       maestro_version: 2.10.0
       return_code: 0
+  Maestro/flows/notes/01-edit-body.yaml:
+    fingerprint: sha256:2ac82131a8611817c24d373f0c819037452556157df4c09a1a6c4f46c44c810a
+    qualified_at: '2026-11-30'
+    environment:
+      kind: device
+      api: 35
+      device: RMX3938
+      serial: 0O65321F32204DD5
+    commit: eeb4fe8c2441
+    apk_commit_sha: eeb4fe8c2441
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/notes/01-edit-body/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/notes/01-edit-body/attempt-1/01-edit-body.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: eeb4fe8c2441
+      apk_commit_sha: eeb4fe8c2441
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/notes/01-edit-body/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/notes/01-edit-body/attempt-2/01-edit-body.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: eeb4fe8c2441
+      apk_commit_sha: eeb4fe8c2441
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/notes/01-edit-body/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/notes/01-edit-body/attempt-3/01-edit-body.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: eeb4fe8c2441
+      apk_commit_sha: eeb4fe8c2441
+      maestro_version: 2.10.0
+      return_code: 0
 exceptions:
   Maestro/flows/agenda/01-smart-lists.yaml:
     fingerprint: sha256:fc296af72e34f264d0d272c9720131283ce61e487c0fa2427f99b23ecc2ccd4b

@@ -5,6 +5,7 @@ package com.singularity.todo.feature.notes.presentation.viewmodel
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
+import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.notes.EditorState
 import com.singularity.todo.feature.notes.Note
@@ -25,9 +26,11 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -86,6 +89,9 @@ class NoteEditorTest {
     private fun createVm(
         notesRepo: FakeNotesRepository = FakeNotesRepository(),
         scope: CoroutineScope,
+        // The scope that owns the write a close owes. It outlives the editor, so it
+        // is not the editor's own scope by default in the test that proves it.
+        persistence: PersistenceScope = PersistenceScope(scope),
     ): NoteEditor {
         val clock = FakeClock()
         val currentUser = FakeProfileAwareCurrentUser()
@@ -104,6 +110,7 @@ class NoteEditorTest {
             // The same fixed clock the proposal fixture uses, so an AI proposal's
             // `modified` stamp is a value this test can assert (#91).
             clock = clock,
+            persistence = persistence,
             scope = AutoCloseableCoroutineScope(scope.coroutineContext),
         )
     }
@@ -292,37 +299,56 @@ class NoteEditorTest {
             assertFalse(savedState.isNew)
         }
 
+    /**
+     * Closing the editor is a write, not a discard (#2724).
+     *
+     * The body typed inside the autosave's debounce window used to be dropped: the
+     * editor reverted the draft to the last checkpoint, and the pending autosave
+     * then wrote the *old* body over the new one. Closing now writes what the user
+     * typed, and the write runs on the application's persistence scope — the pop
+     * that leaves the screen destroys the ViewModel, and a write on the ViewModel's
+     * own scope would be cancelled by that very pop.
+     */
     @Test
-    fun `closeEditor clears state without saving`() =
+    fun `closing the editor inside the autosave debounce writes the typed body`() =
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            // The editor's own scope, so the test can cancel it the way the pop does.
+            val editorScope = CoroutineScope(StandardTestDispatcher(testScheduler))
+            val vm =
+                createVm(
+                    notesRepo = notesRepo,
+                    scope = editorScope,
+                    // The application's scope: the closing write outlives the editor.
+                    persistence = PersistenceScope(backgroundScope),
+                )
 
             vm.openEditor(testNote.id.value)
             advanceTimeBy(1_000)
             runCurrent()
 
-            vm.onIntent(NotesEditorIntent.EditBody("<p>Unsaved changes</p>"))
-
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Typed inside the debounce</p>"))
             runCurrent()
-            advanceTimeBy(100L) // well under debounce
+            advanceTimeBy(100) // well inside the 500 ms debounce window
 
             val dirtyState = vm.stateFlow.value.draft
             assertIs<EditorState.Editing>(dirtyState)
             assertTrue(dirtyState.isDirty)
 
-            // Close without saving — draft reverts to the last opened state (discard);
-            // the note in the repo must be untouched.
             vm.closeEditor()
+
+            // The pop destroys the ViewModel: its scope is cancelled right here.
+            editorScope.cancel()
+
+            // The closing write runs on the persistence scope, so it still happens.
             runCurrent()
 
-            val restoredState = vm.stateFlow.value.draft
-            assertIs<EditorState.Editing>(restoredState)
-            assertEquals("<p>Hello world</p>", restoredState.html.value)
-            assertFalse(restoredState.isDirty)
-            // Original content unchanged in the repo
-            assertEquals("<p>Hello world</p>", notesRepo.notes[testNote.id.value]?.bodyHtml)
+            assertEquals(
+                "<p>Typed inside the debounce</p>",
+                notesRepo.notes[testNote.id.value]?.bodyHtml,
+                "the body typed inside the debounce window is written when the editor closes",
+            )
         }
 
     @Test
@@ -496,12 +522,12 @@ class NoteEditorTest {
     /**
      * The production shape of the checkpoint race, in the editor that actually runs it.
      *
-     * `NoteEditor.onSaved` clears `Editing.isDirty`, and `NoteEditorScreen.guardedBack`
-     * reads *that* field — not `DraftUiState.isDirty`. The editor stays editable while
+     * `NoteEditor.onSaved` clears `Editing.isDirty`, and the closing write reads
+     * *that* field — not `DraftUiState.isDirty`. The editor stays editable while
      * `persist()` suspends, so text typed during the write used to have its dirty flag
-     * wiped by the hook: Back navigated away without asking, and the keystrokes were
-     * lost. The base class's own checkpoint cannot prevent that — the flag lives in the
-     * draft, and only the subclass writes it.
+     * wiped by the hook: the editor believed there was nothing to write, and the
+     * keystrokes were lost. The base class's own checkpoint cannot prevent that — the flag
+     * lives in the draft, and only the subclass writes it.
      */
     @Test
     fun `a save does not clear the dirty flag of text typed while it was writing`() =
@@ -552,8 +578,8 @@ class NoteEditorTest {
             assertEquals("<p>typed during the save</p>", state.html.value)
             assertTrue(
                 state.isDirty,
-                "the back guard reads this flag: clearing it for unstored text navigates away " +
-                    "without asking, and the note loses the keystrokes",
+                "the closing write reads this flag: clearing it for unstored text leaves the " +
+                    "note without the keystrokes",
             )
         }
 
@@ -612,9 +638,11 @@ class NoteEditorTest {
         }
 
     /**
-     * An explicit save is the checkpoint. Closing the editor discards back to it —
-     * so the text that was saved stays, and the text the editor was opened with
-     * does not come back over it.
+     * An explicit save is the checkpoint, and closing keeps what was saved.
+     *
+     * The closing write does not bring the text the editor was opened with back over
+     * the saved text: the note holds the text that was saved, and the editor holds
+     * the same.
      */
     @Test
     fun `after an explicit save, closing the editor keeps the saved text`() =
