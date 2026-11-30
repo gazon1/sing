@@ -185,7 +185,7 @@ preview — so such a screen stays non-predictive.
 |---|---|---|
 | Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in `BeforePopActions` | **yes** |
 | Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no (a question has no preview) |
-| Note editor (`NoteEditorScreen`) | `onBack()` — the closing write rides along on `PersistenceScope` | no (the screen answers the press itself) |
+| Note editor (`NoteEditorScreen`) | `onBack()` — the closing write happens before the pop | no (the screen answers the press itself) |
 | Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
 | Saved agenda (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no (same) |
 | Search (`SearchScreen`) | `navigator.back()` behind `ImeAwareBackHandler` | no — not migrated yet (#3301) |
@@ -204,9 +204,11 @@ write that lands after its screen is gone reports to nobody.
 
 The note editor closes the same way (#2724). It has no "discard" question to ask:
 the editor *is* the note — it autosaves into it — so leaving it writes what is on
-screen rather than dropping it, and that write rides on `PersistenceScope` for the
-same reason the task detail's flush does. The question used to sit in front of the
-back press, and it asked about text that was about to be written anyway.
+screen rather than dropping it. The write happens **before** the pop, not on a scope
+that outlives it: the editor stays open while the write is decided, so a failed write
+is something the user sees (with the text still on screen) and can retry with the next
+back press. The question used to sit in front of the back press, and it asked about
+text that was about to be written anyway.
 
 On a task in a series the flush writes both fields as two series writes, and both
 are launched at once. `UpdateTaskSeriesUseCase` serialises its read-modify-write

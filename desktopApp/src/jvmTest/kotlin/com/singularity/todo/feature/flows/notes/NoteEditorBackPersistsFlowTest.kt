@@ -62,10 +62,9 @@ class NoteEditorBackPersistsFlowTest {
 
             // And the note holds the body that was on screen a moment ago.
             val repository = koin.get<NotesRepository>()
-            // The closing write runs on the application's persistence scope — a scope
-            // that outlives the screen — and the debounce in front of it is real time:
-            // a suspending timeout on the test's virtual clock fires long before the
-            // write could happen. The wait therefore runs on a real dispatcher.
+            // The closing write happens *before* the editor is left, on the editor's own
+            // scope — the screen pops only once that write succeeded. The debounce in
+            // front of it is real time, and the wait therefore runs on a real dispatcher.
             var lastSeen: String? = null
             val body =
                 withContext(Dispatchers.Default) {

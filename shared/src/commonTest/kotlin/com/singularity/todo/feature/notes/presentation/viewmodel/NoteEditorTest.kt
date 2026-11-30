@@ -5,7 +5,6 @@ package com.singularity.todo.feature.notes.presentation.viewmodel
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.notes.EditorState
 import com.singularity.todo.feature.notes.Note
@@ -26,11 +25,9 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -89,9 +86,6 @@ class NoteEditorTest {
     private fun createVm(
         notesRepo: FakeNotesRepository = FakeNotesRepository(),
         scope: CoroutineScope,
-        // The scope that owns the write a close owes. It outlives the editor, so it
-        // is not the editor's own scope by default in the test that proves it.
-        persistence: PersistenceScope = PersistenceScope(scope),
     ): NoteEditor {
         val clock = FakeClock()
         val currentUser = FakeProfileAwareCurrentUser()
@@ -110,7 +104,6 @@ class NoteEditorTest {
             // The same fixed clock the proposal fixture uses, so an AI proposal's
             // `modified` stamp is a value this test can assert (#91).
             clock = clock,
-            persistence = persistence,
             scope = AutoCloseableCoroutineScope(scope.coroutineContext),
         )
     }
@@ -305,24 +298,24 @@ class NoteEditorTest {
      * The body typed inside the autosave's debounce window used to be dropped: the
      * editor reverted the draft to the last checkpoint, and the pending autosave
      * then wrote the *old* body over the new one. Closing now writes what the user
-     * typed, and the write runs on the application's persistence scope — the pop
-     * that leaves the screen destroys the ViewModel, and a write on the ViewModel's
-     * own scope would be cancelled by that very pop.
+     * typed — and the screen leaves only after that write succeeded, so the write
+     * cannot be cancelled by the pop that asked for it.
      */
     @Test
     fun `closing the editor inside the autosave debounce writes the typed body`() =
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
-            // The editor's own scope, so the test can cancel it the way the pop does.
-            val editorScope = CoroutineScope(StandardTestDispatcher(testScheduler))
-            val vm =
-                createVm(
-                    notesRepo = notesRepo,
-                    scope = editorScope,
-                    // The application's scope: the closing write outlives the editor.
-                    persistence = PersistenceScope(backgroundScope),
-                )
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val left = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events
+                        .filterIsInstance<NotesUiEvent.NavigateBack>()
+                        .collect { left += it }
+                }
+            runCurrent() // ensure the collector is subscribed before the close
 
             vm.openEditor(testNote.id.value)
             advanceTimeBy(1_000)
@@ -337,11 +330,6 @@ class NoteEditorTest {
             assertTrue(dirtyState.isDirty)
 
             vm.closeEditor()
-
-            // The pop destroys the ViewModel: its scope is cancelled right here.
-            editorScope.cancel()
-
-            // The closing write runs on the persistence scope, so it still happens.
             runCurrent()
 
             assertEquals(
@@ -349,6 +337,60 @@ class NoteEditorTest {
                 notesRepo.notes[testNote.id.value]?.bodyHtml,
                 "the body typed inside the debounce window is written when the editor closes",
             )
+            assertEquals(
+                1,
+                left.size,
+                "the editor leaves only after the closing write succeeded",
+            )
+            job.cancel()
+        }
+
+    /**
+     * A closing write that fails must not take the text with it.
+     *
+     * The write happens before the screen leaves, so a failure can still be reported
+     * to a user who still sees what they typed — and the next back press writes
+     * again. The alternative, a write on a scope that outlives the screen, could
+     * only log the failure: the screen was already gone and the text was already
+     * lost.
+     */
+    @Test
+    fun `a failed closing write keeps the editor open with the typed text`() =
+        runTest {
+            val notesRepo = FakeNotesRepository()
+            notesRepo.seed(testNote)
+            notesRepo.updateContentOverride = Result.failure(IllegalStateException("storage is full"))
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val events = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events.collect { events += it }
+                }
+            runCurrent()
+
+            vm.openEditor(testNote.id.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Text that must survive</p>"))
+            runCurrent()
+
+            vm.closeEditor()
+            runCurrent()
+
+            assertTrue(
+                events.none { it is NotesUiEvent.NavigateBack },
+                "the editor must not leave over a write that failed",
+            )
+            assertTrue(
+                events.any { it is NotesUiEvent.SaveFailed },
+                "the failed write is reported to the user",
+            )
+            val state = vm.stateFlow.value.draft
+            assertIs<EditorState.Editing>(state)
+            assertTrue(state.isDirty, "the text is still the user's to retry with")
+            job.cancel()
         }
 
     @Test

@@ -200,11 +200,27 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * have changed what the draft says — a note this editor created now exists — and
      * a write built from the copy taken before the lock would create it a second time.
      *
-     * This is the write a navigation owes: the screen that holds the draft is
-     * destroyed by the very pop that asks for the write, so the caller runs it on a
-     * scope that outlives the screen.
+     * This is the write a navigation owes: the screen that holds the draft asks for
+     * the write *before* it leaves, so the write happens while the draft is still
+     * alive — a failed write can still be reported to the user, who still has the
+     * text on screen.
+     *
+     * The result is an [Either], never an exception: [persist] is an open function
+     * and an implementation may satisfy it by throwing rather than by returning
+     * [Either.Left]. A throw that escaped here would cancel the caller's coroutine
+     * and the write would fail silently — the same hole [save] closes with its own
+     * catch. Cancellation still propagates: a cancelled write is not a failed write.
      */
-    protected suspend fun writeNow(): Either<AppError, Unit> = writeLock.withLock { persist(draftState.value) }
+    @Suppress("TooGenericExceptionCaught") // a write must not lose the user's work silently
+    protected suspend fun writeNow(): Either<AppError, Unit> =
+        try {
+            writeLock.withLock { persist(draftState.value) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.e(e) { "write failed: ${e.toMessage()}" }
+            Either.Left(AppError.Persistence(e.toMessage(), code = "draft.write_failed", cause = e))
+        }
 
     /** Current draft value. Use inside [updateDraft] transforms. */
     protected val draft: D get() = draftState.value

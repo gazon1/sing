@@ -6,6 +6,9 @@ import com.singularity.todo.feature.notes.NotesUiEvent
 /**
  * Maps [NotesUiEvent] to [Notification] for [NotificationHost].
  * Events that have no user-visible notification map to [Notification.None].
+ *
+ * [NotesUiEvent.NavigateBack] is the editor's "the write succeeded, leave" — it
+ * reaches the screen's `onNavigateBack`, which pops.
  */
 fun NotesUiEvent.toNotification(): Notification =
     when (this) {
@@ -13,7 +16,7 @@ fun NotesUiEvent.toNotification(): Notification =
         is NotesUiEvent.SaveFailed -> Notification.Error(message)
         is NotesUiEvent.Error -> Notification.Error(message)
         is NotesUiEvent.NavigateToEditor -> Notification.None
-        NotesUiEvent.NavigateBack -> Notification.None
+        NotesUiEvent.NavigateBack -> Notification.NavigateBack
         NotesUiEvent.SavedPulse -> Notification.None
         is NotesUiEvent.UndoDelete -> Notification.None
     }

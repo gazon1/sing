@@ -5,7 +5,6 @@ package com.singularity.todo.feature.notes.presentation.viewmodel
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.notes.EditorState
 import com.singularity.todo.feature.notes.Note
@@ -86,7 +85,6 @@ class NoteEditorLogbookAttachmentTest {
             currentUser = currentUser,
             clock = clock,
             scope = AutoCloseableCoroutineScope(scope.coroutineContext),
-            persistence = PersistenceScope(scope),
         )
     }
 

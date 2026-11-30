@@ -1,7 +1,6 @@
 package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.feature.ai.use_cases.ExtractActionsUseCase
 import com.singularity.todo.feature.ai.use_cases.ImproveNoteUseCase
@@ -102,9 +101,6 @@ fun notesModule(): org.koin.core.module.Module =
                 log = get<Logger>(),
                 currentUser = get<ProfileAwareCurrentUser>(),
                 clock = get<Clock>(),
-                // The write that a back press owes: it has to outlive the pop that
-                // destroys this ViewModel (#2724).
-                persistence = get<PersistenceScope>(),
                 // scope omitted — the default derives its failure policy from crashReporter
                 crashReporter = get<CrashReportingPort>(),
             )

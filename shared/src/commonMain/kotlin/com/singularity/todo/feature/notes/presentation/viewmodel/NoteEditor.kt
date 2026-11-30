@@ -2,7 +2,6 @@ package com.singularity.todo.feature.notes.presentation.viewmodel
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.Either
 import com.singularity.todo.core.error.toMessage
@@ -66,8 +65,6 @@ import kotlin.time.Clock
  * @param idGen For generating note IDs on create.
  * @param ai AI improve / action controller.
  * @param log Logger.
- * @param persistence The scope that owns the write a navigation owes — see the
- *   constructor's own note.
  * @param scope Coroutine scope (lifecycle-owned).
  */
 internal class NoteEditor(
@@ -82,19 +79,6 @@ internal class NoteEditor(
     // was a value no test could choose, and a proposal's timestamp is exactly the
     // kind of thing a test wants to assert (#91).
     private val clock: Clock,
-    /**
-     * The scope that owns the write a navigation owes.
-     *
-     * The editor is closed by a pop, and the pop destroys this ViewModel — so a write
-     * on the ViewModel's own scope would be cancelled by the very pop that asked for
-     * it, and the text the user typed would be lost (#2724). The application's
-     * persistence scope owns that write instead.
-     *
-     * Required, and not defaulted: a default would build a scope here that nothing
-     * owns and nobody cancels, and the ownership of that scope would be invisible at
-     * every other place that constructs an editor.
-     */
-    private val persistence: PersistenceScope,
     crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     // Derived from crashReporter rather than a bare factory call: a coroutine launched on
     // this scope whose body throws with no handler escalates to the platform's
@@ -489,51 +473,73 @@ internal class NoteEditor(
 
     // ─── Cleanup ─────────────────────────────────────────────────────────
 
+    /**
+     * True while a closing write is in flight.
+     *
+     * The close is a write, and the write is what decides whether the editor may be
+     * left: a second close pressed while the first write is still running must not
+     * start a second write — the first one already decided what leaves the screen.
+     */
+    private var closing = false
+
+    /**
+     * Closes the editor by writing what is on screen.
+     *
+     * The editor autosaves, so the text on screen *is* the note: throwing it away on
+     * the way out is what made the back gesture lose a body typed inside the
+     * autosave's debounce window (#2724). What the editor holds is written instead.
+     *
+     * The write happens **before** the editor is left, and the screen leaves only
+     * after it succeeded:
+     *
+     * - A failed write is not a lost text. The editor stays open, the user still
+     *   sees what they typed, and the failure is reported — the next back press
+     *   writes again. A write on a scope that outlived the screen could only be
+     *   logged: the screen was already gone, and the text was already lost.
+     * - The write is the same writer the autosave uses, under the same lock — so a
+     *   body that is already being written cannot land after this one and overwrite
+     *   it.
+     */
     fun closeEditor() {
+        if (closing) return
         // The watcher must not re-seed an editor that is on its way out.
         _noteNotFound = false
         rewriteWatcher.stop()
-        // The draft is NOT discarded. The editor autosaves, so the text on screen is
-        // the note itself: throwing it away on the way out is what made the back
-        // gesture lose a body typed inside the autosave's debounce window (#2724).
-        // What the editor holds is written instead.
-        flushPendingEdits()
-    }
-
-    /**
-     * Writes the text the user typed, if the repository does not hold it yet.
-     *
-     * The write runs on the application's persistence scope: the pop that leaves this
-     * screen destroys this ViewModel, and a write on the screen's own scope would be
-     * cancelled by the very pop that asked for it (#2724).
-     *
-     * It is the same writer the autosave uses, under the same lock — so a body that
-     * is already being written cannot land after this one and overwrite it.
-     */
-    private fun flushPendingEdits() {
         val current = draft
-        if (!current.isDirty) return
-        persistence.scope.launch {
-            when (val outcome = writeNow()) {
-                is Either.Left -> {
-                    log.e(outcome.error.cause) {
-                        "the note editor's closing write failed: ${outcome.error.toMessage()}"
+        if (!current.isDirty) {
+            // The note already holds what the editor shows — there is nothing to
+            // write, so the editor may leave right away.
+            vmScope.launch { emit(NotesUiEvent.NavigateBack) }
+            return
+        }
+        closing = true
+        vmScope.launch {
+            try {
+                when (val outcome = writeNow()) {
+                    is Either.Left -> {
+                        log.e(outcome.error.cause) {
+                            "the note editor's closing write failed: ${outcome.error.toMessage()}"
+                        }
+                        emit(NotesUiEvent.SaveFailed(outcome.error.toMessage("Save failed")))
                     }
-                }
 
-                is Either.Right -> {
-                    // The text is on disk: the note exists and holds what the user
-                    // typed. The flags say so, so a write that comes later — the
-                    // autosave the debounce still holds — updates the note instead of
-                    // creating it a second time.
-                    val unchangedSinceWrite = draft == current
-                    updateDraft {
-                        it.copy(
-                            isDirty = if (unchangedSinceWrite) false else it.isDirty,
-                            isNew = false,
-                        )
+                    is Either.Right -> {
+                        // The text is on disk: the note exists and holds what the user
+                        // typed. The flags say so, so a write that comes later — the
+                        // autosave the debounce still holds — updates the note instead
+                        // of creating it a second time.
+                        val unchangedSinceWrite = draft == current
+                        updateDraft {
+                            it.copy(
+                                isDirty = if (unchangedSinceWrite) false else it.isDirty,
+                                isNew = false,
+                            )
+                        }
+                        emit(NotesUiEvent.NavigateBack)
                     }
                 }
+            } finally {
+                closing = false
             }
         }
     }

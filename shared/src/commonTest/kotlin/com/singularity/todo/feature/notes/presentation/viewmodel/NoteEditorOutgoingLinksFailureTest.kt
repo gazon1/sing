@@ -5,7 +5,6 @@ package com.singularity.todo.feature.notes.presentation.viewmodel
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.notes.Note
@@ -122,7 +121,6 @@ class NoteEditorOutgoingLinksFailureTest {
             currentUser = currentUser,
             clock = clock,
             scope = AutoCloseableCoroutineScope(scope.coroutineContext),
-            persistence = PersistenceScope(scope),
         )
     }
 
