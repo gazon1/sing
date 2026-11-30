@@ -112,12 +112,22 @@ after that write succeeded. The discard question is gone from this screen.**
     what tells the two cases apart.
   - The handle is filled by the bridge and released when the field leaves the
     composition, so a flush after the screen is gone pushes nothing.
-- The writer owns the fact that the note **exists**. `AutosaveContext` carries a
-  `noteCreated` flag, set under the writer's lock right after a successful
-  create, and a write creates the note only when the draft says "new" *and* the
-  writer has not created it yet. The draft's `isNew` flag is cleared later, by
-  the save hook, and cannot be the truth: it is cleared outside the lock, so a
-  write that queued behind the save read a draft that still said "new".
+- The writer owns the fact that the note **exists**. `AutosaveContext` carries the
+  ids of the notes this writer created, set under the writer's lock right after a
+  successful create, and a write creates the note only when the draft says "new"
+  *and* the writer has not created it yet. The draft's `isNew` flag is cleared
+  later, by the save hook, and cannot be the truth: it is cleared outside the lock,
+  so a write that queued behind the save read a draft that still said "new".
+  - The bookkeeping is keyed by the note's id, not a single flag. One writer can
+    hold two editing sessions in turn — a new note, then another — and a creation
+    that completes late must mark *its own* note. A single flag would let the first
+    note's late creation mark the second note as created, and the second note's
+    write would then update a row that was never created.
+- The save hooks speak about the note they wrote. `onSaved` and `onAutosaved` clear
+  the live draft's `isNew` and `isDirty` only when the live draft is the note the
+  write was about; a write that finished after the editor moved on to another note
+  says nothing about that note. The base class states the same rule for the hooks
+  it calls: a hook may speak about the draft it was given, never about the live one.
 - `NoteEditorScreen` has no dialog, no `isDirty` check and no
   `DiscardChangesDialog`. The task create editor and the project editor keep
   theirs: their drafts are *not* the entity, so there is something there to
@@ -153,7 +163,9 @@ the shape the bug had.
   for at the moment the screen writes the draft, so it cannot be "one frame
   late" the way the awaited push was.
 - A note is created **once**. A save and a close at the same moment, or a close
-  that queued behind a save, no longer creates the note a second time.
+  that queued behind a save, no longer creates the note a second time. The
+  bookkeeping is per note, so a second note is created even while the first one's
+  creation is still in flight.
 - A failed write is a visible failure, not a lost text: the editor stays open,
   the user still sees what they typed, and the next back press retries.
 - `NoteEditor` does **not** require a `PersistenceScope` any more, and
@@ -170,8 +182,9 @@ the shape the bug had.
   `closing the editor inside the autosave debounce writes the typed body`,
   which asserts the repository holds the typed body after the close, plus
   `a failed closing write keeps the editor open with the typed text`,
-  `a keystroke during the closing write is written before the editor leaves` and
-  `a save and a close at the same moment create the note once`.
+  `a keystroke during the closing write is written before the editor leaves`,
+  `a save and a close at the same moment create the note once` and
+  `a second new note is created even when the first creation is still in flight`.
 - The shared bridge grew one overload and one handle
   (`TextFieldFlush`); `TextFieldStateBridgeTest` pins the guard that decides
   whether an on-demand push goes out, and `TextFieldStateBridgeUiTest` pins

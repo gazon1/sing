@@ -133,16 +133,22 @@ internal class NoteEditor(
         val log: Logger,
     ) {
         /**
-         * True once this writer has created the note in the store.
+         * The ids of the notes this writer created in the store.
          *
          * The fact belongs to the writer, not to the draft. The draft's `isNew` flag
          * is cleared by the *save hook*, which runs after the write gave the lock
          * back — so a write that queued behind that save read a draft that still
          * said "new" and created the note a second time. The writer knows what it
-         * created, and the two writers are serialised by the same lock, so the flag
-         * cannot disagree with the store.
+         * created, and the two writers are serialised by the same lock, so the
+         * bookkeeping cannot disagree with the store.
+         *
+         * The bookkeeping is keyed by the note's id, not a single flag: one writer can
+         * hold two editing sessions in turn — a new note, then another — and a
+         * creation that completes late must mark *its own* note. A single flag would
+         * let the first note's late creation mark the second note as created, and the
+         * second note would then be written with an UPDATE that finds nothing.
          */
-        var noteCreated: Boolean = false
+        val createdNoteIds: MutableSet<String> = mutableSetOf()
     }
 
     /** The writer's dependencies, for the code paths that write outside the autosave lambda. */
@@ -189,8 +195,8 @@ internal class NoteEditor(
             // leaving baseline at the empty initial draft — closeEditor (discard)
             // would then revert to an empty editor instead of the opened note.
             //
-            // The note exists: the writer updates it, it never creates it.
-            autosaveCtx.noteCreated = true
+            // The note exists: the draft says so (`isNew = false`), so the writer
+            // updates it and never creates it.
             open(opened)
             updateDraft { opened }
             rewriteWatcher.start(NoteId.fromString(noteId), { draft }) { note, html ->
@@ -220,8 +226,8 @@ internal class NoteEditor(
      */
     fun createNote(): String {
         _noteNotFound = false
-        // A new note, a new id: nothing has been created for it yet.
-        autosaveCtx.noteCreated = false
+        // A new note, a new id: the writer has created nothing for it yet, and the
+        // id says which creation the writer is talking about.
         val id = NoteId.fromString(idGen.next())
         val draft =
             Editing(
@@ -274,11 +280,22 @@ internal class NoteEditor(
         //   field, so clearing it for later text would leave the note without the
         //   keystrokes.
         //
+        // The flags are cleared for the note the write was about. The live draft may be
+        // another note — the editor can start a second note while the first is still
+        // being written — and this save says nothing about it: clearing *its* `isNew`
+        // would tell the writer that a note it never created exists.
+        //
         // The returned value is computed from [saved] for the same reason — the base
         // checkpoints it, and the live draft is not what the save wrote.
         val adjusted = saved.copy(isDirty = false, isNew = false)
         val unchangedSinceWrite = draft == saved
-        updateDraft { it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false) }
+        updateDraft {
+            if (it.id != saved.id) {
+                it
+            } else {
+                it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false)
+            }
+        }
         emit(NotesUiEvent.SavedPulse)
         return adjusted
     }
@@ -310,9 +327,16 @@ internal class NoteEditor(
         // `isNew` is false unconditionally, for the reason [onSaved] documents: the note
         // exists now, and a keystroke during the write must not make the next save create
         // it again. `isDirty` only when the live draft is still the one that was written.
+        //
+        // Both flags are cleared for the note the write was about. The live draft may be
+        // another note, and this write says nothing about it.
         val unchangedSinceWrite = draft == current
         updateDraft {
-            it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false)
+            if (it.id != current.id) {
+                it
+            } else {
+                it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false)
+            }
         }
     }
 
@@ -611,9 +635,10 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
     // The draft's `isNew` flag alone cannot decide this: it is cleared by the save
     // hook, which runs after the write gave the lock back, so a write that queued
     // behind that save would read a draft that still says "new" and create the note
-    // a second time. The writer's own flag is the truth: it created the note, so it
-    // knows.
-    val isCreate = draft.isNew && !noteCreated
+    // a second time. The writer's own bookkeeping is the truth: it created the note,
+    // so it knows — and the bookkeeping is keyed by the note's id, so a creation
+    // that completes late marks its own note and not the one being edited now.
+    val isCreate = draft.isNew && draft.id !in createdNoteIds
     val written =
         if (isCreate) {
             val taskId = draft.taskId
@@ -647,10 +672,11 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
     if (writeFailure != null) {
         return Either.Left(AppError.Persistence(writeFailure.toMessage(), code = "notes.editor.persist_failed"))
     }
-    // The note exists now. The flag is set here, under the writer's lock, and not by
-    // the save hook: the hook runs later and may be overtaken by the next write.
+    // The note exists now. The bookkeeping is set here, under the writer's lock, and
+    // not by the save hook: the hook runs later and may be overtaken by the next
+    // write. It is keyed by the note's id, so it marks this note and no other.
     if (isCreate) {
-        noteCreated = true
+        createdNoteIds += draft.id
     }
     // Extract outgoing links from the rendered HTML and persist them.
     // This is the write path for the backlinks feature: without this, outgoing_links
