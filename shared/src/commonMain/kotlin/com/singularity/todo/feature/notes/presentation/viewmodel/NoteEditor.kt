@@ -560,7 +560,7 @@ internal class NoteEditor(
         closing = true
         vmScope.launch {
             try {
-                when (val outcome = writeNowAndClose { written, live -> live.sameContentAs(written) }) {
+                when (val outcome = writeNowAndClose { written, live -> live.sameNoteContentAs(written) }) {
                     is Either.Left -> {
                         log.e(outcome.error.cause) {
                             "the note editor's closing write failed: ${outcome.error.toMessage()}"
@@ -581,7 +581,7 @@ internal class NoteEditor(
                         rewriteWatcher.stop()
                         updateDraft {
                             it.copy(
-                                isDirty = if (it.sameContentAs(written)) false else it.isDirty,
+                                isDirty = if (it.sameNoteContentAs(written)) false else it.isDirty,
                             )
                         }
                         emit(NotesUiEvent.NavigateBack)
@@ -691,11 +691,17 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
 }
 
 /**
- * Whether two drafts hold the same **content** — the text a write stores.
+ * Whether two drafts speak about the same note **and** hold the same content.
+ *
+ * The identity is part of the answer. Two notes can hold the same text — the user
+ * opened a second note with the same title and body while the first one was being
+ * written — and a comparison that only looked at the text would call the second note
+ * *settled*: the closing write would stop without writing it, and the editor would
+ * leave with that note's edits unwritten.
  *
  * The flags are not content: a write clears `isNew` and `isDirty`, so comparing whole
  * drafts would never match the draft that was written, and the caller would read every
  * write as a change.
  */
-private fun Editing.sameContentAs(other: Editing): Boolean =
-    title.value == other.title.value && html.value == other.html.value
+private fun Editing.sameNoteContentAs(other: Editing): Boolean =
+    id == other.id && title.value == other.title.value && html.value == other.html.value

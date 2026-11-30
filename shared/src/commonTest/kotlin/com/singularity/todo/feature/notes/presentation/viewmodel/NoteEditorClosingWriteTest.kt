@@ -9,6 +9,7 @@ import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.NotesUiEvent
+import com.singularity.todo.feature.notes.domain.NoteContentMapper
 import com.singularity.todo.feature.notes.domain.editor.NoteAiController
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
@@ -54,6 +55,25 @@ class NoteEditorClosingWriteTest {
             userId = testUserId,
             title = "Test Note",
             bodyHtml = "<p>Hello world</p>",
+            wordCount = 2,
+            charCount = 11,
+            createdAt = Clock.System.now(),
+            updatedAt = Clock.System.now(),
+        )
+
+    /**
+     * A second note that holds the same text as [testNote] once it is edited.
+     *
+     * Its body is stored as markdown, so the editor shows html the store does not
+     * hold yet — the write is what puts it there.
+     */
+    private val twinNote =
+        Note(
+            id = NoteId("note-2"),
+            userId = testUserId,
+            title = "Shared",
+            bodyMarkdown = "Hello world",
+            bodyHtml = null,
             wordCount = 2,
             charCount = 11,
             createdAt = Clock.System.now(),
@@ -171,6 +191,58 @@ class NoteEditorClosingWriteTest {
                 listOf("Test Note", "first", "second"),
                 notesRepo.writes.toList(),
                 "nothing lands after the closing write",
+            )
+        }
+
+    /**
+     * A second note with the same text is not settled by the first note's closing write.
+     *
+     * The closing write compares the draft it wrote with the draft on screen to decide
+     * whether it may stop. Two notes can hold the same text, so the comparison has to
+     * ask about the *note* as well: a comparison that only looked at the text called
+     * the second note settled, and the editor left without writing it.
+     */
+    @Test
+    fun `a second note with the same text is not settled by the first note's closing write`() =
+        runTest {
+            // The twin keeps its text as markdown: the editor shows the html, and the
+            // write puts the html into the store — that is where the difference shows.
+            val sharedHtml = NoteContentMapper.toHtml("Hello world")
+            val notesRepo = BlockingNotesRepository()
+            notesRepo.seed(testNote.copy(bodyHtml = sharedHtml))
+            notesRepo.seed(twinNote)
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            runCurrent()
+
+            vm.openEditor(testNote.id.value)
+            runCurrent()
+
+            // The user renames the note: the draft is dirty, and the debounce has not
+            // fired yet.
+            vm.onIntent(NotesEditorIntent.EditTitle(twinNote.title))
+            runCurrent()
+
+            // From now on a write waits in the repository: the closing write will be in
+            // flight when the editor moves on to the second note.
+            notesRepo.gate = CompletableDeferred()
+
+            vm.closeEditor()
+            runCurrent()
+            notesRepo.writeStarted.await()
+
+            // While the closing write is in flight, the editor holds another note —
+            // one with the same text.
+            vm.openEditor(twinNote.id.value)
+            runCurrent()
+
+            // The closing write lands.
+            notesRepo.gate?.complete(Unit)
+            runCurrent()
+
+            assertEquals(
+                sharedHtml,
+                notesRepo.notes[twinNote.id.value]?.bodyHtml,
+                "the note the editor holds is written, even when its text equals the note that was written",
             )
         }
 }

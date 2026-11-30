@@ -87,7 +87,12 @@ after that write succeeded. The discard question is gone from this screen.**
   - The settle question is a **content** question, and the base class cannot
     answer it: a write clears the flags, so comparing whole drafts would read
     every write as a change. The caller supplies the predicate — the note
-    editor compares the title and the body.
+    editor compares the title, the body **and the note's id**.
+  - The identity is part of the answer. Two notes can hold the same text — the
+    user opened a second note with the same title and body while the first one
+    was being written — and a comparison that only looked at the text called the
+    second note *settled*: the closing write stopped without writing it, and the
+    editor left with that note's text unwritten. "Same text" is not "same note".
 - The write is the same writer the autosave uses, under the same lock. The base
   class gained one `protected` seam for it — `writeNowAndClose()` — which takes
   `writeLock` and reads the draft *inside* the lock: a write already in flight
