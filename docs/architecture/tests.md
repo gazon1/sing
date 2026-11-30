@@ -22,8 +22,9 @@
 Каждый тестовый класс в source set, который фильтруется по тегам, обязан иметь `@Tag`,
 иначе
 `-Ptest.population=fast` в CI (и `-Ptest.population=full` в ночном прогоне) молча его
-исключит (`TestTagCoverageTest`). Правило действует для `commonTest`, `jvmTest` и
-`desktopApp/src/jvmTest`; `androidHostTest` и приборные `androidTest` — JUnit 4, у них
+исключит (`TestTagCoverageTest`). Правило действует для `commonTest`, `jvmTest`,
+`desktopApp/src/jvmTest` и `mcp-server/src/test`; `androidHostTest` и приборные `androidTest` —
+JUnit 4, у них
 тегов нет (раздел «Хост-тесты Android — JUnit 4» ниже).
 **`slow` = класс
 пересекает границу процесса** (Compose-харнесс, реальный файл/БД/часы, Konsist-скан, spawn),
@@ -112,6 +113,7 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 | `commonTest` | `:shared` | pure-Kotlin тесты: харнесс VM (`testVm`), `awaitState`, `TestVmContext` | отдельной задачи нет — выполняется внутри `:shared:jvmTest` |
 | `jvmTest` | `:shared` | Room + SQLite, фикстура БД, Konsist-гейты | `:shared:jvmTest` |
 | `jvmTest` | `:desktopApp` | Compose Multiplatform UI-тесты (харнесс `runDesktopAppTest`) | `:desktopApp:test` |
+| `test` | `:mcp-server` | MCP-сервер: CLI stdout, конфиг inspector host, end-to-end | `:mcp-server:test` |
 | `androidHostTest` | `:shared` | Android-порты на JVM: Robolectric, где нужен фреймворк, и JUnit 4 — где не нужен | `:shared:testAndroidHostTest` |
 | `androidTest` | `:androidApp` | приборные тесты на устройстве/эмуляторе | `:androidApp:connectedDebugAndroidTest` |
 | `Maestro/flows` | — | потоки устройства | `maestro:flows` |
@@ -139,7 +141,7 @@ Jupiter уже умеет то, что чаще всего пишут рукам
 
 | Идиома | Для чего | Правило проекта |
 |---|---|---|
-| `@Tag("fast")` / `@Tag("slow")` | выбор прогона | обязателен для каждого тестового класса в source set, который фильтруется по тегам (`commonTest`, `jvmTest`, `desktopApp/src/jvmTest`); в JUnit 4 source set'ах (`androidHostTest`, приборные `androidTest`) тегов нет; `slow` — «пересекает границу процесса», а не «долгий» |
+| `@Tag("fast")` / `@Tag("slow")` | выбор прогона | обязателен для каждого тестового класса в source set, который фильтруется по тегам (`commonTest`, `jvmTest`, `desktopApp/src/jvmTest`, `mcp-server/src/test`); в JUnit 4 source set'ах (`androidHostTest`, приборные `androidTest`) тегов нет; `slow` — «пересекает границу процесса», а не «долгий» |
 | `@ParameterizedTest` | один и тот же сценарий на разных данных | один метод — много кейсов; не заводить копию метода под каждый набор |
 | `@Nested` | семейство кейсов одного объекта | когда у одного класса есть «свои» сценарии, а не второй независимый класс |
 | `@TempDir` | обычные временные файлы | **не** для базы: у БД свой владелец, `DatabaseTestFixture` |
