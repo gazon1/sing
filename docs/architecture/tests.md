@@ -111,7 +111,8 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 | Source set | Модуль | Что в нём | Задача |
 |---|---|---|---|
 | `commonTest` | `:shared` | pure-Kotlin тесты: харнесс VM (`testVm`), `awaitState`, `TestVmContext` | отдельной задачи нет — выполняется внутри `:shared:jvmTest` |
-| `jvmTest` | `:shared` | Room + SQLite, фикстура БД, Konsist-гейты | `:shared:jvmTest` |
+| `jvmTest` | `:shared` | Room + SQLite, фикстура БД | `:shared:jvmTest` |
+| `jvmTest` → `com.singularity.todo.arch` | `:shared` | арх-гейты, Konsist-скан | `:shared:archTest` |
 | `jvmTest` | `:desktopApp` | Compose Multiplatform UI-тесты (харнесс `runDesktopAppTest`) | `:desktopApp:test` |
 | `test` | `:mcp-server` | MCP-сервер: CLI stdout, конфиг inspector host, end-to-end | `:mcp-server:test` |
 | `androidHostTest` | `:shared` | Android-порты на JVM: Robolectric, где нужен фреймворк, и JUnit 4 — где не нужен | `:shared:testAndroidHostTest` |
