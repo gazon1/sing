@@ -16,7 +16,7 @@
 #
 # So the knowledge lives here, once, and both scripts read it.
 #
-# WHY WITHOUT GIT
+# WHY WITHOUT A REPOSITORY-RESOLVING GIT
 #
 # A checkout that Git already considers bare answers no questions:
 # `git rev-parse --show-toplevel` refuses in it, and the worktree that
@@ -32,10 +32,14 @@
 #     directory live — is named by the `commondir` file inside a linked
 #     worktree's git dir.
 #
-# The ONE git call is none: the shared config is read as the FILE it is, so a
-# checkout that git considers bare resolves exactly like any other — and the
-# bare flag is read from that file, which is what tells a bare repository
-# from a checkout whose bare flag was corrupted.
+# The ONE git call is `git config --file`, and it asks the FILE a question, not
+# the repository: it resolves no repository, reads no global and no system
+# config, and works in a checkout that git considers bare — which is the
+# checkout this file exists for. What it buys is git's OWN reading of a
+# config file: the LAST value of a repeated key, a key written without a
+# value is the boolean true, and `yes`, `on` and `1` are true as well. A
+# hand-written parser that disagrees with git about any of that is a migration
+# that acts on a different repository than the one git sees.
 #
 # The resolution is CWD-independent: the same checkout resolves the same way
 # from its root and from any subdirectory, because the walk upwards stops at
@@ -91,8 +95,11 @@
 #     own `config.worktree`, which is the same file the bare repository's own
 #     main entry would use. Writing `core.bare = false` there is what a
 #     broken ordinary checkout needs, and what would UN-BARE a bare
-#     repository. The two are told apart by the INDEX of the main entry: a
-#     work tree has one, the bare repository's own main entry has none.
+#     repository. The two are told apart by
+#     GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE — which asks where the caller stands,
+#     what the shared config says, and how the repository was created — and
+#     the root itself is empty when it cannot be found, which is not the same
+#     thing as the main entry being a bare repository.
 #
 # HOW IT IS CALLED
 #
@@ -141,48 +148,47 @@ git_layout_at_ceiling() {
     return 1
 }
 
-# git_layout_config_value <config file> <section> <key> — the value of a key
-# in a git config file, read from the FILE.
+# git_layout_config_value <config file> <section.key> — the value of a key in
+# a git config file, read with git's OWN parser.
 #
-# The file is read here rather than through `git config --file`, because this
-# file asks no git anything: a checkout that git considers bare must still be
-# resolvable, and this resolution is what the tools that repair such a
-# checkout rely on.
+# `git config --file` reads the FILE and nothing else: it resolves no
+# repository, reads no global and no system config, and works in a checkout
+# that git considers bare — the checkout this file exists for. So the value
+# is the one git itself would use: the LAST value of a repeated key, and a
+# key written without a value is the boolean true.
 #
-# The format is the one git writes: a section header, then `name = value`
-# lines. A comment starts with `#` or `;` at the beginning of a line, and a
-# value may be quoted.
+# It prints the value and returns 0; it returns 1 when the key is not set.
 git_layout_config_value() {
-    local file="$1" section="$2" key="$3"
-    local line current="" name value
+    local file="$1" key="$2"
     [[ -f "$file" ]] || return 1
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line#"${line%%[![:space:]]*}"}"
-        [[ -z "$line" || "$line" == "#"* || "$line" == ";"* ]] && continue
-        if [[ "$line" == "["*"]" ]]; then
-            current="${line#[}"
-            current="${current%]}"
-            current="${current%%[[:space:]]*}"
-            current="${current,,}"
-            continue
-        fi
-        [[ "$current" == "$section" ]] || continue
-        [[ "$line" == *=* ]] || continue
-        name="${line%%=*}"
-        name="${name%"${name##*[![:space:]]}"}"
-        [[ "${name,,}" == "$key" ]] || continue
-        value="${line#*=}"
-        value="${value#"${value%%[![:space:]]*}"}"
-        if [[ "$value" == \"* ]]; then
-            value="${value#\"}"
-            value="${value%%\"*}"
-        else
-            value="${value%"${value##*[![:space:]]}"}"
-        fi
-        printf '%s' "$value"
-        return 0
-    done < "$file"
-    return 1
+    git config --file "$file" --get "$key" 2>/dev/null
+}
+
+# git_layout_config_bool <config file> <section.key> — the value of a boolean
+# key, as git reads it: "true" or "false".
+#
+# The type is git's own conversion, so a key written without a value ("[core]
+# bare" on a line of its own) is the boolean true, and "yes", "on" and "1"
+# are true as well. It returns 1 when the key is not set at all, and a value
+# git cannot read as a boolean is a refusal (git's own error code) — not a
+# guess.
+git_layout_config_bool() {
+    local file="$1" key="$2"
+    [[ -f "$file" ]] || return 1
+    git config --file "$file" --type=bool --get "$key" 2>/dev/null
+}
+
+# git_layout_config_is_set <config file> <section.key> — whether a key is set
+# at all, whatever its value.
+#
+# The value does not matter here, only the presence: a key written without a
+# value ("[core] logallrefupdates" on a line of its own) is a key that is set,
+# and `--get` answers it with an empty line and exit code 0. It returns 1 when
+# the key is not set at all.
+git_layout_config_is_set() {
+    local file="$1" key="$2"
+    [[ -f "$file" ]] || return 1
+    git config --file "$file" --get "$key" >/dev/null 2>&1
 }
 
 # git_layout_git_dir_of <root> — the git dir the checkout at <root> uses.
@@ -335,18 +341,74 @@ git_layout_resolve() {
     #
     # That file is also where the bare repository's own main entry keeps its
     # settings, and a `core.bare = false` written there un-bares the
-    # repository for every worktree at once. The main entry is an ordinary
-    # checkout exactly when it has a working tree of its own — and the proof
-    # is the INDEX: only a work tree has one.
+    # repository for every worktree at once. So the question is: is the
+    # repository's MAIN entry an ordinary checkout, or is it the bare
+    # repository's own main entry?
     #
-    # So the main entry is the bare repository's own main entry when the
-    # shared config claims the repository is bare AND the main entry has no
-    # index. When the shared config does not claim that, git itself says the
-    # repository has a work tree.
+    # Three kinds of evidence answer it, strongest first:
+    #
+    #   1. WHERE THE CALLER STANDS. A directory that holds HEAD, objects/ and
+    #      refs/ IS the repository — the bare repository's own main entry, not
+    #      a work tree of it. A checkout whose `.git` is a directory IS a work
+    #      tree, and when that checkout IS the main entry (its git dir is the
+    #      common dir) then the main entry is a work tree, whatever the shared
+    #      config claims: a corrupted `core.bare = true` does not stop the
+    #      files from being there.
+    #
+    #   2. WHAT THE SHARED CONFIG SAYS. A repository that does not claim to
+    #      be bare has a work tree — that is git's own default, and the flag
+    #      is read with git's own parser, so a repeated key means the last
+    #      value, exactly as git reads it.
+    #
+    #   3. HOW THE REPOSITORY WAS CREATED. When the shared config DOES claim
+    #      the repository is bare, that claim is either true (a bare
+    #      repository) or corrupted (a checkout whose flag was broken). The
+    #      two are told apart by the traces they leave, and the shared config
+    #      holds both:
+    #
+    #        - the INDEX. A work tree that was used has one — it appears when
+    #          something is staged. A bare repository's main entry has none.
+    #          But a checkout that was initialized and never committed to has
+    #          none either, so the index alone cannot decide.
+    #
+    #        - core.logallrefupdates. Git writes this key when it creates a
+    #          repository WITH a work tree — `git init`, `git clone` and
+    #          `git init --separate-git-dir` all write it — and it does NOT
+    #          write it for a repository created without one: `git init
+    #          --bare`, `git clone --bare` and `git clone --mirror` leave the
+    #          key out (measured on git 2.56). The key is the repository's own
+    #          record of what it was created as, and it survives the
+    #          corruption: a checkout whose `core.bare` was set to true by
+    #          hand still records `logallrefupdates = true`.
+    #
+    #      So a repository that claims to be bare AND records reflogs is a
+    #      checkout with a broken flag, and the migration repairs it. A
+    #      repository that claims to be bare, has no index and records no
+    #      reflogs was created without a work tree: that is the bare
+    #      repository's own main entry, and it is left alone.
+    #
+    # The reading does not depend on WHERE the caller stands: what the main
+    # entry IS is a property of the repository, and a linked worktree asks
+    # about a main entry it cannot see.
     GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=true
-    shared_bare_value="$(git_layout_config_value "$GIT_LAYOUT_SHARED_CONFIG" core bare || true)"
-    if [[ "$shared_bare_value" == "true" && ! -f "$GIT_LAYOUT_COMMON_DIR/index" ]]; then
+    if [[ "$GIT_LAYOUT_ROOT_IS_GIT_DIR" == "true" ]]; then
+        # The caller stands IN the repository: this is the bare repository's
+        # own main entry — the repository, not a work tree of it.
         GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
+    else
+        shared_is_bare=false
+        if [[ "$(git_layout_config_bool "$GIT_LAYOUT_SHARED_CONFIG" core.bare || true)" == "true" ]]; then
+            shared_is_bare=true
+        fi
+        shared_records_reflogs=false
+        if git_layout_config_is_set "$GIT_LAYOUT_SHARED_CONFIG" core.logallrefupdates; then
+            shared_records_reflogs=true
+        fi
+        if [[ "$shared_is_bare" == "true" \
+            && ! -f "$GIT_LAYOUT_COMMON_DIR/index" \
+            && "$shared_records_reflogs" != "true" ]]; then
+            GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
+        fi
     fi
     if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" ]]; then
         for candidate in "${GIT_LAYOUT_CANONICAL_ROOTS[@]}"; do
