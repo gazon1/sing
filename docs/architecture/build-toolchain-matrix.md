@@ -24,7 +24,7 @@ Evidence checked on 2026-11-30:
 | Source | What it says | Link |
 |---|---|---|
 | Kotlin Multiplatform compatibility guide | Kotlin Multiplatform plugin 2.4.0-2.4.10: Gradle 7.6.3-9.5.0, AGP 8.5.2-9.1.0, Xcode 26.4. Kotlin 2.4.20-2.4.21: Gradle 7.6.3-9.7.0, AGP 8.5.2-9.3.1. | https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html |
-| AGP 9.5.0 release notes | AGP 9.5 default/minimum Gradle 9.6.0; JDK 17; SDK Build Tools 36.0.0. | https://developer.android.com/build/releases/agp-9-5-0-release-notes |
+| AGP 9.5.0 release notes | AGP 9.5 default/minimum Gradle 9.6.0; JDK 17; SDK Build Tools 36.0.0. Android publishes no separate 9.5.1 notes page — the 9.5.0 page carries the 9.5.1 fixes — so this is the release-notes source for the pinned AGP 9.5.1. | https://developer.android.com/build/releases/agp-9-5-0-release-notes |
 | KGP Gradle configuration docs | Kotlin Gradle plugin is applied through Gradle plugin DSL; project uses Kotlin/JVM/Multiplatform with AGP via version catalog. | https://kotlinlang.org/docs/gradle-configure-project.html |
 
 ## Contract decision

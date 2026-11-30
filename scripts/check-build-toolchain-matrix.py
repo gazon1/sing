@@ -67,6 +67,15 @@ MATRIX = ROOT / "docs/architecture/build-toolchain-matrix.md"
 KMP_COMPAT_URL = "https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html"
 AGP_RELEASE_NOTES_URL = "https://developer.android.com/build/releases/agp-9-5-0-release-notes"
 
+# The words an out-of-range matrix owes its reader. They are literals, not
+# synonyms: a matrix that says something close to them is a matrix that says
+# something else.
+REQUIRED_EXCEPTION_PHRASES = (
+    "outside the published Kotlin Multiplatform compatibility range",
+    "evidence-backed exception",
+    "not a claim of upstream support",
+)
+
 
 class Problem(Exception):
     pass
@@ -107,6 +116,44 @@ def _matrix_has(matrix: str, needle: str, label: str, problems: list[str]) -> No
         problems.append(f"{label}: matrix is missing `{needle}`")
 
 
+def _pinned_section(matrix: str) -> str:
+    """The matrix' pinned-versions section — the rows that claim what is pinned."""
+    parts = matrix.split("## Pinned versions", 1)
+    if len(parts) == 1:
+        return ""
+    return parts[1].split("\n## ", 1)[0]
+
+
+def _pinned_rows(matrix: str) -> dict[str, str]:
+    """The versions the pinned table declares, keyed by the component label.
+
+    A whole-document substring search is not a version check: "Kotlin 2.4.20"
+    appears in this matrix' own evidence row, so a catalog that moved to 2.4.20
+    would find its own number in the document and read as declared. Only the
+    pinned table says what is pinned.
+    """
+    rows: dict[str, str] = {}
+    for line in _pinned_section(matrix).splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        label, version = cells[0], cells[1].strip("`")
+        if not label or not re.fullmatch(r"[0-9][0-9A-Za-z.\-+]*", version):
+            continue
+        rows[label.lower()] = version
+    return rows
+
+
+def _pinned_version(rows: dict[str, str], keywords: tuple[str, ...]) -> str | None:
+    for label, version in rows.items():
+        if all(keyword in label for keyword in keywords):
+            return version
+    return None
+
+
 def check(verbose: bool = False) -> list[str]:
     problems: list[str] = []
     catalog = _read(CATALOG)
@@ -133,19 +180,32 @@ def check(verbose: bool = False) -> list[str]:
     if verbose:
         click.echo(f"kotlin={kotlin} agp={agp} gradle={gradle} kmp={kmp_id}:{kmp_version}")
 
-    for label, value in {
-        "Kotlin version": kotlin,
-        "AGP version": agp,
-        "Gradle wrapper version": gradle,
-        "Android KMP library plugin id": kmp_id,
-        "Android KMP library plugin version": kmp_version,
-    }.items():
-        _matrix_has(matrix, value, label, problems)
+    # The versions are checked against the pinned table below, exactly. A
+    # whole-document substring search is not a version check — the matrix'
+    # own evidence row names other Kotlin versions.
+    _matrix_has(matrix, kmp_id, "Android KMP library plugin id", problems)
 
     _matrix_has(matrix, KMP_COMPAT_URL, "KMP compatibility guide link", problems)
     _matrix_has(matrix, AGP_RELEASE_NOTES_URL, "AGP release notes link", problems)
     _matrix_has(matrix, "gradle/libs.versions.toml", "version catalog source", problems)
     _matrix_has(matrix, "gradle/wrapper/gradle-wrapper.properties", "wrapper source", problems)
+
+    # The pinned table is the claim; the catalog and the wrapper are the build.
+    # They have to agree, component by component.
+    rows = _pinned_rows(matrix)
+    for label, keywords, built in (
+        ("Kotlin Gradle Plugin", ("kotlin", "gradle plugin"), kotlin),
+        ("Android KMP library plugin", ("kmp", "plugin"), kmp_version),
+        ("Android Gradle Plugin", ("android", "gradle plugin"), agp),
+        ("Gradle wrapper", ("wrapper",), gradle),
+    ):
+        declared = _pinned_version(rows, keywords)
+        if declared is None:
+            problems.append(f"matrix pinned table has no row for the {label}")
+        elif declared != built:
+            problems.append(
+                f"matrix pinned table says {label} is {declared}, the build says {built}"
+            )
 
     # Published KMP compatibility range for Kotlin 2.4.0-2.4.10, as checked on
     # 2026-11-30 from the official Kotlin Multiplatform compatibility guide.
@@ -163,23 +223,20 @@ def check(verbose: bool = False) -> list[str]:
     gradle_ok = _in_range(gradle, published["gradle_min"], published["gradle_max"])
     agp_ok = _in_range(agp, published["agp_min"], published["agp_max"])
 
-    if in_kotlin_line and not (gradle_ok and agp_ok):
-        for phrase in ["outside the published Kotlin Multiplatform compatibility range", "evidence-backed exception"]:
+    # Every combination that is not inside the published range needs the same
+    # words — a Kotlin line the guide does not publish ranges for is out of
+    # range too, and the evidence-backed exception is what the matrix owes
+    # then. The rule is one rule, not one per branch.
+    if not (in_kotlin_line and gradle_ok and agp_ok):
+        for phrase in REQUIRED_EXCEPTION_PHRASES:
             if phrase.lower() not in matrix.lower():
                 problems.append(
-                    "Pinned Kotlin is in the 2.4.0-2.4.10 line but Gradle/AGP are outside the "
-                    f"published range ({published['gradle_min']}-{published['gradle_max']} / "
-                    f"{published['agp_min']}-{published['agp_max']}); matrix must record an explicit "
+                    "Pinned toolchain is outside the published Kotlin Multiplatform range "
+                    f"(Kotlin {published['kotlin_min']}-{published['kotlin_max']}, "
+                    f"Gradle {published['gradle_min']}-{published['gradle_max']}, "
+                    f"AGP {published['agp_min']}-{published['agp_max']}); matrix must record an "
                     f"evidence-backed exception containing: {phrase!r}"
                 )
-                break
-        if "not a claim of upstream support" not in matrix.lower():
-            problems.append(
-                "Out-of-range toolchain matrix must say it is not a claim of upstream support"
-            )
-
-    if not in_kotlin_line:
-        _matrix_has(matrix, "compatibility", "compatibility decision for non-2.4.10 Kotlin line", problems)
 
     return problems
 
