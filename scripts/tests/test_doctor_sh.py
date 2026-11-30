@@ -113,13 +113,13 @@ class DoctorShTest(unittest.TestCase):
         # A remote, so that the checkout is healthy in every other respect.
         _git('remote', 'add', 'origin', str(self.tmp / 'remote.git'), cwd=self.repo, env=self._env())
 
-        # A file and a commit: an ordinary checkout has an INDEX, and the index
-        # is what tells it apart from the bare repository's own main entry — a
-        # bare repository has none, because a work tree is what has an index.
-        # A repository with no commits has no index either, so the fixture
-        # would not be the checkout the doctor is written for: the corrupted
-        # bare flag of an empty repository is indistinguishable from the bare
-        # repository's own flag, and the doctor leaves both alone.
+        # A file and a commit: the doctor judges a checkout, and the fixture is
+        # one. The INDEX is not what tells a checkout from the bare
+        # repository's own main entry — a bare repository can have one too,
+        # and a checkout that was initialized and never staged anything has
+        # none. The SHAPE of the tree tells them apart: the fixture's own
+        # `.git` names the common dir, and the repository records how it was
+        # created (`core.logallrefupdates`, written by `git init`).
         (self.repo / 'README.md').write_text('# fixture\n', encoding='utf-8')
         _git('add', 'README.md', cwd=self.repo, env=self._env())
         _git(

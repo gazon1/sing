@@ -139,7 +139,8 @@ class MigrationFixture(unittest.TestCase):
     #: A commit is what gives an ordinary checkout its INDEX — and `git init`
     #: creates no index at all, so a repository that was initialized and never
     #: committed to has none. Both states are ordinary checkouts, and the
-    #: migration has to tell them from the bare repository's own main entry.
+    #: migration has to tell them from the bare repository's own main entry —
+    #: by the shape of the tree, not by the index.
     with_commit = True
 
     #: The name of the primary worktree's directory.
@@ -822,10 +823,13 @@ class EmptyCheckoutMigrationTest(MigrationFixture):
     on, the primary falls back to the shared `core.bare = true`, and the
     primary becomes a repository that refuses every command.
 
-    The name of the common dir says what the index cannot: git's own
-    convention is that a work tree's git dir is the `.git` directory inside
-    the work tree, and the bare repository's own main entry is a directory
-    that IS the repository, named whatever the operator chose.
+    The index says nothing about it either way — a bare repository can have
+    one too. What tells the empty checkout from the bare repository's own
+    main entry is the SHAPE of the tree: the checkout's own `.git` entry
+    names the common dir, and the bare repository's own main entry has no
+    such directory — together with the repository's own record of how it was
+    created (`core.logallrefupdates`, which `git init` writes and
+    `git init --bare` does not).
     """
 
     with_commit = False

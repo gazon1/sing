@@ -166,17 +166,24 @@ shared_bare_before="$(git config --file "$shared_config" --get core.bare || true
 # Is this the BARE REPOSITORY ITSELF rather than one of its worktrees?
 #
 # The two look alike from the outside: in both, the git dir equals the common
-# dir, and the shared config can say the same thing. They differ in one thing
-# — the main entry of a bare repository has no INDEX, because a work tree is
-# what has an index. That is the difference between "this is a bare
-# repository, leave its flag alone" and "this is a checkout whose core.bare
-# was corrupted, and it is repairable": the second one is repaired, the first
-# one is not.
+# dir, and the shared config can say the same thing. They differ in the SHAPE
+# of the tree: the main entry of a bare repository that stands on its own has
+# no directory whose own `.git` entry names the common dir, while a checkout
+# has one. The INDEX is not the difference — a bare repository can have one
+# (a `git add` run against it with a work tree points at writes the index
+# into it), and a checkout that was initialized and never staged anything has
+# none.
+#
+# That is the difference between "this is a bare repository, leave its flag
+# alone" and "this is a checkout whose core.bare was corrupted, and it is
+# repairable": the second one is repaired, the first one is not.
 #
 # It matters, because a `core.bare = false` written in the main entry's
 # per-worktree config turns the bare repository into a non-bare one — and
 # nothing else in the tree would notice. The bare repository's main entry is
-# not a worktree, so it is not repaired here: it is left as it is.
+# not a worktree, so it is not repaired here: it is left as it is. The helper
+# resolved which of the two this is, by the shape of the tree and by the
+# repository's own record of how it was created (core.logallrefupdates).
 is_bare_main_entry=false
 if [[ "$git_dir" == "$common_dir" && "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" != "true" ]]; then
     is_bare_main_entry=true
