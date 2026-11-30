@@ -371,6 +371,13 @@ or `jvmMain` never appears in `commonMain`'s sources at all. So the graph itself
 set the module declares** — `commonMain`, `androidMain`, `jvmMain` — and fails when any resolved
 coordinate, transitively, is outside an explicit allow-list:
 
+The JVM public ABI is also checked by KGP ABI validation: `:mvi:checkKotlinAbi`
+compares `mvi/api/jvm/mvi.api` and catches JVM member/signature changes. This is
+stronger than the source scan for JVM member visibility, but it is not a
+replacement for the cross-source-set top-level source scan, fixture import
+checks, or dependency-graph checks. The comparison is recorded in
+`docs/decisions/2026-11-30-mvi-jvm-abi-dump-complements-source-scan.md`.
+
 ```
 org.jetbrains.kotlinx:kotlinx-coroutines-core
 org.jetbrains.androidx.lifecycle:lifecycle-viewmodel
@@ -383,8 +390,9 @@ androidx.collection:collection
 
 `MviBoundaryTest` covers the other half — what the sources *import* — and neither check subsumes
 the other: the task sees a declared dependency nothing uses yet, the test sees an import that
-arrives without a declaration (a leak through an `api` dependency). Both are wired into the loop
-(`check`, `hk.pkl`).
+arrives without a declaration (a leak through an `api` dependency). `:mvi:checkKotlinAbi` adds
+JVM member-level ABI coverage via `mvi/api/jvm/mvi.api`. These checks are wired into the loop
+(`hk.pkl`, `scripts/changed-modules.py`, CI MVI library boundaries step).
 
 Exact coordinates only. An earlier version allowed the prefix
 `org.jetbrains.kotlinx:kotlinx-coroutines-core-`, which accepts any future artifact beginning with
