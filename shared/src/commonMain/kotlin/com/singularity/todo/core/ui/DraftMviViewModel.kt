@@ -160,7 +160,8 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * the text no store holds.
      *
      * Volatile because [forgetPendingAutosave] runs on the caller's thread while the
-     * collector reads it on the VM's.
+     * collector reads it on the VM's. The pre-mark before the lock is what lets the
+     * collector suppress a failure from a write that is already running (#3258).
      */
     @Volatile
     private var forgottenDraft: D? = null
@@ -174,6 +175,13 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * afterwards sees the marker. Marking outside the lock leaves the window where a write
      * passed the check, suspends, and lands on top of the clear (#3256).
      *
+     * The draft is marked *before* waiting for the lock, so a failure from a write that is
+     * already running is not reported to the user: the clear is waiting for that write, and
+     * the write is no longer wanted (#3258). The write itself is not cancelled — cancelling
+     * it would need a persistence contract that guarantees no late committed write, which
+     * the current Room/DraftStore writes do not give. The wait is the cost of keeping the
+     * no-resurrection invariant.
+     *
      * Only where the store is really cleared: the base [discard] deliberately does not call
      * this — it keeps its autosave entry as a safety net, and dropping a pending write there
      * would lose the last keystrokes instead (#2724).
@@ -182,6 +190,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         draft: D,
         clear: suspend () -> Unit,
     ) {
+        forgottenDraft = draft
         writeLock.withLock {
             forgottenDraft = draft
             clear()
@@ -243,7 +252,14 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                                     .onFailure { onAutosaveError(it) }
                             }
                         },
-                        onFailure = { onAutosaveError(it) },
+                        onFailure = { error ->
+                            // A write that failed for a draft the editor is already clearing
+                            // is not an autosave failure the user can act on — the clear is
+                            // waiting for it, and it will remove whatever landed (#3258).
+                            if (current != forgottenDraft) {
+                                onAutosaveError(error)
+                            }
+                        },
                     )
                 }
         }
