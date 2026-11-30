@@ -175,11 +175,13 @@ placeholder under the screen the person asked for.
 
 ## Back handling per screen
 
-Android opts into the platform's predictive back app-wide
-(`android:enableOnBackInvokedCallback="true"`), but the *screens* decide who
-answers a back press. A screen that registers a handler of its own shadows the
-navigation's, and the navigation's handler is the one that shows the platform's
-preview — so such a screen stays non-predictive.
+The app declares the platform's predictive-back policy app-wide
+(`android:enableOnBackInvokedCallback="true"` — an explicit statement of
+intent; the platform's own default is enabled as well, and the attribute is
+the opt-*out* control), but the *screens* decide who answers a back press. A
+screen that registers a handler of its own shadows the navigation's, and the
+navigation's handler is the one that shows the platform's preview — so such a
+screen stays non-predictive.
 
 | Screen | Answers the back press with | Predictive? |
 |---|---|---|

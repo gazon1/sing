@@ -197,7 +197,7 @@ changes?"), and a question has no meaningful interactive preview. That is
 accepted, not overlooked. The per-screen state is written down in
 `docs/navigation.md`; the remaining screens get their own issue (#3301).
 
-**The manifest opt-in is app-wide, so the inconsistency is visible.**
+**The manifest declaration is app-wide, so the inconsistency is visible.**
 `android:enableOnBackInvokedCallback="true"` changes the back dispatch for the
 whole application, not for the task detail. The screens that still register a
 handler of their own therefore behave differently from the ones that do not —
@@ -284,7 +284,7 @@ screen alone.
   `run-device-tests` label — but the numbers above are local, because the device
   tier's emulator is not a measurement instrument: its API level and its system
   state are not controlled the way an AVD used for a measurement is.
-- The opt-in itself was checked on the *merged* manifest of both variants
+- The declaration itself was checked on the *merged* manifest of both variants
   (#3300, 2026-11-29): `android:enableOnBackInvokedCallback="true"` sits on
   `<application>` in the debug manifest and in the release manifest, with
   `minSdkVersion` 26 and `targetSdkVersion` 36, and there is no Activity-level
@@ -310,7 +310,7 @@ screen alone.
   its *own* predictive pop transition switched off (`NavDisplay`'s
   `predictivePopTransitionSpec` overridden with
   `ContentTransform(EnterTransition.None, ExitTransition.None)` in
-  `AndroidShellNav3.kt`), and with the shipped opt-in left in place. It is a
+  `AndroidShellNav3.kt`), and with the shipped declaration left in place. It is a
   separate measurement-time build — the control is not a committed test, because a
   committed variant would only be another thing to keep green in the device tier.
   - API 34 (`Api34Aosp` emulator): 32 samples, all **0.0%**.
