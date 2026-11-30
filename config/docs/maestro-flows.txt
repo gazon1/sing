@@ -82,6 +82,7 @@ Maestro/flows/negative/06-empty-tags.yaml
 Maestro/flows/notes/01-edit-body.yaml
 Maestro/flows/notes/02-filter-chips.yaml
 Maestro/flows/notes/03-internal-link-navigation.yaml
+Maestro/flows/notes/04-back-persists.yaml
 Maestro/flows/notes/create-note.yaml
 Maestro/flows/pomodoro/01-open-tab.yaml
 Maestro/flows/pomodoro/02-start-focus-task.yaml
