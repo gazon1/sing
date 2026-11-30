@@ -193,13 +193,20 @@ class NestedGraphRootBackTest : InstrumentedTestBase() {
             // The gesture was live: the graph was drawn differently while the
             // finger was down. A graph that never moved means there was no
             // gesture to cancel.
+            //
+            // The measurement is taken first and asserted after the gesture has
+            // been joined: a failed assertion must not leave the gesture thread
+            // injecting touch events into a closed activity.
+            val previewed =
+                driver.awaitChangedRatio(resting, CANCEL_DEADLINE_MS, probeName = "cancelProbe") >=
+                    BackGestureDriver.PREVIEW_CHANGE_RATIO
+            gesture.join()
+
             assertTrue(
                 "the back gesture never became live — the cancellation below would " +
                     "prove nothing. " + device.diagnostics(),
-                driver.awaitChangedRatio(resting, CANCEL_DEADLINE_MS, probeName = "cancelProbe") >=
-                    BackGestureDriver.PREVIEW_CHANGE_RATIO,
+                previewed,
             )
-            gesture.join()
 
             // The graph is still there, at the same route: its own list is on
             // screen, and the shell's bar still names the graph rather than the
