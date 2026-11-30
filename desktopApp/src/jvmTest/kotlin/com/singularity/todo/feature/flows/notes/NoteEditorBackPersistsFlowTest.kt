@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -91,6 +92,11 @@ class NoteEditorBackPersistsFlowTest {
      * bridge — and both land a beat after the keystroke. The close writes the draft,
      * so the title has to be pushed before the write, or the note keeps the title from
      * before the last keystroke (#2724).
+     *
+     * The note is named by its identity, not by its title: the title is what the edit
+     * changes, so a title is what a test cannot hold on to. The quick-add created the
+     * note before the edit, so its id is captured while the old title is still on it,
+     * and the assertion below is about that note.
      */
     @Test
     fun back_writes_the_title_that_was_on_screen() =
@@ -100,29 +106,45 @@ class NoteEditorBackPersistsFlowTest {
             submitTag(TestTags.NOTES_QUICK_ADD_INPUT)
             assertTagDisplayed(TestTags.NOTE_EDITOR_BODY)
 
+            val repository = koin.get<NotesRepository>()
+            // The quick-add created the note, so it is in the repository with its first
+            // title — that is when its identity can be read.
+            val noteId =
+                withContext(Dispatchers.Default) {
+                    withTimeoutOrNull(10.seconds) {
+                        repository
+                            .watchRootNotes()
+                            .map { notes -> notes.firstOrNull { it.title == "Groceries" }?.id?.value }
+                            .firstOrNull { it != null }
+                    }
+                }
+            assertTrue(noteId != null, "the quick-add did not create the note the title edit writes to")
+
             typeIntoTag(TestTags.NOTE_EDITOR_TITLE_INPUT, "Groceries and chores")
             clickTag(TestTags.NOTE_EDITOR_BACK)
 
             assertTagNotExists(TestTags.Dialog.title("Discard changes?"))
             awaitTagGone(TestTags.NOTE_EDITOR_BODY)
 
-            val repository = koin.get<NotesRepository>()
-            var lastSeen: String? = null
-            val title =
+            var lastSeen: List<String> = emptyList()
+            val notes =
                 withContext(Dispatchers.Default) {
                     withTimeoutOrNull(10.seconds) {
                         repository
                             .watchRootNotes()
-                            .map { notes ->
-                                notes.firstOrNull { it.title == "Groceries and chores" }?.title.also { text ->
-                                    lastSeen = text
+                            .map { list ->
+                                list.filter { it.title == "Groceries and chores" }.map { it.id.value }.also { ids ->
+                                    lastSeen = ids
                                 }
-                            }.firstOrNull { it == "Groceries and chores" }
+                            }.firstOrNull { list ->
+                                list.any { it == noteId }
+                            }
                     }
                 }
-            assertTrue(
-                title == "Groceries and chores",
-                "the title did not reach the note; the note's title was: $lastSeen",
+            assertEquals(
+                listOf(noteId),
+                notes,
+                "the title did not reach the note; the notes carrying it were: $lastSeen",
             )
         }
 
