@@ -2,6 +2,7 @@
 title: "Worktree-scoped Git config hooks replace shared core.hooksPath"
 date: 2026-11-30
 tags: [git, hooks, worktree, tooling, hk]
+status: accepted
 supersedes: 2026-10-19-core-hookspath-absolute-only
 ---
 
