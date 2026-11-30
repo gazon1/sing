@@ -32,6 +32,11 @@
 #     directory live — is named by the `commondir` file inside a linked
 #     worktree's git dir.
 #
+# The ONE git call is none: the shared config is read as the FILE it is, so a
+# checkout that git considers bare resolves exactly like any other — and the
+# bare flag is read from that file, which is what tells a bare repository
+# from a checkout whose bare flag was corrupted.
+#
 # The resolution is CWD-independent: the same checkout resolves the same way
 # from its root and from any subdirectory, because the walk upwards stops at
 # the first directory that has a `.git` — or that is a git dir.
@@ -50,6 +55,17 @@
 #   GIT_LAYOUT_MAIN_ROOT        the directory that holds the common dir
 #   GIT_LAYOUT_CANONICAL_ROOTS  the candidates for the canonical checkout
 #   GIT_LAYOUT_ROOT_IS_GIT_DIR  true when the root IS the git dir itself
+#   GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE
+#                               true when the repository's MAIN entry is a
+#                               work tree of its own, and not the bare
+#                               repository's own main entry
+#   GIT_LAYOUT_PRIMARY_WORKTREE_ROOT
+#                               the root of the PRIMARY worktree, when the
+#                               primary is an ordinary checkout; empty when the
+#                               primary is the bare repository's own main entry
+#   GIT_LAYOUT_LEGACY_HOOKS_PATHS
+#                               the core.hooksPath values the old installation
+#                               wrote — the ones a migration has to recognise
 #
 # Two of them are the ones a reader is most likely to get wrong:
 #
@@ -68,6 +84,15 @@
 #     tried, because the common dir sits inside the canonical checkout
 #     (…/checkout/.git), beside it (…/checkout.git) or, for the bare
 #     repository's own main entry, in it.
+#
+#   - GIT_LAYOUT_PRIMARY_WORKTREE_ROOT is the root of the work tree the
+#     repository was cloned into — the one a linked worktree's own config
+#     files do NOT cover. Its per-worktree config file is the common dir's
+#     own `config.worktree`, which is the same file the bare repository's own
+#     main entry would use. Writing `core.bare = false` there is what a
+#     broken ordinary checkout needs, and what would UN-BARE a bare
+#     repository. The two are told apart by the INDEX of the main entry: a
+#     work tree has one, the bare repository's own main entry has none.
 #
 # HOW IT IS CALLED
 #
@@ -116,6 +141,70 @@ git_layout_at_ceiling() {
     return 1
 }
 
+# git_layout_config_value <config file> <section> <key> — the value of a key
+# in a git config file, read from the FILE.
+#
+# The file is read here rather than through `git config --file`, because this
+# file asks no git anything: a checkout that git considers bare must still be
+# resolvable, and this resolution is what the tools that repair such a
+# checkout rely on.
+#
+# The format is the one git writes: a section header, then `name = value`
+# lines. A comment starts with `#` or `;` at the beginning of a line, and a
+# value may be quoted.
+git_layout_config_value() {
+    local file="$1" section="$2" key="$3"
+    local line current="" name value
+    [[ -f "$file" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        [[ -z "$line" || "$line" == "#"* || "$line" == ";"* ]] && continue
+        if [[ "$line" == "["*"]" ]]; then
+            current="${line#[}"
+            current="${current%]}"
+            current="${current%%[[:space:]]*}"
+            current="${current,,}"
+            continue
+        fi
+        [[ "$current" == "$section" ]] || continue
+        [[ "$line" == *=* ]] || continue
+        name="${line%%=*}"
+        name="${name%"${name##*[![:space:]]}"}"
+        [[ "${name,,}" == "$key" ]] || continue
+        value="${line#*=}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        if [[ "$value" == \"* ]]; then
+            value="${value#\"}"
+            value="${value%%\"*}"
+        else
+            value="${value%"${value##*[![:space:]]}"}"
+        fi
+        printf '%s' "$value"
+        return 0
+    done < "$file"
+    return 1
+}
+
+# git_layout_git_dir_of <root> — the git dir the checkout at <root> uses.
+#
+# An ordinary checkout's `.git` is a directory that IS its git dir; a checkout
+# with a separate git dir has a `.git` FILE that names it. A directory with no
+# `.git` at all names none — that is the bare repository's own main entry.
+git_layout_git_dir_of() {
+    local root="$1" entry line
+    entry="$root/.git"
+    if [[ -d "$entry" ]]; then
+        (cd "$entry" 2>/dev/null && pwd) || return 1
+    elif [[ -f "$entry" ]]; then
+        line="$(sed -n 's/^gitdir: //p' "$entry")"
+        [[ -n "$line" ]] || return 1
+        [[ "$line" != /* ]] && line="$root/$line"
+        (cd "$line" 2>/dev/null && pwd) || return 1
+    else
+        return 1
+    fi
+}
+
 # git_layout_resolve [start_dir] — resolve the layout, or refuse.
 #
 # The checkout is the one that CONTAINS start_dir (the current directory by
@@ -128,6 +217,7 @@ git_layout_at_ceiling() {
 git_layout_resolve() {
     local start="${1:-$PWD}"
     local dir entry gitdir_line relative_common common_base common_parent
+    local candidate resolved
 
     GIT_LAYOUT_ROOT=""
     GIT_LAYOUT_GIT_DIR=""
@@ -137,6 +227,8 @@ git_layout_resolve() {
     GIT_LAYOUT_MAIN_ROOT=""
     GIT_LAYOUT_CANONICAL_ROOTS=()
     GIT_LAYOUT_ROOT_IS_GIT_DIR=false
+    GIT_LAYOUT_PRIMARY_WORKTREE_ROOT=""
+    GIT_LAYOUT_LEGACY_HOOKS_PATHS=()
 
     if [[ ! -d "$start" ]]; then
         echo "ERROR: $start is not a directory" >&2
@@ -233,6 +325,54 @@ git_layout_resolve() {
         # canonical checkout.
         GIT_LAYOUT_CANONICAL_ROOTS+=("$GIT_LAYOUT_ROOT")
     fi
+
+    # ── The primary worktree ────────────────────────────────────────────────
+    #
+    # The primary worktree's own per-worktree config file is the COMMON dir's
+    # `config.worktree` — the linked-worktree loop (`common dir/worktrees/*/`)
+    # does not cover it, so a migration that prepares only the linked
+    # worktrees leaves the primary reading the shared `core.bare`.
+    #
+    # That file is also where the bare repository's own main entry keeps its
+    # settings, and a `core.bare = false` written there un-bares the
+    # repository for every worktree at once. The main entry is an ordinary
+    # checkout exactly when it has a working tree of its own — and the proof
+    # is the INDEX: only a work tree has one.
+    #
+    # So the main entry is the bare repository's own main entry when the
+    # shared config claims the repository is bare AND the main entry has no
+    # index. When the shared config does not claim that, git itself says the
+    # repository has a work tree.
+    GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=true
+    shared_bare_value="$(git_layout_config_value "$GIT_LAYOUT_SHARED_CONFIG" core bare || true)"
+    if [[ "$shared_bare_value" == "true" && ! -f "$GIT_LAYOUT_COMMON_DIR/index" ]]; then
+        GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
+    fi
+    if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" ]]; then
+        for candidate in "${GIT_LAYOUT_CANONICAL_ROOTS[@]}"; do
+            [[ -d "$candidate" ]] || continue
+            resolved="$(git_layout_git_dir_of "$candidate" || true)"
+            if [[ -n "$resolved" && "$resolved" == "$GIT_LAYOUT_COMMON_DIR" ]]; then
+                GIT_LAYOUT_PRIMARY_WORKTREE_ROOT="$candidate"
+                break
+            fi
+        done
+    fi
+
+    # ── The legacy hooks paths ──────────────────────────────────────────────
+    #
+    # Before the hooks became worktree config hooks, the installation wrote an
+    # ABSOLUTE `core.hooksPath` into the SHARED config: the canonical
+    # checkout's `.githooks`, or — when that directory did not hold the hooks
+    # yet — its `.git/hooks`. The value was resolved to a real path, so it is
+    # compared the same way here. A migration that only knows the checkout it
+    # runs in does not recognise the canonical checkout's path, and the value
+    # survives it — and the gate rejects EVERY absolute shared hooksPath.
+    GIT_LAYOUT_LEGACY_HOOKS_PATHS=(".githooks")
+    for candidate in "${GIT_LAYOUT_CANONICAL_ROOTS[@]}"; do
+        GIT_LAYOUT_LEGACY_HOOKS_PATHS+=("$candidate/.githooks")
+        GIT_LAYOUT_LEGACY_HOOKS_PATHS+=("$candidate/.git/hooks")
+    done
 
     return 0
 }
