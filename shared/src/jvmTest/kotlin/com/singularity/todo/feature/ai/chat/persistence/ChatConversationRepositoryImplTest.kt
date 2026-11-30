@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -46,20 +46,15 @@ import kotlin.time.Clock
 @Tag("slow")
 @Tag("slow:data")
 class ChatConversationRepositoryImplTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var db: AppDatabase
 
     private val owner = UserId("u1")
 
     @BeforeEach
     fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
         db = fixture.database()
-    }
-
-    @AfterEach
-    fun tearDown() {
-        fixture.close()
     }
 
     private fun repository(database: AppDatabase = db): ChatConversationRepositoryImpl =

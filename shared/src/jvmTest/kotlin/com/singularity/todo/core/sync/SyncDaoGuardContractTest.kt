@@ -13,9 +13,9 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import kotlin.test.AfterTest
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -534,6 +534,7 @@ abstract class SyncDaoGuardContractTest {
  */
 @Tag("slow")
 class RoomSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
+    @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
 
     private val db: AppDatabase by lazy { fixture.database("sync-guards") }
@@ -541,11 +542,6 @@ class RoomSyncDaoGuardContractTest : SyncDaoGuardContractTest() {
     override val deadLetterDao: SyncDeadLetterDao get() = db.syncDeadLetterDao()
 
     override val shadowDao: SyncShadowDao get() = db.syncShadowDao()
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
 }
 
 /**

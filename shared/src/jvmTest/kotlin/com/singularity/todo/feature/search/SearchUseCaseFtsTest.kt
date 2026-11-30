@@ -24,8 +24,8 @@ import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.fakes.TEST_TZ
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,7 +51,8 @@ import kotlin.time.Instant
 @Tag("slow")
 @Tag("slow:data")
 class SearchUseCaseFtsTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
 
     private val user = UserId("alice")
@@ -59,13 +60,7 @@ class SearchUseCaseFtsTest {
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.inMemory()
         db = fixture.database()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     @Test
