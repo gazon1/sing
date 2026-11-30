@@ -101,6 +101,13 @@
 #     the root itself is empty when it cannot be found, which is not the same
 #     thing as the main entry being a bare repository.
 #
+#   - GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE is decided by the SHAPE of the tree
+#     first: the main entry is a work tree if some directory's own `.git`
+#     entry names the common dir. A bare repository that stands on its own
+#     has no such directory, so it is told from a checkout without asking a
+#     config value — and a setting an operator can change (reflogs on in a
+#     bare repository) cannot turn a bare repository into a checkout.
+#
 # HOW IT IS CALLED
 #
 # Sourcing the file resolves the layout of the current directory and leaves
@@ -301,7 +308,7 @@ git_layout_git_dir_of() {
 git_layout_resolve() {
     local start="${1:-$PWD}"
     local dir entry gitdir_line relative_common common_base common_parent
-    local candidate resolved bare_state reflogs_state
+    local candidate resolved bare_state reflogs_state main_work_tree_root
 
     GIT_LAYOUT_ROOT=""
     GIT_LAYOUT_GIT_DIR=""
@@ -410,6 +417,37 @@ git_layout_resolve() {
         GIT_LAYOUT_CANONICAL_ROOTS+=("$GIT_LAYOUT_ROOT")
     fi
 
+    # ── The main work tree, by the shape of the tree ─────────────────────────
+    #
+    # The repository's MAIN entry is a work tree if some DIRECTORY's own
+    # `.git` entry names the common dir. That is a fact about the shape of
+    # the tree, not about a setting: it is the same answer from the checkout
+    # itself and from a linked worktree of it, and it needs no config value.
+    #
+    # A bare repository that stands on its own has NO such directory: the
+    # common dir IS the repository directory, and the directory above it holds
+    # no `.git` at all. So the shape of the tree tells a checkout from a bare
+    # repository — which the reflog record alone cannot do, because reflogs
+    # are a SETTING an operator can change: a bare repository whose operator
+    # switched reflogs on records them like a checkout does, and a repair
+    # based on that record alone writes `core.bare = false` into the bare
+    # repository's own main entry, un-baring it for every worktree at once.
+    #
+    # The candidates are the checkout the caller stands in, the canonical
+    # roots, and the work tree the shared config names (`core.worktree`,
+    # which git writes for a checkout with a separate git dir). A candidate
+    # counts only when its own `.git` entry resolves to the common dir.
+    main_work_tree_root=""
+    for candidate in "$GIT_LAYOUT_ROOT" "${GIT_LAYOUT_CANONICAL_ROOTS[@]}" \
+        "$(git_layout_config_value "$GIT_LAYOUT_SHARED_CONFIG" core.worktree || true)"; do
+        [[ -n "$candidate" && -d "$candidate" ]] || continue
+        resolved="$(git_layout_git_dir_of "$candidate" || true)"
+        if [[ -n "$resolved" && "$resolved" == "$GIT_LAYOUT_COMMON_DIR" ]]; then
+            main_work_tree_root="$candidate"
+            break
+        fi
+    done
+
     # ── The primary worktree ────────────────────────────────────────────────
     #
     # The primary worktree's own per-worktree config file is the COMMON dir's
@@ -423,13 +461,19 @@ git_layout_resolve() {
     # repository's MAIN entry an ordinary checkout, or is it the bare
     # repository's own main entry?
     #
-    # Two kinds of evidence answer it:
+    # Three kinds of evidence answer it, and they are asked in this order:
     #
     #   1. WHERE THE CALLER STANDS. A directory that holds HEAD, objects/ and
     #      refs/ IS the repository — the bare repository's own main entry, not
     #      a work tree of it.
     #
-    #   2. WHAT THE SHARED CONFIG SAYS. A repository that does not claim to
+    #   2. THE SHAPE OF THE TREE. The main entry is a work tree if some
+    #      directory's own `.git` entry names the common dir — the check
+    #      above, in `main_work_tree_root`. A bare repository that stands on
+    #      its own has no such directory, so it is told from a checkout
+    #      without asking a config value.
+    #
+    #   3. WHAT THE SHARED CONFIG SAYS. A repository that does not claim to
     #      be bare has a work tree — that is git's own default, and the flag
     #      is read with git's own parser, so a repeated key means the last
     #      value, exactly as git reads it.
@@ -448,11 +492,18 @@ git_layout_resolve() {
     # survives the corruption: a checkout whose `core.bare` was set to true by
     # hand still records `logallrefupdates = true`.
     #
+    # The record is NECESSARY, but it is not sufficient on its own: it is a
+    # SETTING, and an operator can switch reflogs on in a bare repository.
+    # So the repair is made only where the record AND the shape of the tree
+    # agree that there is a work tree — a bare repository whose operator
+    # switched reflogs on has no directory whose `.git` names the common
+    # dir, and it is left alone.
+    #
     # The VALUE is what is read, not the presence of the key:
     #
     #   - "true" — the repository records reflogs: it was created WITH a work
     #     tree, so the "bare" claim is a corrupted flag, and the migration
-    #     repairs it;
+    #     repairs it — where the tree agrees that a work tree is there;
     #   - "always" — the same fact, in the one spelling Git itself compares
     #     outside the boolean set. It is a working repository (Git accepts
     #     the value), and `git config --type=bool` refuses to read it, so the
@@ -506,7 +557,17 @@ git_layout_resolve() {
         case "$reflogs_state" in
             recorded)
                 # The repository records reflogs: it was created WITH a work
-                # tree, so the "bare" claim is a corrupted flag.
+                # tree, so the "bare" claim is a corrupted flag — but only
+                # where the tree agrees that there IS a work tree. A bare
+                # repository whose operator switched reflogs on records them
+                # just like a checkout does, and it has no directory whose
+                # `.git` names the common dir. Preparing it would write
+                # `core.bare = false` into the bare repository's own main
+                # entry, un-baring it for every worktree at once — and
+                # nothing in the tree would notice.
+                if [[ -z "$main_work_tree_root" ]]; then
+                    GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
+                fi
                 ;;
             invalid)
                 # The record cannot be read. It is not the absence of a record
@@ -529,14 +590,7 @@ git_layout_resolve() {
         esac
     fi
     if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" ]]; then
-        for candidate in "${GIT_LAYOUT_CANONICAL_ROOTS[@]}"; do
-            [[ -d "$candidate" ]] || continue
-            resolved="$(git_layout_git_dir_of "$candidate" || true)"
-            if [[ -n "$resolved" && "$resolved" == "$GIT_LAYOUT_COMMON_DIR" ]]; then
-                GIT_LAYOUT_PRIMARY_WORKTREE_ROOT="$candidate"
-                break
-            fi
-        done
+        GIT_LAYOUT_PRIMARY_WORKTREE_ROOT="$main_work_tree_root"
     fi
 
     # ── The legacy hooks paths ──────────────────────────────────────────────

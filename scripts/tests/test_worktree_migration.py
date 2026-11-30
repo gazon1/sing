@@ -628,12 +628,13 @@ class BareMainEntryTest(MigrationFixture):
     A `core.bare = false` written there un-bares the repository for every
     worktree at once, and nothing else in the tree would notice.
 
-    The two are told apart by what the shared config records: a repository
-    that claims to be bare AND records reflogs was created WITH a work tree,
-    and its bare flag is the corruption this migration repairs. A repository
-    that claims to be bare, has no index and records no reflogs was created
-    without a work tree — it is the bare repository's own main entry, and it
-    is left alone.
+    The two are told apart by the SHAPE of the tree — a bare repository that
+    stands on its own has no directory whose `.git` entry names the common
+    dir — and by what the shared config records: a repository that claims to
+    be bare AND records reflogs AND has a work tree in the shape of the tree
+    was created WITH a work tree, and its bare flag is the corruption this
+    migration repairs. A repository that claims to be bare and has no work
+    tree is the bare repository's own main entry, and it is left alone.
 
     The VALUE of `core.logallrefupdates` is what is read, not the presence of
     the key: a bare repository whose operator switched reflogs off says
@@ -699,6 +700,39 @@ class BareMainEntryTest(MigrationFixture):
         """
         _git(
             'config', 'core.logallrefupdates', 'false',
+            cwd=self.bare, env=self._env(),
+        )
+
+        result = self._migrate_from_the_linked_worktree()
+
+        self.assertEqual(
+            'true',
+            self._config_get(self.bare / 'config', 'core.bare'),
+            'the bare repository was un-bared: ' + result.stdout + result.stderr,
+        )
+        self.assertNotEqual(
+            'false',
+            self._config_get(self.bare / 'config.worktree', 'core.bare'),
+            'the bare repository\'s main entry was given a core.bare = false: '
+            + result.stdout + result.stderr,
+        )
+
+    def test_a_bare_repository_with_reflogs_switched_on_is_not_un_bared(self):
+        """The reflog record alone does not make a checkout out of a bare repository.
+
+        Reflogs are a setting an operator can change: switching them on in a
+        bare repository makes it record them just like a checkout does. The
+        repository still has no work tree — no directory's `.git` entry names
+        its common dir — so the migration must not read it as a checkout with
+        a broken flag.
+
+        The write that would follow is the destructive one: `core.bare =
+        false` in the common dir's own `config.worktree`, which is the bare
+        repository's main entry. The repository would be un-bared for every
+        worktree of it at once, and nothing in the tree would notice.
+        """
+        _git(
+            'config', 'core.logallrefupdates', 'true',
             cwd=self.bare, env=self._env(),
         )
 
@@ -985,8 +1019,14 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
     A `core.bare = false` written there un-bares the repository for every
     worktree at once.
 
-    The two are told apart by the record the repository keeps of how it was
-    created — and by nothing else:
+    The two are told apart by the SHAPE of the tree and by the record the
+    repository keeps of how it was created — and by nothing else:
+
+      - the SHAPE: the main entry is a work tree if some directory's own
+        `.git` entry names the common dir. A bare repository that stands on
+        its own has no such directory, so it is told from a checkout without
+        asking a config value — and a setting an operator can change cannot
+        turn a bare repository into a checkout.
 
       - `core.logallrefupdates`: git writes the key when it creates a
         repository WITH a work tree (`git init`, `git clone`) and leaves it
@@ -995,10 +1035,11 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         this migration repairs: a checkout whose `core.bare` was set to true by
         hand still records it.
 
-    So the rule is: a repository that claims to be bare AND records reflogs is
-    a checkout with a broken flag, and it is repaired. A repository that
-    claims to be bare and records NO reflogs was created without a work tree,
-    and it is left alone.
+    So the rule is: a repository that claims to be bare, records reflogs AND
+    has a work tree in the shape of the tree is a checkout with a broken flag,
+    and it is repaired. A repository that claims to be bare and has no work
+    tree in the shape of the tree — the bare repository's own main entry — is
+    left alone, whatever its reflog record says.
 
     What is read is the VALUE of the key, not its presence: a repository
     that records NO reflogs — the key absent, or set to false by hand — says
@@ -1019,7 +1060,9 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
 
     The two cases look ALIKE on disk: `git init` and `git init --bare` write
     the same files into the same places (measured on git 2.56), so the
-    difference can only come from the config.
+    difference comes from the config — and from the SHAPE of the tree, which
+    the helper reads as well: a bare repository that stands on its own holds
+    the common dir in a directory that no `.git` entry names.
     """
 
     def setUp(self) -> None:
@@ -1096,6 +1139,61 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         repository = self._bare_repository('bare.git')
         self.assertEqual('false', self._resolve(repository))
 
+    def test_a_bare_repository_that_records_reflogs_is_not_a_work_tree(self):
+        """The record alone does not make a checkout out of a bare repository.
+
+        Reflogs are a SETTING: an operator can switch them on in a bare
+        repository, and then the repository records them just like a checkout
+        does. The record says how the repository was configured, not what it
+        IS.
+
+        The shape of the tree says what it is: a bare repository that stands
+        on its own has no directory whose `.git` entry names the common dir.
+        So the migration must not read this repository as a checkout with a
+        broken flag — the write that would follow lands in the bare
+        repository's own main entry and un-bares it for every worktree at
+        once.
+
+        The question is asked from a LINKED worktree of the bare repository,
+        because that is where the answer is not obvious: there the common dir
+        is the bare repository itself, and the caller stands in a directory
+        that IS a work tree of it.
+        """
+        repository = self._bare_repository('bare-reflogs.git')
+        _git(
+            'config', 'core.logallrefupdates', 'true',
+            cwd=repository, env=self._env(),
+        )
+        linked = self.tmp / 'bare-reflogs-linked'
+        _git(
+            'worktree', 'add', '-q', '-b', 'linked',
+            str(linked), cwd=repository, env=self._env(),
+        )
+
+        self.assertEqual(
+            'false',
+            self._resolve(linked),
+            'the bare repository was read as a checkout with a broken flag: '
+            'the migration would write core.bare=false into its own main entry',
+        )
+
+    def test_a_bare_repository_behind_a_dot_git_that_records_reflogs_is_read_as_a_work_tree(self):
+        """The one case the tree cannot tell — and it is named.
+
+        A bare repository that IS the `.git` directory of a directory looks
+        exactly like a checkout: the directory holds the `.git` entry that
+        names the common dir. Nothing in the files tells the two apart, so the
+        record decides — and a bare repository whose operator switched reflogs
+        on is read as a checkout. The reading is wrong, and it is the only
+        reading the files allow.
+        """
+        holder = self._bare_behind_a_dot_git('holder-reflogs')
+        _git(
+            'config', 'core.logallrefupdates', 'true',
+            cwd=holder / '.git', env=self._env(),
+        )
+        self.assertEqual('true', self._resolve(holder))
+
     def _bare_behind_a_dot_git(self, name: str) -> pathlib.Path:
         """A bare repository that IS the `.git` directory of a directory.
 
@@ -1117,21 +1215,6 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         """
         holder = self._bare_behind_a_dot_git('holder')
         self.assertEqual('false', self._resolve(holder))
-
-    def test_a_bare_repository_that_records_reflogs_is_read_as_a_work_tree(self):
-        """The residual risk, locked down on purpose.
-
-        A bare repository whose operator switched reflogs on records them
-        like a checkout does, and the helper reads it as a checkout with a
-        broken flag. The reading is wrong — and it is the only reading the
-        files allow, because the two cases are identical on disk.
-        """
-        holder = self._bare_behind_a_dot_git('holder-reflogs')
-        _git(
-            'config', 'core.logallrefupdates', 'true',
-            cwd=holder / '.git', env=self._env(),
-        )
-        self.assertEqual('true', self._resolve(holder))
 
     def test_a_bare_repository_with_reflogs_switched_off_is_not_a_work_tree(self):
         """The VALUE of the key is the evidence — not its presence.
