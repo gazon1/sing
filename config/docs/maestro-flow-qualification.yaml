@@ -3684,8 +3684,8 @@ qualifications:
       api: 35
       device: RMX3938
       serial: 0O65321F32204DD5
-    commit: eeb4fe8c2441
-    apk_commit_sha: eeb4fe8c2441
+    commit: 6ee74df3bd00
+    apk_commit_sha: 6ee74df3bd00
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -3698,8 +3698,8 @@ qualifications:
         api: 35
         device: RMX3938
         serial: 0O65321F32204DD5
-      commit: eeb4fe8c2441
-      apk_commit_sha: eeb4fe8c2441
+      commit: 6ee74df3bd00
+      apk_commit_sha: 6ee74df3bd00
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -3712,8 +3712,8 @@ qualifications:
         api: 35
         device: RMX3938
         serial: 0O65321F32204DD5
-      commit: eeb4fe8c2441
-      apk_commit_sha: eeb4fe8c2441
+      commit: 6ee74df3bd00
+      apk_commit_sha: 6ee74df3bd00
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -3726,8 +3726,8 @@ qualifications:
         api: 35
         device: RMX3938
         serial: 0O65321F32204DD5
-      commit: eeb4fe8c2441
-      apk_commit_sha: eeb4fe8c2441
+      commit: 6ee74df3bd00
+      apk_commit_sha: 6ee74df3bd00
       maestro_version: 2.10.0
       return_code: 0
 exceptions:
