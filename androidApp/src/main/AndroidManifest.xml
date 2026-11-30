@@ -43,13 +43,18 @@
       Predictive back is enabled by default; this flag is the opt-*out*
       control. Setting it to "false" is what disables the system's predictive
       animations and makes the platform ignore `OnBackInvokedCallback` —
-      declaring "true" states the intent explicitly instead of relying on a
-      default, and keeps the behaviour the same on every platform that has
-      predictive back at all.
+      declaring "true" states the intent explicitly instead of leaving it to
+      the platform's default, and keeps the behaviour the same on every
+      platform that has predictive back at all. The platform's default is
+      documented as "true" as well; what differs between the API levels is
+      the animation the platform draws, not the attribute's default value.
 
       The flag is read at the app level, which sets the default for every
-      activity; an activity may override it. This app has one activity
-      (MainActivity), so no override is needed.
+      activity; an activity may override it. The release manifest declares
+      one activity (MainActivity), and the debug overlay adds two debug-only
+      activities (the Compose test host and the seed activity) — all of them
+      inherit the app-level value, so no activity-level override is needed
+      anywhere.
 
       The attribute was added in API 33; below that there is no predictive
       back to opt into. On Android 13/14 the system's own back-to-home

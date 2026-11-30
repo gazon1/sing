@@ -37,8 +37,11 @@ default on the platforms that have it, and the manifest attribute
 `android:enableOnBackInvokedCallback` is the opt-*out* control: `"false"` is
 what makes the platform ignore `OnBackInvokedCallback` and draw its own
 preview. The app declares the attribute as `"true"` — the intent stated
-explicitly instead of left to a default that differs per platform version —
-and the value read at the application level is the default for every activity
+explicitly instead of left to the platform's default, whose documented value
+is `"true"` as well. The declaration is a statement of policy, not an override
+of a version-dependent default: what differs between the API levels is the
+animation the platform draws when it draws one, not the attribute's default.
+The value read at the application level is the default for every activity
 of the app. The attribute was added in API 33; below that there is no
 predictive back to opt into.
 
@@ -276,14 +279,19 @@ screen alone.
   the same test, on emulators for Android 14 (API 34) and Android 16 (API 36). The
   Android 14 and Android 16 runs are emulator runs, not hardware runs; #3301 still
   carries the coverage of the remaining screens. The measurements are local runs of
-  `PredictiveBackTest`: CI compiles the instrumentation, it does not execute it on a
-  device.
+  `PredictiveBackTest`: the CI pipeline's Android jobs compile the instrumentation,
+  and the device tier runs it on a pull request that carries the
+  `run-device-tests` label — but the numbers above are local, because the device
+  tier's emulator is not a measurement instrument: its API level and its system
+  state are not controlled the way an AVD used for a measurement is.
 - The opt-in itself was checked on the *merged* manifest of both variants
   (#3300, 2026-11-29): `android:enableOnBackInvokedCallback="true"` sits on
   `<application>` in the debug manifest and in the release manifest, with
   `minSdkVersion` 26 and `targetSdkVersion` 36, and there is no Activity-level
-  override anywhere. The app-level value is the default for every activity, so an
-  override is not needed — and with one activity there is nothing to override.
+  override anywhere. The app-level value is the default for every activity, so
+  an override is not needed: the release manifest declares one activity
+  (`MainActivity`), and the debug overlay adds two debug-only activities (the
+  Compose test host and the seed activity), which inherit the same value.
 - The gesture was measured on all three API levels with the same test class, and the
   proof is the *picture* of the screen: while the finger is down, the band of pixels
   that holds the title is compared with the band as it looked at rest, and the
@@ -294,16 +302,17 @@ screen alone.
   - Android 16 (API 36, `Medium_Phone` emulator): 21.8% and 17.5%.
 
   All three are emulator-or-hardware runs of the same instrumentation test; the
-  numbers above are local runs — CI compiles the instrumentation, it does not
-  execute it on a device.
+  numbers above are local runs. The device tier runs the same test class in CI,
+  but the numbers a CI emulator produces are not read as measurements: its API
+  level and its system state are not controlled the way an AVD used for a
+  measurement is.
 - **The threshold has a measured negative control.** The control is the app with
   its *own* predictive pop transition switched off (`NavDisplay`'s
   `predictivePopTransitionSpec` overridden with
   `ContentTransform(EnterTransition.None, ExitTransition.None)` in
   `AndroidShellNav3.kt`), and with the shipped opt-in left in place. It is a
-  separate measurement-time build — the control is not a committed test, because
-  CI only compiles the instrumentation and a committed variant would only be
-  another thing to keep green.
+  separate measurement-time build — the control is not a committed test, because a
+  committed variant would only be another thing to keep green in the device tier.
   - API 34 (`Api34Aosp` emulator): 32 samples, all **0.0%**.
   - API 35 (realme RMX3938, hardware): 38 samples, all **0.0%**.
   - API 36 (`Medium_Phone` emulator): 32 samples, all **0.0%**.
