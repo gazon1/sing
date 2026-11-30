@@ -3,8 +3,8 @@ package com.singularity.todo.core.database
 import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,20 +36,15 @@ import kotlin.test.assertTrue
 @Tag("slow")
 @Tag("slow:data")
 class UnitOfWorkIsAtomicTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
     private lateinit var unitOfWork: UnitOfWork
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.inMemory()
         db = fixture.database()
         unitOfWork = RoomUnitOfWork(db)
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     private val note =

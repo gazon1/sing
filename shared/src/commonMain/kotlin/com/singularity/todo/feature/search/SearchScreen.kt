@@ -67,7 +67,7 @@ import com.singularity.todo.core.search.TextMatchRange
 import com.singularity.todo.core.search.inColumn
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.EmptyState
-import com.singularity.todo.core.ui.components.ImeAwareBackHandler
+import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.rememberOverlayState
@@ -191,7 +191,12 @@ fun SearchScreenContent(
 
     // Back with the keyboard up closes the keyboard and nothing else: leaving the
     // screen on the same press would discard the field the person is typing into.
-    ImeAwareBackHandler { navigator.back() }
+    //
+    // With the keyboard down the back press is the navigation's: the search screen
+    // asks nothing — there is no draft to discard and no unsaved work to confirm —
+    // so the screen does not listen for the press at all. The navigation takes it,
+    // previews the pop and lets it follow the finger (#3301).
+    ImeAwareNavigationBackHandler()
 
     SearchSheetsHost(overlay = overlay, state = state, onIntent = onIntent)
 

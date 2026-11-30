@@ -21,7 +21,6 @@ import com.singularity.todo.feature.tasks.presentation.components.detail.Checkli
 import com.singularity.todo.feature.tasks.presentation.components.detail.DateRowCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.RowCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorCallbacks
-import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorMenuItem
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorModel
 import com.singularity.todo.feature.tasks.presentation.components.detail.ToggleCallbacks
 import kotlinx.collections.immutable.persistentListOf
@@ -179,8 +178,12 @@ internal fun List<DraftChecklistItem>.toChecklistItems(): List<com.singularity.t
 internal fun List<DraftAttachment>.toAttachments(now: Instant): List<com.singularity.todo.core.attachments.Attachment> =
     map { draft ->
         com.singularity.todo.core.attachments.Attachment(
-            id = com.singularity.todo.core.attachments.AttachmentId(draft.url),
-            taskId = com.singularity.todo.feature.tasks.domain.model.TaskId(""),
+            id =
+                com.singularity.todo.core.attachments
+                    .AttachmentId(draft.url),
+            taskId =
+                com.singularity.todo.feature.tasks.domain.model
+                    .TaskId(""),
             userId = com.singularity.todo.core.ids.UserId.anonymous,
             type = com.singularity.todo.core.attachments.AttachmentType.Url,
             url = draft.url,

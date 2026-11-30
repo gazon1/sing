@@ -8,11 +8,14 @@ import androidx.compose.runtime.compositionLocalOf
  * Placed at the shell level (alongside [LocalAppNavigator]) so screens deep inside a nested
  * graph can reach it without threading the state through every entry provider.
  *
- * Only [TabReselectScrollReset] should read this, and the nested graphs read it for the
- * one thing the app owns and the graph does not: [Nav3State.beforePop], the side effects
- * that ride along with a pop. Navigation itself goes through [LocalAppNavigator] or the
- * per-graph `LocalXxxNavigator` — reaching into [Nav3State] to mutate `topLevelRoute`
- * bypasses the back-stack bookkeeping [Navigator] performs.
+ * Only [TabReselectScrollReset] should read this. Navigation itself goes through
+ * [LocalAppNavigator] or the per-graph `LocalXxxNavigator` — reaching into [Nav3State]
+ * to mutate `topLevelRoute` bypasses the back-stack bookkeeping [Navigator] performs.
+ *
+ * It used to carry one more thing: the app-wide registry of the side effects that
+ * ride along with a pop. That registry was removed in #3298 — an entry's own
+ * disposal asks for its own side effects, so the navigation does not have to know
+ * about them.
  */
 val LocalNav3State =
     compositionLocalOf<Nav3State> {

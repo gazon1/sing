@@ -59,13 +59,20 @@ class AppMviDiagnosticsTest {
             AppMviDiagnostics(RecordingCrashReportingPort())
                 .classify(AppError.Unknown("unknown"), "sync.push_failed")
 
-        assertEquals("sync.push_failed", failure.issueKey, "error.unknown names nothing and would collapse every failure")
+        assertEquals(
+            "sync.push_failed",
+            failure.issueKey,
+            "error.unknown names nothing and would collapse every failure",
+        )
     }
 
     @Test
     fun `an AppError wrapping a cause reports the cause, so the report carries the stack trace`() {
         val cause = IllegalStateException("real failure")
-        val failure = AppMviDiagnostics(RecordingCrashReportingPort()).classify(AppError.Persistence("save failed", cause = cause), "label")
+        val failure =
+            AppMviDiagnostics(
+                RecordingCrashReportingPort(),
+            ).classify(AppError.Persistence("save failed", cause = cause), "label")
 
         assertSame(cause, failure.reportable, "reporting the wrapper would hand over a stack ending where it was built")
         assertEquals("error.persistence", failure.issueKey, "the code is what groups it, the cause is what is reported")
@@ -128,5 +135,4 @@ private class CapturingLogWriter : LogWriter() {
     }
 }
 
-private fun logger(writer: CapturingLogWriter): Logger =
-    Logger(loggerConfigInit(writer), AppMviDiagnostics.TAG)
+private fun logger(writer: CapturingLogWriter): Logger = Logger(loggerConfigInit(writer), AppMviDiagnostics.TAG)

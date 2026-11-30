@@ -14,12 +14,12 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskChildrenIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CoroutineScope
 
 /**
  * The collections owned by the task: checklist items, subtasks, and attachments.

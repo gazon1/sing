@@ -145,6 +145,10 @@ internal fun NoteEditorScreen(
     }
     // The system back press means what the header's back button means — and
     // with the keyboard open it means "close the keyboard" first.
+    //
+    // The screen keeps its own handler, and with it stays outside the platform's
+    // predictive back: the back press *writes* the draft and leaves, and a write
+    // has no preview to draw (#3301).
     ImeAwareBackHandler { onBack() }
     NoteEditorScreenContent(
         editorState = editorState,

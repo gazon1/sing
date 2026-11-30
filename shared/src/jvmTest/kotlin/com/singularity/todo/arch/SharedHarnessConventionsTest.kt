@@ -22,7 +22,7 @@ import kotlin.test.fail
  * against pure Kotlin modules).
  *
  * This file adds conventions that are specific to the shared layer: the `awaitState`
- * helper (vs raw `advanceUntilIdle()` loops), the `runVmTest` helper for ViewModel tests,
+ * helper (vs raw `advanceUntilIdle()` loops), the `testVm` helper for ViewModel tests,
  * the coroutine scope injection pattern, and source hygiene.
  *
  * ## Conventions
@@ -34,14 +34,14 @@ import kotlin.test.fail
  *    wall-clock spin guard (120 s) that catches this case and fails fast with a
  *    descriptive message. A loop without the guard is a suite-level hazard.
  *
- * 2. **VM tests should use `runVmTest` rather than hand-rolling `runTest`.**
- *    `runVmTest` wires `AutoCloseableCoroutineScope`, advances the clock, and
+ * 2. **VM tests should use `testVm` rather than hand-rolling `runTest`.**
+ *    `testVm` wires `AutoCloseableCoroutineScope`, advances the clock, and
  *    handles `assertIs<UiState.Content>()` in one call. Hand-rolled patterns tend to
  *    miss the clock advance or the scope cleanup.
  *
  * 3. **`runBlocking` is prohibited in test code.**
  *    Enforced by detekt `NoRunBlocking`. `runBlocking` blocks the calling thread and
- *    risks deadlock in coroutine-heavy code; tests must use `runTest` (or `runVmTest`).
+ *    risks deadlock in coroutine-heavy code; tests must use `runTest` (or `testVm`).
  *
  * 4. **Every test class must carry `@Tag("fast")` or `@Tag("slow")`.**
  *    A test without `@Tag` is invisible to the `fast` / `slow` filter that gates CI.
@@ -182,7 +182,7 @@ class SharedHarnessConventionsTest {
 
     @Test
     fun `runVmTest is used for ViewModel tests`() {
-        // `runVmTest` wires AutoCloseableCoroutineScope + clock advance + state assertions.
+        // `testVm` wires AutoCloseableCoroutineScope + clock advance + state assertions.
         // Hand-rolled `runTest { ... }` + manual scope creation misses one of these.
         val violations =
             allTestSources
@@ -200,9 +200,9 @@ class SharedHarnessConventionsTest {
 
         if (violations.isEmpty()) return
         fail(
-            "Test files hand-rolling TestScope instead of using runVmTest:\n" +
+            "Test files hand-rolling TestScope instead of using testVm:\n" +
                 violations.joinToString("\n") { "  - $it" } +
-                "\n\nUse `runVmTest { }` from " +
+                "\n\nUse `testVm { }` from " +
                 "`shared/src/commonTest/kotlin/com/singularity/todo/test/helpers/RunVmTest.kt`. " +
                 "It wires the scope, clock, and state assertions correctly.",
         )

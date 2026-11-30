@@ -16,12 +16,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -587,8 +587,16 @@ class MviViewModelTest {
             val first = LifecycleHarness(TestState.Idle, scope = vmScope(), diagnostics = RecordingMviDiagnostics())
             val second = LifecycleHarness(TestState.Idle, scope = vmScope(), diagnostics = RecordingMviDiagnostics())
 
-            val firstJob = first.startOperation { gate.await(); Result.success(Unit) }
-            val secondJob = second.startOperation { gate.await(); Result.success(Unit) }
+            val firstJob =
+                first.startOperation {
+                    gate.await()
+                    Result.success(Unit)
+                }
+            val secondJob =
+                second.startOperation {
+                    gate.await()
+                    Result.success(Unit)
+                }
             runCurrent()
             assertFalse(firstJob.isCancelled || secondJob.isCancelled, "both operations are in flight")
 
@@ -648,7 +656,8 @@ private class ReportingThrowsDiagnostics(
         errorLabel: String,
     ): com.singularity.todo.core.ui.MviFailure {
         if (throwOnClassify) error("classify failed")
-        return com.singularity.todo.core.ui.MviFailure(error, errorLabel, error.message ?: errorLabel)
+        return com.singularity.todo.core.ui
+            .MviFailure(error, errorLabel, error.message ?: errorLabel)
     }
 
     override fun report(

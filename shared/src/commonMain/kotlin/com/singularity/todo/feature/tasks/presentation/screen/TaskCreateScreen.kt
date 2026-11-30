@@ -120,6 +120,10 @@ fun TaskCreateScreen(
     // gesture popped the screen and the typed title was lost. With the keyboard
     // open, the gesture closes the keyboard first — that is what a back press is
     // for while the keyboard is up.
+    //
+    // The screen keeps its own handler, and with it stays outside the platform's
+    // predictive back: the back press *asks* ("discard changes?"), and a question
+    // has no preview to draw (#3301).
     ImeAwareBackHandler { guardedBack() }
 
     DiscardChangesDialogHost(

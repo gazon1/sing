@@ -190,7 +190,8 @@ internal object NoDivergentScopeAndReporterPolicy {
      */
     fun diagnosticsDerivedFromReporter(superCall: KtSuperTypeCallEntry): Boolean {
         val argument =
-            superCall.valueArgumentList?.arguments
+            superCall.valueArgumentList
+                ?.arguments
                 ?.firstOrNull { it.getArgumentName()?.asName?.identifier == "diagnostics" }
                 ?: return false
         val expression = argument.getArgumentExpression() as? KtCallExpression ?: return false

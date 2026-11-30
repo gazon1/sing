@@ -10,7 +10,6 @@ import androidx.navigation3.ui.NavDisplay
 import com.singularity.todo.feature.calendar.presentation.screen.CalendarScreen
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.CalendarRoute
-import com.singularity.todo.feature.nav.SystemBackHandler
 import com.singularity.todo.feature.nav.rememberAppEntryDecorators
 import com.singularity.todo.feature.nav.rememberAppNavBackStack
 import com.singularity.todo.feature.nav.stableContentKey
@@ -44,8 +43,8 @@ fun CalendarNavGraph(
     CompositionLocalProvider(
         LocalCalendarNavigator provides navigator,
     ) {
-        // Intercept the system back at the start route to exit the nested graph.
-        SystemBackHandler(enabled = stack.size <= 1) { onExitGraph(null) }
+        // No back handler of the graph's own: the navigation owns the root pop, and
+        // a handler here would shadow its predictive-back preview (#3299).
 
         NavDisplay(
             backStack = stack,

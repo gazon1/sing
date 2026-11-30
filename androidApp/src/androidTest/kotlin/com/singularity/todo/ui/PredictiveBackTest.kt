@@ -2,20 +2,18 @@ package com.singularity.todo.ui
 
 import android.content.Intent
 import android.os.SystemClock
-import android.view.InputDevice
-import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.StaleObjectException
-import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import com.singularity.todo.MainActivity
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.tasks.domain.model.TaskContextDeps
 import com.singularity.todo.testing.InstrumentedTestBase
+import com.singularity.todo.ui.step
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -23,10 +21,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+import org.koin.dsl.module
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.max
-import kotlin.math.min
+import java.util.regex.Pattern
 
 /**
  * The back swipe on the task detail is *interactive* (#3292).
@@ -39,9 +37,14 @@ import kotlin.math.min
  * showed no preview and the pop happened at the end.
  *
  * The navigation's own handler is the one that previews the pop, so the test asserts
- * the *preview*, not the navigation: while the finger is still down, the agenda behind
- * the detail has to be on screen. The agenda is not composed while the detail is open,
- * so its task row appearing mid-swipe can only mean the preview is live.
+ * the *preview*, not the navigation: while the finger is still down, the detail has to
+ * be drawn differently — the navigation draws the current entry smaller and lets the
+ * scene behind it come through.
+ *
+ * The proof is taken from the *picture* of the screen, because that is where the
+ * preview is: the accessibility tree is a snapshot of the semantics, and the semantics
+ * of a detail that is being scaled do not change, so the tree keeps reporting the
+ * resting screen for as long as the animation runs.
  *
  * The other two tests assert what the pop owes the screen: the title that was typed
  * has to be on disk when the detail leaves, and a gesture that is given up has to
@@ -64,10 +67,23 @@ import kotlin.math.min
  * gesture is then a press and a release rather than a swipe, and no preview appears —
  * which is exactly what a hand-injected gesture that gets the down time wrong looks
  * like.
+ *
+ * The path is walked at the speed of a finger. A stream of moves that arrives in one
+ * burst is read as a fling, and a fling is committed when the finger is lifted —
+ * without the preview.
  */
 @RunWith(AndroidJUnit4::class)
 @LargeTest
 class PredictiveBackTest : InstrumentedTestBase() {
+    /**
+     * The machinery of the injected back gesture.
+     *
+     * It is shared with the nested graph's root-exit test: the threshold of the
+     * preview is a measurement, and a measurement that two files hold separately
+     * is a measurement with two answers.
+     */
+    private val driver by lazy { BackGestureDriver(device) }
+
     @Test
     fun the_back_swipe_on_the_task_detail_previews_the_pop() {
         assumeTrue(
@@ -83,18 +99,23 @@ class PredictiveBackTest : InstrumentedTestBase() {
             openTaskDetail(rowTag)
 
             // The agenda behind the detail is not composed while the detail is open.
-            // If it were, the row would be on screen before the swipe and the preview
-            // below would prove nothing.
+            // If it were, a task row would be on screen before the swipe and the
+            // preview below would prove nothing.
             assertNull(
-                "the agenda row is on screen while the detail is open — the preview " +
+                "a task row is on screen while the detail is open — the preview " +
                     "assertion below would prove nothing. ${device.diagnostics()}",
-                device.findObject(By.res(rowTag)),
+                device.findObject(By.res(TASK_ROW)),
             )
+
+            // What the detail looks like while nothing moves. The preview is a
+            // *picture* — the detail is drawn smaller and the scene behind it
+            // comes through — and the picture is what the proof is taken from.
+            val restingBand = restingBand()
 
             // The finger goes in and stays there: the preview has to be on screen
             // while the finger is unambiguously still down.
             val gesture = runBackGesture(holdMs = PREVIEW_HOLD_MS)
-            val previewed = awaitRow(rowTag, PREVIEW_DEADLINE_MS)
+            val previewed = awaitPreview(restingBand, PREVIEW_DEADLINE_MS)
             gesture.join()
 
             // The gesture ended with the pop: the detail is gone, the agenda is back.
@@ -118,11 +139,11 @@ class PredictiveBackTest : InstrumentedTestBase() {
      * they typed is the title that is there when they come back, and that is what
      * is asserted here: the pop, the reopen, the title.
      *
-     * (The flush itself is pinned by the unit tests around `BeforePopActions` and
-     * the tasks graph's exit bridge; the guarantee that the write outlives the
-     * screen the pop destroys is pinned by `DraftSurvivesThePopTest`, which holds
-     * a write open while the entry is destroyed. What this test pins is the
-     * contract the person sees.)
+     * (The flush itself is pinned by the unit tests around the entry-local
+     * disposal — `DraftSurvivesThePopTest` holds a write open while the entry is
+     * destroyed and the screen that typed it is gone — and by
+     * `TasksNavigatorBackTest`, which pins that a pop of one entry never touches
+     * another entry's draft. What this test pins is the contract the person sees.)
      */
     @Test
     fun the_back_swipe_writes_the_title_before_the_detail_leaves() {
@@ -183,6 +204,11 @@ class PredictiveBackTest : InstrumentedTestBase() {
      * calls that a cancelled back, the preview goes away, and nothing is popped. The
      * detail has to stay exactly as it was — including the title that was typed and
      * not yet written.
+     *
+     * The debounce is given an hour for this test: the keyboard-dismiss gesture and
+     * its settle wait take longer than the production debounce, so without this the
+     * title could be persisted before the cancellation is tested and the assertion
+     * would prove nothing about the in-memory draft surviving cancellation.
      */
     @Test
     fun a_cancelled_back_swipe_keeps_the_title() {
@@ -194,23 +220,40 @@ class PredictiveBackTest : InstrumentedTestBase() {
         val title = "Predictive ${UUID.randomUUID().toString().take(8)}"
         val renamed = "$title edited"
         val scenario = launchApp()
+        val debounceOverride = module { single { TaskContextDeps(clock = get(), debounceMs = NO_DEBOUNCE_MS) } }
         try {
             createTask(title)
+            // The debounce is overridden before the detail is opened, so the slot
+            // the detail creates reads the long window. Without it the 1.5s
+            // keyboard-settle wait would outlast the production debounce and the
+            // title would be persisted before the cancellation was tested.
+            GlobalContext.get().loadModules(listOf(debounceOverride), allowOverride = true)
             openTaskDetail(TestTags.taskItem(title))
 
             editTitleInDetail(renamed)
             dismissKeyboardWithAGesture()
 
+            // What the detail looks like while nothing moves: the band of the
+            // screen that holds the title.
+            val restingBand = restingBand()
+
             val gesture = runBackGesture(holdMs = CANCEL_HOLD_MS, comeBack = true)
 
-            // The gesture was live: the detail was drawn to the right of the edge.
-            // A detail that never moved means there was no gesture to cancel.
+            // The gesture was live: the detail was drawn differently while the
+            // finger was down. A detail that never moved means there was no
+            // gesture to cancel.
+            //
+            // The measurement is taken first and asserted after the gesture has
+            // been joined: a failed assertion must not leave the gesture thread
+            // injecting touch events into a closed activity.
+            val previewed = awaitShift(restingBand, CANCEL_DEADLINE_MS)
+            gesture.join()
+
             assertTrue(
                 "the back gesture never became live — the cancellation below would " +
                     "prove nothing. ${device.diagnostics()}",
-                awaitShift(CANCEL_DEADLINE_MS),
+                previewed,
             )
-            gesture.join()
 
             val field =
                 device.awaitTag(
@@ -224,6 +267,10 @@ class PredictiveBackTest : InstrumentedTestBase() {
                 field.text,
             )
         } finally {
+            GlobalContext.get().loadModules(
+                listOf(module { single { TaskContextDeps(clock = get()) } }),
+                allowOverride = true,
+            )
             scenario.close()
             clearTaskEditorDrafts()
         }
@@ -240,95 +287,95 @@ class PredictiveBackTest : InstrumentedTestBase() {
      *   is what the platform calls a cancelled back.
      * @return the gesture; join it to wait for the finger to be up.
      */
-    @Suppress("TooGenericExceptionCaught")
     private fun runBackGesture(
         holdMs: Long = 0L,
         comeBack: Boolean = false,
-    ): BackGesture {
-        val y = device.displayHeight / 2
-        val failure = AtomicReference<Throwable?>(null)
-        val gesture =
-            Thread {
-                try {
-                    val downTime = SystemClock.uptimeMillis()
-                    inject(downTime, MotionEvent.ACTION_DOWN, EDGE, y)
+    ): BackGesture = driver.runBackGesture(holdMs = holdMs, comeBack = comeBack)
 
-                    var x = EDGE
-                    while (x < TRAVEL) {
-                        x = min(TRAVEL, x + STEP_PX)
-                        inject(downTime, MotionEvent.ACTION_MOVE, x, y)
-                    }
+    /**
+     * The band of the screen that holds the title.
+     *
+     * @return the band, or null when the screen could not be read.
+     */
+    private fun titleBand(): ScreenBand? {
+        val field = device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT)) ?: return null
+        return driver.bandOf(field)
+    }
 
-                    // The finger rests at the far end: long enough for the preview to be
-                    // looked at while the gesture is on.
-                    val holdUntil = SystemClock.uptimeMillis() + holdMs
-                    while (SystemClock.uptimeMillis() < holdUntil) {
-                        inject(downTime, MotionEvent.ACTION_MOVE, TRAVEL, y)
-                    }
-
-                    if (comeBack) {
-                        while (x > EDGE) {
-                            x = max(EDGE, x - STEP_PX)
-                            inject(downTime, MotionEvent.ACTION_MOVE, x, y)
-                        }
-                    }
-
-                    inject(downTime, MotionEvent.ACTION_UP, x, y)
-                } catch (error: Throwable) {
-                    // The gesture failed on its own thread. Kept, not swallowed: the
-                    // caller rethrows it on the test's thread, where the report shows it.
-                    failure.set(error)
-                }
+    /**
+     * Waits for the preview of the pop, while the finger is down.
+     *
+     * The preview is a picture: the navigation draws the current entry smaller
+     * and lets the scene behind it come through, and the finger follows the
+     * gesture. What a person sees is that *the detail is drawn differently*
+     * while the finger is down — so that is what is measured: the band of the
+     * screen that holds the title is compared with the band as it looked while
+     * nothing was moving.
+     *
+     * The accessibility tree cannot carry that proof. The tree is a snapshot of
+     * the semantics, and the semantics of a detail that is being scaled do not
+     * change — so the tree keeps reporting the resting position for as long as
+     * the animation runs, and a lookup in it answers a question about a screen
+     * that is no longer there. (The *system's* own gesture animation does move
+     * the window, and that movement does reach the tree — which makes the tree
+     * a witness of the platform's animation and not of the app's. How far it
+     * moves is a measured question, not an assumption: with the manifest
+     * attribute set to "false" the platform's own preview moves the title band
+     * by 0.0% on every level, but with the attribute *absent* it moves it by
+     * 14.4% on API 36 — which is *more* than this test's threshold. So on that
+     * level the picture can only tell the app's preview from the platform's
+     * because the app declares the attribute explicitly, and the platform
+     * therefore delegates the gesture to it.)
+     *
+     * @param resting the title's band as it looked while nothing was moving.
+     * @param timeoutMs how long the screen may be watched. It has to end while the
+     *   finger is still down: the detail is gone after the pop as well, and a
+     *   changed screen then would prove nothing about the preview.
+     * @return whether the preview was live.
+     */
+    private fun awaitPreview(
+        resting: ScreenBand,
+        timeoutMs: Long,
+    ): Boolean =
+        driver.awaitChangedRatio(resting, timeoutMs, probeName = "previewProbe") {
+            // A row of the previous scene in the accessibility tree is a
+            // diagnostic, not a proof: the node can be composed before the
+            // transition has progressed.
+            if (device.findObject(By.res(TASK_ROW)) != null) {
+                step("previewProbe", "taskRowVisibleInA11y") { }
             }
-        gesture.start()
-        return BackGesture(gesture, failure)
-    }
+        } >= BackGestureDriver.PREVIEW_CHANGE_RATIO
 
     /**
-     * The back gesture, and whatever it failed with.
+     * Waits for the detail to be drawn differently, while the finger is down.
      *
-     * The gesture runs on a thread of its own — the tests look at the screen while the
-     * finger is down, so the gesture has to be able to run beside them. A failure on
-     * that thread would otherwise stay there: the thread dies, the test goes on to
-     * assert about a gesture that never happened, and the failure is nowhere in the
-     * report. So the failure is kept here and rethrown on the test's own thread when
-     * the caller joins the gesture.
+     * The same proof as in [awaitPreview]: a live gesture draws the detail
+     * differently, and the difference is measured on the screen.
+     *
+     * @param resting the title's band as it looked while nothing was moving.
+     * @param timeoutMs how long the screen may be watched. It has to end while the
+     *   finger is still down — a detail that is back in place is a detail that was
+     *   never moved.
+     * @return whether the detail was drawn differently.
      */
-    private class BackGesture(private val thread: Thread, private val failure: AtomicReference<Throwable?>) {
-        /** Waits for the finger to be up, and rethrows whatever the gesture failed with. */
-        fun join() {
-            thread.join()
-            failure.get()?.let { throw it }
-        }
-    }
+    private fun awaitShift(
+        resting: ScreenBand,
+        timeoutMs: Long,
+    ): Boolean =
+        driver.awaitChangedRatio(resting, timeoutMs, probeName = "shiftProbe") >=
+            BackGestureDriver.PREVIEW_CHANGE_RATIO
 
     /**
-     * Injects one event of the back gesture.
+     * The band of the screen that holds the title, as it looks while nothing moves.
      *
-     * The down time is the gesture's, not the event's: that is what makes the stream
-     * a gesture instead of a series of presses.
+     * It is the picture the preview is compared against, so it has to be taken
+     * before the gesture starts.
      */
-    private fun inject(
-        downTime: Long,
-        action: Int,
-        x: Int,
-        y: Int,
-    ) {
-        val event =
-            MotionEvent.obtain(
-                downTime,
-                SystemClock.uptimeMillis(),
-                action,
-                x.toFloat(),
-                y.toFloat(),
-                0,
-            )
-        event.source = InputDevice.SOURCE_TOUCHSCREEN
-        try {
-            InstrumentationRegistry.getInstrumentation().uiAutomation.injectInputEvent(event, true)
-        } finally {
-            event.recycle()
-        }
+    private fun restingBand(): ScreenBand {
+        val rect =
+            titleBand()
+                ?: throw AssertionError("the task detail's title input is not on screen")
+        return driver.restingBand(rect)
     }
 
     /**
@@ -350,35 +397,6 @@ class PredictiveBackTest : InstrumentedTestBase() {
             found = device.findObject(By.res(tag)) != null
         }
         return found
-    }
-
-    /**
-     * Waits for the detail to move aside, while the finger is down.
-     *
-     * @param timeoutMs how long the screen may be watched. It has to end while the
-     *   finger is still down — a detail that is back in place is a detail that was
-     *   never moved.
-     * @return whether the detail was drawn to the right of the edge.
-     */
-    private fun awaitShift(timeoutMs: Long): Boolean {
-        val deadline = SystemClock.uptimeMillis() + timeoutMs
-        var shifted = false
-        while (!shifted && SystemClock.uptimeMillis() < deadline) {
-            SystemClock.sleep(POLL_MS)
-            shifted = detailIsShifted()
-        }
-        return shifted
-    }
-
-    /**
-     * Whether the detail is drawn to the right of the edge.
-     *
-     * The preview moves the current entry aside to show what is behind it, so a
-     * detail that is no longer flush with the edge is a live gesture.
-     */
-    private fun detailIsShifted(): Boolean {
-        val field = device.findObject(By.res(TestTags.TASK_EDITOR_TITLE_INPUT)) ?: return false
-        return field.visibleBounds.left > SHIFT_EPSILON_PX
     }
 
     /** Launches the app and waits for its shell. */
@@ -622,20 +640,23 @@ class PredictiveBackTest : InstrumentedTestBase() {
         return null
     }
 
-    /** Whether the keyboard is on the screen. */
+    /**
+     * Whether the keyboard is on the screen.
+     */
     private fun keyboardIsUp(): Boolean =
         device.executeShellCommand("dumpsys input_method | grep mInputShown").contains("mInputShown=true")
 
-    /**
-     * Whether the device drives the back gesture.
-     *
-     * `navigation_mode` is the platform's own setting: `2` is the gesture navigation,
-     * `0` the three-button one.
-     */
-    private fun UiDevice.isGestureNavigation(): Boolean =
-        executeShellCommand("settings get secure navigation_mode").trim() == "2"
-
     companion object {
+        /**
+         * The test-tag of a task row, whatever the task is called.
+         *
+         * The preview is looked for by *any* task row and not by the row of the
+         * task the test made: the row of that task can be off the list while the
+         * previous scene is composed — the agenda is a scrollable list, and the
+         * task the test made is not necessarily the one at the top of it.
+         */
+        private val TASK_ROW: Pattern = Pattern.compile("task_item_.*")
+
         /** How long the editor waits for the typed title to settle. */
         private const val SETTLE_MS = 500L
 
@@ -654,31 +675,35 @@ class PredictiveBackTest : InstrumentedTestBase() {
         /** How often the typing is retried when the field's node went stale. */
         private const val TYPING_ATTEMPTS = 3
 
-        /** How long the finger rests at the far end while the preview is looked at. */
-        private const val PREVIEW_HOLD_MS = 4_000L
+        /**
+         * How long the finger rests at the far end while the preview is looked at.
+         *
+         * The finger has to stay down for as long as the proof may take: the
+         * picture of the screen is not free, and a finger that is lifted early
+         * takes the preview with it.
+         */
+        private const val PREVIEW_HOLD_MS = 10_000L
 
         /** How long the preview may be looked for while the finger is down. */
-        private const val PREVIEW_DEADLINE_MS = 3_000L
+        private const val PREVIEW_DEADLINE_MS = 8_000L
 
         /** How long the finger rests at the far end before it comes back. */
-        private const val CANCEL_HOLD_MS = 2_000L
+        private const val CANCEL_HOLD_MS = 8_000L
 
-        /** How long the shift may be looked for while the finger is down. */
-        private const val CANCEL_DEADLINE_MS = 1_500L
+        /** How long the preview may be looked for while the finger is down. */
+        private const val CANCEL_DEADLINE_MS = 6_000L
+
+        /**
+         * A debounce long enough that it cannot fire while the cancellation test runs.
+         *
+         * The cancellation test waits for the keyboard to settle after the dismiss
+         * gesture (1.5s), so the production 300ms debounce would write the title
+         * before the cancellation was tested and the assertion would prove nothing
+         * about the in-memory draft surviving.
+         */
+        private const val NO_DEBOUNCE_MS = 3_600_000L
 
         /** The tab a task without a due date lands in. */
         private const val INBOX_TAB = "nav_tab_inbox"
-
-        /** Where the back gesture starts. */
-        private const val EDGE = 2
-
-        /** How far into the screen the finger travels. */
-        private const val TRAVEL = 500
-
-        /** The distance between two points of the gesture's path. */
-        private const val STEP_PX = 100
-
-        /** How far the detail has to move to count as shifted. */
-        private const val SHIFT_EPSILON_PX = 4
     }
 }

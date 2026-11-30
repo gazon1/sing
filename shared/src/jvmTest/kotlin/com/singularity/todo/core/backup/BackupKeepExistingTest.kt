@@ -14,7 +14,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import java.io.File
@@ -45,7 +45,8 @@ import kotlin.time.Clock
 @Tag("slow")
 @Tag("slow:data")
 class BackupKeepExistingTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var db: AppDatabase
 
     private val owner = UserId("keep-owner")
@@ -62,13 +63,7 @@ class BackupKeepExistingTest {
 
     @BeforeEach
     fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
         db = fixture.database()
-    }
-
-    @AfterEach
-    fun tearDown() {
-        fixture.close()
     }
 
     /** The default restore is the archive winning, exactly as it always was. */

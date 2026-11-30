@@ -455,7 +455,7 @@ internal class TaskDetailScreenSession private constructor(
                 sourceViewId = null,
                 crashReporter = crashReporter,
                 scope = scope,
-                persistence = koin.get(),
+                writer = koin.get(),
             )
         }
     }

@@ -12,10 +12,10 @@ entry). Together they declare 22 `entry<>` blocks — the same 22 on both platfo
 
 The seven nested graphs (tasks, projects, notes, calendar, search, settings, agenda) are
 **one common implementation each**: `feature/<name>/presentation/nav/<Name>NavGraph.kt` in
-commonMain. The platform differences are two seams — `rememberAppNavBackStack` (saved-state
-on Android, in-memory on Desktop) and `SystemBackHandler` (the system back gesture on
-Android, a no-op on Desktop) — plus the agenda's context menu host, which is a gesture and
-therefore a platform's business.
+commonMain. The platform difference is one seam — `rememberAppNavBackStack` (saved-state
+on Android, in-memory on Desktop) — plus the agenda's context menu host, which is a gesture and
+therefore a platform's business. The back press is **not** a seam: the navigation answers it
+on both platforms (#3299).
 
 Architecture rationale: ADR `2026-10-04-navigation-policy.md`, ADR
 `2026-10-21-nav3-1-2-0-upgrade.md`, ADR `2026-10-21-deep-link-registry.md` + skill
@@ -126,7 +126,8 @@ delegates to `Navigator.open`, which resolves via `NavigationPolicy`.
 |---|---|---|
 | Stack persistence | `rememberNavBackStack(navSavedStateConfig(), key)` (process death) | `rememberInMemoryNavBackStack(key)` (ADR `2026-09-16`) |
 | Where the difference lives | the seam `rememberAppNavBackStack` | the same seam, other side |
-| System back gesture | the platform's predictive back — the navigation's own handler (ADR `2026-11-28`) | `SystemBackHandler` → a no-op |
+| System back gesture | the platform's predictive back — the navigation's own handler (ADR `2026-11-28`) | the navigation's own handler — there is no system gesture |
+| Predictive back preview | the app's own preview on every supported level (API 34, 35, 36) — measured, see "Back handling per screen" | no gesture, so no preview: the seam is a no-op |
 | ViewModel store per entry | `rememberAppEntryDecorators` | the same — both platforms scope the store per entry |
 | Top-level graph stacks | each graph owns its own | hoisted into the shell's composition (ADR `2026-10-01-desktop-nav-followup`, Bug 3) |
 | `TasksGraph` inner stack | graph dispatch by stack top (ADR `2026-10-03-nav3-backstack-top-vs-start-dispatch`) | seeded `rememberInMemoryNavBackStack` with the requested route — the seed *is* the screen |
@@ -136,7 +137,7 @@ delegates to `Navigator.open`, which resolves via `NavigationPolicy`.
 
 ### Who owns the back press
 
-Every back handler in the app — the shell's `NavDisplay`, a nested graph's `SystemBackHandler`,
+Every back handler in the app — the shell's `NavDisplay`, a nested graph's `NavDisplay`,
 a screen's `ImeAwareBackHandler` — registers into **one** dispatcher: the activity's
 `NavigationEventDispatcher` (`androidx.navigationevent`). All of them are in its
 `PRIORITY_DEFAULT` group, and inside a group the dispatcher picks the handler composed *last* —
@@ -175,32 +176,52 @@ placeholder under the screen the person asked for.
 
 ## Back handling per screen
 
-Android opts into the platform's predictive back app-wide
-(`android:enableOnBackInvokedCallback="true"`), but the *screens* decide who
-answers a back press. A screen that registers a handler of its own shadows the
-navigation's, and the navigation's handler is the one that shows the platform's
-preview — so such a screen stays non-predictive.
+The app declares the platform's predictive-back policy app-wide
+(`android:enableOnBackInvokedCallback="true"` — an explicit statement of
+intent; the platform's own default is enabled as well, and the attribute is
+the opt-*out* control), but the *screens* decide who answers a back press. A
+screen that registers a handler of its own shadows the navigation's, and the
+navigation's handler is the one that shows the platform's preview — so such a
+screen stays non-predictive.
+
+The rule is one line long. **A screen whose back press is only the navigation's
+pop registers no handler at all** — the navigation previews the pop and lets it
+follow the finger. **A screen whose back press asks something keeps its
+handler**: a dirty draft opens a "discard changes?" dialog, and a question has
+no preview to draw — the preview of a question would be a dialog that cannot be
+answered with a finger. The editors below are in the second group, and
+each says so in the code next to its handler (#3301).
 
 | Screen | Answers the back press with | Predictive? |
 |---|---|---|
-| Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in `BeforePopActions` | **yes** |
-| Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no (a question has no preview) |
+| Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in the entry's disposal | **yes** |
+| Search (`SearchScreen`) | the navigation's pop — the screen registers no handler of its own | **yes** (#3301) |
+| Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
 | Note editor (`NoteEditorScreen`) | `onBack()` — the closing write happens before the pop | no (the screen answers the press itself) |
-| Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
-| Saved agenda (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no (same) |
-| Search (`SearchScreen`) | `navigator.back()` behind `ImeAwareBackHandler` | no — not migrated yet (#3301) |
-| The nested graphs of projects, calendar, notes, settings, search, agenda | their own `SystemBackHandler(enabled = stack.size <= 1)` | no — not migrated yet (#3301) |
+| Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
+| Saved agenda — the editing screen (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no — it asks a question |
+| Saved agenda — the results screen (`SavedAgendaScreen`) | the navigation's pop — that branch registers no handler of its own | **yes** |
+| The nested graphs of projects, calendar, notes, settings, search, agenda | the navigation's own pop — the graph registers no handler of its own (#3299) | **yes** |
 
 The IME exception is universal: with the keyboard up, a back press closes the
 keyboard and leaves the screen alone (`ImeAwareBackHandler` /
 `ImeAwareNavigationBackHandler`, ADR `2026-10-28`).
 
-The draft the task detail flushes on the way out is written on
-`PersistenceScope` — an application-lifetime scope, not the screen's. The pop
-destroys the screen the draft belonged to, so a write on the screen's own scope
-would be cancelled by the very pop that asked for it. Only that write outlives the
-screen: the debounced writes of an ordinary edit stay on the screen's scope, and a
-write that lands after its screen is gone reports to nobody.
+The draft the task detail flushes on the way out is written by
+`TaskDetailDraftWriter` — an application-lifetime scope of its own, not the
+screen's. The pop destroys the screen the draft belonged to, so a write on the
+screen's own scope would be cancelled by the very pop that asked for it. Only
+that write outlives the screen: the debounced writes of an ordinary edit stay on
+the screen's scope, and a write that lands after its screen is gone reports to
+nobody.
+
+The flush is triggered by the entry's own disposal (`DisposableEffect(coordinator)`
+→ `onDispose`), so it fires on a pop, on a forward navigation, on leaving the
+graph and on a completed predictive gesture — and on nothing else, a cancelled
+gesture disposes nothing (#3298). The writes of one task are serialised by a
+per-task mutex inside the writer, so a delayed flush cannot land after a newer
+edit of the same task and overwrite it; two different tasks never block each
+other.
 
 The note editor closes the same way (#2724). It has no "discard" question to ask:
 the editor *is* the note — it autosaves into it — so leaving it writes what is on
@@ -211,15 +232,46 @@ back press. The question used to sit in front of the back press, and it asked ab
 text that was about to be written anyway.
 
 On a task in a series the flush writes both fields as two series writes, and both
-are launched at once. `UpdateTaskSeriesUseCase` serialises its read-modify-write
+are issued inside one critical section of the writer's queue.
+`UpdateTaskSeriesUseCase` serialises its read-modify-write
 with a `Mutex`, so the second write reads what the first one wrote and neither
 edit is lost (`FlushKeepsBothFieldsTest`).
 
-ADR `2026-11-28` — the back swipe is the navigation's pop. Follow-up issue
-[#3301](https://github.com/gazon1/sing/issues/3301) covers the remaining screens.
-The device test has been run on a realme RMX3938 (Android 15, API 35) and on
-emulators for Android 14 (API 34) and Android 16 (API 36); the two emulator runs
-are not hardware runs.
+ADR `2026-11-28` — the back swipe is the navigation's pop. The follow-up issue
+[#3301](https://github.com/gazon1/sing/issues/3301) covered the remaining
+screens and has been carried out: the search screen's pop previews, and the
+editors keep their handlers because they answer the press themselves — three of
+them ask a question, and the note editor writes the draft before it leaves
+(#2724).
+
+### What was measured, and where
+
+The preview is a picture, not a state: while the finger is down, the screen is
+drawn differently, and the share of the screen's own band that changed is what
+the proof measures (`BackGestureDriver`; the measurements are logged under the
+tag `BackGestureProof`). A preview that does not run leaves the band at 0.0%;
+the threshold is 5%.
+
+| Screen that previews its pop | API 34 | API 35 | API 36 |
+|---|---|---|---|
+| Search (`SearchScreen`) — #3301 | 96.8% | 55.4% | 37.6% |
+| Task detail (`TaskDetailContent`) | 12.5% | 21.0% | 11.8% |
+| The root of a nested graph (projects, calendar, notes, settings, search, agenda) | 7.2% | 12.3% | 12.3% |
+
+Every completed gesture delivered its pop **once** on every level: it left the
+screen it was on and landed on the screen under it. A second pop would have
+gone from the root of the app and closed it — the tests assert the shell's
+title after the gesture, and the app was still there. The editors are not
+in the table: three of them ask a question, and a question has no preview
+(#3301); the note editor writes the draft and leaves (#2724).
+
+The runs: a realme RMX3938 (Android 15, API 35) — hardware; an AOSP emulator
+(Android 14, API 34) and a `google_apis_playstore` emulator (Android 16,
+API 36) — **not** hardware. The classes are `SearchPredictiveBackTest` (the one
+this issue adds), `PredictiveBackTest` (the task detail),
+`NestedGraphRootBackTest`, `PrimaryTabRootBackTest`, `EditorBackGuardTest` and
+`SearchBackTest` — 34 cases, all green. `SearchBackTest` needs a keyboard that
+the API 34 image does not have, so it ran on API 35 and API 36 only.
 
 ## Baseline (B0, 2026-10-04, before policy change)
 

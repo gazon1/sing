@@ -34,7 +34,6 @@ import com.singularity.todo.core.backup.RemoteBackupService
 import com.singularity.todo.core.backup.RemoteBackupServiceImpl
 import com.singularity.todo.core.backup.SecureStorageDeviceKeyStore
 import com.singularity.todo.core.backup.SupabaseBackupBucket
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.draft.DataStoreDraftStore
 import com.singularity.todo.core.draft.DraftStore
@@ -127,13 +126,6 @@ fun coreModule(): org.koin.core.module.Module =
         factory {
             reportingScope(get())
         }
-
-        // The scope that owns the writes which must outlive the screen that started
-        // them. A draft that a pop flushes belongs to an entry the pop destroys, so the
-        // write cannot ride on that entry's ViewModel scope — it would be cancelled by
-        // the very pop that asked for it (#3292). This scope is the graph's: it is
-        // created once and is not cancelled while the process lives.
-        single { PersistenceScope(createBackgroundScope(crashReportingFailureHandler(get()))) }
 
         // ─── Settings ────────────────────────────────────────────────────────
 

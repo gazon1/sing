@@ -3,8 +3,6 @@ package com.singularity.todo.feature.tasks.presentation.nav
 import androidx.navigation3.runtime.NavBackStack
 import com.singularity.todo.core.attachments.AttachmentId
 import com.singularity.todo.feature.nav.AppDestination
-import com.singularity.todo.feature.nav.AppNavKey
-import com.singularity.todo.feature.nav.BeforePopActions
 import com.singularity.todo.feature.nav.TasksRoute
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -18,43 +16,11 @@ import kotlinx.datetime.LocalDate
  * @param onExitGraph Called when the user should exit the nested graph.
  *                    The optional [AppDestination] argument allows the inner graph
  *                    to signal a destination to navigate to in the outer graph.
- * @param beforePop The side effects that ride along with a pop — a draft that has to
- *                    be written before its entry leaves the stack. The app's
- *                    navigation owns them, because the pop that leaves the graph's
- *                    start route is the app's pop.
  */
 open class TasksNavigator(
     private val backStack: NavBackStack<TasksRoute>,
     protected val onExitGraph: (AppDestination?) -> Unit,
-    private val beforePop: BeforePopActions = BeforePopActions(),
 ) {
-    /**
-     * Registers the action that runs before the entry [owner] is popped.
-     *
-     * A screen whose side effect belongs to the pop — a draft that has to be written
-     * before its entry leaves the stack — registers it here, under the key of the
-     * entry it belongs to. The pop stays the navigation's, so the platform's
-     * predictive back can preview it and let it follow the finger; the side effect
-     * rides along with it.
-     *
-     * The key is what keeps the actions apart: the pop that leaves this screen runs
-     * *this* screen's action, and no other screen's.
-     */
-    fun registerBeforePop(
-        owner: AppNavKey,
-        action: () -> Unit,
-    ) {
-        beforePop.register(owner, action)
-    }
-
-    /** Forgets an action registered with [registerBeforePop] — the screen is gone. */
-    fun unregisterBeforePop(
-        owner: AppNavKey,
-        action: () -> Unit,
-    ) {
-        beforePop.unregister(owner, action)
-    }
-
     /** Push a task detail onto the stack. */
     open fun openDetail(id: TaskId) {
         backStack.add(TasksRoute.Detail(id))
@@ -109,16 +75,11 @@ open class TasksNavigator(
      * Go back one entry.
      * - If stack size > 1: pop last entry.
      * - If stack size == 1 (at start route): exit the nested graph with no destination.
-     *
-     * The side effects that ride along with the pop run with it — the ones of the
-     * route that is leaving, and only those. Leaving the graph is the app's pop, so
-     * the app runs them there.
      */
     open fun back() {
         if (backStack.size <= 1) {
             onExitGraph(null)
         } else {
-            backStack.lastOrNull()?.let { beforePop.run(it) }
             backStack.removeLastOrNull()
         }
     }

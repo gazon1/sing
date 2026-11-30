@@ -146,7 +146,7 @@ class TaskSeriesScopeTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    persistScope = backgroundScope,
+                    writer = TaskDetailDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                 )

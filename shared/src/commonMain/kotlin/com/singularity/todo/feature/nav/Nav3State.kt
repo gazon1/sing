@@ -98,15 +98,6 @@ class Nav3State internal constructor(
     /** The set of all top-level routes (tabs + menu entries). */
     val topLevelRoutes: Set<NavKey> = backStacks.keys
 
-    /**
-     * The side effects that ride along with a pop.
-     *
-     * They belong to the navigation and not to a screen's own back handler: a
-     * handler of the screen's own would shadow the navigation's back press and the
-     * platform's predictive back would have nothing to preview (issue #3292).
-     */
-    val beforePop: BeforePopActions = BeforePopActions()
-
     /** Get the back stack for a given top-level route. */
     fun backStackFor(route: NavKey): NavBackStack<NavKey>? = backStacks[route]
 
@@ -225,7 +216,10 @@ class Nav3State internal constructor(
     // Targeted, not "all non-empty stacks": every back stack is seeded with its key at
     // composition, so an isNotEmpty filter would always include every top-level route and
     // NavDisplay would render the last one (Settings) instead of the current tab.
-    private fun getTopLevelRoutesInUse(): List<NavKey> =
+    //
+    // Internal rather than private: the regression test of the two-stack topology (#3298)
+    // has to see which stacks the navigation composes at the same time.
+    internal fun getTopLevelRoutesInUse(): List<NavKey> =
         if (topLevelRoute == startRoute) {
             listOf(startRoute)
         } else {
@@ -362,11 +356,6 @@ class Navigator(private val state: Nav3State) {
                 previousStack.add(state.topLevelRoute)
             }
         } else {
-            // The side effects that ride along with the pop: a draft that has to be
-            // written before the entry it belongs to leaves the stack. Only the
-            // outgoing entry's own actions run — another stack's screen keeps its
-            // draft to itself.
-            (currentRoute as? AppNavKey)?.let { state.beforePop.run(it) }
             currentStack.removeLastOrNull()
         }
         // Fallback: never leave the active stack empty.

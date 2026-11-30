@@ -56,8 +56,8 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -101,20 +101,15 @@ class ProfileResetReachesTheWholeProfileTest {
     private val ownerId = "owner-1"
     private val profileId = "profile-1"
 
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var db: AppDatabase
     private lateinit var currentUser: ProfileAwareCurrentUser
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
         db = fixture.database()
         currentUser = FakeProfileAwareCurrentUser(initialUserId = alice)
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     // ─── The claim ──────────────────────────────────────────────────────────────

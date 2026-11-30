@@ -1,6 +1,5 @@
 package com.singularity.todo
 
-import com.singularity.todo.core.coroutines.PersistenceScope
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
@@ -12,6 +11,7 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailExtras
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.test.fakes.testTask
 import com.singularity.todo.test.helpers.testPlatformModule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -86,7 +86,7 @@ class TaskDetailCoordinatorGraphTest {
                         taskId = TaskId("graph-test-task-0"),
                         crashReporter = NoOpCrashReportingPort(),
                         scope = testScope(this.backgroundScope),
-                        persistence = PersistenceScope(testScope(this.backgroundScope)),
+                        writer = TaskDetailDraftWriter(testScope(this.backgroundScope)),
                     )
                 runCurrent()
                 val state = coordinator.state.value

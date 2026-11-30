@@ -9,11 +9,24 @@
 почему именно он, и что стало с копией в другом тире: удалена, оставлена осознанно (с
 причиной) или отложена до следующей работы.
 
+**Где что лежит.** Этот файл — точка входа для автора теста. Полную политику он не
+переписывает, а отсылает к её владельцам: что гарантирует каждый тир —
+[../testing/what-each-tier-proves.md](../testing/what-each-tier-proves.md), кто владеет
+сценарием — [test-tier-ownership.md](test-tier-ownership.md), готовые хелперы и три формы
+теста — скилл `singularity-todo-test-helpers`.
+
 `commonTest` (pure Kotlin) выполняется внутри `./gradlew :shared:jvmTest` — отдельного таска нет.
-`jvmTest` — Room + SQLite + Konsist arch tests. **Fake вместо моков** — все двойники в
-`test/fakes/FakeRepositories.kt`. Каждый тестовый класс обязан иметь `@Tag`, иначе
+`jvmTest` — Room + SQLite + Konsist arch tests. **Fake вместо моков** — двойники лежат в
+`test/fakes/` (`commonMain/.../test/fakes/`): репозиторные — в `FakeRepositories.kt`,
+остальные (`FakeClock`, `FakeIdGenerator`, `CommonFakes.kt`) — рядом.
+Каждый тестовый класс в source set, который фильтруется по тегам, обязан иметь `@Tag`,
+иначе
 `-Ptest.population=fast` в CI (и `-Ptest.population=full` в ночном прогоне) молча его
-исключит (`TestTagCoverageTest`). **`slow` = класс
+исключит (`TestTagCoverageTest`). Правило действует для `commonTest`, `jvmTest`,
+`desktopApp/src/jvmTest` и `mcp-server/src/test`; `androidHostTest` и приборные `androidTest` —
+JUnit 4, у них
+тегов нет (раздел «Хост-тесты Android — JUnit 4» ниже).
+**`slow` = класс
 пересекает границу процесса** (Compose-харнесс, реальный файл/БД/часы, Konsist-скан, spawn),
 не «долгий». Никаких skipped: `@Disabled` или упавший assumption guard валят `check-test-runs.py`.
 
@@ -48,7 +61,7 @@ merge-пайплайн гоняет его снова на ветке, кото�
 
 ```kotlin
 // Три формы теста (singularity-todo-test-helpers skill):
-testVm({ vm: MyVm -> vm.state }) { MyVm(deps, scope = this) }
+val ctx = testVm(stateAccessor = { vm: MyVm -> vm.state }) { scope -> MyVm(deps, scope = scope) }
 ctx.act { it.onIntent(Intent.Load) }
 ctx.assertIs<UiState.Content>()
 awaitState { vm.state.value is UiState.Content }   // виртуальное время, не delay()
@@ -56,7 +69,8 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 
 **Тест VM — через харнесс** (`testVm` из `shared/src/commonTest/.../test/helpers/RunVmTest.kt`),
 и это гейт: `SharedHarnessConventionsTest`, правило «runVmTest is used for ViewModel tests» —
-свой scope руками = падение. Исключения и их причины — `EXEMPT_VM_TEST` в
+свой scope руками = падение. (Имя правила — историческое: харнесс называется `testVm`,
+и именно его надо звать.) Исключения и их причины — `EXEMPT_VM_TEST` в
 `shared/src/jvmTest/.../arch/SharedHarnessConventionsTest.kt` (карта «файл → причина»;
 типичная повестка: поток часов не кончается → виртуальное время не доводится до idle, scope
 не может быть тестовым).
@@ -73,6 +87,11 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 `jvmTest` и `commonTest`: последний исполняется внутри `:shared:jvmTest`, и копия там была
 бы той же второй жизнью БД.
 
+**Жизненный цикл фикстуры — на движке.** Обычная (не ленивая) фикстура помечается
+`@field:AutoClose` и закрывается Jupiter'ом — после тела теста, в том числе если тело
+упало. Ленивая фикстура и фикстура на один метод остаются на `use { }`: ленивую
+(`by lazy`) расширение закрыть не сможет, а методная и не должна жить дольше метода.
+
 **`awaitState` будит background-scope.** Один `advanceUntilIdle()` доводит только
 *foreground*-работу, поэтому VM на `VmScope.Background` (долгоживущий коллектор) не увидит
 изменение, которое тест только что сделал. `awaitState` после `advanceUntilIdle()` делает
@@ -86,6 +105,79 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 выполнить каждый `slow`-класс — это проверяет `scripts/check-slow-tests-ran.py` (шаг CI сразу
 после прогона: следующие Gradle-шаги могут перезаписать отчёт). Модули `adr-cli` и
 `adr-core` тоже гоняются в CI — иначе их `slow`-классы не выполнялись бы нигде.
+
+## Source set'ы — где что лежит
+
+| Source set | Модуль | Что в нём | Задача |
+|---|---|---|---|
+| `commonTest` | `:shared` | pure-Kotlin тесты: харнесс VM (`testVm`), `awaitState`, `TestVmContext` | отдельной задачи нет — выполняется внутри `:shared:jvmTest` |
+| `jvmTest` | `:shared` | Room + SQLite, фикстура БД | `:shared:jvmTest` |
+| `jvmTest` → `com.singularity.todo.arch` | `:shared` | арх-гейты, Konsist-скан | `:shared:archTest` |
+| `jvmTest` | `:desktopApp` | Compose Multiplatform UI-тесты (харнесс `runDesktopAppTest`) | `:desktopApp:test` |
+| `test` | `:mcp-server` | MCP-сервер: CLI stdout, конфиг inspector host, end-to-end | `:mcp-server:test` |
+| `androidHostTest` | `:shared` | Android-порты на JVM: Robolectric, где нужен фреймворк, и JUnit 4 — где не нужен | `:shared:testAndroidHostTest` |
+| `androidTest` | `:androidApp` | приборные тесты на устройстве/эмуляторе | `:androidApp:connectedDebugAndroidTest` |
+| `Maestro/flows` | — | потоки устройства | `maestro:flows` |
+
+Арх-гейты (`com.singularity.todo.arch`) лежат в `jvmTest`, но выполняются отдельной
+задачей `:shared:archTest` — абзац «У арх-гейтов свой таск» выше объясняет, почему.
+
+**Хост-тесты Android — JUnit 4.** `androidHostTest` — единственный **хост-тестовый**
+source set, где тесты написаны на JUnit 4 (`org.junit.Test`,
+`@RunWith(RobolectricTestRunner::class)`):
+Robolectric — это JUnit 4 runner, и Jupiter его не запускает. Классы исполняются под
+**Vintage engine**, а Vintage не переносит Jupiter'овский `@Tag` на теги платформы —
+поэтому `:shared:testAndroidHostTest` **исключён из фильтра по тегам**: фильтр, который
+не может ничего выбрать, читается как «эти рассмотрели», а класс молча исчезает.
+Остальное правило тегов на этот source set не распространяется.
+
+Приборные тесты `androidApp/src/androidTest` — тоже JUnit 4 (там работает
+instrumentation runner Android), но это другой набор: он не выполняется на JVM и
+фильтр платформенных тегов к нему не относится.
+
+## Идиомы JUnit Jupiter
+
+Jupiter уже умеет то, что чаще всего пишут руками. Прежде чем писать свой вариант —
+проверь, есть ли идиома:
+
+| Идиома | Для чего | Правило проекта |
+|---|---|---|
+| `@Tag("fast")` / `@Tag("slow")` | выбор прогона | обязателен для каждого тестового класса в source set, который фильтруется по тегам (`commonTest`, `jvmTest`, `desktopApp/src/jvmTest`, `mcp-server/src/test`); в JUnit 4 source set'ах (`androidHostTest`, приборные `androidTest`) тегов нет; `slow` — «пересекает границу процесса», а не «долгий» |
+| `@ParameterizedTest` | один и тот же сценарий на разных данных | один метод — много кейсов; не заводить копию метода под каждый набор |
+| `@Nested` | семейство кейсов одного объекта | когда у одного класса есть «свои» сценарии, а не второй независимый класс |
+| `@TempDir` | обычные временные файлы | **не** для базы: у БД свой владелец, `DatabaseTestFixture` |
+| `@field:AutoClose` | closeable-поле теста | фикстура закрывается движком — в том числе когда тест **упал** |
+
+**`@field:AutoClose` вместо пары `@BeforeTest`/`@AfterTest`.** Поле, помеченное
+`@field:AutoClose`, закрывается Jupiter'ом **после каждого тестового метода** —
+то есть после тела теста, и независимо от того, прошло оно или упало. Ручная пара
+`@BeforeTest`/`@AfterTest` делает то же самое, но в двух местах, которые могут
+разойтись (забытый teardown), и в файле, где ресурс виден тесту как поле, а не как
+локальная переменная. Отсюда правило:
+
+```kotlin
+@field:AutoClose
+private val fixture = DatabaseTestFixture.onDisk()   // закрывается движком
+```
+
+Ленивую фикстуру (`by lazy`) помечать нельзя: поле-делегат хранит не ресурс, а
+`Lazy`-объект, и расширение закроет не то. `lateinit` закрыть можно — но только если
+поле уже проинициализировано к моменту закрытия; непроинициализированное поле
+`lateinit` — это `null`, и Jupiter его пропустит с предупреждением. Ленивый и «ручной»
+жизненный цикл остаётся на `use { }` — как у методичных фикстур.
+
+Граница закрытия зависит от жизненного цикла инстанса. По умолчанию он
+`PER_METHOD`: у каждого метода свой инстанс, своё поле и своё закрытие — поле
+закрывается **после этого метода**. При `@TestInstance(PER_CLASS)` инстанс один на
+класс, и нестатическое поле закрывается только тогда, когда инстанс больше не нужен,
+— после `@AfterAll`. То есть в `PER_CLASS` фикстура живёт весь класс, а в
+`PER_METHOD` — ровно один метод.
+
+**Своё JUnit-расширение — не по умолчанию.** Jupiter уже закрывает `@field:AutoClose`,
+сам разбирает `@TempDir`, `@Nested` и `@ParameterizedTest`. Собственный `Extension`
+оправдан, только если **одно и то же нетривиальное** (а) жизненный цикл ресурса
+повторяется во многих тестах, и (б) инъекция параметров заметно повышает читаемость.
+До этого — обычный хелпер в `shared/src/commonTest/.../test/helpers/`.
 
 ## Диагностика падения
 
@@ -408,8 +500,8 @@ recompiles and re-executes; `--rerun-tasks` — только отладочна�
 он и стоит в гейтах; полный прогон нужен, чтобы *переписать* файл, а не чтобы
 *узнать*, что он устарел.
 
-Тесты пишутся в `shared/src/{jvmTest,commonTest}`, двойники — в
-`test/fakes/FakeRepositories.kt` (fake, не моки). Скилл
+Тесты пишутся в `shared/src/{jvmTest,commonTest}`, двойники — в `test/fakes/`
+(fake, не моки). Скилл
 `singularity-todo-test-helpers` — три формы теста; `singularity-todo-testable-vm` —
 харнесс ViewModel-тестов; `singularity-todo-test-flaky-prevention` — правила, по
 которым тест не становится плавающим.

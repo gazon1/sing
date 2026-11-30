@@ -28,29 +28,27 @@ sealed interface ListVmEvent : MviEvent {
  * ViewModel is. The only addition is [asScenario], which lets the shared suite drive
  * it without naming the framework.
  */
-class InRepoTaskListViewModel(
-    private val source: TaskSource,
-    private val scope: AutoCloseableCoroutineScope,
-) : MviViewModel<ListState, ListVmIntent, ListVmEvent>(
+class InRepoTaskListViewModel(private val source: TaskSource, private val scope: AutoCloseableCoroutineScope) :
+    MviViewModel<ListState, ListVmIntent, ListVmEvent>(
         initialState = ListState.Loading,
         scope = scope,
     ) {
-
     init {
         // Production shape: background work through catchTo, so a repository failure
         // becomes an event instead of an uncaught exception on the scope.
         watchSource()
     }
 
-    private fun watchSource() = catchTo("list_watch_failed", onError = ::report) {
-        source.watch { rows ->
-            updateState { current ->
-                val filter = (current as? ListState.Ready)?.filter ?: TaskFilter.All
-                ListState.Ready(rows = rows.forFilter(filter), filter = filter)
+    private fun watchSource() =
+        catchTo("list_watch_failed", onError = ::report) {
+            source.watch { rows ->
+                updateState { current ->
+                    val filter = (current as? ListState.Ready)?.filter ?: TaskFilter.All
+                    ListState.Ready(rows = rows.forFilter(filter), filter = filter)
+                }
             }
+            Result.success(Unit)
         }
-        Result.success(Unit)
-    }
 
     override fun onIntent(intent: ListVmIntent) {
         when (intent) {
@@ -60,16 +58,25 @@ class InRepoTaskListViewModel(
 
     private fun handle(payload: ListIntent) {
         when (payload) {
-            ListIntent.Refresh -> Unit // the source flow is live; nothing to re-fetch
-            is ListIntent.SetFilter -> updateState { current ->
-                if (current is ListState.Ready) {
-                    current.copy(filter = payload.filter, rows = current.rows.forFilter(payload.filter))
-                } else {
-                    current
+            ListIntent.Refresh -> {
+                Unit
+            }
+
+            // the source flow is live; nothing to re-fetch
+            is ListIntent.SetFilter -> {
+                updateState { current ->
+                    if (current is ListState.Ready) {
+                        current.copy(filter = payload.filter, rows = current.rows.forFilter(payload.filter))
+                    } else {
+                        current
+                    }
                 }
             }
-            is ListIntent.Complete -> catchTo("list_complete_failed", onError = ::report) {
-                source.complete(payload.id)
+
+            is ListIntent.Complete -> {
+                catchTo("list_complete_failed", onError = ::report) {
+                    source.complete(payload.id)
+                }
             }
         }
     }
@@ -78,21 +85,19 @@ class InRepoTaskListViewModel(
         emit(ListVmEvent.Message(message))
     }
 
-    fun asScenario(): TaskListScenario = ScenarioOf(
-        vm = this,
-        scope = scope,
-    )
+    fun asScenario(): TaskListScenario =
+        ScenarioOf(
+            vm = this,
+            scope = scope,
+        )
 }
 
-private class ScenarioOf(
-    private val vm: InRepoTaskListViewModel,
-    scope: CoroutineScope,
-) : TaskListScenario {
+private class ScenarioOf(private val vm: InRepoTaskListViewModel, scope: CoroutineScope) : TaskListScenario {
     override val name: String = "in-repo MviViewModel"
 
     private val received = mutableListOf<ListEvent>()
 
-    /**
+    /*
      * The screen's effect layer: collects the one-shot events.
      *
      * Started here rather than left to the caller, because [events] is part of the
@@ -116,8 +121,9 @@ private class ScenarioOf(
     override fun events(): List<ListEvent> = received.toList()
 }
 
-private fun List<TaskRow>.forFilter(filter: TaskFilter): List<TaskRow> = when (filter) {
-    TaskFilter.All -> this
-    TaskFilter.Active -> filterNot { it.completed }
-    TaskFilter.Completed -> filter { it.completed }
-}
+private fun List<TaskRow>.forFilter(filter: TaskFilter): List<TaskRow> =
+    when (filter) {
+        TaskFilter.All -> this
+        TaskFilter.Active -> filterNot { it.completed }
+        TaskFilter.Completed -> filter { it.completed }
+    }

@@ -1,6 +1,6 @@
 package spike.scenario
 
-/**
+/*
  * The Task List behavior both variants must reproduce. One contract, two
  * implementations — otherwise "equivalent behavior" is a claim nobody measured.
  *
@@ -17,14 +17,18 @@ data class TaskRow(val id: String, val title: String, val completed: Boolean)
 /** What a Task List screen is showing. */
 sealed interface ListState {
     data object Loading : ListState
+
     data class Ready(val rows: List<TaskRow>, val filter: TaskFilter) : ListState
+
     data class Failed(val message: String) : ListState
 }
 
 /** What the user can do on the screen. */
 sealed interface ListIntent {
     data object Refresh : ListIntent
+
     data class SetFilter(val filter: TaskFilter) : ListIntent
+
     data class Complete(val id: String) : ListIntent
 }
 
@@ -41,6 +45,7 @@ sealed interface ListEvent {
  */
 interface TaskListScenario {
     val name: String
+
     fun intent(intent: ListIntent)
 
     /**
@@ -80,14 +85,15 @@ interface TaskSource {
  */
 object ScenarioContract {
     /** The Task List scenarios from the issue, in the order they are asserted. */
-    val cases: List<String> = listOf(
-        "initial load",
-        "filter changes",
-        "task completion",
-        "Room Flow updates",
-        "loading/error states",
-        "rapid intents and concurrency",
-        "cancellation",
-        "screen leave/return lifecycle",
-    )
+    val cases: List<String> =
+        listOf(
+            "initial load",
+            "filter changes",
+            "task completion",
+            "Room Flow updates",
+            "loading/error states",
+            "rapid intents and concurrency",
+            "cancellation",
+            "screen leave/return lifecycle",
+        )
 }

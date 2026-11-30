@@ -231,13 +231,25 @@ VERDICT_WIDE_FILES = (
 )
 
 
+#: Standalone probe builds — not part of the main project's detekt/build
+#: surface. Their build.gradle.kts files have the wide basename but changing
+#: them does not change what detekt reports for any main module.
+VERDICT_EXCLUDED_PREFIXES = (
+    'build-investigation/',
+)
+
+
 def is_wide_path(path: str) -> bool:
     """Does a change to this path change what every file looks like to detekt?
 
     The directories that hold the rules and the build logic, and the build
     files themselves — the root ones and every module's own, because each
-    module's build file holds its own detekt block.
+    module's build file holds its own detekt block. Standalone probe builds
+    under build-investigation/ are excluded: they are not part of the main
+    build.
     """
+    if path.startswith(VERDICT_EXCLUDED_PREFIXES):
+        return False
     if path.startswith(VERDICT_WIDE_PREFIXES):
         return True
     return path.rsplit('/', 1)[-1] in VERDICT_WIDE_FILES

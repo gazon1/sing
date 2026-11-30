@@ -28,16 +28,21 @@ import kotlin.test.assertEquals
  * reads better but is not advanced by `advanceUntilIdle` — measured, see FINDINGS.)
  */
 class ScenarioComparisonTest {
-
     private class Harness(val scenario: TaskListScenario, val close: () -> Unit)
 
-    private fun inRepo(scope: TestScope, source: FakeTaskSource): Harness {
+    private fun inRepo(
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): Harness {
         val vmScope = AutoCloseableCoroutineScope(scope.coroutineContext + Job())
         val vm = InRepoTaskListViewModel(source, vmScope)
         return Harness(vm.asScenario(), vmScope::close)
     }
 
-    private fun flowMvi(scope: TestScope, source: FakeTaskSource): Harness {
+    private fun flowMvi(
+        scope: TestScope,
+        source: FakeTaskSource,
+    ): Harness {
         val store = buildTaskListStore(source)
         val lifecycle = store.start(CoroutineScope(scope.coroutineContext + Job()))
         val scenario = FlowMviScenario(store, CoroutineScope(scope.coroutineContext + Job()))
@@ -55,27 +60,28 @@ class ScenarioComparisonTest {
      * results are equal. Each variant gets its own source, because completing a task
      * mutates it.
      */
-    private fun compare(
-        case: (TaskListScenario, TestScope, FakeTaskSource) -> List<String>,
-    ) = runTest {
-        val sourceA = FakeTaskSource()
-        val a = inRepo(this, sourceA)
-        val viaInRepo = try {
-            case(a.scenario, this, sourceA)
-        } finally {
-            a.close()
-        }
+    private fun compare(case: (TaskListScenario, TestScope, FakeTaskSource) -> List<String>) =
+        runTest {
+            val sourceA = FakeTaskSource()
+            val a = inRepo(this, sourceA)
+            val viaInRepo =
+                try {
+                    case(a.scenario, this, sourceA)
+                } finally {
+                    a.close()
+                }
 
-        val sourceB = FakeTaskSource()
-        val b = flowMvi(this, sourceB)
-        val viaFlowMvi = try {
-            case(b.scenario, this, sourceB)
-        } finally {
-            b.close()
-        }
+            val sourceB = FakeTaskSource()
+            val b = flowMvi(this, sourceB)
+            val viaFlowMvi =
+                try {
+                    case(b.scenario, this, sourceB)
+                } finally {
+                    b.close()
+                }
 
-        assertEquals(viaInRepo, viaFlowMvi)
-    }
+            assertEquals(viaInRepo, viaFlowMvi)
+        }
 
     @Test
     fun `initial load matches`() = compare(ScenarioSuite::initialLoad)
