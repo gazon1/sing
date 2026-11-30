@@ -76,6 +76,40 @@ def git(*args: str, cwd: pathlib.Path | None = None) -> str | None:
     return value or None
 
 
+def git_config_bool_state(key: str) -> str:
+    """The state of a boolean config key: "true", "false", "unset" or "invalid".
+
+    Git's own conversion is the one that counts: "yes", "on" and "1" are the
+    boolean true, and a key written without a value is the boolean true too.
+    A gate that reads the raw value instead answers "off" for a repository
+    whose switch is on — and reports a repository that works as broken.
+
+    A value Git cannot read is "invalid", not "unset": git refuses to start
+    in a repository whose boolean config is broken, and the difference
+    between "not switched on" and "not readable" is the difference between a
+    repository to install hooks in and a repository to report.
+
+    A failure that is not about the VALUE is not a broken value: git also
+    exits with an error when it cannot find a repository at all, and that is
+    a broken checkout, not a switch that cannot be read. So the value is
+    called invalid only when git says so.
+    """
+    proc = subprocess.run(
+        ["git", "config", "--type=bool", "--get", key],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env=tree_env(),
+    )
+    if proc.returncode == 0:
+        return proc.stdout.strip() or "true"
+    if proc.returncode == 1:
+        return "unset"
+    if "bad boolean config value" in proc.stderr:
+        return "invalid"
+    return "unreadable"
+
+
 def worktree_config_path() -> pathlib.Path | None:
     git_dir = git("rev-parse", "--git-dir")
     if not git_dir:
@@ -169,12 +203,23 @@ def cli(ctx: click.Context, quiet: bool) -> None:
     # found above is still an error.
     skipped = False
     events: dict[str, str] = {}
-    worktree_config_enabled = git("config", "--get", "extensions.worktreeConfig")
+    worktree_config_state = git_config_bool_state("extensions.worktreeConfig")
     wt_config = worktree_config_path()
+    if worktree_config_state == "invalid":
+        # Reported on its own: a value git cannot read makes git refuse to
+        # start in this repository, so the git dir below does not resolve
+        # either — and the switch is the reason why.
+        errors.append(
+            "extensions.worktreeConfig holds a value git cannot read — git refuses to "
+            "start in this repository; fix the value by hand"
+        )
     if not wt_config:
         errors.append("could not resolve this worktree's git dir")
-    else:
-        if worktree_config_enabled != "true":
+    elif worktree_config_state in ("true", "false", "unset"):
+        # Only an answer or silence is read here. A state git could not answer
+        # at all is neither "on" nor "off", and calling it "off" is the guess
+        # this check exists to avoid.
+        if worktree_config_state != "true":
             if in_ci():
                 skipped = True
                 if not quiet:

@@ -81,6 +81,10 @@ The removal is CHECKED, in all three implementations (`just setup-hooks`, `scrip
 
 The switch `extensions.worktreeConfig` is read the way Git reads it — "yes", "on" and "1" are the boolean true — before it is written. A repository that already has the switch on is not written to again, so a shared config that refuses writes is not a failure there, and a repair does not report a failure that did not happen.
 
+The same rule governs the READ side: the doctor and both gates read the switch with Git's own conversion too. The switch is a boolean for Git, so a repository whose switch is written in another spelling is switched ON — and a raw `--get` answers "true" for one spelling only, and reports a repository that works as broken.
+
+A switch whose value Git cannot read is NOT read as "off". Git refuses to start in such a repository ("fatal: bad boolean config value"), and the difference between "not switched on" and "not readable" is the difference between a repository to install hooks in and a repository to report. So the doctor and the gates report the broken value — and they name it in Git's OWN words, because one broken boolean makes every boolean key of that file unreadable: the value that has to be fixed is not necessarily the one that was asked for.
+
 ## Rationale
 
 Config hooks give worktree-local hook installation without hk install's worktree incompatibilities and without shared `core.hooksPath` coupling. Keeping hook scripts in `.githooks/` preserves existing hook behavior and makes the pre-push stdin/ref semantics explicit. SSH keepalive remains separate because it is connection hardening, not hook installation.
@@ -95,6 +99,7 @@ Config hooks give worktree-local hook installation without hk install's worktree
 - Post-checkout/post-merge task scripts receive git hook args directly; do not reintroduce `hk run post-* "$@"` unless hk forwards args.
 - The main entry of a bare repository is told from a checkout with a broken bare flag by the SHAPE of the tree — a directory whose own `.git` entry names the common dir — AND by the repository's own record of how it was created (`core.logallrefupdates`). A bare repository that stands on its own has no work tree in the shape of the tree, so it is left alone whatever its reflog record says, and the migration cannot un-bare it through a linked worktree of it. The one case the shape cannot tell is a bare repository behind a `.git`, where a repository with reflogs switched on is still read as a checkout. The record is read as a VALUE: "always" counts as recording reflogs, and the index is not evidence at all. The repair is made only on positive evidence; an ambiguous case is left alone, and a repository whose `core.bare` Git cannot read is refused outright rather than guessed about.
 - The removal of an obsolete `core.hooksPath` is checked in all three implementations: a shared config that refuses the write is named, and the migration fails instead of reporting a success it did not achieve.
+- `extensions.worktreeConfig` is read as the boolean Git reads it, in the doctor and in both gates; a value Git cannot read is reported as a broken value — named in Git's own words — and never read as a switch that is off.
 
 ## Links
 

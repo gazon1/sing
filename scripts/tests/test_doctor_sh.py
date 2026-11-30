@@ -377,6 +377,43 @@ class DoctorShTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn('every invariant holds', result.stdout)
 
+    def test_a_switch_written_as_yes_is_switched_on(self):
+        """Git reads "yes", "on" and "1" as the boolean true — so the doctor does.
+
+        A repository whose switch is written in one of those spellings is
+        switched ON for git, and its per-worktree config is visible. A doctor
+        that reads the raw value answers "off" and reports a checkout that
+        works as broken — which is how a working checkout gets "repaired" into
+        a broken one.
+        """
+        self._make_healthy()
+        _git('config', 'extensions.worktreeConfig', 'yes', cwd=self.repo, env=self._env())
+
+        result = self._run()
+
+        self.assertNotIn(
+            'extensions.worktreeConfig is not enabled',
+            result.stdout,
+            result.stdout + result.stderr,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_switch_git_cannot_read_is_broken(self):
+        """A switch git cannot read is not a switch that is off.
+
+        Git refuses to start in a repository whose boolean config is broken, so
+        the checkout is not usable at all — and the doctor says which value is
+        broken instead of reporting the switch as off.
+        """
+        self._make_healthy()
+        _git('config', 'extensions.worktreeConfig', 'bogus', cwd=self.repo, env=self._env())
+
+        result = self._run()
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn('extensions.worktreeConfig', result.stdout)
+        self.assertIn('cannot read', result.stdout)
+
     def test_a_checkout_whose_tooling_serves_another_checkout_is_broken(self):
         """The gate CLI is an editable install: it serves ONE checkout.
 

@@ -93,6 +93,37 @@ def config(key: str) -> str | None:
     return value or None
 
 
+def config_bool_state(key: str) -> str:
+    """The state of a boolean config key: "true", "false", "unset" or "invalid".
+
+    Git's own conversion is the one that counts: "yes", "on" and "1" are the
+    boolean true, and a key written without a value is the boolean true too.
+    A gate that reads the raw value instead answers "off" for a repository
+    whose switch is on — and reports a repository that works as broken.
+
+    A value Git cannot read is "invalid", not "unset": git refuses to start
+    in a repository whose boolean config is broken, and the difference
+    between "not switched on" and "not readable" is the difference between a
+    repository to install hooks in and a repository to report.
+
+    A failure that is not about the VALUE is not a broken value: git also
+    exits with an error when it cannot find a repository at all, and that is
+    a broken checkout, not a switch that cannot be read. So the value is
+    called invalid only when git says so.
+    """
+    proc = subprocess.run(
+        ['git', 'config', '--type=bool', '--get', key],
+        cwd=ROOT, capture_output=True, text=True, env=clean_env(),
+    )
+    if proc.returncode == 0:
+        return proc.stdout.strip() or 'true'
+    if proc.returncode == 1:
+        return 'unset'
+    if 'bad boolean config value' in proc.stderr:
+        return 'invalid'
+    return 'unreadable'
+
+
 def is_bare() -> bool:
     """Whether this checkout is a bare repository."""
     proc = subprocess.run(
@@ -164,12 +195,24 @@ def problems() -> list[str]:
             "config and leaves the shared one alone.",
         )
 
+    worktree_config_state = config_bool_state('extensions.worktreeConfig')
+    if worktree_config_state == 'invalid':
+        # Reported on its own: a value git cannot read makes git refuse to
+        # start in this repository, so the git dir below does not resolve
+        # either — and the switch is the reason why.
+        found.append(
+            'extensions.worktreeConfig holds a value git cannot read — git refuses to '
+            'start in this repository; fix the value by hand'
+        )
+
     wt_config = worktree_config_path()
     if wt_config is None:
         found.append('could not resolve this worktree git dir, so hook installation cannot be checked')
-    elif not in_ci():
-        worktree_config_enabled = config('extensions.worktreeConfig')
-        if worktree_config_enabled != 'true':
+    elif not in_ci() and worktree_config_state in ('true', 'false', 'unset'):
+        # Only an answer or silence is read here. A state git could not answer
+        # at all is neither "on" nor "off", and calling it "off" is the guess
+        # this check exists to avoid.
+        if worktree_config_state != 'true':
             found.append(
                 'extensions.worktreeConfig is not enabled — git cannot see this worktree’s '
                 "hook configuration. Install hooks with 'just setup-hooks'."

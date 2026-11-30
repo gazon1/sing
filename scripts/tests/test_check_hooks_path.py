@@ -144,6 +144,51 @@ class ObsoleteHooksPathTest(HooksRepoTest):
         self.assertIn("core.hooksPath", output)
 
 
+class WorktreeConfigSwitchTest(HooksRepoTest):
+    """The switch is read the way Git reads it.
+
+    `extensions.worktreeConfig` is a boolean for Git: "yes", "on" and "1" are
+    the boolean true, and a key written without a value is the boolean true
+    too. A gate that reads the raw value answers "off" for a repository whose
+    switch is on — and reports a repository that works as broken, which is how
+    a working checkout gets "fixed" into a broken one.
+
+    A value Git cannot read is not "off": Git refuses to start in such a
+    repository, and that is a fact to report, not a switch to read as off.
+    """
+
+    def test_a_switch_written_as_yes_is_switched_on(self):
+        self.install_hooks()
+        self.git("config", "extensions.worktreeConfig", "yes")
+        code, output = self.run_gate()
+        self.assertEqual(0, code, output)
+
+    def test_a_switch_written_as_on_is_switched_on(self):
+        self.install_hooks()
+        self.git("config", "extensions.worktreeConfig", "on")
+        code, output = self.run_gate()
+        self.assertEqual(0, code, output)
+
+    def test_a_switch_written_without_a_value_is_switched_on(self):
+        self.install_hooks()
+        self.git("config", "--unset", "extensions.worktreeConfig")
+        # A key written without a value is the boolean true for git.
+        config_file = self.root / ".git" / "config"
+        config_file.write_text(
+            config_file.read_text(encoding="utf-8") + "\n[extensions]\n\tworktreeConfig\n",
+            encoding="utf-8",
+        )
+        code, output = self.run_gate()
+        self.assertEqual(0, code, output)
+
+    def test_a_switch_git_cannot_read_is_reported(self):
+        self.install_hooks()
+        self.git("config", "extensions.worktreeConfig", "bogus")
+        code, output = self.run_gate()
+        self.assertEqual(1, code, output)
+        self.assertIn("cannot read", output)
+
+
 class CiIndependenceTest(HooksRepoTest):
     """The shared-hooksPath check must not be swallowed by the CI skip.
 

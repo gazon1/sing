@@ -211,6 +211,27 @@ git_layout_config_bool_state() {
     esac
 }
 
+# git_layout_config_bool_reason <config file> <section.key> — git's own words
+# about the value it could not read.
+#
+# A config file is read as a whole: one boolean value git cannot read makes
+# EVERY boolean key of that file unreadable, and git then names the value it
+# tripped over. So the reason is asked of git instead of being guessed here —
+# a reader that blames the key it asked for points the operator at a value
+# that is perfectly fine, while the broken one is one line further down.
+#
+# Git lowercases the key in its message; the switch is spelled the way this
+# repository spells it, so the message says the same thing in the same words
+# as the rest of the tooling.
+git_layout_config_bool_reason() {
+    local file="$1" key="$2" reason=""
+    [[ -f "$file" ]] || return 0
+    reason="$(git config --file "$file" --type=bool --get "$key" 2>&1 >/dev/null || true)"
+    reason="${reason#fatal: }"
+    reason="${reason//extensions.worktreeconfig/extensions.worktreeConfig}"
+    printf '%s\n' "$reason"
+}
+
 # git_layout_config_reflogs_state <config file> — whether the config records
 # reflogs: "recorded", "not-recorded", "unset" or "invalid".
 #
@@ -308,7 +329,7 @@ git_layout_git_dir_of() {
 git_layout_resolve() {
     local start="${1:-$PWD}"
     local dir entry gitdir_line relative_common common_base common_parent
-    local candidate resolved bare_state reflogs_state main_work_tree_root
+    local candidate resolved bare_state bare_reason reflogs_state reflogs_reason main_work_tree_root
 
     GIT_LAYOUT_ROOT=""
     GIT_LAYOUT_GIT_DIR=""
@@ -544,7 +565,12 @@ git_layout_resolve() {
     # about a broken repository lands in the main entry.
     bare_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" core.bare)"
     if [[ "$bare_state" == "invalid" ]]; then
-        echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a core.bare that git cannot read — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
+        # The value git cannot read is named by git itself: a config file is
+        # read as a whole, so one broken boolean makes every boolean key of
+        # that file unreadable — and the broken one may well not be the
+        # `core.bare` this check asked for.
+        bare_reason="$(git_layout_config_bool_reason "$GIT_LAYOUT_SHARED_CONFIG" core.bare)"
+        echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a value git cannot read${bare_reason:+: $bare_reason} — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
         return 1
     fi
 
@@ -575,7 +601,8 @@ git_layout_resolve() {
                 # decides whether a checkout is repaired or a bare repository
                 # is left alone. So this is a refusal, not a guess: nothing is
                 # written, and the operator is told which value to fix.
-                echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a core.logallrefupdates that git cannot read — the record that tells a checkout from a bare repository is unreadable, so nothing is written here; fix the value by hand and run this again" >&2
+                reflogs_reason="$(git_layout_config_bool_reason "$GIT_LAYOUT_SHARED_CONFIG" core.logallrefupdates)"
+                echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a value git cannot read${reflogs_reason:+: $reflogs_reason} — the record that tells a checkout from a bare repository is unreadable, so nothing is written here; fix the value by hand and run this again" >&2
                 return 1
                 ;;
             *)

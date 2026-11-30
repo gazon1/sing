@@ -152,14 +152,27 @@ GIT_LAYOUT_DEFER=1
 . "$helper"
 unset GIT_LAYOUT_DEFER
 
-if ! git_layout_resolve; then
+# The helper refuses a repository it cannot read, and says on stderr what it
+# did not understand. The doctor repeats that refusal as the broken invariant
+# it is: a checkout whose config holds a value git cannot read is not a
+# checkout that works, and "no git repository here" would send the operator
+# looking in the wrong place entirely.
+layout_log="$(mktemp "${TMPDIR:-/tmp}/checkout-doctor-layout.XXXXXX")"
+if ! git_layout_resolve 2>"$layout_log"; then
+    layout_reason="$(sed -n '1p' "$layout_log")"
+    rm -f "$layout_log"
     echo "=== checkout doctor: $PWD ==="
     echo ""
-    report bad "repository" "no git repository here — the doctor judges a checkout"
+    if [[ -n "$layout_reason" ]]; then
+        report bad "repository" "${layout_reason#ERROR: }"
+    else
+        report bad "repository" "no git repository here — the doctor judges a checkout"
+    fi
     echo ""
     echo "checkout doctor: $problems broken invariant(s) — the lines above say which"
     exit 1
 fi
+rm -f "$layout_log"
 
 repo_root="$GIT_LAYOUT_ROOT"
 git_dir="$GIT_LAYOUT_GIT_DIR"
@@ -181,7 +194,20 @@ cd "$repo_root" || {
 # per-worktree config visible to Git at all. Until it is on, a
 # `config.worktree` is inert — and a repair written into an inert file is
 # not a repair. The doctor therefore says so when it writes one.
-worktree_config_on="$(git config --file "$shared_config" --get extensions.worktreeConfig 2>/dev/null || true)"
+#
+# The switch is read the way Git reads it: "yes", "on" and "1" are the
+# boolean true, so a repository whose switch is written in one of those
+# spellings is switched ON. A raw `--get` answers "true" for one spelling
+# only, and reports a repository that works as broken.
+#
+# A value Git cannot read is not read as "off" either: the layout above
+# refuses such a repository and names the value, so the doctor reports the
+# broken repository instead of a switch that is switched off.
+worktree_config_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
+worktree_config_on=false
+if [[ "$worktree_config_state" == "true" ]]; then
+    worktree_config_on=true
+fi
 
 read_config() {
     # read_config <key> — the effective value, in the order Git reads them.
@@ -324,8 +350,11 @@ expected_cmd_for() {
 }
 
 hooks_broken=false
-wt_config_enabled="$(git config --file "$shared_config" --get extensions.worktreeConfig 2>/dev/null || true)"
-if [[ "$wt_config_enabled" != "true" ]] && ! in_ci; then
+# A switch that git cannot read never reaches this point: the layout is
+# resolved before, and the layout refuses a repository whose config holds a
+# value git cannot read — it names the value in git's own words. So the state
+# here is an answer or silence, and silence is the only thing to report.
+if [[ "$worktree_config_state" != "true" ]] && ! in_ci; then
     report bad "worktree hooks" "extensions.worktreeConfig is not enabled — git cannot see config.worktree hook installation"
     hooks_broken=true
 fi
