@@ -31,8 +31,18 @@ import kotlin.time.Duration.Companion.milliseconds
  * time cannot tell the two apart: by then the editor may already hold another
  * entity, and the queued snapshot would pass for the current session's and land
  * after the closing write.
+ *
+ * The **revision** travels with it for the same reason, one step finer: the session
+ * says *which* editing session produced the snapshot, the revision says *how old* it
+ * is. The session cannot answer "is this snapshot older than the one the closing
+ * write stored?" — the closing write may have stored a draft of a LATER session
+ * (the editor moved on while the write ran), and that later session is not sealed,
+ * so a write queued behind the closing write would pass the session check and put
+ * the older text back into the store. The revision answers it for every session:
+ * a write may land only when it carries a revision the closing write has not
+ * stored yet.
  */
-private data class Sessioned<D : Any>(val value: D, val session: Int)
+private data class Sessioned<D : Any>(val value: D, val session: Int, val revision: Int)
 
 /**
  * MVI base for editor/draft screens. Encapsulates:
@@ -138,7 +148,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     ) {
     private val draftState =
         DraftState(
-            initial = Sessioned(initialDraft, 0),
+            initial = Sessioned(initialDraft, 0, 0),
             sameContent = { a, b -> a.value == b.value },
         )
 
@@ -170,6 +180,9 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private companion object {
         /** No writer was closed yet. */
         const val NO_SESSION: Int = -1
+
+        /** No closing write stored a draft yet. */
+        const val NO_REVISION: Int = -1
     }
 
     /**
@@ -215,6 +228,20 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private var writerSession: Int = 0
 
     /**
+     * The revision of the current draft: a counter that grows with every **change** of
+     * the draft's content.
+     *
+     * The session says which editing session a snapshot belongs to; the revision says
+     * how old it is. The revision is what lets the writer refuse a snapshot that is not
+     * newer than the one the closing write stored — see [closedRevision].
+     *
+     * It only grows when the content changes: an edit that changes nothing keeps the
+     * revision, so the draft flow does not emit and no write is scheduled for it.
+     */
+    @Volatile
+    private var draftRevision: Int = 0
+
+    /**
      * The newest session whose writer a closing write closed, or [NO_SESSION] while no
      * writer was closed.
      *
@@ -240,6 +267,26 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private var closedWriterSession: Int = NO_SESSION
 
     /**
+     * The newest revision a closing write has stored, or [NO_REVISION] while no
+     * closing write has stored anything.
+     *
+     * The session seal above answers "may this write land?" for the session the
+     * closing write was requested for. It cannot answer it for a **later** session:
+     * the editor can move on to another entity while the closing write runs, the
+     * closing write stores the live draft — which then belongs to that later
+     * session — and the later session is not sealed. A write that was queued behind
+     * the closing write and carries an OLDER snapshot of that draft would pass the
+     * session check and put the older text back into the store.
+     *
+     * The revision answers exactly that: the number grows with every change of the
+     * draft, so a snapshot that is not newer than the one the closing write stored
+     * is refused, whatever session it belongs to. A snapshot that IS newer still
+     * lands — it carries text the closing write never stored.
+     */
+    @Volatile
+    private var closedRevision: Int = NO_REVISION
+
+    /**
      * Whether a write that captured [session] may still land.
      *
      * It may not when the session it captured is not newer than the newest closed one:
@@ -252,7 +299,24 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      */
     private fun isClosed(session: Int): Boolean = session <= closedWriterSession
 
-    private fun mayWrite(session: Int): Boolean = !isClosed(session)
+    /**
+     * Whether a write that captured [session] and [revision] may still land.
+     *
+     * Two seals, and both have to agree:
+     * - the **session** seal: the closing write already stored that session's draft,
+     *   and a write that lands after it would put an older text back into the store;
+     * - the **revision** seal: the closing write stored a draft, and a write that
+     *   carries a snapshot that is not newer than it would put an older text back —
+     *   whichever session that snapshot belongs to.
+     *
+     * A session that was never closed and a revision that was never stored are not
+     * affected: the editor may have moved on to another entity without closing this
+     * one, and that session's write still has to reach the store.
+     */
+    private fun mayWrite(
+        session: Int,
+        revision: Int,
+    ): Boolean = !isClosed(session) && revision > closedRevision
 
     /**
      * Forgets the autosave still scheduled for [draft], and clears its stored copy with
@@ -365,6 +429,10 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         // it out.
         val sealedBefore = closedWriterSession
         closedWriterSession = maxOf(sealedBefore, session)
+        // The revision seal is rolled back with the session seal: a failed write stored
+        // nothing, and the editor stays open, so the autosave of the text the user still
+        // sees has to be allowed to run.
+        val revisionBefore = closedRevision
         var written = false
         return try {
             val outcome = closeLoop(isSettled)
@@ -376,6 +444,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 // too — otherwise the autosave of the text the user still sees would be
                 // refused for the rest of the editor's life.
                 closedWriterSession = sealedBefore
+                closedRevision = revisionBefore
             }
         }
     }
@@ -387,26 +456,48 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * The draft is read **inside** the lock: a write that is already in flight may have
      * changed what the draft says, and a draft built from the copy taken before the
      * lock would write the older text.
+     *
+     * The lock is held for the **whole** loop, not for one repetition of it. A write
+     * that is queued while the closing write runs used to slip in between two
+     * repetitions and put an older snapshot into the store — the closing write then
+     * stored the newest text again, so the store ended up right, but the older text had
+     * been written (and synced) in between. Holding the lock for the whole loop makes
+     * the closing write atomic: no other write lands before it, and a write that is
+     * still queued when it ends lands after it — where the revision seal refuses it if
+     * it carries an older snapshot.
      */
-    private suspend fun closeLoop(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> {
-        while (true) {
-            var settled = false
-            val outcome =
-                writeLock.withLock {
-                    val snapshot = draftState.value
-                    when (val result = persist(snapshot.value)) {
-                        is Either.Left -> {
-                            Either.Left(result.error)
-                        }
+    private suspend fun closeLoop(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> =
+        writeLock.withLock { closeUnderLock(isSettled) }
 
-                        is Either.Right -> {
-                            settled = isSettled(snapshot.value, draftState.value.value)
-                            Either.Right(snapshot.value)
-                        }
+    /**
+     * The repetitions of the closing write, run with the writer's lock held.
+     *
+     * @see closeLoop for why the lock is held for the whole write and not for one
+     * repetition of it.
+     */
+    private suspend fun closeUnderLock(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> {
+        while (true) {
+            val snapshot = draftState.value
+            when (val result = persist(snapshot.value)) {
+                is Either.Left -> {
+                    return Either.Left(result.error)
+                }
+
+                is Either.Right -> {
+                    // What was stored is now the newest thing the store holds: every
+                    // write that carries an older snapshot is refused, whatever
+                    // session it belongs to. The draft this write stored may belong
+                    // to a LATER session than the one the close was requested for —
+                    // the editor can move on to another entity while the write runs
+                    // — and that session is not sealed, so the session alone cannot
+                    // keep the older snapshot out.
+                    closedRevision = maxOf(closedRevision, snapshot.revision)
+                    val settled = isSettled(snapshot.value, draftState.value.value)
+                    if (settled) {
+                        return Either.Right(snapshot.value)
                     }
                 }
-            if (outcome is Either.Left) return outcome
-            if (settled) return outcome
+            }
         }
     }
 
@@ -420,7 +511,8 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
             //    user's first keystroke (see `restore` kdoc above).
             val restored = restore()
             if (restored != null && draftState.value.value == initialDraft && !draftState.isDirty) {
-                draftState.open(Sessioned(restored, writerSession))
+                draftRevision++
+                draftState.open(Sessioned(restored, writerSession, draftRevision))
             }
 
             // 2. First evaluation of the UI state. It cannot happen in the
@@ -450,9 +542,14 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                     // the lock, and a write of the previous session must not pass for a
                     // write of the current one: that is what would let it land after the
                     // closing write and put the older text back into the store.
+                    //
+                    // The revision travels with it for the same reason, one step finer: a
+                    // snapshot of a LATER session can be older than the one the closing
+                    // write stored, and the session alone cannot tell the two apart.
                     val current = snapshot.value
                     val session = snapshot.session
-                    val writeResult = autosaveOnce(current, session)
+                    val revision = snapshot.revision
+                    val writeResult = autosaveOnce(current, session, revision)
                     writeResult.fold(
                         onSuccess = { written ->
                             // A draft that was skipped never reached storage, so the subclass
@@ -499,15 +596,16 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private suspend fun autosaveOnce(
         current: D,
         session: Int,
+        revision: Int,
     ): Result<Boolean> =
         try {
             runCatchingCancellable {
                 writeLock.withLock {
-                    if (!mayWrite(session)) {
-                        // The closing write stored this session's draft, and this write
-                        // carries an older snapshot: writing it would put the older text
-                        // back into the store. A refused write touches nothing: not the
-                        // store, not the clear markers.
+                    if (!mayWrite(session, revision)) {
+                        // The closing write stored a draft that is not older than this one:
+                        // this write carries an older snapshot, and writing it would put the
+                        // older text back into the store. A refused write touches nothing:
+                        // not the store, not the clear markers.
                         false
                     } else {
                         // Debounce emits only the latest value; any marker for a different
@@ -567,8 +665,20 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      */
     fun updateDraft(transform: (D) -> D) {
         // The value carries the session it belongs to: a write that carries this
-        // snapshot has to know which session produced it.
-        draftState.edit { Sessioned(transform(it.value), writerSession) }
+        // snapshot has to know which session produced it. And the revision, which says
+        // how old the snapshot is — a write may not land when it is not newer than what
+        // the closing write stored.
+        draftState.edit { current ->
+            val next = transform(current.value)
+            if (next == current.value) {
+                // Nothing changed: the revision stays, the flow does not emit, and no
+                // write is scheduled for an edit that changed nothing.
+                current
+            } else {
+                draftRevision++
+                Sessioned(next, writerSession, draftRevision)
+            }
+        }
         pushUiState()
     }
 
@@ -592,7 +702,8 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         // again, and a write of the new session must not be refused because of the seal
         // the closed one left behind.
         writerSession++
-        draftState.open(Sessioned(newDraft, writerSession))
+        draftRevision++
+        draftState.open(Sessioned(newDraft, writerSession, draftRevision))
         vmScope.launch {
             writeLock.withLock {
                 clearingDrafts.retainAll { it in pendingFailureCheckDrafts }
@@ -729,6 +840,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 // it under the lock, so a save that was queued before the editor closed is
                 // refused even if the editor has already moved on to another entity.
                 val session = currentDraft.session
+                val revision = currentDraft.revision
                 val validationError = safeValidate(currentDraft.value)
                 if (validationError != null) {
                     // Logged, like the throw arm below. Only the throw arm used to
@@ -749,7 +861,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 // captured copy now would put the older text back into the store.
                 val result =
                     writeLock.withLock {
-                        if (mayWrite(session)) persist(currentDraft.value) else null
+                        if (mayWrite(session, revision)) persist(currentDraft.value) else null
                     }
                 when (result) {
                     null -> {
@@ -783,7 +895,9 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                         // (`2026-11-09-the-saved-draft-is-the-one-the-save-left.md`).
                         val asSaved = onSaved(currentDraft.value)
                         if (asSaved != null) {
-                            draftState.checkpoint(Sessioned(asSaved, session))
+                            // The revision stays: the save hook re-stamps the draft it was
+                            // given, it does not change the text the user typed.
+                            draftState.checkpoint(Sessioned(asSaved, session, revision))
                             pushUiState()
                         }
                     }
@@ -822,8 +936,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      */
     fun discard() {
         draftState.discard()
-        // The reverted value belongs to the session that is current now.
-        draftState.edit { Sessioned(it.value, writerSession) }
+        // The reverted value belongs to the session that is current now, and it is a
+        // change of the draft: the revision grows, so a write that carries the text the
+        // user just discarded is refused.
+        draftRevision++
+        draftState.edit { Sessioned(it.value, writerSession, draftRevision) }
         updateState { it.copy(isSaving = false, error = null) }
         pushUiState()
     }

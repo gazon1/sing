@@ -352,4 +352,70 @@ class DraftMviViewModelClosingWriteTest {
                 "the writer is still open after a failed close: the autosave stores the text",
             )
         }
+
+    /**
+     * A stale autosave of a LATER session must not land after the closing write.
+     *
+     * The closing write seals the session it was requested for. The editor can move on
+     * to another entity while that write runs — one ViewModel serves more than one
+     * editing session — and the draft the closing write reads then belongs to the newer
+     * session, which is **not** sealed. The closing write stores that draft, so the
+     * store holds the newer text; a write that is queued behind the closing write and
+     * carries an OLDER snapshot of it would pass the session check and put the older
+     * text back into the store.
+     *
+     * The revision is what keeps that write out: a write may land only when it carries
+     * a snapshot that is newer than the one the closing write stored.
+     */
+    @Test
+    fun `a stale autosave of a later session does not land after the closing write`() =
+        runTest {
+            val autosaved = mutableListOf<ClosingDraft>()
+            val persisted = mutableListOf<ClosingDraft>()
+            val release = CompletableDeferred<Unit>()
+            val vm =
+                closingVm(
+                    autosaveBlock = { draft -> autosaved += draft },
+                    persistBlock = { draft ->
+                        persisted += draft
+                        // The write takes a moment, so the debounce fires while it runs.
+                        release.await()
+                        Either.Right(Unit)
+                    },
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "typed") }
+            // The closing write takes the lock and holds it.
+            val closing = backgroundScope.launch { vm.closeByWriting() }
+            runCurrent()
+
+            // The editor moves on to another entity while the closing write waits.
+            vm.open(ClosingDraft(title = "typed", entity = "other"))
+            // The debounce fires and its autosave queues behind the closing write: it
+            // carries the older snapshot of the newer session.
+            advanceTimeBy(50L)
+            runCurrent()
+            // The user types in the newer session while the closing write is still running.
+            vm.updateDraft { it.copy(title = "newer") }
+
+            release.complete(Unit)
+            advanceTimeBy(50L)
+            runCurrent()
+            closing.join()
+
+            assertEquals(
+                listOf(
+                    ClosingDraft(title = "typed", entity = "note"),
+                    ClosingDraft(title = "newer", entity = "other"),
+                ),
+                persisted.toList(),
+                "the closing write stores the newest text of the session it writes",
+            )
+            assertTrue(
+                autosaved.none { it == ClosingDraft(title = "typed", entity = "other") },
+                "the stale autosave of the newer session does not land: $autosaved",
+            )
+        }
 }
