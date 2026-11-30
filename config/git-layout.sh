@@ -178,6 +178,72 @@ git_layout_config_bool() {
     git config --file "$file" --type=bool --get "$key" 2>/dev/null
 }
 
+# git_layout_config_bool_state <config file> <section.key> — the state of a
+# boolean key, told apart: "true", "false", "unset" or "invalid".
+#
+# The four states are four different facts, and a reader that folds them
+# together decides about a repository that does not exist as far as Git is
+# concerned:
+#
+#   - "true" and "false" are answers, read with Git's own conversion;
+#   - "unset" is silence — the key is not in the file at all;
+#   - "invalid" is a broken repository: Git itself refuses to start in one
+#     ("fatal: bad boolean config value"), so a tool that guesses there makes
+#     a decision Git would refuse to make.
+git_layout_config_bool_state() {
+    local file="$1" key="$2" value rc
+    if [[ ! -f "$file" ]]; then
+        printf 'unset\n'
+        return 0
+    fi
+    value="$(git config --file "$file" --type=bool --get "$key" 2>/dev/null)" && rc=0 || rc=$?
+    case "$rc" in
+        0) printf '%s\n' "$value" ;;
+        1) printf 'unset\n' ;;
+        *) printf 'invalid\n' ;;
+    esac
+}
+
+# git_layout_config_reflogs_state <config file> — whether the config records
+# reflogs: "recorded", "not-recorded", "unset" or "invalid".
+#
+# `core.logallrefupdates` is a boolean for Git, with the ONE exception Git
+# itself makes: the value "always". Git compares that string itself, so a
+# repository configured with it works — while `git config --type=bool`
+# refuses the very same file with "bad boolean config value". A reader that
+# uses the boolean converter alone turns a repository that records reflogs
+# into one that records none, and that is the difference between repairing a
+# checkout and leaving a bare repository alone.
+#
+# A value Git cannot read at all is "invalid", never "unset": Git refuses to
+# start in such a repository, and so does this helper.
+git_layout_config_reflogs_state() {
+    local file="$1" key="core.logallrefupdates" state raw
+    state="$(git_layout_config_bool_state "$file" "$key")"
+    case "$state" in
+        true)
+            printf 'recorded\n'
+            return 0
+            ;;
+        false)
+            printf 'not-recorded\n'
+            return 0
+            ;;
+        unset)
+            printf 'unset\n'
+            return 0
+            ;;
+    esac
+    # The conversion refused the value. Git has exactly one string it accepts
+    # here besides the booleans, and it compares it itself.
+    raw="$(git config --file "$file" --get "$key" 2>/dev/null || true)"
+    if [[ "$raw" == "always" ]]; then
+        printf 'recorded\n'
+        return 0
+    fi
+    printf 'invalid\n'
+}
+
 # git_layout_git_dir_of <root> — the git dir the checkout at <root> uses.
 #
 # An ordinary checkout's `.git` is a directory that IS its git dir; a checkout
@@ -210,7 +276,7 @@ git_layout_git_dir_of() {
 git_layout_resolve() {
     local start="${1:-$PWD}"
     local dir entry gitdir_line relative_common common_base common_parent
-    local candidate resolved
+    local candidate resolved bare_state reflogs_state
 
     GIT_LAYOUT_ROOT=""
     GIT_LAYOUT_GIT_DIR=""
@@ -332,54 +398,56 @@ git_layout_resolve() {
     # repository's MAIN entry an ordinary checkout, or is it the bare
     # repository's own main entry?
     #
-    # Three kinds of evidence answer it, strongest first:
+    # Two kinds of evidence answer it:
     #
     #   1. WHERE THE CALLER STANDS. A directory that holds HEAD, objects/ and
     #      refs/ IS the repository — the bare repository's own main entry, not
-    #      a work tree of it. A checkout whose `.git` is a directory IS a work
-    #      tree, and when that checkout IS the main entry (its git dir is the
-    #      common dir) then the main entry is a work tree, whatever the shared
-    #      config claims: a corrupted `core.bare = true` does not stop the
-    #      files from being there.
+    #      a work tree of it.
     #
     #   2. WHAT THE SHARED CONFIG SAYS. A repository that does not claim to
     #      be bare has a work tree — that is git's own default, and the flag
     #      is read with git's own parser, so a repeated key means the last
     #      value, exactly as git reads it.
     #
-    #   3. HOW THE REPOSITORY WAS CREATED. When the shared config DOES claim
-    #      the repository is bare, that claim is either true (a bare
-    #      repository) or corrupted (a checkout whose flag was broken). The
-    #      two are told apart by the traces they leave, and the shared config
-    #      holds both:
+    # When the shared config DOES claim the repository is bare, that claim is
+    # either true (a bare repository) or corrupted (a checkout whose flag was
+    # broken). The two are told apart by ONE record the repository keeps:
+    # core.logallrefupdates.
     #
-    #        - the INDEX. A work tree that was used has one — it appears when
-    #          something is staged. A bare repository's main entry has none.
-    #          But a checkout that was initialized and never committed to has
-    #          none either, so the index alone cannot decide.
+    # Git writes that key when it creates a repository WITH a work tree —
+    # `git init`, `git clone` and `git init --separate-git-dir` all write it,
+    # and they write it as the boolean true — and it does NOT write it for a
+    # repository created without one: `git init --bare`, `git clone --bare`
+    # and `git clone --mirror` leave the key out (measured on git 2.56). The
+    # key is the repository's own record of what it was created as, and it
+    # survives the corruption: a checkout whose `core.bare` was set to true by
+    # hand still records `logallrefupdates = true`.
     #
-    #        - core.logallrefupdates. Git writes this key when it creates a
-    #          repository WITH a work tree — `git init`, `git clone` and
-    #          `git init --separate-git-dir` all write it, and they write it
-    #          as the boolean true — and it does NOT write it for a
-    #          repository created without one: `git init --bare`, `git clone
-    #          --bare` and `git clone --mirror` leave the key out (measured
-    #          on git 2.56). The key is the repository's own record of what
-    #          it was created as, and it survives the corruption: a checkout
-    #          whose `core.bare` was set to true by hand still records
-    #          `logallrefupdates = true`.
+    # The VALUE is what is read, not the presence of the key:
     #
-    #          The VALUE is what is read, not the presence of the key: a
-    #          repository that records no reflogs — the key absent, or set to
-    #          false by hand — says nothing about how it was created, and a
-    #          bare repository whose operator switched reflogs OFF must not be
-    #          read as a checkout because of it.
+    #   - "true" — the repository records reflogs: it was created WITH a work
+    #     tree, so the "bare" claim is a corrupted flag, and the migration
+    #     repairs it;
+    #   - "always" — the same fact, in the one spelling Git itself compares
+    #     outside the boolean set. It is a working repository (Git accepts
+    #     the value), and `git config --type=bool` refuses to read it, so the
+    #     raw value is what decides here;
+    #   - "false", or the key absent — no record either way. Nothing is
+    #     decided and nothing is written: a bare repository whose operator
+    #     switched reflogs off says nothing about how it was created, and must
+    #     not be read as a checkout;
+    #   - a value Git cannot read at all — the repository is broken, and so is
+    #     the decision about it. Git itself refuses to start there ("fatal:
+    #     bad boolean config value"), so this migration refuses as well and
+    #     writes NOTHING: a guess made about a repository Git cannot read is
+    #     how a bare repository gets un-bared for every worktree at once.
     #
-    #      So a repository that claims to be bare AND records reflogs is a
-    #      checkout with a broken flag, and the migration repairs it. A
-    #      repository that claims to be bare, has no index and records no
-    #      reflogs was created without a work tree: that is the bare
-    #      repository's own main entry, and it is left alone.
+    # Nothing else decides. In particular the INDEX does not: a bare
+    # repository can have one — a `git add` run with a work tree points at
+    # writes it — and a checkout that was initialized and never staged
+    # anything has none. A migration that repairs on that evidence un-bares
+    # a bare repository, and the write lands in the bare repository's own
+    # main entry, where it affects every worktree at once.
     #
     # The reading does not depend on WHERE the caller stands: what the main
     # entry IS is a property of the repository, and a linked worktree asks
@@ -390,18 +458,22 @@ git_layout_resolve() {
         # own main entry — the repository, not a work tree of it.
         GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
     else
-        shared_is_bare=false
-        if [[ "$(git_layout_config_bool "$GIT_LAYOUT_SHARED_CONFIG" core.bare || true)" == "true" ]]; then
-            shared_is_bare=true
+        bare_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" core.bare)"
+        if [[ "$bare_state" == "invalid" ]]; then
+            echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a core.bare that git cannot read — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
+            return 1
         fi
-        shared_records_reflogs=false
-        if [[ "$(git_layout_config_bool "$GIT_LAYOUT_SHARED_CONFIG" core.logallrefupdates || true)" == "true" ]]; then
-            shared_records_reflogs=true
-        fi
-        if [[ "$shared_is_bare" == "true" \
-            && ! -f "$GIT_LAYOUT_COMMON_DIR/index" \
-            && "$shared_records_reflogs" != "true" ]]; then
-            GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
+        if [[ "$bare_state" == "true" ]]; then
+            reflogs_state="$(git_layout_config_reflogs_state "$GIT_LAYOUT_SHARED_CONFIG")"
+            if [[ "$reflogs_state" != "recorded" ]]; then
+                # The shared config claims the repository is bare, and nothing
+                # records that it was created with a work tree. That is either
+                # the bare repository's own main entry or a repository whose
+                # record is ambiguous — and an ambiguous case is left alone:
+                # writing here would un-bare the repository for every worktree
+                # at once, and nothing in the tree would notice.
+                GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
+            fi
         fi
     fi
     if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" ]]; then

@@ -317,6 +317,25 @@ class MigrationFixture(unittest.TestCase):
         self.addCleanup(directory.chmod, 0o755)
         return self._linked_config()
 
+    def _lock_the_shared_config(self) -> pathlib.Path:
+        """Make the shared config unwritable, and leave it readable.
+
+        The config is a symlink to a file in a directory that cannot be
+        written. Git resolves the symlink before it locks the file, so the
+        write fails — while every read still works, which is what leaves the
+        migration free to get as far as the switch.
+        """
+        shared = self.repo / '.git' / 'config'
+        locked_dir = self.tmp / 'locked'
+        locked_dir.mkdir()
+        locked_config = locked_dir / 'config'
+        locked_config.write_text(shared.read_text(encoding='utf-8'), encoding='utf-8')
+        locked_dir.chmod(0o555)
+        self.addCleanup(locked_dir.chmod, 0o755)
+        shared.unlink()
+        shared.symlink_to(locked_config)
+        return shared
+
 
 class FailClosedMigrationTest(MigrationFixture):
     """A worktree that cannot be prepared keeps the switch off.
@@ -948,7 +967,14 @@ class GitConfigReadingTest(unittest.TestCase):
         self._assert_the_helper_agrees_with_git('[core]\n\tbare = yes\n')
 
     def test_a_key_that_is_not_set_is_not_a_boolean(self):
-        self._assert_the_helper_agrees_with_git('[core]\n\tbare = false\n')
+        """The key is NOT in the file at all.
+
+        The name of this test promises an absent key, so the fixture has to be
+        an absent key: a file that holds `bare = false` answers a DIFFERENT
+        question — that one is about the value, and it is covered by the tests
+        above.
+        """
+        self._assert_the_helper_agrees_with_git('[core]\n')
 
 
 class MainEntryDiscriminatorTest(unittest.TestCase):
@@ -959,28 +985,37 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
     A `core.bare = false` written there un-bares the repository for every
     worktree at once.
 
-    The two are told apart by the traces the repository leaves, and the
-    shared config holds both:
+    The two are told apart by the record the repository keeps of how it was
+    created — and by nothing else:
 
-      - the INDEX: a work tree that was used has one. A repository that was
-        initialized and never committed to has none — so the index alone
-        cannot decide;
       - `core.logallrefupdates`: git writes the key when it creates a
         repository WITH a work tree (`git init`, `git clone`) and leaves it
         out when it creates one without (`git init --bare`, `git clone
         --bare`, `git clone --mirror`). The key survives the corruption that
-        this migration repairs: a checkout whose `core.bare` was set to true
-        by hand still records it.
+        this migration repairs: a checkout whose `core.bare` was set to true by
+        hand still records it.
 
-    So the rule is: a repository that claims to be bare AND records reflogs
-    is a checkout with a broken flag, and it is repaired. A repository that
-    claims to be bare, has no index and records no reflogs was created
-    without a work tree, and it is left alone.
+    So the rule is: a repository that claims to be bare AND records reflogs is
+    a checkout with a broken flag, and it is repaired. A repository that
+    claims to be bare and records NO reflogs was created without a work tree,
+    and it is left alone.
 
     What is read is the VALUE of the key, not its presence: a repository
     that records NO reflogs — the key absent, or set to false by hand — says
     nothing about how it was created, and a bare repository whose operator
-    switched reflogs off must not be read as a checkout because of it.
+    switched reflogs off must not be read as a checkout because of it. The
+    value "always" is the one spelling Git itself compares outside the
+    boolean set, and it says the same thing as "true".
+
+    The INDEX is not evidence at all: a bare repository can have one, and a
+    checkout that was initialized and never staged anything has none. A
+    migration that repairs on the index un-bares a bare repository — and the
+    write lands in the bare repository's own main entry, where it affects
+    every worktree of the repository at once.
+
+    A value Git cannot read at all is not an answer either: git itself
+    refuses to start in such a repository ("fatal: bad boolean config
+    value"), so the helper refuses too and writes nothing.
 
     The two cases look ALIKE on disk: `git init` and `git init --bare` write
     the same files into the same places (measured on git 2.56), so the
@@ -1000,17 +1035,21 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         env['GIT_CONFIG_NOSYSTEM'] = '1'
         return env
 
-    def _resolve(self, start: pathlib.Path) -> str:
+    def _resolve_result(self, start: pathlib.Path) -> subprocess.CompletedProcess:
         """What the helper says about the main entry of the checkout at `start`."""
         script = (
             'GIT_LAYOUT_DEFER=1 . "$1" && git_layout_resolve "$2" && '
             'printf "%s\\n" "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE"'
         )
-        result = subprocess.run(
+        return subprocess.run(
             ['bash', '-c', script, 'bash', str(HELPER), str(start)],
             capture_output=True, text=True,
             env=self._env(),
         )
+
+    def _resolve(self, start: pathlib.Path) -> str:
+        """What the helper says about the main entry of the checkout at `start`."""
+        result = self._resolve_result(start)
         self.assertEqual(
             0, result.returncode,
             'the helper refused the layout: ' + result.stdout + result.stderr,
@@ -1111,6 +1150,90 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         )
         self.assertEqual('false', self._resolve(holder))
 
+    def test_a_bare_repository_that_records_reflogs_with_always_is_read_as_a_work_tree(self):
+        """The value "always" says the same thing as "true".
+
+        Git compares "always" itself, outside the boolean set: a repository
+        configured with it works. A reader that asks git to convert the value
+        to a boolean gets a refusal ("bad boolean config value"), and turns a
+        repository that records reflogs into one that records none — which is
+        the difference between repairing a checkout and leaving a bare
+        repository alone.
+        """
+        checkout = self._ordinary_checkout('always', commit=True)
+        _git('config', 'core.bare', 'true', cwd=checkout, env=self._env())
+        _git(
+            'config', 'core.logallrefupdates', 'always',
+            cwd=checkout, env=self._env(),
+        )
+        self.assertEqual('true', self._resolve(checkout))
+
+    def test_a_bare_repository_with_an_index_is_not_a_work_tree(self):
+        """The INDEX is not evidence — a bare repository can have one.
+
+        A `git add` run against a bare repository with a work tree points at
+        writes the index into it. A discriminator that reads "there is an
+        index" as "this is a work tree" then writes `core.bare = false` into
+        the bare repository's own main entry — and the repository is
+        un-bared for every worktree of it at once, without a word to anyone.
+        """
+        holder = self._bare_behind_a_dot_git('holder-with-index')
+        work_tree = self.tmp / 'holder-with-index-worktree'
+        work_tree.mkdir()
+        (work_tree / 'file.txt').write_text('staged\n', encoding='utf-8')
+        _git(
+            '--git-dir', str(holder / '.git'),
+            '--work-tree', str(work_tree),
+            'add', 'file.txt',
+            cwd=work_tree, env=self._env(),
+        )
+        self.assertTrue(
+            (holder / '.git' / 'index').exists(),
+            'the fixture did not give the bare repository an index',
+        )
+        self.assertEqual('false', self._resolve(holder))
+
+    def test_a_bare_repository_with_an_unreadable_reflog_value_is_not_a_work_tree(self):
+        """A value git cannot read is not a record of anything.
+
+        The conversion refuses the value, and the refusal is not evidence that
+        the repository records no reflogs — it is evidence that the repository
+        is broken. So the bare repository is left alone: an unreadable value
+        must not become a negative witness that un-bares it.
+        """
+        holder = self._bare_behind_a_dot_git('holder-bogus-reflogs')
+        _git(
+            'config', 'core.logallrefupdates', 'bogus',
+            cwd=holder / '.git', env=self._env(),
+        )
+        self.assertEqual('false', self._resolve(holder))
+
+    def test_a_bare_flag_git_cannot_read_refuses_the_layout(self):
+        """A broken repository is not a repository this migration decides about.
+
+        Git itself refuses to start in a repository whose `core.bare` is not a
+        boolean it can read ("fatal: bad boolean config value"), so a
+        migration that guesses there decides about a repository that does not
+        exist as far as Git is concerned — and the write it would make lands
+        in the main entry. So the helper refuses, and writes nothing.
+        """
+        checkout = self._ordinary_checkout('broken-bare', commit=True)
+        _git('config', 'core.bare', 'bogus', cwd=checkout, env=self._env())
+
+        result = self._resolve_result(checkout)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the helper decided about a repository git itself refuses: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'core.bare',
+            result.stderr,
+            'the refusal does not say which value is broken: '
+            f'{result.stdout}{result.stderr}',
+        )
+
 
 class SharedConfigWriteFailureTest(MigrationFixture):
     """A switch that cannot be written is a repair that did not happen.
@@ -1122,25 +1245,6 @@ class SharedConfigWriteFailureTest(MigrationFixture):
     the file that refused the write, instead of reporting a success that
     leaves the checkout without hooks.
     """
-
-    def _lock_the_shared_config(self) -> pathlib.Path:
-        """Make the shared config unwritable, and leave it readable.
-
-        The config is a symlink to a file in a directory that cannot be
-        written. Git resolves the symlink before it locks the file, so the
-        write fails — while every read still works, which is what leaves the
-        migration free to get as far as the switch.
-        """
-        shared = self.repo / '.git' / 'config'
-        locked_dir = self.tmp / 'locked'
-        locked_dir.mkdir()
-        locked_config = locked_dir / 'config'
-        locked_config.write_text(shared.read_text(encoding='utf-8'), encoding='utf-8')
-        locked_dir.chmod(0o555)
-        self.addCleanup(locked_dir.chmod, 0o755)
-        shared.unlink()
-        shared.symlink_to(locked_config)
-        return shared
 
     def test_the_doctor_reports_a_switch_it_could_not_write(self):
         shared = self._lock_the_shared_config()
@@ -1165,7 +1269,6 @@ class SharedConfigWriteFailureTest(MigrationFixture):
             'the doctor did not name the file that refused the write: '
             f'{result.stdout}{result.stderr}',
         )
-
 
 if __name__ == '__main__':
     unittest.main()
