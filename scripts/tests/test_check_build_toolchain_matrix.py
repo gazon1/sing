@@ -33,6 +33,22 @@ def _check_with(catalog: str | None = None, wrapper: str | None = None, matrix: 
         return mod.check()
 
 
+def _set_decision(matrix: str, body: str) -> str:
+    """Replace the body of the matrix' contract-decision section."""
+    head, sep, rest = matrix.partition("## Contract decision")
+    assert sep, "the matrix has no contract-decision section"
+    tail = rest.split("\n## ", 1)
+    after = "\n## " + tail[1] if len(tail) > 1 else ""
+    return head + "## Contract decision" + body + after
+
+
+IN_RANGE_DECISION = """
+The pinned combination is inside the published Kotlin Multiplatform range:
+judged against the published row `2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0`, Kotlin 2.4.10
+with Gradle 9.5.0 and AGP 9.1.0 is listed by the guide.
+"""
+
+
 class BuildToolchainMatrixTest(unittest.TestCase):
     def test_current_repository_passes(self) -> None:
         self.assertEqual([], mod.check())
@@ -88,15 +104,90 @@ class BuildToolchainMatrixTest(unittest.TestCase):
         self.assertTrue(any("no row for the Gradle wrapper" in p for p in problems), problems)
 
     def test_a_kotlin_line_outside_the_published_range_needs_the_exception(self) -> None:
-        # The matrix and the build agree on 2.4.20 — but no published range is
-        # known for that line, so the matrix owes the reader the exception.
-        # Take the wording away and the gate has to notice.
+        # The matrix and the build agree on 2.4.20 — a line the guide publishes
+        # — but the pinned Gradle 9.9.1 is above that row's 9.7.0 maximum, so
+        # the combination is outside the published range and the matrix owes
+        # the reader the exception. Take the wording away and the gate has to
+        # notice.
         catalog = mod._read(mod.CATALOG).replace('kotlin = "2.4.10"', 'kotlin = "2.4.20"')
         matrix = mod._read(mod.MATRIX).replace(
             "| Kotlin Gradle Plugin | 2.4.10 |", "| Kotlin Gradle Plugin | 2.4.20 |"
         ).replace("not a claim of upstream support", "upstream support is fully guaranteed")
         problems = _check_with(catalog=catalog, matrix=matrix)
         self.assertTrue(any("outside the published Kotlin Multiplatform range" in p for p in problems), problems)
+
+    # A published Kotlin line is judged against the row that covers it: the
+    # gate must not declare a combination out of range when the guide lists it.
+
+    def test_an_in_range_combination_passes_without_exception_wording(self) -> None:
+        catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', 'agp = "9.1.0"')
+        wrapper = mod._read(mod.WRAPPER).replace("gradle-9.9.1-bin.zip", "gradle-9.5.0-bin.zip")
+        matrix = (
+            mod._read(mod.MATRIX)
+            .replace("| Android Gradle Plugin | 9.5.1 |", "| Android Gradle Plugin | 9.1.0 |")
+            .replace(
+                "| Android KMP library plugin | 9.5.1 |",
+                "| Android KMP library plugin | 9.1.0 |",
+            )
+            .replace(
+                "| Gradle wrapper | 9.9.1 |", "| Gradle wrapper | 9.5.0 |"
+            )
+        )
+        matrix = _set_decision(matrix, IN_RANGE_DECISION)
+        self.assertEqual([], _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix))
+
+    def test_an_in_range_decision_must_not_claim_the_exception(self) -> None:
+        catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', 'agp = "9.1.0"')
+        wrapper = mod._read(mod.WRAPPER).replace("gradle-9.9.1-bin.zip", "gradle-9.5.0-bin.zip")
+        matrix = (
+            mod._read(mod.MATRIX)
+            .replace("| Android Gradle Plugin | 9.5.1 |", "| Android Gradle Plugin | 9.1.0 |")
+            .replace(
+                "| Android KMP library plugin | 9.5.1 |",
+                "| Android KMP library plugin | 9.1.0 |",
+            )
+            .replace(
+                "| Gradle wrapper | 9.9.1 |", "| Gradle wrapper | 9.5.0 |"
+            )
+        )
+        # The decision still claims the combination is outside the range even
+        # though it is inside it.
+        matrix = _set_decision(matrix, IN_RANGE_DECISION + "\nIt is outside the published range.\n")
+        problems = _check_with(catalog=catalog, wrapper=wrapper, matrix=matrix)
+        self.assertTrue(any("must not claim" in p for p in problems), problems)
+    def test_a_kotlin_line_the_guide_does_not_publish_needs_the_exception(self) -> None:
+        # Kotlin 2.5.0 has no published row: unknown is not in range.
+        catalog = mod._read(mod.CATALOG).replace('kotlin = "2.4.10"', 'kotlin = "2.5.0"')
+        matrix = (
+            mod._read(mod.MATRIX)
+            .replace("| Kotlin Gradle Plugin | 2.4.10 |", "| Kotlin Gradle Plugin | 2.5.0 |")
+            .replace("not a claim of upstream support", "upstream support is fully guaranteed")
+        )
+        problems = _check_with(catalog=catalog, matrix=matrix)
+        self.assertTrue(
+            any("no published range covers Kotlin 2.5.0" in p for p in problems),
+            problems,
+        )
+
+    def test_a_stale_decision_is_detected(self) -> None:
+        # The build and the pinned table move together, but the decision keeps
+        # naming the old Kotlin version: a stale decision is not a decision.
+        catalog = mod._read(mod.CATALOG).replace('kotlin = "2.4.10"', 'kotlin = "2.4.20"')
+        matrix = mod._read(mod.MATRIX).replace(
+            "| Kotlin Gradle Plugin | 2.4.10 |", "| Kotlin Gradle Plugin | 2.4.20 |"
+        )
+        problems = _check_with(catalog=catalog, matrix=matrix)
+        self.assertTrue(
+            any("does not name the pinned Kotlin version 2.4.20" in p for p in problems),
+            problems,
+        )
+
+    def test_a_missing_published_ranges_table_fails(self) -> None:
+        matrix = mod._read(mod.MATRIX)
+        matrix = matrix.replace("| 2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0 |", "")
+        matrix = matrix.replace("| 2.4.20-2.4.21 | 7.6.3-9.7.0 | 8.5.2-9.3.1 |", "")
+        problems = _check_with(matrix=matrix)
+        self.assertTrue(any("Published compatibility ranges" in p for p in problems), problems)
 
 
 if __name__ == "__main__":
