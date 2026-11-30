@@ -48,7 +48,6 @@ import kotlin.test.assertTrue
  * fork to itself.
  */
 class FatalErrorContractTest {
-
     /**
      * After the error the store must stop reducing, must not offer the error to
      * `recover`, and must never claim to have been stopped cleanly.
@@ -77,96 +76,102 @@ class FatalErrorContractTest {
      * assertion on it would rest on a channel that cannot observe anything.
      */
     @Test
-    fun `FlowMVI does not offer a fatal JVM error to recovery`(): Unit = runBlocking {
-        val recovered = mutableListOf<Throwable>()
-        val published = mutableListOf<Int>()
-        val ownerReports = mutableListOf<Throwable>()
-        val owner = CoroutineScope(
-            SupervisorJob() + CoroutineExceptionHandler { _, e -> ownerReports += e },
-        )
+    fun `FlowMVI does not offer a fatal JVM error to recovery`(): Unit =
+        runBlocking {
+            val recovered = mutableListOf<Throwable>()
+            val published = mutableListOf<Int>()
+            val ownerReports = mutableListOf<Throwable>()
+            val owner =
+                CoroutineScope(
+                    SupervisorJob() + CoroutineExceptionHandler { _, e -> ownerReports += e },
+                )
 
-        // Control 1: the owner handler is live, or the "nothing arrived" assertion below
-        // is worthless. A throw from a coroutine on this scope must reach it.
-        owner.launch { throw IllegalStateException("control: the handler is wired") }
-        withTimeoutOrNull(2_000) { while (ownerReports.isEmpty()) delay(10) }
-        assertEquals(
-            1,
-            ownerReports.size,
-            "the owner handler never fired for a control failure — it cannot be an instrument",
-        )
-        ownerReports.clear()
+            // Control 1: the owner handler is live, or the "nothing arrived" assertion below
+            // is worthless. A throw from a coroutine on this scope must reach it.
+            owner.launch { throw IllegalStateException("control: the handler is wired") }
+            withTimeoutOrNull(2_000) { while (ownerReports.isEmpty()) delay(10) }
+            assertEquals(
+                1,
+                ownerReports.size,
+                "the owner handler never fired for a control failure — it cannot be an instrument",
+            )
+            ownerReports.clear()
 
-        val store = store<ErrState, ErrIntent, ErrAction>(ErrState()) {
-            recover { e ->
-                recovered += e
-                null
-            }
-            reduce { intent ->
-                when (intent) {
-                    ErrIntent.Fatal -> throw FatalThrowable("fatal from an intent")
-                    ErrIntent.Ordinary -> throw IllegalStateException("ordinary, recoverable")
-                    ErrIntent.Increment -> updateState { ErrState(count + 1) }
+            val store =
+                store<ErrState, ErrIntent, ErrAction>(ErrState()) {
+                    recover { e ->
+                        recovered += e
+                        null
+                    }
+                    reduce { intent ->
+                        when (intent) {
+                            ErrIntent.Fatal -> throw FatalThrowable("fatal from an intent")
+                            ErrIntent.Ordinary -> throw IllegalStateException("ordinary, recoverable")
+                            ErrIntent.Increment -> updateState { ErrState(count + 1) }
+                        }
+                    }
                 }
+            store.start(owner)
+            owner.launch {
+                subscribe(store, consume = { }, render = { s: ErrState -> published += s.count })
             }
+            delay(200)
+
+            store.intent(ErrIntent.Increment)
+            assertEquals(1, awaitCount(published, 1), "the store never reduced a healthy intent")
+
+            // Control 2: `recover` is live, observed on this very store.
+            store.intent(ErrIntent.Ordinary)
+            withTimeoutOrNull(2_000) { while (recovered.isEmpty()) delay(10) }
+            assertEquals(
+                1,
+                recovered.size,
+                "the recover hook never fired for a control failure — it cannot be an instrument",
+            )
+            assertTrue(
+                recovered.single() is IllegalStateException,
+                "the recover hook received the wrong control throwable: $recovered",
+            )
+            recovered.clear()
+
+            // Control 3: the pipeline is still healthy after an ordinary recovery, so the
+            // stall below can be attributed to the fatal error rather than to the control.
+            store.intent(ErrIntent.Increment)
+            assertEquals(
+                2,
+                awaitCount(published, 2),
+                "the pipeline stopped after an ordinary recovery — this test cannot attribute the stall to the Error",
+            )
+
+            store.intent(ErrIntent.Fatal)
+            delay(500)
+
+            // The pipeline must not resume: that is the measured consequence of the error.
+            store.intent(ErrIntent.Increment)
+            val afterFatal = awaitCount(published, 3)
+
+            assertTrue(
+                recovered.none { it is FatalThrowable },
+                "a fatal JVM error was offered to the recover hook: $recovered",
+            )
+            assertTrue(
+                ownerReports.none { it is FatalThrowable },
+                "the owner scope's CoroutineExceptionHandler received the fatal error: $ownerReports",
+            )
+            assertNull(afterFatal, "the intent pipeline survived a fatal JVM error")
+            assertTrue(
+                store.isActive,
+                "the store reported itself stopped — that would at least be visible",
+            )
+            runCatching { store.close() }
         }
-        store.start(owner)
-        owner.launch {
-            subscribe(store, consume = { }, render = { s: ErrState -> published += s.count })
-        }
-        delay(200)
-
-        store.intent(ErrIntent.Increment)
-        assertEquals(1, awaitCount(published, 1), "the store never reduced a healthy intent")
-
-        // Control 2: `recover` is live, observed on this very store.
-        store.intent(ErrIntent.Ordinary)
-        withTimeoutOrNull(2_000) { while (recovered.isEmpty()) delay(10) }
-        assertEquals(
-            1,
-            recovered.size,
-            "the recover hook never fired for a control failure — it cannot be an instrument",
-        )
-        assertTrue(
-            recovered.single() is IllegalStateException,
-            "the recover hook received the wrong control throwable: $recovered",
-        )
-        recovered.clear()
-
-        // Control 3: the pipeline is still healthy after an ordinary recovery, so the
-        // stall below can be attributed to the fatal error rather than to the control.
-        store.intent(ErrIntent.Increment)
-        assertEquals(
-            2,
-            awaitCount(published, 2),
-            "the pipeline stopped after an ordinary recovery — this test cannot attribute the stall to the Error",
-        )
-
-        store.intent(ErrIntent.Fatal)
-        delay(500)
-
-        // The pipeline must not resume: that is the measured consequence of the error.
-        store.intent(ErrIntent.Increment)
-        val afterFatal = awaitCount(published, 3)
-
-        assertTrue(
-            recovered.none { it is FatalThrowable },
-            "a fatal JVM error was offered to the recover hook: $recovered",
-        )
-        assertTrue(
-            ownerReports.none { it is FatalThrowable },
-            "the owner scope's CoroutineExceptionHandler received the fatal error: $ownerReports",
-        )
-        assertNull(afterFatal, "the intent pipeline survived a fatal JVM error")
-        assertTrue(
-            store.isActive,
-            "the store reported itself stopped — that would at least be visible",
-        )
-        runCatching { store.close() }
-    }
 }
 
 /** Awaits the published count reaching [expected]; null means it never did. */
-private suspend fun awaitCount(published: List<Int>, expected: Int): Int? =
+private suspend fun awaitCount(
+    published: List<Int>,
+    expected: Int,
+): Int? =
     withTimeoutOrNull(2_000) {
         while (published.lastOrNull() != expected) delay(10)
         expected
@@ -179,7 +184,9 @@ data class ErrState(val count: Int = 0) : MVIState
 
 sealed interface ErrIntent : MVIIntent {
     data object Fatal : ErrIntent
+
     data object Ordinary : ErrIntent
+
     data object Increment : ErrIntent
 }
 

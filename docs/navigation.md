@@ -12,10 +12,10 @@ entry). Together they declare 22 `entry<>` blocks — the same 22 on both platfo
 
 The seven nested graphs (tasks, projects, notes, calendar, search, settings, agenda) are
 **one common implementation each**: `feature/<name>/presentation/nav/<Name>NavGraph.kt` in
-commonMain. The platform differences are two seams — `rememberAppNavBackStack` (saved-state
-on Android, in-memory on Desktop) and `SystemBackHandler` (the system back gesture on
-Android, a no-op on Desktop) — plus the agenda's context menu host, which is a gesture and
-therefore a platform's business.
+commonMain. The platform difference is one seam — `rememberAppNavBackStack` (saved-state
+on Android, in-memory on Desktop) — plus the agenda's context menu host, which is a gesture and
+therefore a platform's business. The back press is **not** a seam: the navigation answers it
+on both platforms (#3299).
 
 Architecture rationale: ADR `2026-10-04-navigation-policy.md`, ADR
 `2026-10-21-nav3-1-2-0-upgrade.md`, ADR `2026-10-21-deep-link-registry.md` + skill
@@ -126,7 +126,7 @@ delegates to `Navigator.open`, which resolves via `NavigationPolicy`.
 |---|---|---|
 | Stack persistence | `rememberNavBackStack(navSavedStateConfig(), key)` (process death) | `rememberInMemoryNavBackStack(key)` (ADR `2026-09-16`) |
 | Where the difference lives | the seam `rememberAppNavBackStack` | the same seam, other side |
-| System back gesture | the platform's predictive back — the navigation's own handler (ADR `2026-11-28`) | `SystemBackHandler` → a no-op |
+| System back gesture | the platform's predictive back — the navigation's own handler (ADR `2026-11-28`) | the navigation's own handler — there is no system gesture |
 | ViewModel store per entry | `rememberAppEntryDecorators` | the same — both platforms scope the store per entry |
 | Top-level graph stacks | each graph owns its own | hoisted into the shell's composition (ADR `2026-10-01-desktop-nav-followup`, Bug 3) |
 | `TasksGraph` inner stack | graph dispatch by stack top (ADR `2026-10-03-nav3-backstack-top-vs-start-dispatch`) | seeded `rememberInMemoryNavBackStack` with the requested route — the seed *is* the screen |
@@ -136,7 +136,7 @@ delegates to `Navigator.open`, which resolves via `NavigationPolicy`.
 
 ### Who owns the back press
 
-Every back handler in the app — the shell's `NavDisplay`, a nested graph's `SystemBackHandler`,
+Every back handler in the app — the shell's `NavDisplay`, a nested graph's `NavDisplay`,
 a screen's `ImeAwareBackHandler` — registers into **one** dispatcher: the activity's
 `NavigationEventDispatcher` (`androidx.navigationevent`). All of them are in its
 `PRIORITY_DEFAULT` group, and inside a group the dispatcher picks the handler composed *last* —
@@ -175,35 +175,47 @@ placeholder under the screen the person asked for.
 
 ## Back handling per screen
 
-Android opts into the platform's predictive back app-wide
-(`android:enableOnBackInvokedCallback="true"`), but the *screens* decide who
-answers a back press. A screen that registers a handler of its own shadows the
-navigation's, and the navigation's handler is the one that shows the platform's
-preview — so such a screen stays non-predictive.
+The app declares the platform's predictive-back policy app-wide
+(`android:enableOnBackInvokedCallback="true"` — an explicit statement of
+intent; the platform's own default is enabled as well, and the attribute is
+the opt-*out* control), but the *screens* decide who answers a back press. A
+screen that registers a handler of its own shadows the navigation's, and the
+navigation's handler is the one that shows the platform's preview — so such a
+screen stays non-predictive.
 
 | Screen | Answers the back press with | Predictive? |
 |---|---|---|
-| Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in `BeforePopActions` | **yes** |
+| Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in the entry's disposal | **yes** |
 | Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no (a question has no preview) |
 | Note editor (`NoteEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
 | Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no (same) |
 | Saved agenda (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no (same) |
 | Search (`SearchScreen`) | `navigator.back()` behind `ImeAwareBackHandler` | no — not migrated yet (#3301) |
-| The nested graphs of projects, calendar, notes, settings, search, agenda | their own `SystemBackHandler(enabled = stack.size <= 1)` | no — not migrated yet (#3301) |
+| The nested graphs of projects, calendar, notes, settings, search, agenda | the navigation's own pop — the graph registers no handler of its own (#3299) | **yes** |
 
 The IME exception is universal: with the keyboard up, a back press closes the
 keyboard and leaves the screen alone (`ImeAwareBackHandler` /
 `ImeAwareNavigationBackHandler`, ADR `2026-10-28`).
 
-The draft the task detail flushes on the way out is written on
-`PersistenceScope` — an application-lifetime scope, not the screen's. The pop
-destroys the screen the draft belonged to, so a write on the screen's own scope
-would be cancelled by the very pop that asked for it. Only that write outlives the
-screen: the debounced writes of an ordinary edit stay on the screen's scope, and a
-write that lands after its screen is gone reports to nobody.
+The draft the task detail flushes on the way out is written by
+`TaskDetailDraftWriter` — an application-lifetime scope of its own, not the
+screen's. The pop destroys the screen the draft belonged to, so a write on the
+screen's own scope would be cancelled by the very pop that asked for it. Only
+that write outlives the screen: the debounced writes of an ordinary edit stay on
+the screen's scope, and a write that lands after its screen is gone reports to
+nobody.
+
+The flush is triggered by the entry's own disposal (`DisposableEffect(coordinator)`
+→ `onDispose`), so it fires on a pop, on a forward navigation, on leaving the
+graph and on a completed predictive gesture — and on nothing else, a cancelled
+gesture disposes nothing (#3298). The writes of one task are serialised by a
+per-task mutex inside the writer, so a delayed flush cannot land after a newer
+edit of the same task and overwrite it; two different tasks never block each
+other.
 
 On a task in a series the flush writes both fields as two series writes, and both
-are launched at once. `UpdateTaskSeriesUseCase` serialises its read-modify-write
+are issued inside one critical section of the writer's queue.
+`UpdateTaskSeriesUseCase` serialises its read-modify-write
 with a `Mutex`, so the second write reads what the first one wrote and neither
 edit is lost (`FlushKeepsBothFieldsTest`).
 

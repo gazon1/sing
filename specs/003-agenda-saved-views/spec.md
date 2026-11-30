@@ -103,7 +103,11 @@ scenarios:
     area: feature.agenda
     priority: P1
     status: confirmed
-    targets: [android]
+    # The claim moved to desktop on 2026-11-23 (#3121): the Maestro flow that
+    # carried this on Android was retired, and the desktop carrier
+    # (`OpenSavedViewShowsMatchingTasksFlowTest`) owns it now. The declaration
+    # follows the carrier, or the YAML and this spec would disagree.
+    targets: [desktop]
   - id: AGENDA-05
     title: Saved views are reachable from every agenda bottom tab
     area: feature.agenda

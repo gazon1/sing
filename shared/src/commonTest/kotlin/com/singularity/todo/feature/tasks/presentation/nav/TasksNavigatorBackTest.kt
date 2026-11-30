@@ -6,92 +6,48 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The side effect that rides along with the pop.
+ * The graph's own back behaviour.
  *
- * The task detail's back press is the navigation's, so the navigation pops the stack —
- * and the draft still has to be written before the entry leaves it. The action
- * registered for the pop is what does that, and it has to run *before* the pop, not
- * after: after the pop the entry is gone, and the write it owed is gone with it.
+ * The task detail's back press is the navigation's: the graph pops its own stack, and
+ * at its root the navigation asks the app to leave the graph. Nothing about the draft
+ * rides along any more — the entry writes its own draft when it leaves the
+ * composition (#3298) — so all this has to do is pop the right thing.
  *
- * The action belongs to the entry it was registered for: the pop that leaves one
- * route never writes another route's draft.
+ * The graph asks to be left at its start route; the app's pop is what actually leaves
+ * it. That is the same shape the other graphs have, and it is what lets the outer
+ * Navigation 3 stack own the root pop and its predictive preview (#3299).
  */
 @Tag("fast")
 class TasksNavigatorBackTest {
     @Test
-    fun `the registered action runs before the stack is popped`() {
+    fun `back pops one entry of the graph's own stack`() {
         val stack =
             NavBackStack<TasksRoute>(
                 TasksRoute.Detail(TaskId("t1")),
                 TasksRoute.Detail(TaskId("t2")),
             )
-        val navigator = TasksNavigator(backStack = stack, onExitGraph = {})
-        var ran = false
-        var sizeWhenItRan = 0
+        var left = false
+        val navigator = TasksNavigator(backStack = stack, onExitGraph = { left = true })
 
-        navigator.registerBeforePop(stack.last()) {
-            ran = true
-            sizeWhenItRan = stack.size
-        }
         navigator.back()
 
-        assertTrue(ran, "the action registered for the pop has to run")
-        assertEquals(2, sizeWhenItRan, "the action has to run before the entry leaves the stack")
-        assertEquals(1, stack.size, "the pop still happened")
+        assertEquals(1, stack.size, "one entry leaves the stack")
+        assertEquals(TasksRoute.Detail(TaskId("t1")), stack.last(), "the entry below stays")
+        assertTrue(!left, "an inner pop does not leave the graph")
     }
 
     @Test
-    fun `an unregistered action does not run`() {
-        val stack =
-            NavBackStack<TasksRoute>(
-                TasksRoute.Detail(TaskId("t1")),
-                TasksRoute.Detail(TaskId("t2")),
-            )
-        val navigator = TasksNavigator(backStack = stack, onExitGraph = {})
-        var ran = false
-        val action: () -> Unit = { ran = true }
-
-        navigator.registerBeforePop(stack.last(), action)
-        navigator.unregisterBeforePop(stack.last(), action)
-        navigator.back()
-
-        assertFalse(ran, "an unregistered action has nothing to run")
-    }
-
-    @Test
-    fun `popping one route never runs another route's action`() {
-        val stack =
-            NavBackStack<TasksRoute>(
-                TasksRoute.Detail(TaskId("t1")),
-                TasksRoute.Detail(TaskId("t2")),
-            )
-        val navigator = TasksNavigator(backStack = stack, onExitGraph = {})
-        var firstRan = 0
-        var secondRan = 0
-
-        navigator.registerBeforePop(stack[0]) { firstRan++ }
-        navigator.registerBeforePop(stack[1]) { secondRan++ }
-        navigator.back()
-
-        assertEquals(0, firstRan, "the route that stays on the stack keeps its draft")
-        assertEquals(1, secondRan, "the route that leaves owes the pop its action")
-    }
-
-    @Test
-    fun `leaving the graph at its start route leaves the actions to the app's pop`() {
+    fun `back at the start route asks to leave the graph`() {
         val stack = NavBackStack<TasksRoute>(TasksRoute.Detail(TaskId("t1")))
         var left = false
         val navigator = TasksNavigator(backStack = stack, onExitGraph = { left = true })
-        var ran = false
 
-        navigator.registerBeforePop(stack.last()) { ran = true }
         navigator.back()
 
-        assertFalse(ran, "the app's pop runs the actions, not the graph's")
-        assertTrue(left, "the graph asked to be left")
+        assertTrue(left, "the graph asks to be left")
+        assertEquals(1, stack.size, "the graph's own stack is the app's to pop")
     }
 }

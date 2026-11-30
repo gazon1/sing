@@ -23,8 +23,8 @@ import org.koin.dsl.koinApplication
 import pro.respawn.flowmvi.api.Store
 import pro.respawn.flowmvi.compose.dsl.subscribe
 import pro.respawn.flowmvi.dsl.StoreBuilder
-import pro.respawn.flowmvi.plugins.reduce
 import pro.respawn.flowmvi.dsl.updateState
+import pro.respawn.flowmvi.plugins.reduce
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -49,8 +49,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class DestinationOwnershipTest {
-
     private data object Base : NavKey
+
     private data object Route : NavKey
 
     @Test
@@ -70,18 +70,19 @@ class DestinationOwnershipTest {
                         NavDisplay(
                             backStack = backStack,
                             entryDecorators = listOf(rememberViewModelStoreNavEntryDecorator()),
-                            entryProvider = entryProvider {
-                                entry<Base> { Box {} }
-                                entry<Route> {
-                                    val holder: ProofStoreHolder =
-                                        koinViewModel { parametersOf(loadReducer) }
-                                    val state by holder.store.subscribe { }
-                                    entryStore = holder.store
-                                    entryViewModelStore = LocalViewModelStoreOwner.current?.viewModelStore
-                                    entryState = state
-                                    Box {}
-                                }
-                            },
+                            entryProvider =
+                                entryProvider {
+                                    entry<Base> { Box {} }
+                                    entry<Route> {
+                                        val holder: ProofStoreHolder =
+                                            koinViewModel { parametersOf(loadReducer) }
+                                        val state by holder.store.subscribe { }
+                                        entryStore = holder.store
+                                        entryViewModelStore = LocalViewModelStoreOwner.current?.viewModelStore
+                                        entryState = state
+                                        Box {}
+                                    }
+                                },
                         )
                         // Popping the entry above Base is the destination leaving.
                         if (popped) backStack.remove(Route)

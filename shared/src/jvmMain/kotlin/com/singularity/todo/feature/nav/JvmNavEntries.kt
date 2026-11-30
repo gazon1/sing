@@ -117,7 +117,6 @@ fun createJvmEntryProvider(
             TasksNavGraph(
                 start = startRoute,
                 onExitGraph = nav.graphExit,
-                graphKey = route,
                 backStack = tasksStack,
             )
         }

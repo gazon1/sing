@@ -40,9 +40,7 @@ sealed interface FlowMviAction : MVIAction {
     data class Message(val text: String) : FlowMviAction
 }
 
-fun buildTaskListStore(
-    source: TaskSource,
-): Store<FlowMviListState, FlowMviIntent, FlowMviAction> =
+fun buildTaskListStore(source: TaskSource): Store<FlowMviListState, FlowMviIntent, FlowMviAction> =
     store(FlowMviListState(ListState.Loading)) {
         configure {
             parallelIntents = false
@@ -65,15 +63,21 @@ fun buildTaskListStore(
 
         reduce { incoming ->
             when (val payload = (incoming as FlowMviIntent.Changed).payload) {
-                ListIntent.Refresh -> Unit
+                ListIntent.Refresh -> {
+                    Unit
+                }
+
                 is ListIntent.SetFilter -> {
                     val filter = payload.filter
                     updateState { withFilter(filter) }
                 }
-                is ListIntent.Complete -> source.complete(payload.id).fold(
-                    onSuccess = { },
-                    onFailure = { e -> action(FlowMviAction.Message(e.message ?: "complete failed")) },
-                )
+
+                is ListIntent.Complete -> {
+                    source.complete(payload.id).fold(
+                        onSuccess = { },
+                        onFailure = { e -> action(FlowMviAction.Message(e.message ?: "complete failed")) },
+                    )
+                }
             }
         }
     }
@@ -105,17 +109,18 @@ class FlowMviScenario(
 
     fun resubscribe() {
         subscription?.cancel()
-        subscription = scope.launch {
-            subscribe(
-                store = store,
-                consume = { action: FlowMviAction ->
-                    when (action) {
-                        is FlowMviAction.Message -> received += ListEvent.ShowMessage(action.text)
-                    }
-                },
-                render = { state: FlowMviListState -> mirror.value = state.value },
-            )
-        }
+        subscription =
+            scope.launch {
+                subscribe(
+                    store = store,
+                    consume = { action: FlowMviAction ->
+                        when (action) {
+                            is FlowMviAction.Message -> received += ListEvent.ShowMessage(action.text)
+                        }
+                    },
+                    render = { state: FlowMviListState -> mirror.value = state.value },
+                )
+            }
     }
 
     /** The screen going away: the subscriber stops, the store keeps running. */
@@ -131,11 +136,12 @@ class FlowMviScenario(
     override fun events(): List<ListEvent> = received.toList()
 }
 
-private fun List<TaskRow>.forFilter(filter: TaskFilter): List<TaskRow> = when (filter) {
-    TaskFilter.All -> this
-    TaskFilter.Active -> filterNot { it.completed }
-    TaskFilter.Completed -> filter { it.completed }
-}
+private fun List<TaskRow>.forFilter(filter: TaskFilter): List<TaskRow> =
+    when (filter) {
+        TaskFilter.All -> this
+        TaskFilter.Active -> filterNot { it.completed }
+        TaskFilter.Completed -> filter { it.completed }
+    }
 
 private fun FlowMviListState.withFilter(filter: TaskFilter): FlowMviListState {
     val ready = value as? ListState.Ready ?: return this

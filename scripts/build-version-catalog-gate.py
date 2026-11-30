@@ -48,6 +48,9 @@ EXCLUDE_PREFIXES = (
     "buildSrc/",
     ".gradle/",
     "build/",
+    # Standalone probe builds: they pin versions intentionally and do not use the
+    # repo version catalog (each has its own settings.gradle.kts / toolchain).
+    "build-investigation/",
 )
 # group:artifact:version where version starts with a digit (filters out plugin refs)
 LITERAL_RE = re.compile(r"\b[\w.-]+\:[\w-]+\:\d[\w.-]*")
@@ -311,9 +314,18 @@ def main() -> int:
         )
         return 2
 
+    def _is_comment_match(text: str, m: re.Match[str]) -> bool:
+        """A literal inside a comment is not a dependency declaration."""
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        prefix = text[line_start:m.start()].lstrip()
+        return prefix.startswith("//") or prefix.startswith("*") or prefix.startswith("/*")
+
     violations: list[tuple[Path, str]] = []
     for f in gradle_files:
-        for m in LITERAL_RE.finditer(f.read_text()):
+        content = f.read_text()
+        for m in LITERAL_RE.finditer(content):
+            if _is_comment_match(content, m):
+                continue
             violations.append((f, m.group(0)))
 
     violations.extend(_settings_plugin_drift(workspace))

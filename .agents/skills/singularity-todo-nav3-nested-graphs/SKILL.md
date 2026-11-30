@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-nav3-nested-graphs
-description: 'Full architecture of Nav3 two-level nested navigation in this KMP project: the common *NavGraph pattern with three platform seams (rememberAppNavBackStack, SystemBackHandler, rememberAppEntryDecorators), sealed Route hierarchies, Local*Navigator providers, per-feature entry contributors, and how the outer shell integrates nested graphs. Covers both the per-feature graph pattern (TasksNavGraph, ProjectsNavGraph) and the singleton graph pattern (AgendaNavGraph — same graph reused for 3 tabs with different start routes). Use when adding a new feature screen, modifying an existing nested graph, or adding a new route type to any sealed Route hierarchy.'
+description: 'Full architecture of Nav3 two-level nested navigation in this KMP project: the common *NavGraph pattern with two platform seams (rememberAppNavBackStack, rememberAppEntryDecorators), sealed Route hierarchies, Local*Navigator providers, per-feature entry contributors, and how the outer shell integrates nested graphs. Covers both the per-feature graph pattern (TasksNavGraph, ProjectsNavGraph) and the singleton graph pattern (AgendaNavGraph — same graph reused for 3 tabs with different start routes). Use when adding a new feature screen, modifying an existing nested graph, or adding a new route type to any sealed Route hierarchy.'
 ---
 
 # Nav3 Nested Graphs — Architecture
@@ -61,7 +61,6 @@ feature/<feature>/presentation/nav/ ← graphs + navigators (per feature)
 
 feature/nav/ ← the seams and the entry contributors
 ├── Nav3SavedState.kt                   — rememberAppNavBackStack (expect) + the saved-state config
-├── SystemBackHandler.kt                — the system back gesture (expect)
 ├── NavEntryDecorators.kt               — rememberAppEntryDecorators
 ├── AppNavStacks.kt                     — the stacks the platform hoists
 └── entries/                            — one contributor per feature
@@ -72,7 +71,7 @@ feature/nav/ ← the seams and the entry contributors
 
 **There is no `*NavGraph.android.kt` / `*NavGraph.jvm.kt`.** The platform
 differences are seams, and a seam is one function — not a second copy of the
-graph. See "Three Seams" below.
+graph. See "Two Seams" below.
 
 **Example: Tasks (Detail + Create only — after AgendaEngine MR1)**
 
@@ -147,10 +146,10 @@ data object Settings : AppNavKey
 
 ---
 
-## The Common Pattern and Three Seams
+## The Common Pattern and Two Seams
 
 A nested graph is **one implementation in commonMain**. The platform differences
-are three seams and one parameter.
+are two seams and one parameter.
 
 ### Seam 1 — the stack's storage: `rememberAppNavBackStack`
 
@@ -163,18 +162,7 @@ expect fun <T : NavKey> rememberAppNavBackStack(start: T): NavBackStack<T>
 Android is saved-state backed (the stack survives process death); Desktop is in
 memory (there is no process death, and no saveable-state registry to write into).
 
-### Seam 2 — the system back gesture: `SystemBackHandler`
-
-```kotlin
-// commonMain — SystemBackHandler.kt
-@Composable
-expect fun SystemBackHandler(enabled: Boolean, onBack: () -> Unit)
-```
-
-Android delegates to the platform's `BackHandler`; Desktop does nothing — there
-is no system back gesture to intercept.
-
-### Seam 3 — the ViewModel store per entry: `rememberAppEntryDecorators`
+### Seam 2 — the ViewModel store per entry: `rememberAppEntryDecorators`
 
 ```kotlin
 // commonMain — NavEntryDecorators.kt
@@ -213,17 +201,19 @@ fun AgendaNavGraph(
         AgendaNavigator(backStack = stack, onExitGraph = onExitGraph)
     }
     CompositionLocalProvider(LocalAgendaNavigator provides navigator) {
-        SystemBackHandler(enabled = stack.size <= 1) { onExitGraph(null) }
         NavDisplay(
             backStack = stack,
             modifier = modifier,
-            onBack = { onExitGraph(null) },
+            onBack = { navigator.back() },
             entryDecorators = rememberAppEntryDecorators(),
             entryProvider = agendaScreenEntryProvider(contextMenuHost),
         )
     }
 }
 ```
+
+**No back handler of the graph's own.** The navigation owns the root pop, and a
+handler registered here would shadow its predictive-back preview (#3299).
 
 The `onExitGraph: (AppDestination?) -> Unit` callback handles cross-feature navigation:
 
@@ -235,7 +225,7 @@ The `onExitGraph: (AppDestination?) -> Unit` callback handles cross-feature navi
 | Aspect | Android | Desktop |
 |---|---|---|
 | Stack storage | saved state | in memory |
-| System back | the platform's `BackHandler` | a no-op |
+| System back | Navigation 3's own pop | Navigation 3's own pop |
 | ViewModel store | per entry | per entry |
 | Top-level graph stacks | each graph owns its own | hoisted into the shell's composition |
 | Agenda context menu | a bottom sheet | a popup |

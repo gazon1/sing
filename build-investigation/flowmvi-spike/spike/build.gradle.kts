@@ -44,28 +44,31 @@ kotlin {
 }
 
 /** Exactly the files the MVI loop needs, and nothing else from `:shared`. */
-val productionSources = mapOf(
-    "core/ui" to listOf("MviViewModel.kt", "EventBus.kt", "Markers.kt"),
-    "core/error" to listOf("AppError.kt", "RunCatching.kt", "UserMessage.kt"),
-    "core/coroutines" to listOf("AutoCloseableCoroutineScope.kt", "BackgroundScope.kt", "testScope.kt"),
-    "core/observability" to listOf("CrashReportingPort.kt", "BackgroundCrashReporting.kt"),
-)
+val productionSources =
+    mapOf(
+        "core/ui" to listOf("MviViewModel.kt", "EventBus.kt", "Markers.kt"),
+        "core/error" to listOf("AppError.kt", "RunCatching.kt", "UserMessage.kt"),
+        "core/coroutines" to listOf("AutoCloseableCoroutineScope.kt", "BackgroundScope.kt", "testScope.kt"),
+        "core/observability" to listOf("CrashReportingPort.kt", "BackgroundCrashReporting.kt"),
+    )
 
-val appCommonMain = rootProject.layout.projectDirectory.dir(
-    "../../shared/src/commonMain/kotlin/com/singularity/todo",
-)
+val appCommonMain =
+    rootProject.layout.projectDirectory.dir(
+        "../../shared/src/commonMain/kotlin/com/singularity/todo",
+    )
 
-val stageProductionSources = tasks.register<Sync>("stageProductionSources") {
-    description = "Copy the production MVI files into this probe, so variant A runs the real loop."
-    into(layout.buildDirectory.dir("staged-production"))
-    productionSources.forEach { (targetDir, files) ->
-        files.forEach { file ->
-            from(appCommonMain.file("$targetDir/$file")) {
-                into(targetDir)
+val stageProductionSources =
+    tasks.register<Sync>("stageProductionSources") {
+        description = "Copy the production MVI files into this probe, so variant A runs the real loop."
+        into(layout.buildDirectory.dir("staged-production"))
+        productionSources.forEach { (targetDir, files) ->
+            files.forEach { file ->
+                from(appCommonMain.file("$targetDir/$file")) {
+                    into(targetDir)
+                }
             }
         }
     }
-}
 
 tasks.named("compileKotlinJvm") { dependsOn(stageProductionSources) }
 tasks.named("compileTestKotlinJvm") { dependsOn(stageProductionSources) }

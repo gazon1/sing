@@ -44,7 +44,6 @@ import kotlin.test.assertTrue
  * published.
  */
 class SemanticGapTest {
-
     // ---------------------------------------------------------------- cancellation
 
     /**
@@ -63,47 +62,51 @@ class SemanticGapTest {
     }
 
     @Test
-    fun `FlowMVI does not offer cancellation to recovery`() = runTest {
-        val recovered = mutableListOf<Throwable>()
-        val store = store<GapState, GapIntent, GapAction>(GapState()) {
-            recover { e ->
-                recovered += e
-                null
-            }
-            reduce { intent ->
-                if (intent is GapIntent.CancelItself) throw CancellationException("from an intent")
-            }
-        }
-        store.start(CoroutineScope(coroutineContext + Job()))
-        store.intent(GapIntent.CancelItself)
-        advanceUntilIdle()
+    fun `FlowMVI does not offer cancellation to recovery`() =
+        runTest {
+            val recovered = mutableListOf<Throwable>()
+            val store =
+                store<GapState, GapIntent, GapAction>(GapState()) {
+                    recover { e ->
+                        recovered += e
+                        null
+                    }
+                    reduce { intent ->
+                        if (intent is GapIntent.CancelItself) throw CancellationException("from an intent")
+                    }
+                }
+            store.start(CoroutineScope(coroutineContext + Job()))
+            store.intent(GapIntent.CancelItself)
+            advanceUntilIdle()
 
-        assertTrue(
-            recovered.none { it is CancellationException },
-            "cancellation was offered to the recover hook: $recovered",
-        )
-        store.close()
-    }
+            assertTrue(
+                recovered.none { it is CancellationException },
+                "cancellation was offered to the recover hook: $recovered",
+            )
+            store.close()
+        }
 
     @Test
-    fun `FlowMVI does offer an ordinary failure to recovery`() = runTest {
-        val recovered = mutableListOf<Throwable>()
-        val store = store<GapState, GapIntent, GapAction>(GapState()) {
-            recover { e ->
-                recovered += e
-                null
-            }
-            reduce { intent ->
-                if (intent is GapIntent.Fail) throw IllegalStateException("ordinary")
-            }
-        }
-        store.start(CoroutineScope(coroutineContext + Job()))
-        store.intent(GapIntent.Fail)
-        advanceUntilIdle()
+    fun `FlowMVI does offer an ordinary failure to recovery`() =
+        runTest {
+            val recovered = mutableListOf<Throwable>()
+            val store =
+                store<GapState, GapIntent, GapAction>(GapState()) {
+                    recover { e ->
+                        recovered += e
+                        null
+                    }
+                    reduce { intent ->
+                        if (intent is GapIntent.Fail) throw IllegalStateException("ordinary")
+                    }
+                }
+            store.start(CoroutineScope(coroutineContext + Job()))
+            store.intent(GapIntent.Fail)
+            advanceUntilIdle()
 
-        assertEquals(1, recovered.size, "an ordinary failure must reach recovery")
-        store.close()
-    }
+            assertEquals(1, recovered.size, "an ordinary failure must reach recovery")
+            store.close()
+        }
 
     /**
      * Gap 2: a fatal JVM `Error` is not a failure to recover from.
@@ -146,42 +149,45 @@ class SemanticGapTest {
      * under test rather than its queue.
      */
     @Test
-    fun `neither framework loses a concurrent increment`() = runTest {
-        val inRepoScope = AutoCloseableCoroutineScope(coroutineContext + Job())
-        val counter = InRepoCounter(inRepoScope)
-        repeat(200) { launch { counter.bump() } }
-        advanceUntilIdle()
-        val inRepoTotal = counter.state.value.count
-        inRepoScope.close()
+    fun `neither framework loses a concurrent increment`() =
+        runTest {
+            val inRepoScope = AutoCloseableCoroutineScope(coroutineContext + Job())
+            val counter = InRepoCounter(inRepoScope)
+            repeat(200) { launch { counter.bump() } }
+            advanceUntilIdle()
+            val inRepoTotal = counter.state.value.count
+            inRepoScope.close()
 
-        val store = store<GapState, GapIntent, GapAction>(GapState()) {
-            configure {
-                parallelIntents = true
-                intentCapacity = Channel.UNLIMITED
-                onOverflow = BufferOverflow.SUSPEND
-            }
-            reduce { intent ->
-                if (intent is GapIntent.Increment) updateState { GapState(count + 1) }
-            }
+            val store =
+                store<GapState, GapIntent, GapAction>(GapState()) {
+                    configure {
+                        parallelIntents = true
+                        intentCapacity = Channel.UNLIMITED
+                        onOverflow = BufferOverflow.SUSPEND
+                    }
+                    reduce { intent ->
+                        if (intent is GapIntent.Increment) updateState { GapState(count + 1) }
+                    }
+                }
+            val owner = CoroutineScope(coroutineContext + Job())
+            store.start(owner)
+            val published = mutableListOf<Int>()
+            val subscription =
+                owner.launch {
+                    subscribe(store, consume = { }, render = { s: GapState -> published += s.count })
+                }
+            advanceUntilIdle()
+
+            repeat(200) { launch { store.intent(GapIntent.Increment) } }
+            advanceUntilIdle()
+            val flowMviTotal = published.lastOrNull()
+
+            subscription.cancel()
+            store.close()
+
+            assertEquals(200, inRepoTotal, "the in-repo reducer lost a write")
+            assertEquals(200, flowMviTotal, "the FlowMVI store published a lost write")
         }
-        val owner = CoroutineScope(coroutineContext + Job())
-        store.start(owner)
-        val published = mutableListOf<Int>()
-        val subscription = owner.launch {
-            subscribe(store, consume = { }, render = { s: GapState -> published += s.count })
-        }
-        advanceUntilIdle()
-
-        repeat(200) { launch { store.intent(GapIntent.Increment) } }
-        advanceUntilIdle()
-        val flowMviTotal = published.lastOrNull()
-
-        subscription.cancel()
-        store.close()
-
-        assertEquals(200, inRepoTotal, "the in-repo reducer lost a write")
-        assertEquals(200, flowMviTotal, "the FlowMVI store published a lost write")
-    }
 
     // --------------------------------------------------------------- store restart
 
@@ -194,33 +200,34 @@ class SemanticGapTest {
      * and the reason the two lifecycles are not interchangeable.
      */
     @Test
-    fun `FlowMVI retains state across stop and restart`() = runTest {
-        val store = buildTaskListStore(FakeTaskSource())
-        val first = CoroutineScope(coroutineContext + Job())
-        store.start(first)
-        val scenario = FlowMviScenario(store, first)
-        advanceUntilIdle()
-        scenario.intent(ListIntent.SetFilter(TaskFilter.Active))
-        advanceUntilIdle()
-        val before = scenario.rendered()
+    fun `FlowMVI retains state across stop and restart`() =
+        runTest {
+            val store = buildTaskListStore(FakeTaskSource())
+            val first = CoroutineScope(coroutineContext + Job())
+            store.start(first)
+            val scenario = FlowMviScenario(store, first)
+            advanceUntilIdle()
+            scenario.intent(ListIntent.SetFilter(TaskFilter.Active))
+            advanceUntilIdle()
+            val before = scenario.rendered()
 
-        store.close()
-        advanceUntilIdle()
-        scenario.unsubscribe()
+            store.close()
+            advanceUntilIdle()
+            scenario.unsubscribe()
 
-        val second = CoroutineScope(coroutineContext + Job())
-        store.start(second)
-        advanceUntilIdle()
-        // A new subscriber receives the retained state asynchronously — the store holds
-        // it, the delivery does not happen at subscription time. That is a real
-        // difference from a `StateFlow`, whose new collector reads `.value` immediately.
-        val restarted = FlowMviScenario(store, second)
-        advanceUntilIdle()
-        val after = restarted.rendered()
+            val second = CoroutineScope(coroutineContext + Job())
+            store.start(second)
+            advanceUntilIdle()
+            // A new subscriber receives the retained state asynchronously — the store holds
+            // it, the delivery does not happen at subscription time. That is a real
+            // difference from a `StateFlow`, whose new collector reads `.value` immediately.
+            val restarted = FlowMviScenario(store, second)
+            advanceUntilIdle()
+            val after = restarted.rendered()
 
-        assertEquals(before, after, "a restarted store resumes from its previous state")
-        store.close()
-    }
+            assertEquals(before, after, "a restarted store resumes from its previous state")
+            store.close()
+        }
 
     // ----------------------------------------------------------------- leave/return
 
@@ -232,29 +239,30 @@ class SemanticGapTest {
      * change it missed rather than a stale list.
      */
     @Test
-    fun `a returning subscriber sees what changed while it was away`() = runTest {
-        val source = FakeTaskSource()
-        val store = buildTaskListStore(source)
-        val owner = CoroutineScope(coroutineContext + Job())
-        store.start(owner)
-        val scenario = FlowMviScenario(store, owner)
-        advanceUntilIdle()
-        scenario.rendered()
+    fun `a returning subscriber sees what changed while it was away`() =
+        runTest {
+            val source = FakeTaskSource()
+            val store = buildTaskListStore(source)
+            val owner = CoroutineScope(coroutineContext + Job())
+            store.start(owner)
+            val scenario = FlowMviScenario(store, owner)
+            advanceUntilIdle()
+            scenario.rendered()
 
-        scenario.unsubscribe()
-        advanceUntilIdle()
+            scenario.unsubscribe()
+            advanceUntilIdle()
 
-        source.externalInsert(TaskRow("9", "While away", completed = false))
-        advanceUntilIdle()
+            source.externalInsert(TaskRow("9", "While away", completed = false))
+            advanceUntilIdle()
 
-        scenario.resubscribe()
-        advanceUntilIdle()
+            scenario.resubscribe()
+            advanceUntilIdle()
 
-        val back = scenario.rendered() as ListState.Ready
-        assertTrue(back.rows.any { it.id == "9" }, "stale list after returning: ${back.rows}")
-        scenario.unsubscribe()
-        store.close()
-    }
+            val back = scenario.rendered() as ListState.Ready
+            assertTrue(back.rows.any { it.id == "9" }, "stale list after returning: ${back.rows}")
+            scenario.unsubscribe()
+            store.close()
+        }
 
     // ------------------------------------------------- Action delivery semantics
 
@@ -267,28 +275,30 @@ class SemanticGapTest {
      * so this measures which is true here instead of trusting either doc.
      */
     @Test
-    fun `an action emitted before a subscriber is delivered once one subscribes`() = runTest {
-        val store = actionStore()
-        val owner = CoroutineScope(coroutineContext + Job())
-        store.start(owner)
+    fun `an action emitted before a subscriber is delivered once one subscribes`() =
+        runTest {
+            val store = actionStore()
+            val owner = CoroutineScope(coroutineContext + Job())
+            store.start(owner)
 
-        store.intent(GapIntent.EmitAction)
-        advanceUntilIdle()
+            store.intent(GapIntent.EmitAction)
+            advanceUntilIdle()
 
-        val received = mutableListOf<GapAction>()
-        val sub = owner.launch {
-            subscribe(store, consume = { a: GapAction -> received += a }, render = { })
+            val received = mutableListOf<GapAction>()
+            val sub =
+                owner.launch {
+                    subscribe(store, consume = { a: GapAction -> received += a }, render = { })
+                }
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf<GapAction>(GapAction.Notice),
+                received,
+                "an action emitted before any subscriber was dropped",
+            )
+            sub.cancel()
+            store.close()
         }
-        advanceUntilIdle()
-
-        assertEquals(
-            listOf<GapAction>(GapAction.Notice),
-            received,
-            "an action emitted before any subscriber was dropped",
-        )
-        sub.cancel()
-        store.close()
-    }
 
     /**
      * Close with actions still buffered.
@@ -299,29 +309,30 @@ class SemanticGapTest {
      * assessment could not say.
      */
     @Test
-    fun `an action buffered before close is still delivered`() = runTest {
-        val store = actionStore()
-        val owner = CoroutineScope(coroutineContext + Job())
-        store.start(owner)
+    fun `an action buffered before close is still delivered`() =
+        runTest {
+            val store = actionStore()
+            val owner = CoroutineScope(coroutineContext + Job())
+            store.start(owner)
 
-        repeat(3) { store.intent(GapIntent.EmitAction) }
-        advanceUntilIdle()
-        store.close()
-        advanceUntilIdle()
-        assertTrue(!store.isActive, "the store never closed")
+            repeat(3) { store.intent(GapIntent.EmitAction) }
+            advanceUntilIdle()
+            store.close()
+            advanceUntilIdle()
+            assertTrue(!store.isActive, "the store never closed")
 
-        val received = mutableListOf<GapAction>()
-        owner.launch {
-            subscribe(store, consume = { a: GapAction -> received += a }, render = { })
+            val received = mutableListOf<GapAction>()
+            owner.launch {
+                subscribe(store, consume = { a: GapAction -> received += a }, render = { })
+            }
+            advanceUntilIdle()
+
+            assertEquals(
+                List<GapAction>(3) { GapAction.Notice },
+                received,
+                "closing the store discarded buffered actions",
+            )
         }
-        advanceUntilIdle()
-
-        assertEquals(
-            List<GapAction>(3) { GapAction.Notice },
-            received,
-            "closing the store discarded buffered actions",
-        )
-    }
 
     /**
      * A subscriber going away.
@@ -330,42 +341,44 @@ class SemanticGapTest {
      * subscriber has to get them. The in-repo bus has the same shape for one consumer.
      */
     @Test
-    fun `actions after a subscriber is cancelled reach the next one`() = runTest {
-        val store = actionStore()
-        val owner = CoroutineScope(coroutineContext + Job())
-        store.start(owner)
+    fun `actions after a subscriber is cancelled reach the next one`() =
+        runTest {
+            val store = actionStore()
+            val owner = CoroutineScope(coroutineContext + Job())
+            store.start(owner)
 
-        val first = mutableListOf<GapAction>()
-        val firstSub = owner.launch {
-            subscribe(store, consume = { a: GapAction -> first += a }, render = { })
+            val first = mutableListOf<GapAction>()
+            val firstSub =
+                owner.launch {
+                    subscribe(store, consume = { a: GapAction -> first += a }, render = { })
+                }
+            advanceUntilIdle()
+            store.intent(GapIntent.EmitAction)
+            advanceUntilIdle()
+
+            firstSub.cancel()
+            advanceUntilIdle()
+            store.intent(GapIntent.EmitAction)
+            advanceUntilIdle()
+
+            val second = mutableListOf<GapAction>()
+            owner.launch {
+                subscribe(store, consume = { a: GapAction -> second += a }, render = { })
+            }
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf<GapAction>(GapAction.Notice),
+                first,
+                "the live subscriber missed its action",
+            )
+            assertEquals(
+                listOf<GapAction>(GapAction.Notice),
+                second,
+                "an action emitted while the subscriber was away was lost",
+            )
+            store.close()
         }
-        advanceUntilIdle()
-        store.intent(GapIntent.EmitAction)
-        advanceUntilIdle()
-
-        firstSub.cancel()
-        advanceUntilIdle()
-        store.intent(GapIntent.EmitAction)
-        advanceUntilIdle()
-
-        val second = mutableListOf<GapAction>()
-        owner.launch {
-            subscribe(store, consume = { a: GapAction -> second += a }, render = { })
-        }
-        advanceUntilIdle()
-
-        assertEquals(
-            listOf<GapAction>(GapAction.Notice),
-            first,
-            "the live subscriber missed its action",
-        )
-        assertEquals(
-            listOf<GapAction>(GapAction.Notice),
-            second,
-            "an action emitted while the subscriber was away was lost",
-        )
-        store.close()
-    }
 
     /**
      * Buffer saturation — and the one guarantee this spike could **not** reproduce.
@@ -380,42 +393,43 @@ class SemanticGapTest {
      * equivalent the assessment asked about does not exist, in any mode.
      */
     @Test
-    fun `a bounded action buffer drops silently unless the overflow suspends`() = runTest {
-        val dropping = actionStore(capacity = 1, overflow = BufferOverflow.DROP_OLDEST)
-        val droppingOwner = CoroutineScope(coroutineContext + Job())
-        dropping.start(droppingOwner)
-        repeat(3) { dropping.intent(GapIntent.EmitAction) }
-        advanceUntilIdle()
-        val dropped = mutableListOf<GapAction>()
-        droppingOwner.launch {
-            subscribe(dropping, consume = { a: GapAction -> dropped += a }, render = { })
-        }
-        advanceUntilIdle()
-        dropping.close()
+    fun `a bounded action buffer drops silently unless the overflow suspends`() =
+        runTest {
+            val dropping = actionStore(capacity = 1, overflow = BufferOverflow.DROP_OLDEST)
+            val droppingOwner = CoroutineScope(coroutineContext + Job())
+            dropping.start(droppingOwner)
+            repeat(3) { dropping.intent(GapIntent.EmitAction) }
+            advanceUntilIdle()
+            val dropped = mutableListOf<GapAction>()
+            droppingOwner.launch {
+                subscribe(dropping, consume = { a: GapAction -> dropped += a }, render = { })
+            }
+            advanceUntilIdle()
+            dropping.close()
 
-        val suspending = actionStore(capacity = 1, overflow = BufferOverflow.SUSPEND)
-        val suspendingOwner = CoroutineScope(coroutineContext + Job())
-        suspending.start(suspendingOwner)
-        repeat(3) { suspending.intent(GapIntent.EmitAction) }
-        advanceUntilIdle()
-        val kept = mutableListOf<GapAction>()
-        suspendingOwner.launch {
-            subscribe(suspending, consume = { a: GapAction -> kept += a }, render = { })
-        }
-        advanceUntilIdle()
-        suspending.close()
+            val suspending = actionStore(capacity = 1, overflow = BufferOverflow.SUSPEND)
+            val suspendingOwner = CoroutineScope(coroutineContext + Job())
+            suspending.start(suspendingOwner)
+            repeat(3) { suspending.intent(GapIntent.EmitAction) }
+            advanceUntilIdle()
+            val kept = mutableListOf<GapAction>()
+            suspendingOwner.launch {
+                subscribe(suspending, consume = { a: GapAction -> kept += a }, render = { })
+            }
+            advanceUntilIdle()
+            suspending.close()
 
-        assertEquals(
-            1,
-            dropped.size,
-            "DROP_OLDEST kept more than the buffer — the overflow policy is not what it says",
-        )
-        assertEquals(
-            3,
-            kept.size,
-            "SUSPEND lost an action instead of applying backpressure",
-        )
-    }
+            assertEquals(
+                1,
+                dropped.size,
+                "DROP_OLDEST kept more than the buffer — the overflow policy is not what it says",
+            )
+            assertEquals(
+                3,
+                kept.size,
+                "SUSPEND lost an action instead of applying backpressure",
+            )
+        }
 }
 
 // ---------------------------------------------------------------- fixtures
@@ -441,9 +455,13 @@ data class GapState(val count: Int = 0) : MVIState
 
 sealed interface GapIntent : MVIIntent {
     data object Increment : GapIntent
+
     data object Fail : GapIntent
+
     data object CancelItself : GapIntent
+
     data object Fatal : GapIntent
+
     data object EmitAction : GapIntent
 }
 
@@ -454,7 +472,6 @@ sealed interface GapAction : MVIAction {
 /** The in-repo loop, counting the same increments through its own reducer. */
 private class InRepoCounter(scope: AutoCloseableCoroutineScope) :
     MviViewModel<GapState, InRepoIntent, MviEvent>(initialState = GapState(), scope = scope) {
-
     fun bump() = updateState { state -> GapState(state.count + 1) }
 
     override fun onIntent(intent: InRepoIntent) = Unit

@@ -3,6 +3,8 @@
 package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.coroutines.createBackgroundScope
+import com.singularity.todo.core.observability.crashReportingFailureHandler
 import com.singularity.todo.core.seed.SeedTaskWriter
 import com.singularity.todo.core.settings.SettingsRepository
 import com.singularity.todo.core.tasks.FixedProfileTasksSettingsRepository
@@ -59,6 +61,7 @@ import com.singularity.todo.feature.tasks.presentation.nav.TaskDeepLink
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -182,6 +185,28 @@ fun tasksModule(): org.koin.core.module.Module =
         factory { RepairRecurringSeriesUseCase(get(), get(), get(), get(), get(), get()) }
         factoryOf(::TaskMutationsUseCase)
 
+        // The writer that owns the task detail's draft writes.
+        //
+        // A single, and narrowly scoped: it is the only long-lived thing the task
+        // detail's draft knows about. Its scope owns the write that an entry's
+        // disposal asks for — that write outlives the entry, so it cannot ride on
+        // the entry's ViewModel scope (#3292) — and its queues keep a delayed write
+        // from landing after the newer edit of a detail opened in the meantime.
+        single {
+            TaskDetailDraftWriter(
+                createBackgroundScope(crashReportingFailureHandler(get())),
+            )
+        }
+
+        // The context the task detail's slots share: the clock, and how long a
+        // keystroke waits before it is written.
+        //
+        // A binding of its own so that a test can give the slots a different
+        // debounce window. A test that has to prove the *disposal* wrote the draft
+        // cannot let the debounce write it first — and a debounce it cannot reach
+        // is the only way to say that.
+        single { TaskContextDeps(clock = get()) }
+
         // The rule of opening a task: it brings its closed project back with it.
         factory { TaskReopenUseCase(get(), get(), get()) }
 
@@ -260,7 +285,7 @@ fun tasksModule(): org.koin.core.module.Module =
                                 pickTime = get(),
                                 firstStep = get(),
                             ),
-                        context = TaskContextDeps(clock = get()),
+                        context = get(),
                         // The title's link preview. Bound as the repository the slot
                         // reads; the screen asks for one only when the task detail has
                         // an address in its title.
@@ -269,9 +294,9 @@ fun tasksModule(): org.koin.core.module.Module =
                 taskId = route.taskId,
                 sourceViewId = route.sourceViewId,
                 crashReporter = get(),
-                // The draft is flushed by the pop that destroys this screen, so the
-                // write belongs to the application and not to the ViewModel (#3292).
-                persistence = get(),
+                // The draft is flushed by the disposal that destroys this screen, so
+                // the write belongs to the writer and not to the ViewModel (#3292).
+                writer = get(),
             )
         }
 

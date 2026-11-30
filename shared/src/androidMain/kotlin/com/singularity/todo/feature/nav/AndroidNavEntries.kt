@@ -76,7 +76,6 @@ fun createAppEntryProvider(
             TasksNavGraph(
                 start = route.start.toTasksRoute(route.initialDueDate),
                 onExitGraph = nav.graphExit,
-                graphKey = route,
             )
         }
     }

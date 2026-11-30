@@ -513,7 +513,7 @@ module missing from it is the failure mode to watch: it reports green while read
 
 ## What would falsify this design
 
-#3271's consumer fixture is the test, and it only counts if it is built honestly:
+# 3271's consumer fixture is the test, and it only counts if it is built honestly
 
 - It depends on `:mvi` **only** — not on `:shared`, not on `com.singularity.todo`, and not on
   app-specific coroutine factories (`reportingScope`, `createBackgroundScope`,

@@ -7,6 +7,7 @@ import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftSlot
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskSource
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
@@ -61,7 +62,7 @@ class FlushKeepsBothFieldsTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = testSlotScope(backgroundScope),
-                    persistScope = backgroundScope,
+                    writer = TaskDetailDraftWriter(backgroundScope),
                     taskFlow = source.state,
                     onError = {},
                 )

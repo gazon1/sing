@@ -135,7 +135,7 @@ The cost of a decision in the index is now a record rather than a row. A record 
 ~135 characters (measured on the prefix of 814 decisions); a row cost a line. The index
 section grew from 72 lines at 400 decisions to 152 at 814 — **0.193 lines per
 decision**. The pre-fold file cost **2.75** lines per decision; the folded file costs
-0.289 over the whole measured prefix and 0.20 over the last 50 decisions.
+0.290 over the whole measured prefix and 0.22 over the last 50 decisions.
 
 ### The budget is a line above the whole history, not above one point
 
@@ -163,12 +163,22 @@ wrongly now name it rightly, and the digest no longer carries the targets' Conse
 the edges are in the tail, their targets in the measured prefix, so the prefix renders
 shorter.
 
+It moved again on 2026-11-29, for the same reason and by the same mechanism: the
+back-swipe decision (`2026-11-28-the-back-swipe-is-the-navigation-s-pop`) and its
+successor (`2026-11-29-the-draft-flush-rides-on-the-entry-s-disposal`) were written
+after this record and dated before it, so they landed *inside* the measured prefix and
+moved the window. The last-50 rate is therefore **0.220** and not 0.200, and the
+whole-corpus rate is **0.290** and not 0.289; every other rate is unchanged, because
+every other window either lies outside the moved decisions or absorbs them on both
+ends. The gate found this again, and the record is amended again rather than the gate
+weakened.
+
 | what | measured |
 |---|---|
-| the last 50 decisions | 0.200 lines each |
+| the last 50 decisions | 0.220 lines each |
 | the last 100 decisions | 0.200 lines each |
 | the last 200 decisions | 0.225 lines each |
-| the whole corpus | 0.289 lines each |
+| the whole corpus | 0.290 lines each |
 | the index section alone, the worst window of 50 in the history | 0.240 lines each |
 | the whole file, the worst window of 50 in the history, at N=80 | 0.980 lines each |
 

@@ -13,9 +13,6 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
-import pro.respawn.flowmvi.api.MVIAction
-import pro.respawn.flowmvi.api.MVIIntent
-import pro.respawn.flowmvi.api.MVIState
 import pro.respawn.flowmvi.api.Store
 import pro.respawn.flowmvi.dsl.StoreBuilder
 import pro.respawn.flowmvi.dsl.store
@@ -35,16 +32,14 @@ import pro.respawn.flowmvi.dsl.store
  * gone, which is the exact leak the decorator exists to prevent. The lifecycle is
  * therefore driven from `init` and `onCleared`, not left to the caller.
  */
-class ProofStoreHolder(
-    configure: StoreBuilder<ProofState, ProofIntent, ProofAction>.() -> Unit = {},
-) : ViewModel() {
-
+class ProofStoreHolder(configure: StoreBuilder<ProofState, ProofIntent, ProofAction>.() -> Unit = {}) : ViewModel() {
     /** The store's own scope, so `onCleared` can stop everything it started. */
     private val scope = CoroutineScope(SupervisorJob())
 
-    val store: Store<ProofState, ProofIntent, ProofAction> = store(ProofState()) {
-        configure()
-    }
+    val store: Store<ProofState, ProofIntent, ProofAction> =
+        store(ProofState()) {
+            configure()
+        }
 
     init {
         store.start(scope)
@@ -56,11 +51,12 @@ class ProofStoreHolder(
     }
 }
 
-fun ownershipModule(): Module = module {
-    viewModel { (configure: StoreBuilder<ProofState, ProofIntent, ProofAction>.() -> Unit) ->
-        ProofStoreHolder(configure)
+fun ownershipModule(): Module =
+    module {
+        viewModel { (configure: StoreBuilder<ProofState, ProofIntent, ProofAction>.() -> Unit) ->
+            ProofStoreHolder(configure)
+        }
     }
-}
 
 /** The store outlives the composition, but not the destination, because the VM owns it. */
 @Composable
@@ -76,6 +72,7 @@ fun ProofDestination(
 fun ProofPlainViewModel(): ViewModel = viewModel<ViewModel>()
 
 /** Compile-time proof that a Koin graph can be built and resolved here. */
-fun resolveHolder(): ProofStoreHolder = koinApplication {
-    modules(ownershipModule())
-}.koin.get<ProofStoreHolder>()
+fun resolveHolder(): ProofStoreHolder =
+    koinApplication {
+        modules(ownershipModule())
+    }.koin.get<ProofStoreHolder>()

@@ -1,6 +1,7 @@
 package com.singularity.todo.ui
 
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -158,3 +159,41 @@ internal fun UiObject2.typeText(
  * vague one, because it cannot be looked up.
  */
 private fun UiObject2.elementLabel(): String = resourceName ?: text ?: "unknown element"
+
+/**
+ * The menu entry with [tag], scrolled into view.
+ *
+ * The menu sheet is a scrollable column: an entry can be in the tree and still
+ * be below the fold, so the sheet is scrolled until the entry is on screen.
+ *
+ * `scroll(Direction.DOWN)` is a swipe towards the top of the screen, and that
+ * is what moves the content of the sheet up and brings the later entries into
+ * it — the same direction a thumb moves to read further down a list.
+ *
+ * @param sheet the menu sheet to scroll.
+ * @param tag the test tag of the entry.
+ * @return the entry, on screen.
+ * @throws AssertionError when the entry is not on the sheet.
+ */
+internal fun UiDevice.menuEntry(
+    sheet: UiObject2,
+    tag: String,
+): UiObject2 {
+    var attempts = 0
+    while (true) {
+        val entry = findObject(By.res(tag))
+        if (entry != null && !entry.visibleBounds.isEmpty) return entry
+        if (attempts >= MENU_SCROLL_ATTEMPTS) break
+        sheet.scroll(Direction.DOWN, MENU_SCROLL_PERCENT)
+        attempts++
+    }
+    throw AssertionError(
+        "the menu entry $tag is not on the menu sheet: " + diagnostics(),
+    )
+}
+
+/** How many times the menu sheet is scrolled before an entry is given up on. */
+private const val MENU_SCROLL_ATTEMPTS = 6
+
+/** How much of the sheet one scroll gesture covers. */
+private const val MENU_SCROLL_PERCENT = 0.5f
