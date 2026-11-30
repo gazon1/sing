@@ -221,7 +221,7 @@ the shape the bug had.
   that caused it.
 - `DraftMviViewModel` gains exactly one **protected** member, `writeNowAndClose()` —
   `protected`, and documented as "the write a navigation owes". The mutation path
-  stays final. The class now carries 21 functions, well over detekt's per-class
+  stays final. The class now carries 22 functions, well over detekt's per-class
   limit, so it suppresses `TooManyFunctions` the way the other big view models do.
 - The closing write is the **last** write: a queued autosave or a save that
   captured its draft before the close is refused instead of landing with an older
@@ -235,19 +235,24 @@ the shape the bug had.
   `ImeAwareBackHandler`, so it is still not predictive (the remaining screens
   are tracked by #3301).
 - `NoteEditorTest.closeEditor clears state without saving` is replaced by
-  `closing the editor inside the autosave debounce writes the typed body`,
-  which asserts the repository holds the typed body after the close, plus
-  `a failed closing write keeps the editor open with the typed text`,
-  `a keystroke during the closing write is written before the editor leaves`,
-  `a save and a close at the same moment create the note once` and
-  `a second new note is created even when the first creation is still in flight`.
-- The writer's own contract is pinned by two new test files:
+  `NoteEditorClosingWriteTest.closing the editor inside the autosave debounce
+  writes the typed body`, which asserts the repository holds the typed body
+  after the close **and** still holds it after the editor's own scope is
+  cancelled the way the navigation pop cancels it, and by
+  `NoteEditorClosingWriteTest.a failed closing write keeps the editor open and
+  the next back press writes the text`.
+- `NoteEditorTest` keeps the editor-wide cases: `a keystroke during the closing
+  write is written before the editor leaves`, `a save and a close at the same
+  moment create the note once` and `a second new note is created even when the
+  first creation is still in flight`.
+- The writer's own contract is pinned by two test files:
   `DraftMviViewModelClosingWriteTest` (a save and an autosave that come after
   the closing write do not write; a keystroke during the closing write is
   written; an autosave queued behind the closing write does not land after it;
   an autosave queued behind the closing write does not land after the editor
   moved on to another entity) and `NoteEditorClosingWriteTest` (an autosave in
-  flight when the editor closes does not overwrite the closing write).
+  flight when the editor closes does not overwrite the closing write; the two
+  cases above).
 - The shared bridge grew one overload and one handle
   (`TextFieldFlush`); `TextFieldStateBridgeTest` pins the guard that decides
   whether an on-demand push goes out, and `TextFieldStateBridgeUiTest` pins
@@ -260,6 +265,11 @@ the shape the bug had.
 - `Maestro/flows/notes/01-edit-body.yaml` leaves the editor with the back
   button instead of the save button — the path the bug lived on — and waits for
   the note's snippet to appear before it kills the process.
+- `Maestro/flows/notes/04-back-persists.yaml` is the same gesture with nothing
+  between the keystroke and the back press: no `hideKeyboard`, so the keyboard
+  takes the first back press and the second one leaves the editor. The body is
+  read back out of the note's preview after a relaunch, so what the flow
+  asserts is what the repository holds.
 
 ## Links
 
