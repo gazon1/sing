@@ -79,21 +79,39 @@ after that write succeeded. The discard question is gone from this screen.**
   screen, and the next back press writes again.
 - The editor stays editable while the write runs, so a keystroke can land in
   that window. The closing write therefore **repeats until the draft stops
-  changing**: `writeNow()` returns the draft it wrote, and the editor compares
-  the live draft against it. A draft that changed is written again — otherwise
-  the last keystrokes would be dropped exactly like the ones inside the debounce.
+  changing**. The repeat lives in the base class, next to the lock it needs:
+  `writeNowAndClose(isSettled)` writes, asks the caller whether the draft it
+  wrote is still the draft on screen, and writes again while the answer is no.
   A successful write clears `isNew`, so the repeat is an UPDATE and not a second
   CREATE of the same note.
+  - The settle question is a **content** question, and the base class cannot
+    answer it: a write clears the flags, so comparing whole drafts would read
+    every write as a change. The caller supplies the predicate — the note
+    editor compares the title and the body.
 - The write is the same writer the autosave uses, under the same lock. The base
-  class gained one `protected` seam for it — `writeNow()` — which takes
+  class gained one `protected` seam for it — `writeNowAndClose()` — which takes
   `writeLock` and reads the draft *inside* the lock: a write already in flight
   may have changed what the draft says (the note this editor created now
   exists), and a write built from the copy taken before the lock would create
-  that note a second time. `writeNow()` returns an `Either`, never an
+  that note a second time. `writeNowAndClose()` returns an `Either`, never an
   exception: `persist` is an open function and may fail by throwing, and a
   throw that escaped would cancel the caller's coroutine and fail the write
   silently. Its `Right` carries the draft that was written, so the caller can
   tell what the store holds.
+- **The closing write is the last write.** A write that is queued behind it —
+  the autosave the debounce had already emitted, or an explicit save that
+  captured its draft before the close — carries an **older** snapshot, and
+  landing it after the close would put the older text back into the store with
+  the editor already gone. The base class therefore keeps an explicit writer
+  state: the closing write sets it **inside the same lock hold as the last
+  write**, and every writer reads it inside the lock hold of its own write. A
+  write that is already running lands before the closing write (the lock makes
+  them take turns); a write that starts afterwards sees the state and refuses.
+  The guarantee does not rest on the order in which the queued writers happened
+  to ask for the lock.
+  - A new entity is a new editing session, and `open()` opens the writer again:
+    the note editor's route reuses one ViewModel for every *new* note, and a
+    writer that stayed closed would store nothing at all.
 - The screen's back press flushes the editor's last keystrokes **before** it
   asks the ViewModel to close: `session.dispatchHtml()` then
   `NotesEditorIntent.Close`. Both the header's back button and the system back
@@ -171,10 +189,14 @@ the shape the bug had.
 - `NoteEditor` does **not** require a `PersistenceScope` any more, and
   `NotesDiModule` does not supply one. The scope problem is gone with the pop
   that caused it.
-- `DraftMviViewModel` gains exactly one member, `writeNow()` — `protected`, and
-  documented as "the write a navigation owes". The mutation path stays final. The
-  class now carries 17 functions, one over detekt's per-class limit, so it
-  suppresses `TooManyFunctions` the way the other big view models do.
+- `DraftMviViewModel` gains exactly one member, `writeNowAndClose()` —
+  `protected`, and documented as "the write a navigation owes". The mutation path
+  stays final. The class now carries 17 functions, one over detekt's per-class
+  limit, so it suppresses `TooManyFunctions` the way the other big view models do.
+- The closing write is the **last** write: a queued autosave or a save that
+  captured its draft before the close is refused instead of landing with an older
+  snapshot. The writer state lives in the base class, next to the lock that
+  makes the guarantee true.
 - The note editor's back press is still answered by the screen's own
   `ImeAwareBackHandler`, so it is still not predictive (the remaining screens
   are tracked by #3301).
@@ -185,6 +207,12 @@ the shape the bug had.
   `a keystroke during the closing write is written before the editor leaves`,
   `a save and a close at the same moment create the note once` and
   `a second new note is created even when the first creation is still in flight`.
+- The writer's own contract is pinned by two new test files:
+  `DraftMviViewModelClosingWriteTest` (a save and an autosave that come after
+  the closing write do not write; a keystroke during the closing write is
+  written; an autosave queued behind the closing write does not land after it)
+  and `NoteEditorClosingWriteTest` (an autosave in flight when the editor
+  closes does not overwrite the closing write).
 - The shared bridge grew one overload and one handle
   (`TextFieldFlush`); `TextFieldStateBridgeTest` pins the guard that decides
   whether an on-demand push goes out, and `TextFieldStateBridgeUiTest` pins
@@ -209,7 +237,7 @@ the shape the bug had.
   described the note editor's contract at the time; it does not hold any more, and
   this entry is why.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/DraftMviViewModel.kt`
-  — `writeNow()`.
+  — `writeNowAndClose()` and the writer state.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridge.kt`
   — the flush handle and the overload that fills it in.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/notes/presentation/viewmodel/NoteEditor.kt`

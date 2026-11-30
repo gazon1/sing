@@ -539,7 +539,8 @@ internal class NoteEditor(
      *   logged: the screen was already gone, and the text was already lost.
      * - The write is the same writer the autosave uses, under the same lock — so a
      *   body that is already being written cannot land after this one and overwrite
-     *   it.
+     *   it. The write closes the writer, so a write that was queued behind it is
+     *   refused instead of landing with an older snapshot.
      * - The editor stays editable while the write runs, and a keystroke in that
      *   window is text no store holds. The screen is about to leave, so the write
      *   repeats until the draft stops changing.
@@ -559,39 +560,32 @@ internal class NoteEditor(
         closing = true
         vmScope.launch {
             try {
-                while (true) {
-                    when (val outcome = writeNow()) {
-                        is Either.Left -> {
-                            log.e(outcome.error.cause) {
-                                "the note editor's closing write failed: ${outcome.error.toMessage()}"
-                            }
-                            // The editor stays open, so the watcher stays too: a note
-                            // rewritten from outside must still be noticed.
-                            emit(NotesUiEvent.SaveFailed(outcome.error.toMessage("Save failed")))
-                            return@launch
+                when (val outcome = writeNowAndClose { written, live -> live.sameContentAs(written) }) {
+                    is Either.Left -> {
+                        log.e(outcome.error.cause) {
+                            "the note editor's closing write failed: ${outcome.error.toMessage()}"
                         }
+                        // The editor stays open, so the watcher stays too: a note
+                        // rewritten from outside must still be noticed.
+                        emit(NotesUiEvent.SaveFailed(outcome.error.toMessage("Save failed")))
+                        return@launch
+                    }
 
-                        is Either.Right -> {
-                            val written = outcome.value
-                            // The note exists now: a write that follows updates it
-                            // instead of creating it a second time.
-                            updateDraft { it.copy(isNew = false) }
-                            // The user typed while the write was in flight. The screen
-                            // is about to leave, and the autosave the pop would cancel
-                            // is the only other thing that could store it — so the
-                            // write repeats until the draft stops changing.
-                            if (!draft.sameContentAs(written)) continue
-                            // The text is on disk: the note holds what the user typed,
-                            // and the flags say so.
-                            rewriteWatcher.stop()
-                            updateDraft {
-                                it.copy(
-                                    isDirty = if (it.sameContentAs(written)) false else it.isDirty,
-                                )
-                            }
-                            emit(NotesUiEvent.NavigateBack)
-                            return@launch
+                    is Either.Right -> {
+                        val written = outcome.value
+                        // The note exists now: a write that follows updates it
+                        // instead of creating it a second time.
+                        updateDraft { it.copy(isNew = false) }
+                        // The text is on disk: the note holds what the user typed,
+                        // and the flags say so.
+                        rewriteWatcher.stop()
+                        updateDraft {
+                            it.copy(
+                                isDirty = if (it.sameContentAs(written)) false else it.isDirty,
+                            )
                         }
+                        emit(NotesUiEvent.NavigateBack)
+                        return@launch
                     }
                 }
             } finally {

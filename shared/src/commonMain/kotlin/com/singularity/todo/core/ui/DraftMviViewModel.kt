@@ -107,7 +107,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param scope Coroutine scope for collectors and async work.
  */
 @OptIn(FlowPreview::class)
-@Suppress("TooManyFunctions") // 17 functions: the write a navigation owes (writeNow) added one
+@Suppress("TooManyFunctions") // 17 functions: the write a navigation owes (writeNowAndClose) added one
 abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private val initialDraft: D,
     private val autosave: suspend (D) -> Unit,
@@ -167,6 +167,27 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private var forgottenDraft: D? = null
 
     /**
+     * True once the closing write has landed: the writer is closed for the editor that
+     * is leaving.
+     *
+     * A write that is queued behind the closing write — an autosave the debounce had
+     * already emitted, or an explicit save that captured its draft before the close —
+     * carries an **older** snapshot. Writing it after the close would put the older
+     * text back into the store, and the editor is gone: nobody would see it happen.
+     *
+     * The flag is set inside the same lock hold as the last write and read inside the
+     * lock hold of every write. A write that is already running lands *before* the
+     * closing write — [writeLock] makes them take turns — and a write that starts
+     * afterwards sees the flag and refuses. That is the whole guarantee, and it does
+     * not depend on the order in which the queued writers asked for the lock.
+     *
+     * Opened again by [open]: a new entity is a new editing session, and it needs a
+     * writer that writes.
+     */
+    @Volatile
+    private var writerClosed = false
+
+    /**
      * Forgets the autosave still scheduled for [draft], and clears its stored copy with
      * [clear], so the write cannot undo the clear.
      *
@@ -190,7 +211,12 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     }
 
     /**
-     * Writes the current draft to the store now.
+     * Writes the current draft to the store now, and closes the writer.
+     *
+     * This is the write a navigation owes: the screen that holds the draft asks for
+     * the write *before* it leaves, so the write happens while the draft is still
+     * alive — a failed write can still be reported to the user, who still has the
+     * text on screen.
      *
      * Under the same lock the debounced autosave and the explicit [save] take: two
      * writes of the same entity must not overtake each other, or the *older* text is
@@ -200,38 +226,72 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * have changed what the draft says — a note this editor created now exists — and
      * a write built from the copy taken before the lock would create it a second time.
      *
-     * This is the write a navigation owes: the screen that holds the draft asks for
-     * the write *before* it leaves, so the write happens while the draft is still
-     * alive — a failed write can still be reported to the user, who still has the
-     * text on screen.
+     * The write repeats until the draft stops changing under it: the editor stays
+     * editable while the write runs, so a keystroke in that window is text no store
+     * holds, and the caller is about to leave the screen. [isSettled] decides whether
+     * the draft that was written is still the draft on screen — it compares *content*,
+     * because the flags are not content: a write clears them, so comparing whole
+     * drafts would read every write as a change.
      *
-     * The result carries the draft that was written. The editor stays editable while
-     * the write runs, so a keystroke in that window is text no store holds — and the
-     * caller, which is about to leave the screen, has to know what was stored to
-     * decide whether that keystroke is still owed a write.
+     * The writer closes inside the same lock hold as the last write. That is what
+     * makes the closing write the **last** write: a write that was queued behind it
+     * carries an older snapshot, and it is refused instead of landing on top of the
+     * text the editor just stored. Without the flag the guarantee would rest on the
+     * order in which the queued writers happened to ask for the lock.
      *
-     * The result is an [Either], never an exception: [persist] is an open function
-     * and an implementation may satisfy it by throwing rather than by returning
-     * [Either.Left]. A throw that escaped here would cancel the caller's coroutine
-     * and the write would fail silently — the same hole [save] closes with its own
-     * catch. Cancellation still propagates: a cancelled write is not a failed write.
+     * The result carries the draft that was written, so the caller can tell what is
+     * on disk. The result is an [Either], never an exception: [persist] is an open
+     * function and an implementation may satisfy it by throwing rather than by
+     * returning [Either.Left]. A throw that escaped here would cancel the caller's
+     * coroutine and the write would fail silently — the same hole [save] closes with
+     * its own catch. Cancellation still propagates: a cancelled write is not a failed
+     * write.
+     *
+     * @param isSettled Compares the draft that was written with the live draft.
+     * @return The draft that was written, or the failure that stopped the write.
      */
     @Suppress("TooGenericExceptionCaught") // a write must not lose the user's work silently
-    protected suspend fun writeNow(): Either<AppError, D> =
+    protected suspend fun writeNowAndClose(
+        isSettled: (written: D, live: D) -> Boolean,
+    ): Either<AppError, D> =
         try {
-            writeLock.withLock {
-                val snapshot = draftState.value
-                when (val outcome = persist(snapshot)) {
-                    is Either.Left -> Either.Left(outcome.error)
-                    is Either.Right -> Either.Right(snapshot)
-                }
-            }
+            closingWrite(isSettled)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logger.e(e) { "write failed: ${e.toMessage()}" }
             Either.Left(AppError.Persistence(e.toMessage(), code = "draft.write_failed", cause = e))
         }
+
+    /**
+     * The write [writeNowAndClose] performs: it repeats until the draft stops changing
+     * under the write, and it closes the writer with the last write.
+     */
+    private suspend fun closingWrite(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> {
+        while (true) {
+            var settled = false
+            val outcome =
+                writeLock.withLock {
+                    val snapshot = draftState.value
+                    when (val result = persist(snapshot)) {
+                        is Either.Left -> {
+                            Either.Left(result.error)
+                        }
+
+                        is Either.Right -> {
+                            settled = isSettled(snapshot, draftState.value)
+                            // The writer closes with the last write, under the same
+                            // lock: a write queued behind it sees the flag and
+                            // refuses, so nothing lands after the closing write.
+                            if (settled) writerClosed = true
+                            Either.Right(snapshot)
+                        }
+                    }
+                }
+            if (outcome is Either.Left) return outcome
+            if (settled) return outcome
+        }
+    }
 
     /** Current draft value. Use inside [updateDraft] transforms. */
     protected val draft: D get() = draftState.value
@@ -272,7 +332,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                     // write would otherwise be read as stale, and the draft comes back.
                     runCatchingCancellable {
                         writeLock.withLock {
-                            if (current == forgottenDraft) {
+                            if (writerClosed) {
+                                // The editor is leaving: the closing write stored the
+                                // draft, and this write carries an older snapshot.
+                                false
+                            } else if (current == forgottenDraft) {
                                 false
                             } else {
                                 autosave(current)
@@ -335,6 +399,9 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     fun open(newDraft: D) {
         if (sameEntity(draftState.value, newDraft)) return
         draftState.open(newDraft)
+        // A new entity is a new editing session: a writer that was closed for the old
+        // one opens again, or this editor would store nothing at all.
+        writerClosed = false
         updateState { it.copy(isSaving = false, error = null) }
         pushUiState()
     }
@@ -476,7 +543,16 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 }
                 // Under the same lock as the autosave: the two write the same entity, and
                 // an in-flight save must not be overtaken by — or overtake — a newer write.
-                when (val result = writeLock.withLock { persist(currentDraft) }) {
+                //
+                // A closed writer refuses the save: the closing write already stored the
+                // live draft, which holds everything this save captured, and writing the
+                // captured copy now would put the older text back into the store.
+                when (val result = writeLock.withLock { if (writerClosed) null else persist(currentDraft) }) {
+                    null -> {
+                        // Nothing was written, and nothing has to be: the closing write
+                        // is the last one, and it stored the draft this save captured.
+                    }
+
                     is Either.Left -> {
                         val message = result.error.toMessage("Save failed")
                         // With the cause, so the log carries the stack and not just the
