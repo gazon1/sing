@@ -182,6 +182,59 @@ class BuildToolchainMatrixTest(unittest.TestCase):
             problems,
         )
 
+    def test_a_stale_decision_is_detected_when_the_version_is_a_substring(self) -> None:
+        # The decision quotes the published range, and the quote contains other
+        # version numbers. A pinned version that appears in that quote is not
+        # the decision naming it.
+        catalog = mod._read(mod.CATALOG).replace('kotlin = "2.4.10"', 'kotlin = "2.4.0"')
+        matrix = mod._read(mod.MATRIX).replace(
+            "| Kotlin Gradle Plugin | 2.4.10 |", "| Kotlin Gradle Plugin | 2.4.0 |"
+        )
+        problems = _check_with(catalog=catalog, matrix=matrix)
+        self.assertTrue(
+            any("does not name the pinned Kotlin version 2.4.0" in p for p in problems),
+            problems,
+        )
+
+    def test_a_stale_agp_decision_is_detected(self) -> None:
+        # AGP 9.5.0 is a substring of the quoted Gradle maximum 9.5.0 in the
+        # decision; a plain substring search calls the stale decision fresh.
+        catalog = mod._read(mod.CATALOG).replace('agp = "9.5.1"', 'agp = "9.5.0"')
+        matrix = mod._read(mod.MATRIX).replace(
+            "| Android Gradle Plugin | 9.5.1 |", "| Android Gradle Plugin | 9.5.0 |"
+        ).replace(
+            "| Android KMP library plugin | 9.5.1 |",
+            "| Android KMP library plugin | 9.5.0 |",
+        )
+        problems = _check_with(catalog=catalog, matrix=matrix)
+        self.assertTrue(
+            any("does not name the pinned AGP version 9.5.0" in p for p in problems),
+            problems,
+        )
+
+    def test_the_exception_wording_is_read_from_the_decision_section(self) -> None:
+        # The wording lives in the decision. Wording that only appears in
+        # another section does not discharge the decision's obligation.
+        matrix = mod._read(mod.MATRIX)
+        matrix = matrix.replace(
+            "outside the published Kotlin Multiplatform compatibility range",
+            "outside the published range",
+        ).replace("evidence-backed exception", "recorded exception").replace(
+            "not a claim of upstream support", "not an upstream claim"
+        )
+        # The phrases are still in the document — in the evidence section.
+        matrix = matrix.replace(
+            "## Published compatibility ranges",
+            "outside the published Kotlin Multiplatform compatibility range; "
+            "evidence-backed exception; not a claim of upstream support.\n\n"
+            "## Published compatibility ranges",
+        )
+        problems = _check_with(matrix=matrix)
+        self.assertTrue(
+            any("not a claim of upstream support" in p for p in problems),
+            problems,
+        )
+
     def test_a_missing_published_ranges_table_fails(self) -> None:
         matrix = mod._read(mod.MATRIX)
         matrix = matrix.replace("| 2.4.0-2.4.10 | 7.6.3-9.5.0 | 8.5.2-9.1.0 |", "")

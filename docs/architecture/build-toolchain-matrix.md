@@ -23,15 +23,19 @@ Evidence checked on 2026-11-30:
 
 | Source | What it says | Link |
 |---|---|---|
-| Kotlin Multiplatform compatibility guide | The guide publishes one row per Kotlin line. The rows it published on the check date are listed under "Published compatibility ranges" below, and that table is the one the gate reads. | https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html |
+| Kotlin Multiplatform compatibility guide | The guide publishes one row per Kotlin line. The rows this repository judges against are listed under "Published compatibility ranges" below, and that table is the one the gate reads. | https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html |
 | AGP 9.5.0 release notes | AGP 9.5 default/minimum Gradle 9.6.0; JDK 17; SDK Build Tools 36.0.0. Android publishes no separate 9.5.1 notes page — the 9.5.0 page carries the 9.5.1 fixes — so this is the release-notes source for the pinned AGP 9.5.1. | https://developer.android.com/build/releases/agp-9-5-0-release-notes |
 | KGP Gradle configuration docs | Kotlin Gradle plugin is applied through Gradle plugin DSL; project uses Kotlin/JVM/Multiplatform with AGP via version catalog. | https://kotlinlang.org/docs/gradle-configure-project.html |
 
 ## Published compatibility ranges
 
-The rows the Kotlin Multiplatform compatibility guide published, as checked on
-2026-11-30. The pinned Kotlin version is judged against the row that covers it,
-so a Kotlin line the guide publishes is not mistaken for a line it does not.
+The guide publishes one row per Kotlin line. The rows below are the ones this
+repository judges against — the line it pins, and the line published after it
+(the one a future bump would land on) — as checked on 2026-11-30. The pinned
+Kotlin version is judged against the row that covers it, so a Kotlin line the
+guide publishes is not mistaken for a line it does not. A Kotlin line that is
+not in this table has no published range here, and the gate then asks for an
+evidence-backed exception rather than assuming one.
 
 | Kotlin line | Gradle | AGP |
 |---|---|---|
@@ -58,6 +62,11 @@ passes, so the combination is retained as an explicit exception.
 This is not a claim of upstream support. Future toolchain bumps must either
 move inside a documented supported range or update this matrix with fresh
 evidence and verification.
+
+The gate reads the claims above from this section: the exception wording and
+the pinned versions are read here, and the rest of the record is the evidence
+behind them. A wording that appears only in another section does not discharge
+the decision's obligation.
 
 ## Verification evidence
 
