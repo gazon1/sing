@@ -9,11 +9,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -28,17 +27,8 @@ import kotlin.test.assertNotNull
 @Tag("slow")
 @Tag("slow:data")
 class ProfileRepositoryPersistenceTest {
-    private lateinit var fixture: DatabaseTestFixture
-
-    @BeforeTest
-    fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
 
     @Test
     fun `created profile survives database reopen`(

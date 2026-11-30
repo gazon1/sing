@@ -4,9 +4,8 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -32,17 +31,8 @@ import kotlin.test.assertTrue
 @Tag("slow")
 @Tag("slow:migration")
 class Migration32To33Test {
-    private lateinit var fixture: DatabaseTestFixture
-
-    @BeforeTest
-    fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
 
     private fun seed(connection: SQLiteConnection) {
         // An outbox row as it existed at v32: no next_attempt_at and no owner_id.

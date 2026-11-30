@@ -112,5 +112,14 @@ it should not have.
   — `VmScope` and the harness.
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/attachments/annotation/AttachmentAnnotationViewModelTest.kt`
   — the tests that used to choose their scope.
-- `shared/src/commonTest/kotlin/com/singularity/todo/arch/SharedHarnessConventionsTest.kt`
-  — the gate on the harness's use.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/arch/SharedHarnessConventionsTest.kt`
+  — the gate on the harness's use. (Corrected 2026-11-30: the gate lives in
+  `jvmTest`, not in `commonTest`.)
+
+## Note (2026-11-30)
+
+The harness is called **`testVm`**. The arch gate's rule is still *named*
+`runVmTest is used for ViewModel tests`, and its failure message used to point at a
+`runVmTest { }` helper that never existed — there is no `runVmTest` function in the
+tree. The rule name is kept (two ADRs quote it), the helper it points at is `testVm`
+in `RunVmTest.kt`.

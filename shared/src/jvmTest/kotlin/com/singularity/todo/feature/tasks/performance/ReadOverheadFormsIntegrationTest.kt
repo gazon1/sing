@@ -20,8 +20,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,18 +69,13 @@ import kotlin.time.Duration.Companion.seconds
 @Tag("slow")
 @Tag("slow:data")
 class ReadOverheadFormsIntegrationTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var db: AppDatabase
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
         db = fixture.database()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     @Test

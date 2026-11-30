@@ -12,7 +12,8 @@ status: superseded
 
 The `SharedHarnessConventionsTest.runVmTest is used for ViewModel tests` scanner detects the
 pattern `runTest { ... val XScope = AutoCloseableCoroutineScope(...) }` — hand-rolled scope
-creation instead of the `runVmTest { }` / `testVm { }` helper.
+creation instead of the `testVm { }` helper. (The rule's *name* is historical: the helper
+is `testVm`.)
 
 Two existing test files trigger this scanner:
 

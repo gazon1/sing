@@ -4,9 +4,9 @@ package com.singularity.todo.core.database
 
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import java.io.File
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,18 +30,13 @@ import kotlin.test.assertTrue
 @Tag("slow")
 @Tag("slow:data")
 class DesktopRestartSmokeTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var dbPath: String
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
         dbPath = fixture.path()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     @Test

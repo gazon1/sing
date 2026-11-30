@@ -18,8 +18,8 @@ import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,7 +53,8 @@ class NotesRepositoryLogbookAttachmentTest {
     private val user = UserId("u1")
     private val taskId = TaskId("t1")
 
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
     private lateinit var sync: FakeSyncRepository
     private lateinit var repo: NotesRepositoryImpl
@@ -61,7 +62,6 @@ class NotesRepositoryLogbookAttachmentTest {
     @BeforeTest
     fun setUp() =
         runTest {
-            fixture = DatabaseTestFixture.inMemory()
             db = fixture.database()
             sync = FakeSyncRepository(this)
             val currentUser =
@@ -111,11 +111,6 @@ class NotesRepositoryLogbookAttachmentTest {
                 ),
             )
         }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
 
     private suspend fun storedTaskIdOf(noteId: String): String? =
         db.noteDao().getByIdForUser(noteId, user.value)?.taskId

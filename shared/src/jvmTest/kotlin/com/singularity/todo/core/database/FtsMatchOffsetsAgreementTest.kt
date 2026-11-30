@@ -6,8 +6,8 @@ import com.singularity.todo.core.search.TextMatchQuery
 import com.singularity.todo.core.search.TextMatchRange
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,18 +57,13 @@ import kotlin.test.fail
 @Tag("slow")
 @Tag("slow:data")
 class FtsMatchOffsetsAgreementTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.inMemory()
         db = fixture.database()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     /**

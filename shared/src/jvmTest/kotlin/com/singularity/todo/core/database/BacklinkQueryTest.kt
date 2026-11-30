@@ -6,8 +6,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,18 +40,13 @@ import kotlin.test.assertTrue
 @Tag("slow")
 @Tag("slow:data")
 class BacklinkQueryTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
 
     @BeforeTest
     fun setUp() {
-        fixture = DatabaseTestFixture.inMemory()
         db = fixture.database()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
     }
 
     // ── Fixtures ───────────────────────────────────────────────────────────────

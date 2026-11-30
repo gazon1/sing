@@ -5,6 +5,25 @@ tags: [testing, vm, kotlin-test, coroutines]
 status: accepted
 ---
 
+> **Current state — 2026-11-30.** The harness this decision describes has moved, and
+> this note says where it went; the decision below is kept as the record of *why* it
+> was shaped that way.
+>
+> - `TestVmContext` and `testVmContext()` now live in
+>   `shared/src/commonTest/kotlin/com/singularity/todo/test/helpers/TestVmInfrastructure.kt`,
+>   shared by `commonTest` and `jvmTest` — not in `jvmTest`, and not in a
+>   `jvmTest/test/helpers/` directory.
+> - `runAndWait()` **no longer exists**. Use `awaitState { }` for a virtual-time wait,
+>   or `ctx.act { }` for an intent that must be flushed.
+> - The harness builds the ViewModel's scope itself: `testVm` takes a factory of one
+>   scope, and the test names the kind of ViewModel instead of choosing a scope —
+>   ADR `2026-10-23-the-harness-gives-the-scope.md`.
+> - The current guidance for a test author is `docs/architecture/tests.md`.
+>
+> The rest of this decision still stands: fakes over mocks, an injected scope, clock
+> and id generator, no `stateIn` in a ViewModel, no `runBlocking`, no `delay(N)` as
+> synchronization.
+
 ## Context
 
 Tests across the project had accumulated multiple patterns that made them brittle, slow, or tied to implementation details:

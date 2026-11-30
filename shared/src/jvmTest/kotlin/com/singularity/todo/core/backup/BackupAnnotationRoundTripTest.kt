@@ -18,7 +18,7 @@ import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import java.io.File
@@ -44,7 +44,8 @@ import kotlin.test.assertTrue
 @Tag("slow")
 @Tag("slow:data")
 class BackupAnnotationRoundTripTest {
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var sourceDb: AppDatabase
     private lateinit var targetDb: AppDatabase
 
@@ -65,14 +66,8 @@ class BackupAnnotationRoundTripTest {
 
     @BeforeEach
     fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
         sourceDb = fixture.database("source")
         targetDb = fixture.database("target")
-    }
-
-    @AfterEach
-    fun tearDown() {
-        fixture.close()
     }
 
     private fun zipPath(name: String): String = File(fixture.directory(), name).absolutePath

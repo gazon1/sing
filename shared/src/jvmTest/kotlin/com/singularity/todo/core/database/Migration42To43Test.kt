@@ -4,10 +4,9 @@ import androidx.sqlite.execSQL
 import com.singularity.todo.core.search.TextMatchQuery
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import java.io.File
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,17 +33,8 @@ import kotlin.test.assertTrue
 @Tag("slow")
 @Tag("slow:migration")
 class Migration42To43Test {
-    private lateinit var fixture: DatabaseTestFixture
-
-    @BeforeTest
-    fun setUp() {
-        fixture = DatabaseTestFixture.onDisk()
-    }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
 
     private fun sharedDir(): File = File(System.getProperty("commonMain.root")!!).parentFile.parentFile.parentFile
 

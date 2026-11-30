@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-test-helpers
-description: Standardized test helpers and patterns for ViewModel tests in this project. Covers awaitState, testVm, TestVmContext, assertIs, testScope, FakeRepositories setup, and the three test shapes (smoke, intent→state, regression). Updated with virtual-time await and runVmTest factory from the v3 audit.
+description: Standardized test helpers and patterns for ViewModel tests in this project. Covers awaitState, testVm, TestVmContext, assertIs, testScope, FakeRepositories setup, and the three test shapes (smoke, intent→state, regression). Updated with virtual-time await and the testVm factory from the v3 audit.
 ---
 
 # VM Test Helpers
@@ -15,16 +15,25 @@ This skill documents the standardized helpers for writing ViewModel tests. Use t
 
 ## Available Helpers
 
-All helpers live in `shared/src/commonTest/kotlin/com/singularity/todo/test/helpers/`:
+All helpers live in `shared/src/commonTest/kotlin/com/singularity/todo/test/helpers/` — the
+**common** test source set, so both `commonTest` and `jvmTest` use the same harness:
 
 | File | Helper | Purpose |
 |---|---|---|
 | `AwaitState.kt` | `TestScope.awaitState(timeoutMs, predicate)` | Wait for virtual-time condition |
-| `RunVmTest.kt` | `TestScope.testVm(stateAccessor, factory)` | Factory creating `TestVmContext` |
-| `TestVmInfrastructure.kt` | `testVmContext(vm, stateOf, scope)` | Manual `TestVmContext` builder |
+| `RunVmTest.kt` | `TestScope.testVm(stateAccessor, vmScope, afterInit, factory)` | Factory creating `TestVmContext`; the harness chooses the scope |
+| `TestVmInfrastructure.kt` | `TestVmContext`, `testVmContext(vm, stateOf, scope)` | Manual `TestVmContext` builder |
 | `TestAssertions.kt` | `StateFlow<*>.assertIs<T> { predicate }` | Type-safe assertion on current state |
 
 The `testScope(CoroutineScope)` wrapper lives in `core/coroutines/testScope.kt` (commonMain — available to all test source sets).
+
+`runAndWait()` does not exist any more — it was dropped when the harness moved to
+`commonTest` and started building the scope itself. Use `awaitState { }` for a
+virtual-time wait, or `ctx.act { }` for an intent that must be flushed.
+
+The current, canonical guide for writing tests is
+[`docs/architecture/tests.md`](../../../docs/architecture/tests.md): source sets,
+tags, Jupiter idioms, and which helper answers which question.
 
 ---
 
@@ -82,6 +91,51 @@ Never create a temp directory or call `AppDatabaseFactory`/`createSqlDriver` in 
 including from `commonTest`. The fixture is the one owner: "the fixture is wrong" (its own
 tests) and "the fixture was copied" (the guard) are different failures.
 
+### The Fixture's Lifecycle: `@field:AutoClose`
+
+A fixture that a test owns for its whole body is a **field**, and Jupiter closes it:
+
+```kotlin
+@field:AutoClose
+private val fixture = DatabaseTestFixture.onDisk()
+```
+
+Jupiter closes the field **after each test method** — after the body, and whether the
+body passed or **failed**. A hand-written `@BeforeTest`/`@AfterTest` pair
+spreads the same rule over two places that can drift apart, and it hides the resource
+behind a field the test has to know about.
+
+The close point depends on the instance lifecycle. Under the default `PER_METHOD`,
+each method gets its own instance, its own fixture, and its own close. Under
+`@TestInstance(PER_CLASS)` there is one instance for the class, and the field is
+closed when the instance is no longer needed — after `@AfterAll`.
+
+Two cases stay on `use { }`, and both for the same reason — the resource does not
+belong to the whole test:
+
+- a **lazy** fixture (`by lazy`): the annotated field holds the `Lazy` delegate, not
+  the resource, so the extension would close the wrong thing;
+- a **method-scoped** fixture, or a raw connection.
+
+A `lateinit` field can be closed, as long as it is initialised by the time it is
+closed — an uninitialised one is `null`, and Jupiter skips it with a warning.
+
+```kotlin
+@Test
+fun `migration applies`() {
+    DatabaseTestFixture.onDisk().use { fixture ->
+        fixture.connect().use { applyExportedSchema(47, it) }
+    }
+}
+```
+
+Ordinary temporary **files** are not the fixture's business — use Jupiter's own
+`@TempDir`. The database is the one thing with a single owner, and that owner is the
+fixture.
+
+The fixture is **JVM-only**: it lives in `jvmTest`, so a `commonTest` file has no
+database to ask for.
+
 ---
 
 ## `awaitState` — Virtual-Time Waiting
@@ -121,8 +175,9 @@ fun settingsToggles() = runTest {
 
     val ctx = testVm(
         stateAccessor = { vm: SettingsViewModel -> vm.state },
-    ) {
-        SettingsViewModel(deps = deps, scope = testScope(this))
+    ) { scope ->
+        // The harness builds the scope; the factory only passes it on.
+        SettingsViewModel(deps = deps, scope = scope)
     }
 
     ctx.act { it.onIntent(SettingsIntent.DarkThemeToggled) }
@@ -181,7 +236,10 @@ fun loaded() = runTest {
 
 ## FakeRepositories — What's Available
 
-All fakes are in `shared/src/commonMain/kotlin/com/singularity/todo/test/fakes/FakeRepositories.kt`.
+The repository fakes are in
+`shared/src/commonMain/kotlin/com/singularity/todo/test/fakes/FakeRepositories.kt`.
+The other doubles live next to them in the same `test/fakes/` package — one file
+each (`FakeClock.kt`, `FakeIdGenerator.kt`, `FakeTextGen.kt`, `CommonFakes.kt`, …).
 
 | Fake | When to use |
 |---|---|
@@ -219,7 +277,7 @@ for the full description, annotated examples, and guidance on choosing the right
 
 ## Testing AI Use Cases with FakeTextGen
 
-`FakeTextGen` lives in `test/fakes/FakeRepositories.kt` and supports both success and failure scenarios:
+`FakeTextGen` lives in `test/fakes/FakeTextGen.kt` and supports both success and failure scenarios:
 
 ```kotlin
 // Success — returns the output string verbatim
@@ -311,7 +369,12 @@ class UserScopedWriteExtTest {
 
 ## Standard Test Structure
 
-Every VM test file follows this pattern:
+**Preferred:** the harness owns the scope — `testVm { scope -> FooViewModel(deps, scope = scope) }`.
+The test says *what kind* of ViewModel it tests (`vmScope = VmScope.Foreground` /
+`VmScope.Background`), never which scope it lives in.
+
+The shape below is the fallback for a ViewModel that the harness cannot build — it is
+allowed, but the harness is the default:
 
 ```kotlin
 @OptIn(ExperimentalCoroutinesApi::class)

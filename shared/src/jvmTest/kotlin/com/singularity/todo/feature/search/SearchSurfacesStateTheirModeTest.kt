@@ -23,8 +23,8 @@ import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,7 +50,8 @@ import kotlin.time.Clock
 class SearchSurfacesStateTheirModeTest {
     private val user = UserId("u1")
 
-    private lateinit var fixture: DatabaseTestFixture
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.inMemory()
     private lateinit var db: AppDatabase
     private lateinit var notes: NotesRepositoryImpl
     private lateinit var tasks: TaskRepositoryImpl
@@ -60,7 +61,6 @@ class SearchSurfacesStateTheirModeTest {
     @BeforeTest
     fun setUp() =
         runTest {
-            fixture = DatabaseTestFixture.inMemory()
             db = fixture.database()
             val currentUser =
                 FakeProfileAwareCurrentUser(
@@ -94,11 +94,6 @@ class SearchSurfacesStateTheirModeTest {
                     currentUser = currentUser,
                 )
         }
-
-    @AfterTest
-    fun tearDown() {
-        fixture.close()
-    }
 
     @Test
     fun `the note search answers in the mode it is given`() =

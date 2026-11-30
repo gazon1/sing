@@ -1,6 +1,6 @@
 # What each tier proves
 
-Three lanes run in this repository, and they answer different questions. This
+Four lanes run in this repository, and they answer different questions. This
 page says which is which, so the split is written down rather than inferred from
 which suite a test happens to live in.
 
@@ -8,17 +8,23 @@ When one scenario is asserted in more than one tier, one of them owns it: the
 [ownership table](../architecture/test-tier-ownership.md) says which, why, and what
 happened to the other tier's copy.
 
+This page answers *what each lane can prove*. The rules for *writing* a test —
+source sets, harnesses, tags, Jupiter idioms — live in
+[the testing guide](../architecture/tests.md), which is the entry point for a
+test author.
+
 | Tier | What runs | Cost | What it can see |
 |---|---|---|---|
 | **device** | `:androidApp:connectedDebugAndroidTest` — one class (`AppStartupTest`) as an advisory smoke on every pull request, the whole instrumented suite nightly | ~10 minutes and an emulator | the real Android runtime |
 | **android host** | `:shared:testAndroidHostTest` — the Android source set's own tests, on the JVM: under Robolectric where the Android framework is involved, on a plain JUnit 4 runner where it is not | seconds | Android *framework* code, with no device attached: `ContentResolver`, `NotificationManager`, `LifecycleRegistry`, the Android Koin graph |
-| **JVM** | `:shared:jvmTest` and `:desktopApp:test` — the shared suite and the Compose Multiplatform suite, on the JVM | seconds | the shared rules and the shared UI's semantics tree |
+| **shared JVM** | `:shared:jvmTest` — the shared rules, plus `commonTest` (pure Kotlin) and the arch gates, which run in their own task | seconds | the shared rules: repositories, use cases, ViewModels, the Room schema |
+| **Desktop Compose** | `:desktopApp:test` — the Compose Multiplatform suite, mounted through `runDesktopAppTest` | seconds to a minute | the shared UI's *semantics tree* as the desktop shell renders it — no Android shell chrome, no device |
 
-The three kinds of evidence, one lane each:
+The kinds of evidence:
 
-- **behavioural headless** — the JVM lane. Does the shared rule hold, and does
-  the shared UI produce the semantics tree it should? Nothing platform-specific is
-  in the picture: the ports are faked.
+- **behavioural headless** — the JVM lane and the Desktop Compose lane. Does the
+  shared rule hold, and does the shared UI produce the semantics tree it should?
+  Nothing platform-specific is in the picture: the ports are faked.
 - **platform headless** — the android host lane. Does the *Android
   implementation* of a port behave — under Robolectric where the framework is
   involved, on a plain JUnit 4 runner where it is not — with no device?
@@ -28,6 +34,44 @@ The three kinds of evidence, one lane each:
 
 The host lane is the easiest to confuse with the JVM lane, because it also runs
 on the JVM in seconds. What it asserts is Android's own code, not a fake of it.
+
+## The four lanes do not prove for each other
+
+Each lane answers a question the other three cannot:
+
+- the **shared JVM** lane cannot see the Android framework — its ports are
+  fakes, so a green `NotificationManager` test on the JVM lane would be a green
+  fake;
+- the **android host** lane cannot see a window, an IME, or a real Keystore,
+  and it does not mount the production Compose wiring;
+- the **Desktop Compose** lane renders the *desktop* shell. It shares the
+  *screens* with Android, not the shell chrome, so it cannot assert the Android
+  bottom bar's tags;
+- the **device** lane is the only one that can be asked what the user actually
+  meets.
+
+A scenario asserted in two lanes has one owner — see the
+[ownership table](../architecture/test-tier-ownership.md). "It is also covered
+somewhere else" is not a reason to keep the second copy: the second copy is a
+second answer to the same question, and the two answers drift.
+
+## The android host lane runs JUnit 4
+
+`shared/src/androidHostTest/` is the one source set whose tests are **JUnit 4**
+(`org.junit.Test`, `@RunWith(RobolectricTestRunner::class)`): Robolectric is a
+JUnit 4 runner, and Jupiter cannot drive it. Those classes execute under the
+**Vintage engine**, and the Vintage engine does not map Jupiter's `@Tag` onto
+platform tags — so a Jupiter tag filter selects nothing in this source set.
+
+That is why `:shared:testAndroidHostTest` is **exempt from the tag filter**:
+applying a filter that provably cannot select anything in the source set reads
+as "these were considered" while the class silently disappears. The exemption
+is pinned by a gate, so it cannot spread to a source set the filter does apply
+to. The default branch does configure `excludeTags("slow")`, but Vintage does
+not honour Jupiter tags, so that filter cannot exclude a JUnit 4 class that
+carries a Jupiter `@Tag` either — and the host tests here carry none, so nothing
+in this lane can be held back that way. JUnit 4's own `@Category` *is* mapped
+onto platform tags and would filter the lane; the lane does not use categories.
 
 The device tier's own runbook is [android-instrumentation-runbook.md](./android-instrumentation-runbook.md);
 the Maestro side of the Android story is [android-tier-runbook.md](./android-tier-runbook.md).
