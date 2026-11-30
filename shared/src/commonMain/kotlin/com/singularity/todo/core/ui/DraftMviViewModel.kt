@@ -12,11 +12,13 @@ import com.singularity.todo.core.observability.reportingScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -158,11 +160,21 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * successfully writes, or suppresses a failure for that draft value — so a draft value
      * edited back after a clear can be autosaved normally (#3258 Role B review). Unconsumed
      * markers for values never emitted again are bounded per editor lifetime and cleared on
-     * [open].
+     * [open], except markers protected by [pendingFailureCheckDrafts].
      *
      * Guarded by [writeLock].
      */
     private val clearingDrafts = mutableSetOf<D>()
+
+    /**
+     * Draft values whose autosave write failed and whose obsolete-failure check is still
+     * pending in the collector. The check must be a separate FIFO [writeLock] acquisition so
+     * a [forgetPendingAutosave] already queued can add its marker first (#3258); this set
+     * keeps [open] from clearing that marker in the window between failure and check.
+     *
+     * Guarded by [writeLock].
+     */
+    private val pendingFailureCheckDrafts = mutableSetOf<D>()
 
     /**
      * Forgets the autosave still scheduled for [draft], and clears its stored copy with
@@ -234,20 +246,36 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 .collect { current ->
                     // The decision and the write take the same lock: a clear that raced this
                     // write would otherwise be read as stale, and the draft comes back.
-                    runCatchingCancellable {
-                        writeLock.withLock {
-                            // Debounce emits only the latest value; any marker for a different
-                            // draft was superseded and will never be consumed by the collector,
-                            // so keep it from poisoning a future edit back to that value (#3258).
-                            clearingDrafts.removeAll(clearingDrafts.filter { it != current }.toSet())
-                            if (clearingDrafts.remove(current)) {
-                                false
-                            } else {
-                                autosave(current)
-                                true
+                    val writeResult =
+                        try {
+                            runCatchingCancellable {
+                                writeLock.withLock {
+                                    // Debounce emits only the latest value; any marker for a different
+                                    // draft was superseded and will never be consumed by the collector,
+                                    // so keep it from poisoning a future edit back to that value (#3258).
+                                    clearingDrafts.removeAll(clearingDrafts.filter { it != current }.toSet())
+                                    if (clearingDrafts.remove(current)) {
+                                        false
+                                    } else {
+                                        try {
+                                            autosave(current)
+                                            true
+                                        } catch (e: Throwable) {
+                                            // Keep open() from clearing an active clear marker while this
+                                            // failure waits for its obsolete-failure check (#3258 re-review).
+                                            pendingFailureCheckDrafts += current
+                                            throw e
+                                        }
+                                    }
+                                }
                             }
+                        } catch (t: Throwable) {
+                            withContext(NonCancellable) {
+                                writeLock.withLock { pendingFailureCheckDrafts -= current }
+                            }
+                            throw t
                         }
-                    }.fold(
+                    writeResult.fold(
                         onSuccess = { written ->
                             // A draft that was skipped never reached storage, so the subclass
                             // is not told that it did.
@@ -262,7 +290,14 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                             // waiting for it, and it will remove whatever landed (#3258).
                             // writeLock is FIFO: a forgetPendingAutosave waiting on the lock
                             // runs before this check, so concurrent clears cannot hide each other.
-                            val obsolete = writeLock.withLock { clearingDrafts.remove(current) }
+                            val obsolete =
+                                withContext(NonCancellable) {
+                                    writeLock.withLock {
+                                        val isObsolete = clearingDrafts.remove(current)
+                                        pendingFailureCheckDrafts -= current
+                                        isObsolete
+                                    }
+                                }
                             if (!obsolete) {
                                 onAutosaveError(error)
                             }
@@ -312,7 +347,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      */
     fun open(newDraft: D) {
         if (sameEntity(draftState.value, newDraft)) return
-        vmScope.launch { writeLock.withLock { clearingDrafts.clear() } }
+        vmScope.launch {
+            writeLock.withLock {
+                clearingDrafts.retainAll { it in pendingFailureCheckDrafts }
+            }
+        }
         draftState.open(newDraft)
         updateState { it.copy(isSaving = false, error = null) }
         pushUiState()
