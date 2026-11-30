@@ -92,6 +92,12 @@ The two probes are the reason for the decision rather than a removal of the
 scan: the ABI check proves something the scan cannot, and the scan proves
 something the ABI check cannot. Neither subsumes the other.
 
+Both probes were reverted, so the tree does not carry them: the evidence for
+them is the build logs of the runs that measured them, not a fixture a reader
+can re-run. A reader who wants to check the claim repeats the probe — add a
+public member to `MviDiagnostics`, or a public declaration to
+`mvi/src/androidMain`, and read the two task outcomes.
+
 ## Consequences
 
 - Intentional `:mvi` JVM public API changes require `./gw :mvi:updateKotlinAbi`
