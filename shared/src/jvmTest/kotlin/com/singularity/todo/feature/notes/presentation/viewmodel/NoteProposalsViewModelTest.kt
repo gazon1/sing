@@ -34,12 +34,17 @@ import com.singularity.todo.test.fakes.TestUsers
 import com.singularity.todo.test.helpers.TestVmContext
 import com.singularity.todo.test.helpers.VmScope
 import com.singularity.todo.test.helpers.testVm
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -257,6 +262,69 @@ class NoteProposalsViewModelTest {
                     .isEmpty(),
                 "there is nothing left to explain: ${ctx.state.value.failures}",
             )
+        }
+
+    @Test
+    fun `the card stops applying when the editor closes`() =
+        runTest {
+            val itemId = seedProposal()
+
+            val ctx = viewModel()
+
+            // The editor is on its way out: the card closes with it.
+            ctx.vm.freeze()
+            ctx.act { onIntent(NoteProposalsIntent.Confirm(itemId)) }
+
+            val items = proposals.watchProposal(proposalId).first()!!.items
+            assertEquals(
+                ProposalItemStatus.Pending,
+                items.first().status,
+                "a closed card applies nothing",
+            )
+        }
+
+    @Test
+    fun `the close waits for a write that is already running`() =
+        runTest {
+            val itemId = seedProposal()
+            // The write stops between the claim and the write of the note row: the
+            // change is claimed, the row is not written yet.
+            val gate = CompletableDeferred<Unit>()
+            proposals.afterClaim = { gate.await() }
+
+            val ctx = viewModel()
+
+            ctx.act { onIntent(NoteProposalsIntent.Confirm(itemId)) }
+
+            // The editor closes while the write is still running.
+            ctx.vm.freeze()
+            var settled = false
+            val waiter =
+                launch {
+                    ctx.vm.settle()
+                    settled = true
+                }
+            advanceUntilIdle()
+
+            assertFalse(
+                settled,
+                "the close waits for the write that is running — the editor's write has to be the last one",
+            )
+
+            gate.complete(Unit)
+            // The write runs in the ViewModel's background scope. runCurrent() is what
+            // drives it: advanceUntilIdle() stops as soon as no *foreground* work is
+            // left, and a background write that is released would never be picked up.
+            runCurrent()
+            advanceUntilIdle()
+
+            assertTrue(settled, "the close goes on when the write is done")
+            assertEquals(
+                "a shorter body",
+                notes.notes[noteId.value]?.bodyHtml,
+                "the write that was running did land",
+            )
+            waiter.join()
         }
 
     /** Seeds the note the proposal is about, and a one-item proposal for it. */
