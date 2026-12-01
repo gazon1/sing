@@ -35,6 +35,12 @@ import androidx.compose.ui.test.ExperimentalTestApi
  * rule is generic, not a list of known offenders; see
  * `feature/flows/A11yVisibilityRuleTest.kt`.
  *
+ * Two nodes are never counted as unnamed buttons, because something else names
+ * them: an **editable field** (a screen reader announces it as an edit box with
+ * its value) and a **link inside a text** (the words of the link belong to the
+ * text node around it). The link rule is proven in
+ * `feature/flows/A11yLinkRuleTest.kt`.
+ *
  * ## Why it lives in the harness
  *
  * A JUnit `AfterEachCallback` runs after the Compose test has torn its scene
@@ -181,7 +187,33 @@ private fun SemanticsNode.isUnlabelledClickable(): Boolean {
     // Without this exclusion every screen with an input fails the check.
     if (config.getOrNull(SemanticsProperties.EditableText) != null) return false
     if (config.getOrNull(SemanticsProperties.IsEditable) == true) return false
+    // A link inside a text is named by the text it lies in — same reasoning as
+    // the editable field above, one step further out.
+    if (isLinkInsideLabelledText()) return false
     return labelKind().isEmpty()
+}
+
+/**
+ * Whether this node is a link drawn over a range of a text that names it.
+ *
+ * Compose lays a link over its range as a **child** node with an `OnClick` of its
+ * own, and that child carries no text of its own: the words of the link belong to
+ * the parent text node, which is where a screen reader reads them from. The link
+ * node is marked with [SemanticsProperties.LinkTestMarker] — the only marker
+ * Compose puts on it — so that is what identifies it here.
+ *
+ * The exemption is conditional on the surrounding text actually naming something.
+ * A link whose ancestors publish neither text nor a content description is still
+ * reported: nothing announces it, and that is the case the check is for.
+ */
+private fun SemanticsNode.isLinkInsideLabelledText(): Boolean {
+    if (config.getOrNull(SemanticsProperties.LinkTestMarker) == null) return false
+    return generateSequence(parent) { it.parent }.any { ancestor ->
+        ancestor.config.getOrNull(SemanticsProperties.Text)?.any { it.isNotBlank() } == true ||
+            ancestor.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.any { it.isNotBlank() } == true
+    }
 }
 
 /**
