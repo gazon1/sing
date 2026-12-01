@@ -169,13 +169,6 @@ non-alphanumeric characters with `_`.
 | `TASK_EDITOR_TITLE_ERROR` | `task_editor_title_error` | |
 | `TASK_EDITOR_TITLE_INPUT` | `task_editor_title_input` | |
 | `TASK_EDITOR_WORKFLOW_STATE_ROW` | `task_editor_workflow_state_row` | |
-| `TASK_LINK_PREVIEW` | `task_link_preview` | |
-| `TASK_LINK_PREVIEW_DESCRIPTION` | `task_link_preview_description` | |
-| `TASK_LINK_PREVIEW_HIDE` | `task_link_preview_hide` | |
-| `TASK_LINK_PREVIEW_IMAGE` | `task_link_preview_image` | |
-| `TASK_LINK_PREVIEW_LOADING` | `task_link_preview_loading` | |
-| `TASK_LINK_PREVIEW_SITE` | `task_link_preview_site` | |
-| `TASK_LINK_PREVIEW_TITLE` | `task_link_preview_title` | |
 | `TASK_RECURRENCE_TEXT` | `task_recurrence_text` | |
 | `TASK_REMINDER_CANCEL` | `task_reminder_cancel` | |
 | `TASK_REMINDER_CLEAR` | `task_reminder_clear` | |
@@ -518,6 +511,13 @@ non-alphanumeric characters with `_`.
 | `Calendar.SELECTION_BAR` | `calendar_selection_bar` | |
 | `DESKTOP_DRAWER` | `desktop_drawer` | |
 | `EDITOR_SHEET_CLOSE` | `editor_sheet_close` | |
+| `LINK_PREVIEW` | `link_preview` | |
+| `LINK_PREVIEW_DESCRIPTION` | `link_preview_description` | |
+| `LINK_PREVIEW_HIDE` | `link_preview_hide` | |
+| `LINK_PREVIEW_IMAGE` | `link_preview_image` | |
+| `LINK_PREVIEW_LOADING` | `link_preview_loading` | |
+| `LINK_PREVIEW_SITE` | `link_preview_site` | |
+| `LINK_PREVIEW_TITLE` | `link_preview_title` | |
 | `LOADING_INDICATOR` | `loading_indicator` | |
 | `MultiDatePicker.CANCEL` | `multi_date_picker_cancel` | |
 | `MultiDatePicker.CLEAR` | `multi_date_picker_clear` | |

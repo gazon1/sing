@@ -36,6 +36,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ColorSwatch
 import com.singularity.todo.core.ui.components.SettingsActionRow
 import com.singularity.todo.core.ui.components.SettingsSection
+import com.singularity.todo.core.ui.components.SettingsSwitchRow
 import com.singularity.todo.core.ui.formatDecimal
 import com.singularity.todo.core.ui.onboarding.OnboardingSettingsRepository
 import com.singularity.todo.core.ui.preview.PreviewThemed
@@ -106,6 +107,29 @@ fun InterfaceSettingsScreen(
                     testTag = TestTags.Onboarding.REPLAY_TUTORIAL_ROW,
                 )
             }
+        }
+
+        // A consent switch as much as a preference: the preview reads a public page,
+        // so off has to mean the request is never made. The repository reads this
+        // preference before fetching, which is what makes it true — and it is one
+        // switch for every surface that previews a link, task or note.
+        SettingsSection(title = "Links") {
+            SettingsSwitchRow(
+                title = "Preview links",
+                testTag = TestTags.Settings.LINK_PREVIEWS_SWITCH,
+                checked = state.tasks.linkPreviewsEnabled,
+                onCheckedChange = {
+                    onIntent(SettingsIntent.Tasks.UpdateLinkPreviewsEnabled(it))
+                },
+            )
+            Text(
+                text =
+                    "Reads the page a link points to and shows its title, description " +
+                        "and picture under the text. Only public pages are read, and the " +
+                        "text itself is never changed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

@@ -3,7 +3,7 @@ package com.singularity.todo.core.linkpreview
 /**
  * Which addresses a preview fetch may reach.
  *
- * A link preview fetches an address a *task title* names, and a title is text a
+ * A link preview fetches an address that *text* names, and that text is what a
  * person or a sync peer typed. Pointing the fetcher at `http://127.0.0.1:8080`
  * would let the app read its own host's services and show the result on screen —
  * and a public page is free to redirect to one, so checking only the address the

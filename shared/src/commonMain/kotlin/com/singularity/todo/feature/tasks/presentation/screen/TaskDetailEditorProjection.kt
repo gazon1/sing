@@ -201,7 +201,7 @@ internal fun taskDetailEditorCallbacks(
         .withScreenRows(bindings, extraSections)
 }
 
-internal fun taskDetailLinkPreviewUrl(title: String): String? = PreviewUrls.primaryIn(title)
+internal fun taskDetailLinkPreviewUrl(title: String): String? = PreviewUrls.firstIn(title)
 
 private fun TaskEditorCallbacks.withScheduleRows(
     onIntent: (TaskDetailIntent.Domain) -> Unit,

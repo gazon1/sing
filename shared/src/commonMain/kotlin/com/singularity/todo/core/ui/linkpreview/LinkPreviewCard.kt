@@ -1,4 +1,4 @@
-package com.singularity.todo.feature.tasks.presentation.components.detail
+package com.singularity.todo.core.ui.linkpreview
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,28 +26,34 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.singularity.todo.core.linkpreview.LinkPreview
 import com.singularity.todo.core.linkpreview.LinkPreviewState
 import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.touchTarget
-import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
 
 /**
- * The link preview under the task's title, as Telegram draws one.
+ * The gap above the card and the padding inside it.
+ *
+ * The card's own token rather than a feature's: a preview card is shown under a task
+ * and under a note, and neither feature's spacing may own it.
+ */
+private val CardPadding = 8.dp
+
+/**
+ * The link preview card, as Telegram draws one.
  *
  * ## What it always is
  *
  * A compact card: the site's name, the page's title, a short description and — when
  * there is one — a picture. Every field but the title is optional, and a page that gave
  * only a title is still a card. The URL itself is never shown here: it is already in the
- * title above, and printing it twice is noise.
+ * text above, and printing it twice is noise.
  *
  * ## What it is when there is nothing to show
  *
  * Nothing at all. [LinkPreviewState.None] and [LinkPreviewState.Unavailable] draw no
  * node: a failed fetch is not a broken card, and an address that could not be read is
- * still tappable in the title above. [LinkPreviewState.Loading] is a thin progress line
+ * still tappable in the text above. [LinkPreviewState.Loading] is a thin progress line
  * rather than an empty box, so the space a card will take does not appear and then
  * shift.
  *
@@ -57,10 +63,10 @@ import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
  * chose that address, and the app fetched it through the guarded path. A file that is
  * missing or will not decode leaves the text — the card is text first.
  *
- * @param state what the slot holds for the title's address.
+ * @param state what the preview holds for the address.
  * @param imagePath the local file the preview image was stored at, or null.
  * @param onOpen opens the address outside the app.
- * @param onHide dismisses the card for this address. The title is untouched.
+ * @param onHide dismisses the card for this address. The text is untouched.
  */
 @Composable
 fun LinkPreviewCard(
@@ -80,14 +86,14 @@ fun LinkPreviewCard(
                 modifier =
                     modifier
                         .fillMaxWidth()
-                        .padding(top = TaskSpacing.sm)
-                        .testTag(TestTags.TASK_LINK_PREVIEW_LOADING),
+                        .padding(top = CardPadding)
+                        .testTag(TestTags.LINK_PREVIEW_LOADING),
             )
         }
 
         is LinkPreviewState.Ready -> {
             ReadyCard(
-                preview = state.preview,
+                ready = state,
                 imagePath = imagePath,
                 onOpen = onOpen,
                 onHide = onHide,
@@ -99,26 +105,27 @@ fun LinkPreviewCard(
 
 @Composable
 private fun ReadyCard(
-    preview: LinkPreview,
+    ready: LinkPreviewState.Ready,
     imagePath: String?,
     onOpen: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val preview = ready.preview
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(top = TaskSpacing.sm)
+                .padding(top = CardPadding)
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .clickable(onClick = onOpen)
-                .testTag(TestTags.TASK_LINK_PREVIEW),
+                .testTag(TestTags.LINK_PREVIEW),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.weight(1f).padding(TaskSpacing.sm),
+            modifier = Modifier.weight(1f).padding(CardPadding),
         ) {
             val site = preview.siteName ?: PreviewUrls.host(preview.url)
             if (site.isNotBlank()) {
@@ -128,7 +135,7 @@ private fun ReadyCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag(TestTags.TASK_LINK_PREVIEW_SITE),
+                    modifier = Modifier.testTag(TestTags.LINK_PREVIEW_SITE),
                 )
             }
             Text(
@@ -136,7 +143,7 @@ private fun ReadyCard(
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag(TestTags.TASK_LINK_PREVIEW_TITLE),
+                modifier = Modifier.testTag(TestTags.LINK_PREVIEW_TITLE),
             )
             preview.description?.takeIf { it.isNotBlank() }?.let { description ->
                 Spacer(modifier = Modifier.height(2.dp))
@@ -146,7 +153,7 @@ private fun ReadyCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag(TestTags.TASK_LINK_PREVIEW_DESCRIPTION),
+                    modifier = Modifier.testTag(TestTags.LINK_PREVIEW_DESCRIPTION),
                 )
             }
         }
@@ -159,15 +166,15 @@ private fun ReadyCard(
                 modifier =
                     Modifier
                         .size(72.dp)
-                        .padding(end = TaskSpacing.sm)
+                        .padding(end = CardPadding)
                         .clip(RoundedCornerShape(8.dp))
-                        .testTag(TestTags.TASK_LINK_PREVIEW_IMAGE),
+                        .testTag(TestTags.LINK_PREVIEW_IMAGE),
             )
         }
 
         IconButton(
             onClick = onHide,
-            modifier = Modifier.touchTarget().testTag(TestTags.TASK_LINK_PREVIEW_HIDE),
+            modifier = Modifier.touchTarget().testTag(TestTags.LINK_PREVIEW_HIDE),
         ) {
             Icon(
                 imageVector = Icons.Filled.Close,

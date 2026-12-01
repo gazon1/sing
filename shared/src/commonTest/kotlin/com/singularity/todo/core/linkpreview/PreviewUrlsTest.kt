@@ -7,7 +7,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Which address a title previews, and what it is cached under.
+ * Which address a piece of text previews, and what it is cached under.
  *
  * The cases are the ones that actually occur: a link in a sentence, two links on one
  * line, an internal link beside a web one, and the same page reached with and without
@@ -16,34 +16,86 @@ import kotlin.test.assertTrue
 @Tag("fast")
 class PreviewUrlsTest {
     @Test
-    fun `the first web address in the title is the one previewed`() {
+    fun `the first web address in the text is the one previewed`() {
         assertEquals(
             "https://example.com/a",
-            PreviewUrls.primaryIn("Read https://example.com/a and https://example.org/b"),
+            PreviewUrls.firstIn("Read https://example.com/a and https://example.org/b"),
         )
     }
 
     @Test
-    fun `a title with no address previews nothing`() {
-        assertNull(PreviewUrls.primaryIn("Buy milk"))
+    fun `an empty text previews nothing`() {
+        assertNull(PreviewUrls.firstIn(""))
+    }
+
+    @Test
+    fun `a text with no address previews nothing`() {
+        assertNull(PreviewUrls.firstIn("Buy milk"))
     }
 
     @Test
     fun `an internal link is never previewed`() {
-        assertNull(PreviewUrls.primaryIn("See task://abc for the details"))
+        assertNull(PreviewUrls.firstIn("See task://abc for the details"))
     }
 
     @Test
     fun `an internal link before a web link does not hide the web link`() {
         assertEquals(
             "https://example.com/a",
-            PreviewUrls.primaryIn("task://abc then https://example.com/a"),
+            PreviewUrls.firstIn("task://abc then https://example.com/a"),
+        )
+    }
+
+    @Test
+    fun `a web link before an internal link is the one previewed`() {
+        assertEquals(
+            "https://example.com/a",
+            PreviewUrls.firstIn("https://example.com/a then task://abc"),
         )
     }
 
     @Test
     fun `a www address is previewed as https`() {
-        assertEquals("https://www.example.com/x", PreviewUrls.primaryIn("see www.example.com/x"))
+        assertEquals("https://www.example.com/x", PreviewUrls.firstIn("see www.example.com/x"))
+    }
+
+    @Test
+    fun `a trailing full stop is not part of the address`() {
+        assertEquals("https://example.com/a", PreviewUrls.firstIn("read https://example.com/a."))
+    }
+
+    @Test
+    fun `a closing bracket with no partner is not part of the address`() {
+        assertEquals("https://example.com/a", PreviewUrls.firstIn("read https://example.com/a]"))
+    }
+
+    @Test
+    fun `a closing bracket that belongs to the sentence is kept`() {
+        // The bracket opened before the address, so it is not the address's — dropping it
+        // would leave the sentence unbalanced.
+        assertEquals("https://example.com/a", PreviewUrls.firstIn("read (https://example.com/a)"))
+    }
+
+    @Test
+    fun `an address without a scheme is not previewed`() {
+        assertNull(PreviewUrls.firstIn("read example.com/a"))
+    }
+
+    @Test
+    fun `a number is not an address`() {
+        assertNull(PreviewUrls.firstIn("3.14 and 2.5.6 and file.txt"))
+    }
+
+    @Test
+    fun `an unsupported scheme is not previewed`() {
+        assertNull(PreviewUrls.firstIn("ftp://example.com/a"))
+    }
+
+    @Test
+    fun `a malformed web address is not previewed`() {
+        // The detector matches what a reader would call an address; `https://` with
+        // nothing after it is not one, so there is nothing to preview.
+        assertNull(PreviewUrls.firstIn("read https://"))
     }
 
     @Test
