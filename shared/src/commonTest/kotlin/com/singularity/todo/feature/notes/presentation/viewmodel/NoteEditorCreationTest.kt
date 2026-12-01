@@ -11,6 +11,7 @@ import com.singularity.todo.feature.notes.domain.editor.NoteAiController
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
+import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeIdGenerator
 import com.singularity.todo.test.fakes.FakeNotesRepository
@@ -122,17 +123,19 @@ class NoteEditorCreationTest {
         }
 
     /**
-     * A creation that succeeded must not be repeated because the write *after* it
-     * failed.
+     * A failed write stores nothing, and the retry creates the note once.
      *
-     * The note is created, and the outgoing links are written as a second, separate
-     * repository operation. When that one fails, the editor reports the failure and
-     * stays open — and the next save must UPDATE the row the first save created, not
-     * create it a second time. The writer's bookkeeping says which notes it created,
-     * so the retry takes the update branch.
+     * The content and the outgoing links are **one** write now: a failure of the
+     * links write rolls the whole write back, so the note is not in the store — not
+     * even half of it. The editor reports the failure and stays open, and the retry
+     * writes the note the user still sees.
+     *
+     * The bookkeeping still matters on the other side of the retry: the note the
+     * writer created must be *updated* by the write that follows it, not created a
+     * second time.
      */
     @Test
-    fun `a failed outgoing-links write does not create the note a second time`() =
+    fun `a failed outgoing-links write stores nothing and the retry creates the note once`() =
         runTest {
             val notesRepo = GatedNotesRepository()
             val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
@@ -141,35 +144,51 @@ class NoteEditorCreationTest {
             vm.onIntent(NotesEditorIntent.EditBody("<p>Created once</p>"))
             runCurrent()
 
-            // The creation succeeds; the outgoing-links write that follows it fails.
+            // The links write fails: the transaction rolls back, and the note is not
+            // in the store.
             notesRepo.setOutgoingLinksOverride = Result.failure(IllegalStateException("links are down"))
             vm.onIntent(NotesEditorIntent.SaveNow)
             advanceTimeBy(1_000)
             runCurrent()
 
             assertEquals(
+                null,
+                notesRepo.notes[id],
+                "the failed write stored nothing: not the text, not the note",
+            )
+            assertEquals(
                 1,
                 notesRepo.createCalls,
-                "the note is created once, before the outgoing-links write fails",
+                "the failed write tried to create the note once",
             )
-            assertNotNull(notesRepo.notes[id], "the note exists even though the save reported a failure")
 
-            // The retry: the links can be written now. The row is already there, so
-            // the note must be updated, not created a second time.
+            // The retry: the links can be written now. The write creates the note —
+            // the first attempt stored nothing — and the note the writer created is
+            // updated by the write that follows it.
             notesRepo.setOutgoingLinksOverride = null
             vm.onIntent(NotesEditorIntent.SaveNow)
             advanceTimeBy(1_000)
             runCurrent()
 
             assertEquals(
-                1,
-                notesRepo.createCalls,
-                "the retry updates the note the first save created; it does not create it again",
-            )
-            assertEquals(
                 "<p>Created once</p>",
                 notesRepo.notes[id]?.bodyHtml,
-                "the retry wrote the text to the row that was already there",
+                "the retry wrote the text to the note it created",
+            )
+            assertEquals(
+                1,
+                notesRepo.notes.size,
+                "there is one note in the store, not two",
+            )
+
+            vm.onIntent(NotesEditorIntent.SaveNow)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(
+                2,
+                notesRepo.createCalls,
+                "the write after the successful creation updates the note; it does not create it again",
             )
         }
 }
@@ -181,14 +200,23 @@ private open class GatedNotesRepository : FakeNotesRepository() {
     /** Holds a create until the test releases it. */
     var createGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun createWithContent(
+    override suspend fun createWithContentAndLinks(
         id: NoteId,
         title: String,
         bodyMarkdown: String,
         bodyHtml: String,
-    ): Result<NoteId> {
+        outgoingLinks: List<String>,
+        taskId: TaskId?,
+    ): Result<Unit> {
         createCalls += 1
         createGate?.await()
-        return super.createWithContent(id, title, bodyMarkdown, bodyHtml)
+        return super.createWithContentAndLinks(
+            id = id,
+            title = title,
+            bodyMarkdown = bodyMarkdown,
+            bodyHtml = bodyHtml,
+            outgoingLinks = outgoingLinks,
+            taskId = taskId,
+        )
     }
 }

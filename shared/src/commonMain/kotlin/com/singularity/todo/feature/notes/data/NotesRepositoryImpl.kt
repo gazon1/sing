@@ -393,6 +393,73 @@ class NotesRepositoryImpl(
             }
         }
 
+    /**
+     * The content and the links, in one transaction.
+     *
+     * They are one fact — a note whose text is stored and whose links are not has dead
+     * backlinks — and they used to be two transactions, so a failure of the links write
+     * left the content committed. That broke the writer's rule that *a failed write
+     * stored nothing*, and a write queued behind the closing write could put older text
+     * back into the store over a text that had been committed. One transaction makes
+     * the rule true again: a failure here stores nothing at all.
+     */
+    override suspend fun updateContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                val wordCount = bodyMarkdown.split(Regex("\\s+")).count { it.isNotBlank() }
+                val rows =
+                    noteDao.updateContentForUser(
+                        id = id.value,
+                        title = title,
+                        markdown = bodyMarkdown,
+                        html = bodyHtml,
+                        wordCount = wordCount,
+                        charCount = bodyMarkdown.length,
+                        updatedAt = clock.now().toEpochMilliseconds(),
+                        userId = currentUser.scopedUserId.value.value,
+                    )
+                require(rows > 0) { "Note $id not found or not owned by current user" }
+                val linkRows =
+                    noteDao.setOutgoingLinksForUser(
+                        id = id.value,
+                        linksJson = outgoingLinks.toLinksJson(),
+                        updatedAt = clock.now().toEpochMilliseconds(),
+                        userId = currentUser.scopedUserId.value.value,
+                    )
+                require(linkRows > 0) { "Note $id not found or not owned by current user" }
+                enqueueFresh(id)
+            }
+        }
+
+    /**
+     * The creation of a note with its content and its links, in one transaction.
+     *
+     * The links are part of the row that is created, so nothing can fail between the
+     * two: the row carries its links from the start.
+     */
+    override suspend fun createWithContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+        taskId: TaskId?,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            val entity =
+                newNoteEntity(id, title, bodyMarkdown, bodyHtml, taskId).copy(
+                    outgoingLinks = outgoingLinks.toLinksJson(),
+                )
+            createNoteRow(entity)
+            Unit
+        }
+
     override suspend fun archive(id: NoteId): Result<Unit> =
         runCatchingCancellable {
             unitOfWork.write {

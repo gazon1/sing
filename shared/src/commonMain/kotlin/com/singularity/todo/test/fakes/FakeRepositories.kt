@@ -3345,6 +3345,90 @@ open class FakeNotesRepository(
         }
     }
 
+    /**
+     * The content and the links, in one write — as the production write does it.
+     *
+     * The fake models the **transaction**: the links write failing rolls the content
+     * write back, so a failed write stores nothing. That is the property the
+     * production write has, and the reason the note editor's writer may read a failed
+     * write as "nothing was stored" (#2724). A fake that stored the content and only
+     * then failed the links would model the two-write shape this fake replaced.
+     */
+    override suspend fun updateContentAndLinks(
+        id: com.singularity.todo.feature.notes.NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+    ): Result<Unit> {
+        // The links write fails first: the transaction rolls back, and nothing lands.
+        setOutgoingLinksOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        updateContentOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        return runCatchingCancellable {
+            if (updateContentDelayMs > 0L) {
+                delay(updateContentDelayMs)
+            }
+            store[id.value]?.let { existing ->
+                store.upsert(
+                    existing.copy(
+                        title = title,
+                        bodyMarkdown = bodyMarkdown,
+                        bodyHtml = bodyHtml,
+                        outgoingLinks = outgoingLinks,
+                        wordCount =
+                            bodyMarkdown
+                                .split(Regex("\\s+"))
+                                .count { it.isNotBlank() },
+                        charCount = bodyMarkdown.length,
+                        updatedAt = clock.now(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * The creation of a note with its content and its links, in one write.
+     *
+     * The links are part of the row, so there is nothing that can fail between the
+     * two: the fake models the production write, where the links travel with the row.
+     */
+    override suspend fun createWithContentAndLinks(
+        id: com.singularity.todo.feature.notes.NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+        taskId: com.singularity.todo.feature.tasks.domain.model.TaskId?,
+    ): Result<Unit> {
+        createWithContentOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        setOutgoingLinksOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        updateContentOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        return runCatchingCancellable {
+            val uid = currentUser.scopedUserId.value
+            val now = clock.now()
+            store.upsert(
+                com.singularity.todo.feature.notes.Note(
+                    id = id,
+                    userId = uid,
+                    title = title,
+                    bodyMarkdown = bodyMarkdown,
+                    bodyHtml = bodyHtml,
+                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
+                    wordCount =
+                        bodyMarkdown
+                            .split(Regex("\\s+"))
+                            .count { it.isNotBlank() },
+                    charCount = bodyMarkdown.length,
+                    createdAt = now,
+                    updatedAt = now,
+                    taskId = taskId,
+                    outgoingLinks = outgoingLinks,
+                ),
+            )
+        }
+    }
+
     // ─── Templates and daily notes ────────────────────────────────────────────────
 
     override fun watchTemplates(): Flow<List<com.singularity.todo.feature.notes.Note>> =

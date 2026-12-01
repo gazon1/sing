@@ -580,15 +580,22 @@ class NoteEditorTest {
             // would run the gate at assignment instead of when the store is written.
             val notesRepo =
                 object : FakeNotesRepository() {
-                    override suspend fun updateContent(
+                    override suspend fun updateContentAndLinks(
                         id: NoteId,
                         title: String,
                         bodyMarkdown: String,
                         bodyHtml: String,
+                        outgoingLinks: List<String>,
                     ): Result<Unit> {
                         writeStarted.complete(Unit)
                         releaseWrite.await()
-                        return super.updateContent(id, title, bodyMarkdown, bodyHtml)
+                        return super.updateContentAndLinks(
+                            id = id,
+                            title = title,
+                            bodyMarkdown = bodyMarkdown,
+                            bodyHtml = bodyHtml,
+                            outgoingLinks = outgoingLinks,
+                        )
                     }
                 }
             notesRepo.seed(testNote)
@@ -805,17 +812,26 @@ class NoteEditorTest {
                 object : CountingNotesRepository() {
                     var holds = false
 
-                    override suspend fun createWithContent(
+                    override suspend fun createWithContentAndLinks(
                         id: NoteId,
                         title: String,
                         bodyMarkdown: String,
                         bodyHtml: String,
-                    ): Result<NoteId> {
+                        outgoingLinks: List<String>,
+                        taskId: com.singularity.todo.feature.tasks.domain.model.TaskId?,
+                    ): Result<Unit> {
                         if (holds) {
                             writeStarted.complete(Unit)
                             releaseWrite.await()
                         }
-                        return super.createWithContent(id, title, bodyMarkdown, bodyHtml)
+                        return super.createWithContentAndLinks(
+                            id = id,
+                            title = title,
+                            bodyMarkdown = bodyMarkdown,
+                            bodyHtml = bodyHtml,
+                            outgoingLinks = outgoingLinks,
+                            taskId = taskId,
+                        )
                     }
                 }
             val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
@@ -874,16 +890,25 @@ private open class CountingNotesRepository : FakeNotesRepository() {
      */
     var createDelayMs: Long = 0L
 
-    override suspend fun createWithContent(
+    override suspend fun createWithContentAndLinks(
         id: NoteId,
         title: String,
         bodyMarkdown: String,
         bodyHtml: String,
-    ): Result<NoteId> {
+        outgoingLinks: List<String>,
+        taskId: com.singularity.todo.feature.tasks.domain.model.TaskId?,
+    ): Result<Unit> {
         createCalls += 1
         if (createDelayMs > 0L) {
             delay(createDelayMs)
         }
-        return super.createWithContent(id, title, bodyMarkdown, bodyHtml)
+        return super.createWithContentAndLinks(
+            id = id,
+            title = title,
+            bodyMarkdown = bodyMarkdown,
+            bodyHtml = bodyHtml,
+            outgoingLinks = outgoingLinks,
+            taskId = taskId,
+        )
     }
 }

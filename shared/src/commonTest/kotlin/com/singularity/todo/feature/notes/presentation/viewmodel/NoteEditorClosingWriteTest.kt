@@ -394,6 +394,90 @@ class NoteEditorClosingWriteTest {
         }
 
     /**
+     * A closing write that fails stores nothing.
+     *
+     * The writer's rule is that **a failed write stored nothing**: the seal the
+     * closing write puts up is rolled back when the write fails, because the editor
+     * stays open and the autosave of the text the user still sees has to be allowed
+     * to run. That rule only holds when the write is atomic.
+     *
+     * The note's text and its outgoing links were two writes, so a failure of the
+     * second left the first committed — and a write queued behind the closing write
+     * then put an older text over the text the failed write had committed. The write
+     * is one transaction now, so a failure stores nothing at all.
+     *
+     * The scenario is the reviewer's: the closing write runs, the user types while it
+     * runs, the autosave of that newer text queues behind it, and the closing
+     * write's links fail.
+     */
+    @Test
+    fun `a failed closing write stores nothing and the write behind it keeps the newer text`() =
+        runTest {
+            val notesRepo = ScriptedNotesRepository()
+            notesRepo.seed(testNote)
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val events = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events.collect { events += it }
+                }
+            runCurrent()
+
+            vm.openEditor(testNote.id.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            // The user types; the debounce has not fired yet.
+            vm.onIntent(NotesEditorIntent.EditBody("<p>first</p>"))
+            runCurrent()
+
+            // The editor closes. The closing write takes the writer's lock and waits
+            // in the repository — so the debounce can fire while it runs.
+            notesRepo.gate = CompletableDeferred()
+            vm.closeEditor()
+            runCurrent()
+            notesRepo.writeStarted.await()
+
+            // The user types again while the closing write is in flight. The closing
+            // write carries the older snapshot; the autosave of the newer text is
+            // queued behind it.
+            vm.onIntent(NotesEditorIntent.EditBody("<p>second</p>"))
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            // The closing write fails: its outgoing links cannot be written.
+            notesRepo.failNextWrite = true
+            notesRepo.gate?.complete(Unit)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertTrue(
+                "<p>first</p>" !in notesRepo.storedBodies,
+                "the failed write stored nothing: the text it carried never reached the store",
+            )
+            assertTrue(
+                events.none { it is NotesUiEvent.NavigateBack },
+                "the editor must not leave over a write that failed",
+            )
+            assertTrue(
+                events.any { it is NotesUiEvent.SaveFailed },
+                "the failed write is reported to the user",
+            )
+
+            // The queued autosave ran after the failed closing write: the editor
+            // stayed open, so the writer stayed open too, and the text the user
+            // still sees reached the store.
+            assertEquals(
+                "<p>second</p>",
+                notesRepo.notes[testNote.id.value]?.bodyHtml,
+                "the text the user sees is not lost",
+            )
+            job.cancel()
+        }
+
+    /**
      * A second note with the same text is not settled by the first note's closing write.
      *
      * The closing write compares the draft it wrote with the draft on screen to decide
@@ -460,15 +544,102 @@ private class BlockingNotesRepository : FakeNotesRepository() {
     /** The titles that reached the repository, in the order they arrived. */
     val writes = mutableListOf<String>()
 
+    override suspend fun updateContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+    ): Result<Unit> {
+        writes += title
+        writeStarted.complete(Unit)
+        gate?.await()
+        return super.updateContentAndLinks(
+            id = id,
+            title = title,
+            bodyMarkdown = bodyMarkdown,
+            bodyHtml = bodyHtml,
+            outgoingLinks = outgoingLinks,
+        )
+    }
+}
+
+/**
+ * A notes repository whose writes can be held at a gate and whose outgoing links can
+ * fail.
+ *
+ * It records the texts that reached the store, so a test can tell a write that
+ * **stored** something from a write that failed.
+ *
+ * The two write shapes are both modelled, and they differ in exactly the way the fix
+ * is about:
+ *
+ * - [updateContentAndLinks] is one transaction: the links write failing rolls the
+ *   content write back, so nothing lands.
+ * - [updateContent] followed by [setOutgoingLinks] is the shape the editor used
+ *   before: the content lands, and only then does the links write fail.
+ *
+ * A test that asserts that a failed write stored nothing therefore fails when the
+ * editor goes back to the two-write shape — the fake stores the content first, and
+ * the store holds a text the failed write was supposed to leave behind.
+ */
+private class ScriptedNotesRepository : FakeNotesRepository() {
+    /** Holds a write until the test releases it. */
+    var gate: CompletableDeferred<Unit>? = null
+
+    /** Completes when a write reaches the repository. */
+    val writeStarted = CompletableDeferred<Unit>()
+
+    /** Whether the next write fails on its outgoing links. */
+    var failNextWrite: Boolean = false
+
+    /** The texts that reached the store, in the order they arrived. */
+    val storedBodies = mutableListOf<String>()
+
+    override suspend fun updateContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+    ): Result<Unit> {
+        writeStarted.complete(Unit)
+        gate?.await()
+        if (failNextWrite) {
+            // The transaction rolls back: the text does not reach the store.
+            failNextWrite = false
+            return Result.failure(IllegalStateException("links are down"))
+        }
+        storedBodies += bodyHtml
+        return super.updateContentAndLinks(
+            id = id,
+            title = title,
+            bodyMarkdown = bodyMarkdown,
+            bodyHtml = bodyHtml,
+            outgoingLinks = outgoingLinks,
+        )
+    }
+
     override suspend fun updateContent(
         id: NoteId,
         title: String,
         bodyMarkdown: String,
         bodyHtml: String,
     ): Result<Unit> {
-        writes += title
         writeStarted.complete(Unit)
         gate?.await()
+        storedBodies += bodyHtml
         return super.updateContent(id, title, bodyMarkdown, bodyHtml)
+    }
+
+    override suspend fun setOutgoingLinks(
+        id: NoteId,
+        links: List<String>,
+    ): Result<Unit> {
+        if (failNextWrite) {
+            failNextWrite = false
+            return Result.failure(IllegalStateException("links are down"))
+        }
+        return super.setOutgoingLinks(id, links)
     }
 }

@@ -630,6 +630,14 @@ internal class NoteEditor(
  * where "what a save writes" is decided. It is a file-level extension because the
  * autosave lambda is a constructor argument: it cannot reach `this` before the
  * superclass call.
+ *
+ * The write is **one transaction**: the content and the outgoing links are written by a
+ * single repository call. They were two calls, and a failure of the second left the
+ * first committed — so a failed write had stored something after all, and the writer's
+ * rule that a failed write stored nothing was false. A write queued behind the closing
+ * write could then put older text back into the store, over a text that had been
+ * committed. One call makes the rule true again: either the note holds the new text and
+ * its links, or it holds neither.
  */
 internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Either<AppError, Unit> {
     val noteId = NoteId.fromString(draft.id)
@@ -644,35 +652,40 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
     // so it knows — and the bookkeeping is keyed by the note's id, so a creation
     // that completes late marks its own note and not the one being edited now.
     val isCreate = draft.isNew && draft.id !in createdNoteIds
+    // The outgoing links are extracted from the rendered HTML and written with the
+    // content, in one transaction. This is the write path for the backlinks feature:
+    // without it, outgoing_links is never written and [[note://...]] / [[task://...]]
+    // links are dead.
+    //
+    // They are not synced — no DocType describes them, see SyncedWriteEnqueuesTest —
+    // so a failure here loses the column locally and there is no later reconciliation
+    // that would notice. That is why the write is one transaction and not two: the
+    // text and its links are one fact, and half of it is a note with dead backlinks.
+    val linkUrls = NoteContentMapper.outgoingLinkUrls(draft.html.value)
     val written =
         if (isCreate) {
-            val taskId = draft.taskId
-            if (taskId != null) {
-                repo.createForTask(
-                    id = noteId,
-                    taskId = taskId,
-                    title = draft.title.value,
-                    bodyMarkdown = "",
-                    bodyHtml = draft.html.value,
-                )
-            } else {
-                repo.createWithContent(
-                    id = noteId,
-                    title = draft.title.value,
-                    bodyMarkdown = "",
-                    bodyHtml = draft.html.value,
-                )
-            }
-        } else {
-            repo.updateContent(
+            repo.createWithContentAndLinks(
                 id = noteId,
                 title = draft.title.value,
                 bodyMarkdown = "",
                 bodyHtml = draft.html.value,
+                outgoingLinks = linkUrls,
+                taskId = draft.taskId,
+            )
+        } else {
+            repo.updateContentAndLinks(
+                id = noteId,
+                title = draft.title.value,
+                bodyMarkdown = "",
+                bodyHtml = draft.html.value,
+                outgoingLinks = linkUrls,
             )
         }
     // The repository reports a failure as a failed Result — it does not throw — so
     // the failure becomes a Left here instead of an exception that would be lost.
+    // The transaction rolled back, so the store holds nothing of this write: the
+    // text the user still sees is still theirs, and the next back press writes it
+    // again.
     val writeFailure = written.exceptionOrNull()
     if (writeFailure != null) {
         return Either.Left(AppError.Persistence(writeFailure.toMessage(), code = "notes.editor.persist_failed"))
@@ -682,21 +695,6 @@ internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Eithe
     // write. It is keyed by the note's id, so it marks this note and no other.
     if (isCreate) {
         createdNoteIds += draft.id
-    }
-    // Extract outgoing links from the rendered HTML and persist them.
-    // This is the write path for the backlinks feature: without this, outgoing_links
-    // is never written and [[note://...]] / [[task://...]] links are dead.
-    //
-    // Reported the same way as the write above, and for the same reason: without it
-    // a save reported success while the backlinks feature silently did nothing,
-    // which is the exact failure this comment claims to prevent. Outgoing links are
-    // not synced — no DocType describes them, see SyncedWriteEnqueuesTest — so a
-    // failure here loses the column locally and there is no later reconciliation
-    // that would notice.
-    val linkUrls = NoteContentMapper.outgoingLinkUrls(draft.html.value)
-    val linkFailure = repo.setOutgoingLinks(noteId, linkUrls).exceptionOrNull()
-    if (linkFailure != null) {
-        return Either.Left(AppError.Persistence(linkFailure.toMessage(), code = "notes.editor.persist_failed"))
     }
     return Either.Right(Unit)
 }

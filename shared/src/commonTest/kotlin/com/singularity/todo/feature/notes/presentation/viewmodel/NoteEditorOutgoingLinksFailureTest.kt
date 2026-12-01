@@ -41,13 +41,16 @@ import kotlin.time.Clock
  * `NoteEditor.persist` ends by writing the note's outgoing links, under a comment
  * naming that line as *the write path for the backlinks feature*: without it,
  * `outgoing_links` is never written and every `[[note://…]]` / `[[task://…]]` link in
- * the note is dead. Two lines above, `createWithContent` and `updateContent` are
- * unwrapped with `.getOrThrow()`. The link write was not, and its `Result` went
- * nowhere.
+ * the note is dead. The content write was unwrapped with `.getOrThrow()`. The link
+ * write was not, and its `Result` went nowhere.
  *
  * So a save could report itself successful, the user saw their note saved, and the
  * backlinks feature silently did nothing — with the comment above the line asserting
  * the opposite of what the line guarantees.
+ *
+ * The links travel with the text now: one write carries both, in one transaction. A
+ * write that cannot write the links therefore stores **nothing** — and the save has
+ * to say so. That report is what this control holds.
  *
  * ## What this is not
  *
@@ -125,25 +128,38 @@ class NoteEditorOutgoingLinksFailureTest {
     }
 
     /**
-     * Counts the link writes instead of only refusing them.
+     * Counts the writes that carry the outgoing links instead of only refusing them.
      *
      * The override alone cannot distinguish "the save failed and nobody said so" from
      * "the save never reached the link write" — both leave the caller with no error. The
      * count separates them, and it is why the probe existed at all.
+     *
+     * The links travel with the note's text now: one write carries both, and it is one
+     * transaction. A write that cannot write the links therefore stores **nothing**,
+     * and the save reports the failure.
      */
     private class CountingNotesRepository : FakeNotesRepository() {
         var linkWrites: Int = 0
         var rejectLinkWrites: Boolean = false
 
-        override suspend fun setOutgoingLinks(
+        override suspend fun updateContentAndLinks(
             id: NoteId,
-            links: List<String>,
+            title: String,
+            bodyMarkdown: String,
+            bodyHtml: String,
+            outgoingLinks: List<String>,
         ): Result<Unit> {
             linkWrites++
             return if (rejectLinkWrites) {
                 Result.failure(IllegalStateException("read-only column"))
             } else {
-                super.setOutgoingLinks(id, links)
+                super.updateContentAndLinks(
+                    id = id,
+                    title = title,
+                    bodyMarkdown = bodyMarkdown,
+                    bodyHtml = bodyHtml,
+                    outgoingLinks = outgoingLinks,
+                )
             }
         }
     }
