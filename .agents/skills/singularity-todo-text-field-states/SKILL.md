@@ -209,6 +209,16 @@ but only when the upstream is *behind* (its value is one the field pushed). An u
 that changed from the outside — a discarded draft, a cleared query — is ahead, and the
 text on screen is the text that was discarded; pushing it back would resurrect it.
 
+**The on-demand flush is guarded the same way, with the same blind spot closed.** A screen that
+writes what the field holds (a save, a send, a close) asks the bridge to push *now*, and the
+bridge pushes only when the field is **ahead** — it holds what the upstream does not. A field
+that is **behind** (the upstream replaced the value and the field has not taken it yet) is not
+pushed: that would undo the replacement, and a cleared draft would come back. The upstream→field
+pull is an *effect*, so a screen's write can land in the window before it runs — the blind spot an
+owned source closes with its count, and a static source closes with the upstream's own movement
+(a value the upstream holds that it did not hold before, and that the field never pushed, is one
+it wrote itself).
+
 **The price of the flush is one character, in the rarest case, and it is accepted.** A
 field whose upstream has received *no* push at all — the user typed one character and left
 in the same frame — has an upstream value the field never pushed, so the flush declines and

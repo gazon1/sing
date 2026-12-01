@@ -257,4 +257,63 @@ class TextFieldStateBridgeTest {
             ),
         )
     }
+
+    @Test
+    fun aStaticUpstreamThatWroteTheValueLeavesTheFieldBehind() {
+        // A static upstream has no count to declare a replacement with, so the bridge
+        // watches the upstream's own value: it holds something the field never pushed,
+        // and it did not hold it before — the upstream wrote it itself.
+        assertTrue(
+            isStaticReplacementPending(
+                externalText = "",
+                lastExternalText = "abc",
+                pushedValues = listOf("abc"),
+            ),
+        )
+    }
+
+    @Test
+    fun aStaticUpstreamThatEchoesAPushIsNotAReplacement() {
+        // The upstream holds a value the field pushed: that is the echo of a push, or an
+        // upstream that lags behind. The field is ahead, not behind.
+        assertFalse(
+            isStaticReplacementPending(
+                externalText = "abc",
+                lastExternalText = "",
+                pushedValues = listOf("abc"),
+            ),
+        )
+    }
+
+    @Test
+    fun aStaticUpstreamThatHasNotMovedIsNotAReplacement() {
+        // The upstream still holds what it held: the field holds the pending edit, and
+        // that edit is what the flush has to send.
+        assertFalse(
+            isStaticReplacementPending(
+                externalText = "abc",
+                lastExternalText = "abc",
+                pushedValues = listOf("abc"),
+            ),
+        )
+    }
+
+    @Test
+    fun onDemandFlushDeclinesWhileAStaticUpstreamHoldsAReplacement() {
+        // The race the flush has to lose: the upstream cleared the draft from the outside,
+        // the field has not taken the new value yet, and the flush would push the text
+        // that was thrown away.
+        assertFalse(
+            shouldFlushOnDemand(
+                fieldText = "abc",
+                externalText = "",
+                isRewritePending =
+                    isStaticReplacementPending(
+                        externalText = "",
+                        lastExternalText = "abc",
+                        pushedValues = listOf("abc"),
+                    ),
+            ),
+        )
+    }
 }

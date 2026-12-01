@@ -36,8 +36,15 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
 - The handle is the screen's to hold. The screen that writes — saves, sends,
   submits, closes that write — keeps the handle and calls `flush()` before the
   write.
-- The flush is guarded the way the dispose-flush is: the upstream must be behind,
-  and a pending rewrite is not pushed.
+- The flush is guarded by **who is ahead**. A field that holds what the upstream does
+  not is ahead: its text is the pending edit, and the flush sends it. A field that
+  holds less than the upstream is behind: the upstream replaced the value and the
+  field has not taken it yet, and pushing what the field holds would undo the
+  replacement — a cleared draft comes back. An **owned** source declares the
+  replacement with its count of replacements; a **static** source has no count, so
+  the bridge recognises the replacement from the upstream's own movement: a value
+  the upstream holds that it did not hold before, and that the field never pushed,
+  is one the upstream wrote itself.
 
 ## Consequences
 
@@ -47,6 +54,15 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   handle.
 - `TextFieldStateBridgeUiTest` pins that the flush pushes what the field holds —
   on an owned source and on a static one.
+- A static upstream that is replaced from the outside is recognised by its own
+  value, so a flush in the window before the field has taken the replacement
+  declines instead of pushing the field's stale text back. The window is the
+  reason the recognition lives in the bridge: the upstream→field pull is an
+  effect, and a screen's write can land before it runs. `a_flush_does_not_push_a_cleared_static_upstream`
+  pins it.
+- The recognition cannot tell an upstream that replaced the value with a text the
+  field pushed *earlier* from an upstream that lags behind. The lagging case wins,
+  the same trade-off the owned source solves with its count.
 
 ## Links
 

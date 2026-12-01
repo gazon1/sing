@@ -3,6 +3,7 @@ package com.singularity.todo.core.ui.textfields
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -334,6 +335,38 @@ class TextFieldStateBridgeUiTest {
             }
         }
 
+    /**
+     * The flush must not push a value the upstream cleared from the outside.
+     *
+     * The window is the one between the upstream's write and the bridge's own effect:
+     * the upstream holds the new value, the field still shows the old text, and the
+     * screen writes what the field holds. A flush that pushed the field's text would
+     * hand the upstream back the value it threw away — and a ViewModel that takes the
+     * write would keep it.
+     */
+    @Test
+    fun a_flush_does_not_push_a_cleared_static_upstream() =
+        runIsolatedComposeTest {
+            val upstream = Upstream(initial = "abc")
+            val flush = TextFieldFlush()
+            setContent {
+                // The screen writes what the field holds as soon as the upstream's value
+                // changes. The effect sits outside the bridge, so it runs before the
+                // bridge's own effect has taken the new value — the window the race is in.
+                val value = upstream.value
+                LaunchedEffect(value) { flush.flush() }
+                BridgeField(upstream, tag = STATIC_FIELD, flush = flush)
+            }
+
+            waitForIdle()
+            upstream.rewrite("")
+            waitForIdle()
+
+            assert(upstream.writes.none { it == "abc" }) {
+                "the text the upstream cleared must not be pushed back to it, writes: ${upstream.writes}"
+            }
+        }
+
     @Test
     fun a_rewrite_that_lands_on_a_value_the_field_produced_reaches_the_field_only_for_an_owned_source() =
         runIsolatedComposeTest {
@@ -385,6 +418,9 @@ class TextFieldStateBridgeUiTest {
         var value: String by mutableStateOf(initial)
 
         var pushes: Int = 0
+
+        /** The texts the field wrote to this upstream, in order. */
+        val writes: MutableList<String> = mutableListOf()
 
         /**
          * The value as the field's source.
@@ -446,6 +482,7 @@ class TextFieldStateBridgeUiTest {
                 source = upstream.source,
                 onTextChanged = { newText ->
                     upstream.pushes++
+                    upstream.writes += newText
                     upstream.rewrite(newText)
                 },
                 flush = flush,

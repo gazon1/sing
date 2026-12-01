@@ -134,6 +134,36 @@ internal fun shouldFlushOnDispose(
 ): Boolean = shouldPushFieldText(fieldText, externalText) && externalText in pushedValues
 
 /**
+ * Decides whether a static upstream replaced the value and the field has not taken it yet.
+ *
+ * A static source carries no count of the replacements, so the replacement is recognised
+ * from the upstream's own movement: the value the bridge last saw it hold, and the values
+ * the field pushed.
+ *
+ * - **The upstream still holds what it held** → the field is *ahead*: what it holds is the
+ *   pending edit, and the flush must send it.
+ * - **The upstream holds a value the field pushed** → that is the echo of a push, or an
+ *   upstream that lags behind. Either way the field is not behind.
+ * - **Anything else** → the upstream wrote the value itself — a cleared draft, a discarded
+ *   query. The field has not taken it yet: it is *behind*, and pushing what it holds would
+ *   undo the replacement.
+ *
+ * The one case this cannot tell is an upstream that replaced the value with a text the field
+ * pushed earlier: from the field's side that is the same as a lagging upstream, and the
+ * lagging case wins — the same trade-off the owned source solves with its count.
+ *
+ * @param externalText the upstream value.
+ * @param lastExternalText the value the bridge last saw the upstream hold.
+ * @param pushedValues the texts the field pushed upstream, oldest first.
+ * @return `true` when the upstream replaced the value and the field has not taken it yet.
+ */
+internal fun isStaticReplacementPending(
+    externalText: String,
+    lastExternalText: String,
+    pushedValues: List<String>,
+): Boolean = externalText != lastExternalText && pushedValues.none { it == externalText }
+
+/**
  * Decides whether a bridged field's text must be pushed upstream **now**.
  *
  * The bridge's own push is asynchronous: the text is observed, so it lands a beat
@@ -147,7 +177,9 @@ internal fun shouldFlushOnDispose(
  * - **Did the upstream replace the value?** Then the field is behind, and pushing
  *   what it holds would undo the replacement. The owner says so with the count of
  *   replacements, and the field reads it: a count that moved while the field still
- *   holds the old text means the replacement has not reached the field yet.
+ *   holds the old text means the replacement has not reached the field yet. A static
+ *   upstream has no count, so its replacement is recognised from the upstream's own
+ *   movement instead — see [isStaticReplacementPending].
  *
  * Everything else is a pending edit — the upstream is behind, the field holds
  * something the upstream does not — and it goes out now.
@@ -205,6 +237,15 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
     /** The last text the field held, seed included. */
     var lastEmitted: String = initialText
 
+    /**
+     * The last value the upstream was observed to hold.
+     *
+     * A static upstream carries no count of the replacements, so the bridge watches the
+     * upstream's own value: a value the upstream does not hold any more is one it wrote
+     * itself — the echo of a push, or a replacement from the outside.
+     */
+    var lastExternalText: String = initialText
+
     /** The texts the field pushed upstream, oldest first, bounded. */
     val pushedValues: MutableList<String> = mutableListOf()
 
@@ -253,6 +294,9 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
      * replacement. In every other moment the field is ahead: the upstream is the one
      * that is behind, and what the field holds is the pending edit.
      *
+     * A static upstream has no count to declare anything with, so its replacement is
+     * recognised from the upstream's own movement — see [isStaticReplacementPending].
+     *
      * @param fieldText the text the field currently holds.
      * @param externalText the upstream value.
      * @param revision the owner's count of the replacements, or `null` when the
@@ -274,7 +318,8 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
                 return true
             }
         }
-        return revision != null && revision != lastRevision
+        if (revision != null) return revision != lastRevision
+        return isStaticReplacementPending(externalText, lastExternalText, pushedValues)
     }
 }
 
@@ -392,12 +437,18 @@ fun rememberBridgedTextFieldState(
  * value once, or clears it — so the echo guard needs no lifting and there is no counter to
  * read.
  *
+ * A write from the outside is still a write: an upstream that clears its value leaves the
+ * field behind, and a flush in that window must not push the field's old text back — that
+ * would resurrect what was cleared. The bridge recognises the write from the upstream's own
+ * value, since there is no count to read.
+ *
  * @param source the upstream's value. Built by the owner.
  * @param onTextChanged invoked with the field text whenever the user edits it.
  * @param flush the handle the screen asks for an on-demand push through, or `null` when the
  *   screen does not write what the field holds. A screen that does — a save, a send, a close
  *   that writes — passes its handle here and flushes before the write; the bridge pushes
- *   what the field holds, guarded the same way the flush on dispose is guarded.
+ *   what the field holds, unless the upstream replaced the value and the field has not
+ *   taken it yet.
  * @return the [TextFieldState] to hand to the text field.
  * @see TextSource for the two shapes and why the question is a type.
  */
@@ -473,6 +524,10 @@ private fun rememberBridgedTextFieldState(
         if (isRewrite) {
             history.pendingRewriteText = null
         }
+        // The upstream's value has been seen: a static upstream has no count to declare a
+        // replacement with, so this is where the bridge learns that the upstream wrote the
+        // value itself.
+        history.lastExternalText = externalText
     }
 
     // The on-demand push. The screen that writes what the field holds asks for it
