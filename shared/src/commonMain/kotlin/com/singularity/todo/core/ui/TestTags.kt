@@ -1380,6 +1380,23 @@ object TestTags {
         /** The connect button in the not-yet-connected Google account section. */
         const val GOOGLE_CONNECT_BUTTON = "calendar_sync_google_connect_button"
 
+        /**
+         * The Google Cloud client id field.
+         *
+         * The field is what the user pastes the id into, and the save button writes what
+         * the field holds — so a test that wants to know whether the id reached the
+         * ViewModel needs to address the field.
+         */
+        const val GOOGLE_CLIENT_ID_INPUT = "calendar_sync_google_client_id_input"
+
+        /**
+         * The button that writes the client id into the secure store.
+         *
+         * The button is below the field and the panel scrolls, so a test needs a tag
+         * to scroll it into view rather than clicking a coordinate.
+         */
+        const val GOOGLE_CLIENT_ID_SAVE = "calendar_sync_google_client_id_save"
+
         /** The disconnect button once an account is connected. */
         const val GOOGLE_DISCONNECT_BUTTON = "calendar_sync_google_disconnect_button"
 
@@ -1427,6 +1444,22 @@ object TestTags {
          * from a Maestro flow.
          */
         const val SYSTEM_CALENDAR_APP_SECTION = "calendar_sync_system_calendar_app_section"
+    }
+
+    // ─── Attachment annotations ─────────────────────────────────────────────
+
+    object Annotation {
+        /** The start offset field of the annotation form. */
+        const val START_INPUT = "annotation_start_input"
+
+        /** The end offset field of the annotation form. */
+        const val END_INPUT = "annotation_end_input"
+
+        /** The quoted words field of the annotation form. */
+        const val QUOTE_INPUT = "annotation_quote_input"
+
+        /** The note field of the annotation form. */
+        const val NOTE_INPUT = "annotation_note_input"
     }
 
     // ─── Onboarding ──────────────────────────────────────────────────────────

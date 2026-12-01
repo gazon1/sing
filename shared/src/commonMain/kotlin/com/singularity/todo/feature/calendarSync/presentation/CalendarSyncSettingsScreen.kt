@@ -503,7 +503,8 @@ private fun GoogleClientIdSection(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
+                    .padding(top = 8.dp)
+                    .testTag(TestTags.CalendarSync.GOOGLE_CLIENT_ID_INPUT),
         )
         Button(
             // The save writes the draft, and the draft is fed by the field's push:
@@ -517,7 +518,10 @@ private fun GoogleClientIdSection(
                 clientIdState.text
                     .toString()
                     .isNotBlank(),
-            modifier = Modifier.padding(top = 8.dp),
+            modifier =
+                Modifier
+                    .padding(top = 8.dp)
+                    .testTag(TestTags.CalendarSync.GOOGLE_CLIENT_ID_SAVE),
         ) {
             Text("Save client id")
         }

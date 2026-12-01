@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,6 +35,7 @@ import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationId
 import com.singularity.todo.core.attachments.annotation.TextRange
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.IntentActions
+import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
@@ -265,27 +267,27 @@ private fun AnnotationEditorForm(
                 label = { Text("Start") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.START_INPUT),
             )
             OutlinedTextField(
                 state = endState,
                 label = { Text("End") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.END_INPUT),
             )
         }
         if (!isEditing) {
             OutlinedTextField(
                 state = quoteState,
                 label = { Text("Selected text") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.QUOTE_INPUT),
             )
         }
         OutlinedTextField(
             state = noteState,
             label = { Text("Note") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.NOTE_INPUT),
         )
         AnnotationEditorActions(
             onSave = {

@@ -81,6 +81,49 @@ class TaskDescriptionFieldFlowTest {
             )
         }
 
+    /**
+     * The last character typed reaches the task that was created.
+     *
+     * The bridge pushes a field's text upstream asynchronously, so the Save press and the
+     * keystroke before it can land in the same frame. The create screen flushes both fields
+     * before it saves — that is what makes the created task carry the last character
+     * instead of the text as it stood a beat earlier.
+     */
+    @Test
+    fun the_last_character_typed_reaches_the_created_task() =
+        runDesktopAppTest(checkA11y = true) { koin ->
+            tapTab("Inbox")
+            clickContentDescription(DesktopShell.FAB_ADD_TASK)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            typeIntoTag(TestTags.TASK_EDITOR_TITLE_INPUT, "Buy mil")
+            typeIntoTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT, "Two lite")
+            // The last characters, typed at the caret, and the save in the same breath.
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT).performTextInput("k")
+            awaitTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT).performTextInput("rs")
+            awaitTag(TestTags.TASK_EDITOR_SAVE).performClick()
+
+            var lastSeen: Task? = null
+            val saved =
+                withContext(Dispatchers.Default) {
+                    withTimeoutOrNull(10.seconds) {
+                        koin
+                            .get<TaskRepository>()
+                            .observeAll()
+                            .map { tasks ->
+                                tasks.firstOrNull { it.title == "Buy milk" }.also { lastSeen = it }
+                            }.firstOrNull { task ->
+                                task?.title == "Buy milk" && task.description == "Two liters"
+                            }
+                    }
+                }
+            assertTrue(
+                saved != null,
+                "the last character did not reach the task; the task held " +
+                    "${lastSeen?.title} / ${lastSeen?.description}",
+            )
+        }
+
     @Test
     fun the_detail_shows_the_saved_description_until_it_is_tapped() =
         runDesktopAppTest(checkA11y = true) {
