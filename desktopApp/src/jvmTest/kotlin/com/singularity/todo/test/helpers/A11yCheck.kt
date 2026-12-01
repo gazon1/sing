@@ -184,8 +184,9 @@ private fun SemanticsNode.isUnlabelledClickable(): Boolean {
     // as an edit box with its value, and its OnClick is the focus/selection
     // affordance Compose adds to every TextField — not a control with no name.
     // Without this exclusion every screen with an input fails the check.
-    val isEditable = config.getOrNull(SemanticsProperties.EditableText) != null ||
-        config.getOrNull(SemanticsProperties.IsEditable) == true
+    val isEditable =
+        config.getOrNull(SemanticsProperties.EditableText) != null ||
+            config.getOrNull(SemanticsProperties.IsEditable) == true
     if (config.getOrNull(SemanticsActions.OnClick) == null) return false
     if (isEditable) return false
     // A link inside a text is named by the text it lies in — same reasoning as
