@@ -35,6 +35,12 @@ import androidx.compose.ui.test.ExperimentalTestApi
  * rule is generic, not a list of known offenders; see
  * `feature/flows/A11yVisibilityRuleTest.kt`.
  *
+ * Two nodes are never counted as unnamed buttons, because something else names
+ * them: an **editable field** (a screen reader announces it as an edit box with
+ * its value) and a **link inside a text** (the words of the link belong to the
+ * text node around it). The link rule is proven in
+ * `feature/flows/A11yLinkRuleTest.kt`.
+ *
  * ## Why it lives in the harness
  *
  * A JUnit `AfterEachCallback` runs after the Compose test has torn its scene
@@ -174,14 +180,44 @@ private fun SemanticsNode.isVisibleIn(root: SemanticsNode): Boolean {
 }
 
 private fun SemanticsNode.isUnlabelledClickable(): Boolean {
-    if (config.getOrNull(SemanticsActions.OnClick) == null) return false
     // An editable field is never an unnamed button. A screen reader announces it
     // as an edit box with its value, and its OnClick is the focus/selection
     // affordance Compose adds to every TextField — not a control with no name.
     // Without this exclusion every screen with an input fails the check.
-    if (config.getOrNull(SemanticsProperties.EditableText) != null) return false
-    if (config.getOrNull(SemanticsProperties.IsEditable) == true) return false
+    val isEditable =
+        config.getOrNull(SemanticsProperties.EditableText) != null ||
+            config.getOrNull(SemanticsProperties.IsEditable) == true
+    if (config.getOrNull(SemanticsActions.OnClick) == null) return false
+    if (isEditable) return false
+    // A link inside a text is named by the text it lies in — same reasoning as
+    // the editable field above, one step further out.
+    if (isLinkNamedByOwnText()) return false
     return labelKind().isEmpty()
+}
+
+/**
+ * Whether this node is a link drawn over a range of a text that names it.
+ *
+ * Compose lays a link over its range as a **child** node with an `OnClick` of its
+ * own, and that child carries no text of its own: the words of the link belong to
+ * the parent text node, which is where a screen reader reads them from. The link
+ * node is marked with [SemanticsProperties.LinkTestMarker] — the only marker
+ * Compose puts on it — so that is what identifies it here.
+ *
+ * The text that names the link is the link's **own** parent: that is the text node
+ * the link was drawn over, and the words the screen reader reads for it. The check
+ * therefore looks at the parent alone and does not walk further up the tree: a
+ * label that belongs to some other element higher up — a screen title, a card
+ * that merged an unrelated text into itself — names that element and not this
+ * link, and letting it stand in for the link's own name would hide a link that
+ * announces nothing.
+ *
+ * A link whose parent publishes no text of its own is still reported: nothing
+ * announces it, and that is the case the check is for.
+ */
+private fun SemanticsNode.isLinkNamedByOwnText(): Boolean {
+    if (config.getOrNull(SemanticsProperties.LinkTestMarker) == null) return false
+    return parent?.config?.getOrNull(SemanticsProperties.Text)?.any { it.isNotBlank() } == true
 }
 
 /**

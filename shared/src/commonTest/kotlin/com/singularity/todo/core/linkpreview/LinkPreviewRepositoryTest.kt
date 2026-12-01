@@ -48,12 +48,22 @@ class LinkPreviewRepositoryTest {
         val requested = mutableListOf<String>()
         var failWith: PreviewFetchException? = null
 
+        /**
+         * When an address has one here, its page fetch waits for it.
+         *
+         * The moment before the answer is the only way to see what the repository does
+         * while a fetch is on the wire — a stale card still on screen, a second caller
+         * joining, a third address waiting its turn.
+         */
+        val holds = mutableMapOf<String, CompletableDeferred<Unit>>()
+
         override suspend fun fetch(
             url: String,
             maxBytes: Int,
             kind: FetchKind,
         ): FetchedPage {
             requested += url
+            if (kind == FetchKind.Html) holds[url]?.await()
             failWith?.let { throw it }
             val bytes =
                 when (kind) {
@@ -361,5 +371,158 @@ class LinkPreviewRepositoryTest {
 
             assertTrue(owner.await() is LinkPreviewState.Ready)
             assertEquals(1, pageFetches, "the owner's fetch must survive a waiter giving up")
+        }
+
+    @Test
+    fun `a live waiter takes the fetch over when the owner is cancelled`() =
+        runTest {
+            // The owner is the coroutine that holds the fetch. When it dies — a screen
+            // closed mid-request, a scope torn down — the waiters are still there, and
+            // the one answer they need is the one nobody is fetching any more. A waiter
+            // that inherits the owner's cancellation answers nothing at all, and the
+            // card never appears.
+            val source = FakeSource(mapOf(url to html))
+            val gate = CompletableDeferred<Unit>()
+            source.holds[url] = gate
+            val repo = repository(source, dispatcher = StandardTestDispatcher(testScheduler))
+            val owner = async { repo.refresh(url) }
+            runCurrent()
+            val waiter = async { repo.refresh(url) }
+            runCurrent()
+
+            owner.cancel()
+            runCurrent()
+
+            // The owner is gone and the waiter is alive: the work is the waiter's now.
+            gate.complete(Unit)
+            runCurrent()
+
+            assertTrue(
+                waiter.await() is LinkPreviewState.Ready,
+                "a live waiter must take the fetch over rather than inherit the owner's cancellation",
+            )
+        }
+
+    @Test
+    fun `a refresh after every caller gave up starts a new fetch`() =
+        runTest {
+            // Both callers are gone, so nobody is waiting for an answer any more. The
+            // in-flight entry must not survive them: a leftover entry is a flight whose
+            // owner is dead, and the next caller would wait on it forever.
+            val source = FakeSource(mapOf(url to html))
+            val gate = CompletableDeferred<Unit>()
+            source.holds[url] = gate
+            val repo = repository(source, dispatcher = StandardTestDispatcher(testScheduler))
+            val owner = async { repo.refresh(url) }
+            runCurrent()
+            val waiter = async { repo.refresh(url) }
+            runCurrent()
+
+            owner.cancel()
+            waiter.cancel()
+            runCurrent()
+
+            gate.complete(Unit)
+            val later = async { repo.refresh(url) }
+            runCurrent()
+
+            assertTrue(
+                later.await() is LinkPreviewState.Ready,
+                "a dead flight must not be left behind for the next caller to wait on",
+            )
+        }
+
+    @Test
+    fun `two addresses are on the wire at the same time`() =
+        runTest {
+            // One address must not queue behind another. The lock that guards the
+            // in-flight map may be held while the map is read, but never while a page
+            // is being fetched — a global lock over the I/O would make every preview
+            // wait for every other one.
+            val other = "https://example.org/other"
+            val source = FakeSource(mapOf(url to html, other to html))
+            val gates = mapOf(url to CompletableDeferred<Unit>(), other to CompletableDeferred<Unit>())
+            var onTheWire = 0
+            var peak = 0
+            val slow =
+                object : PageSource {
+                    override suspend fun fetch(
+                        url: String,
+                        maxBytes: Int,
+                        kind: FetchKind,
+                    ): FetchedPage {
+                        if (kind == FetchKind.Html) {
+                            onTheWire++
+                            peak = maxOf(peak, onTheWire)
+                            gates.getValue(url).await()
+                            onTheWire--
+                        }
+                        return source.fetch(url, maxBytes, kind)
+                    }
+                }
+            val repo = repository(slow, dispatcher = StandardTestDispatcher(testScheduler))
+            val first = async { repo.refresh(url) }
+            val second = async { repo.refresh(other) }
+            runCurrent()
+
+            assertEquals(2, peak, "a second address must not wait for the first one's page")
+
+            gates.getValue(url).complete(Unit)
+            gates.getValue(other).complete(Unit)
+            runCurrent()
+            assertTrue(first.await() is LinkPreviewState.Ready)
+            assertTrue(second.await() is LinkPreviewState.Ready)
+        }
+
+    @Test
+    fun `a failed fetch can be tried again`() =
+        runTest {
+            // A page that could not be read is not a cached answer, so the next attempt
+            // has to reach the network again. A failure that poisoned the address would
+            // leave the card missing for good, long after the site came back.
+            val source = FakeSource(mapOf(url to html))
+            val repo = repository(source)
+            source.failWith = PreviewFetchException("offline")
+            assertEquals(LinkPreviewState.Unavailable, repo.refresh(url))
+
+            source.failWith = null
+            assertTrue(
+                repo.refresh(url) is LinkPreviewState.Ready,
+                "a failed fetch must not poison the next attempt",
+            )
+        }
+
+    @Test
+    fun `a stale entry stays on screen while its refresh is on the wire`() =
+        runTest {
+            // A site that is briefly unreachable must not blank a card that was
+            // working: the stale entry stays until the refresh answers, and the new
+            // page's own title is what replaces it.
+            val pages = mutableMapOf(url to html)
+            val source = FakeSource(pages)
+            val cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock)
+            val repo = repository(source, cache = cache, dispatcher = StandardTestDispatcher(testScheduler))
+            repo.refresh(url)
+            runCurrent()
+
+            // Six hours later the entry is stale, and the page answers with a new title.
+            clock.advance(kotlin.time.Duration.parse("7h"))
+            pages[url] = html.replace("The page title", "The new title")
+            val gate = CompletableDeferred<Unit>()
+            source.holds[url] = gate
+
+            val pending = async { repo.refresh(url) }
+            runCurrent()
+
+            val shown = repo.observe(url).first()
+            assertTrue(shown is LinkPreviewState.Ready, "the stale entry is still an entry")
+            assertEquals("The page title", (shown as LinkPreviewState.Ready).preview.title)
+
+            gate.complete(Unit)
+            runCurrent()
+
+            val answer = pending.await()
+            assertTrue(answer is LinkPreviewState.Ready)
+            assertEquals("The new title", (answer as LinkPreviewState.Ready).preview.title)
         }
 }
