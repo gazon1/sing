@@ -226,6 +226,11 @@ class LinkPreviewCacheTest {
                 cache.imagePathOrNull(oldest),
                 "the image of an evicted entry must not survive it — an orphan file is shown as current",
             )
+            // The file itself, not only the reference to it.
+            assertFalse(
+                files.exists(cache.imagePath(oldest)),
+                "the image file of an evicted entry must be deleted, not only unreferenced",
+            )
         }
 
     @Test
@@ -257,6 +262,16 @@ class LinkPreviewCacheTest {
                 cache.imagePathOrNull(kept),
                 "another entry's image must survive the eviction of this one",
             )
+            // The file itself, not only the reference to it: an evicted picture left on
+            // disk is an orphan that nothing ever shows and nothing ever removes.
+            assertFalse(
+                files.exists(cache.imagePath(oldest)),
+                "the image file of an evicted entry must be deleted, not only unreferenced",
+            )
+            assertTrue(
+                files.exists(cache.imagePath(kept)),
+                "the image file of a live entry must survive the eviction of another one",
+            )
         }
 
     @Test
@@ -278,6 +293,15 @@ class LinkPreviewCacheTest {
             assertNotNull(
                 cache.imagePathOrNull(other),
                 "another entry's image must survive the replacement of this one",
+            )
+            // The file itself, not only the reference to it.
+            assertFalse(
+                files.exists(cache.imagePath(replaced)),
+                "the image file of a replaced entry must be deleted, not only unreferenced",
+            )
+            assertTrue(
+                files.exists(cache.imagePath(other)),
+                "the image file of another entry must survive the replacement of this one",
             )
         }
 
