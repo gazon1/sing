@@ -1972,6 +1972,68 @@ class SeparateGitDirPrimaryTest(MigrationFixture):
         )
 
 
+    def _assert_the_primary_was_repaired(self, result: subprocess.CompletedProcess) -> None:
+        self.assertNotIn(
+            'cannot be identified', result.stdout + result.stderr,
+            'the primary was refused although it stands right here: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'false', self._config_get(self._primary_config(), 'core.bare'),
+            'the primary was not given a bare flag of its own: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the extension was not switched on: '
+            f'{result.stdout}{result.stderr}',
+        )
+        status = subprocess.run(
+            ['git', '-C', str(self.repo), 'rev-parse', '--is-bare-repository'],
+            capture_output=True, text=True, env=self._env(),
+        )
+        self.assertEqual(
+            'false', status.stdout.strip(),
+            'the primary checkout does not work after the migration: '
+            f'{status.stdout}{status.stderr}',
+        )
+
+    def test_the_primary_checkout_repairs_the_corrupted_bare_flag(self):
+        """The refusal is about the UNKNOWN — and from the primary it is known.
+
+        The same repository, with the same corrupted `core.bare = true`, run
+        from the checkout it was created in: the primary IS visible from here,
+        so the main entry is identified, and the migration REPAIRS the flag
+        instead of refusing it.
+
+        This is the case the refusal must not swallow: a repair that is
+        refused from the primary is a repair that cannot be done at all.
+        """
+        result = self._run_setup_worktree(cwd=self.repo)
+
+        self.assertEqual(
+            0, result.returncode,
+            'the migration refused a repository it could decide: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_primary_was_repaired(result)
+
+    def test_the_doctor_repairs_the_corrupted_bare_flag_from_the_primary(self):
+        result = self._run_doctor('--fix', cwd=self.repo)
+
+        self._assert_the_primary_was_repaired(result)
+
+    def test_the_recipe_repairs_the_corrupted_bare_flag_from_the_primary(self):
+        result = self._run_recipe(cwd=self.repo)
+
+        self.assertEqual(
+            0, result.returncode,
+            'the recipe refused a repository it could decide: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_primary_was_repaired(result)
+
+
 class UnreadableWorktreeConfigTest(MigrationFixture):
     """A per-worktree config Git cannot read stops the migration.
 
