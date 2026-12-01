@@ -214,11 +214,19 @@ git_layout_config_bool_state() {
 # git_layout_config_bool_reason <config file> <section.key> — git's own words
 # about the value it could not read.
 #
-# A config file is read as a whole: one boolean value git cannot read makes
-# EVERY boolean key of that file unreadable, and git then names the value it
-# tripped over. So the reason is asked of git instead of being guessed here —
-# a reader that blames the key it asked for points the operator at a value
-# that is perfectly fine, while the broken one is one line further down.
+# The reason is asked of git instead of being guessed here: git names the
+# value in its own words ("bad boolean config value 'bogus' for
+# 'extensions.worktreeconfig'"), and the operator has to fix that value by
+# hand — a paraphrase of it would send them looking in the wrong place.
+#
+# The read is PER KEY, and the reason names that key's own value: `git
+# config --file <path> --type=bool --get <key>` converts only the key that was
+# asked for, so a broken boolean in ANOTHER key of the same file does not hide
+# this one (measured on git 2.56). Git in the REPOSITORY context reads the
+# whole config set and refuses every key when any boolean in it is broken — but
+# that context also reads the global and the system config, which are none of
+# this tooling's business; the read here touches exactly the files the
+# migration writes into.
 #
 # Git lowercases the key in its message; the switch is spelled the way this
 # repository spells it, so the message says the same thing in the same words
@@ -601,10 +609,9 @@ git_layout_resolve() {
     # about a broken repository lands in the main entry.
     bare_state="$(git_layout_config_bool_state "$GIT_LAYOUT_SHARED_CONFIG" core.bare)"
     if [[ "$bare_state" == "invalid" ]]; then
-        # The value git cannot read is named by git itself: a config file is
-        # read as a whole, so one broken boolean makes every boolean key of
-        # that file unreadable — and the broken one may well not be the
-        # `core.bare` this check asked for.
+        # The value git cannot read is named by git itself: the read is per
+        # key, so the value named is the `core.bare` this check asked for — and
+        # it is the one that has to be fixed.
         bare_reason="$(git_layout_config_bool_reason "$GIT_LAYOUT_SHARED_CONFIG" core.bare)"
         echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a value git cannot read${bare_reason:+: $bare_reason} — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
         return 1
