@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Label
@@ -25,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,9 +64,13 @@ import kotlin.time.Instant
  *   echo of a keystroke the field itself produced.
  * @param descriptionSource the description, in the same shape.
  * @param nameFlush the handle the hero asks the name field to push through before it is
- *   written — the screen flushes it before persisting or discarding.
+ *   written — the hero flushes it on the way out.
  * @param descriptionFlush the handle the hero asks the description field to push through
- *   before it is written — the screen flushes it before persisting or discarding.
+ *   before it is written — the hero flushes it on the way out.
+ *
+ * The two field states are created here, above the description field's visibility check:
+ * a state created inside the `if` would be thrown away the moment the field is
+ * re-composed.
  */
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -79,8 +85,6 @@ fun ProjectHeroSection(
     actions: ProjectDetailActions,
     modifier: Modifier = Modifier,
 ) {
-    // The state is created here, above the description field's visibility check: a state
-    // created inside the `if` would be thrown away the moment the field is re-composed.
     val nameState =
         rememberBridgedTextFieldState(
             source = nameSource,
@@ -93,6 +97,9 @@ fun ProjectHeroSection(
             onTextChanged = actions::onUpdateDescription,
             flush = descriptionFlush,
         )
+
+    // The last keystroke has to reach the upstream on the way out.
+    FlushFieldsOnDispose(nameFlush, descriptionFlush)
 
     val projectColor = Color(ui.project.color)
 
@@ -131,19 +138,14 @@ fun ProjectHeroSection(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(TestTags.PROJECT_DETAIL_NAME_INPUT),
                 )
                 if (descriptionSource.text.isNotEmpty() || ui.project.description != null) {
                     Spacer(Modifier.height(4.dp))
-                    BasicTextField(
-                        state = descriptionState,
-                        textStyle =
-                            MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    ProjectDescriptionField(state = descriptionState)
                 }
                 lastEditedAt?.let {
                     Spacer(Modifier.height(4.dp))
@@ -154,6 +156,60 @@ fun ProjectHeroSection(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * The description editor of the hero.
+ *
+ * Its own composable so the hero stays within the length the linter allows, and so the
+ * field's tag lives next to the field that carries it.
+ */
+@Composable
+private fun ProjectDescriptionField(state: TextFieldState) {
+    BasicTextField(
+        state = state,
+        textStyle =
+            MaterialTheme.typography.bodyMedium.copy(
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(TestTags.PROJECT_DETAIL_DESCRIPTION_INPUT),
+    )
+}
+
+/**
+ * Flushes the given fields when the composition that called this is torn down.
+ *
+ * The last keystroke has to reach the upstream on the way out.
+ *
+ * The bridge pushes a field's text upstream asynchronously — the push is observed, so it
+ * lands a beat after the keystroke. A user who typed the first character of a name and
+ * left the screen in the same frame would leave the upstream without it, and the
+ * bridge's own disposal push declines: it only pushes when the upstream is *behind*,
+ * and an upstream that never received a push is not behind — it simply never heard.
+ *
+ * The flush therefore has to be asked for by the component that owns the handle, in the
+ * component's own disposal. The bridge unbinds a handle when the field leaves the
+ * composition, and Compose disposes in the reverse order of registration: this effect
+ * is registered *after* the fields it flushes, so it is disposed *before* them — the
+ * handles are still bound here, and the flush reaches the upstream.
+ *
+ * A parent that asks for the same flush after its children are gone is asking a handle
+ * that is already unbound, and the flush does nothing.
+ *
+ * @param flushes the handles to flush. The call site must be *after* the fields they
+ *   belong to, or the disposal order is the wrong one.
+ */
+@Composable
+private fun FlushFieldsOnDispose(vararg flushes: TextFieldFlush) {
+    DisposableEffect(*flushes) {
+        onDispose {
+            flushes.forEach { it.flush() }
         }
     }
 }

@@ -1180,6 +1180,12 @@ object TestTags {
     /** Dynamic tag of the form `project_card_<slug>`. */
     fun projectCard(name: String) = "project_card_${slug(name)}"
 
+    /** The name field in the project detail hero. */
+    const val PROJECT_DETAIL_NAME_INPUT = "project_detail_name_input"
+
+    /** The description field in the project detail hero. */
+    const val PROJECT_DETAIL_DESCRIPTION_INPUT = "project_detail_description_input"
+
     /**
      * The chip on the project detail screen that says how many sub-projects the
      * project has.

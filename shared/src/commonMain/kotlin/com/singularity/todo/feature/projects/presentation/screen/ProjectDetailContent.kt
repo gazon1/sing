@@ -106,12 +106,17 @@ fun ProjectDetailContent(
     // field's current text into the ViewModel immediately (the bridge's own push lands a
     // beat later, on the next frame), and only then does the ViewModel flush its draft. That
     // is what recovers an edit made before the bridge's first upstream push.
+    //
+    // The handle is flushed by the hero itself, in the hero's own disposal: the bridge
+    // unbinds a handle when the field leaves the composition, and this effect is registered
+    // before the Scaffold — so it is disposed *after* the hero's, when the handles are
+    // already unbound. Asking here would flush nothing. The order that makes it work is the
+    // hero's: the hero's fields are pushed into the draft first, and the draft is written
+    // here, afterwards.
     val nameFlush = remember { TextFieldFlush() }
     val descriptionFlush = remember { TextFieldFlush() }
     DisposableEffect(viewModel) {
         onDispose {
-            nameFlush.flush()
-            descriptionFlush.flush()
             viewModel.flushDraft()
         }
     }

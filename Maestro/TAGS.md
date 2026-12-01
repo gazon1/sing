@@ -301,7 +301,9 @@ non-alphanumeric characters with `_`.
 | Constant | Value | Where |
 |---|---|---|
 | `PROJECT_DETAIL_CHILDREN_CHIP` | `project_detail_children_chip` | |
+| `PROJECT_DETAIL_DESCRIPTION_INPUT` | `project_detail_description_input` | |
 | `PROJECT_DETAIL_EMPTY` | `project_detail_empty` | |
+| `PROJECT_DETAIL_NAME_INPUT` | `project_detail_name_input` | |
 | `PROJECT_DETAIL_OVERFLOW` | `project_detail_overflow` | |
 | `PROJECT_DETAIL_QUICK_ADD` | `project_detail_quick_add` | |
 | `PROJECT_DETAIL_TASKS_HEADER` | `project_detail_tasks_header` | |
