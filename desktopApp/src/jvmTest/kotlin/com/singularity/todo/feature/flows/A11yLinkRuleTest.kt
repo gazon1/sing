@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.text.LinkifiedText
@@ -33,7 +36,9 @@ import kotlin.test.assertTrue
  * ## The guarantee
  *
  * The rule is about links, not about clickables in general: the second test shows
- * that a button nobody named is still reported next to a link.
+ * that a button nobody named is still reported next to a link. The third shows
+ * that the exemption does not stretch to a link that no text of its own names,
+ * however well labelled the box around it is.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("fast")
@@ -99,6 +104,63 @@ class A11yLinkRuleTest {
                 scan.violations.single().contains("(30.0, 30.0)"),
                 "the reported violation must be the button (its centre is at x=30, " +
                     "y=30); the scan reported ${scan.violations.single()}",
+            )
+        }
+
+    /**
+     * A link that no text of its own names is reported, even under a labelled box.
+     *
+     * The second negative control, and the one that pins the rule down. The
+     * exemption is for a link that lies **in** a text — the words of the link
+     * belong to the text node around it, and that is where a screen reader reads
+     * them from. It is not a general amnesty for anything clickable that happens
+     * to sit inside a labelled container.
+     *
+     * The link here is built the way Compose builds one — a node with an
+     * `OnClick` and the link marker, with no text of its own — but with no text
+     * around it, while the box above it carries a content description. The label
+     * names the box, not the link: nothing announces the link itself, so the
+     * scan must report it.
+     *
+     * The marker is the one Compose itself puts on a link node, and the one the
+     * checker recognises; it is marked "for internal use only" upstream, so this
+     * test rests on the same public constant the check rests on. If Compose ever
+     * stops publishing it, both the check and this test have to change
+     * together.
+     */
+    @Test
+    fun a_link_without_its_own_text_is_reported_under_a_labelled_box() =
+        runIsolatedComposeTest {
+            setContent {
+                Box(
+                    Modifier
+                        .size(400.dp)
+                        .semantics { contentDescription = "Card title" },
+                ) {
+                    Box(Modifier.size(200.dp)) {
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .semantics { this[SemanticsProperties.LinkTestMarker] = Unit }
+                                .clickable { },
+                        )
+                    }
+                }
+            }
+
+            val scan = a11yScan()
+
+            assertEquals(
+                1,
+                scan.violations.size,
+                "the link announces nothing of its own, so it must be reported " +
+                    "even though the box above it is labelled; the scan reported " +
+                    "${scan.violations}",
+            )
+            assertTrue(
+                scan.violations.single().contains("(20.0, 20.0)"),
+                "the reported violation must be the link (its centre is at x=20, " +
+                    "y=20); the scan reported ${scan.violations.single()}",
             )
         }
 }

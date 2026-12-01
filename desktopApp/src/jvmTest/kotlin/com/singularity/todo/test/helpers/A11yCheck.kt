@@ -180,16 +180,17 @@ private fun SemanticsNode.isVisibleIn(root: SemanticsNode): Boolean {
 }
 
 private fun SemanticsNode.isUnlabelledClickable(): Boolean {
-    if (config.getOrNull(SemanticsActions.OnClick) == null) return false
     // An editable field is never an unnamed button. A screen reader announces it
     // as an edit box with its value, and its OnClick is the focus/selection
     // affordance Compose adds to every TextField — not a control with no name.
     // Without this exclusion every screen with an input fails the check.
-    if (config.getOrNull(SemanticsProperties.EditableText) != null) return false
-    if (config.getOrNull(SemanticsProperties.IsEditable) == true) return false
+    val isEditable = config.getOrNull(SemanticsProperties.EditableText) != null ||
+        config.getOrNull(SemanticsProperties.IsEditable) == true
+    if (config.getOrNull(SemanticsActions.OnClick) == null) return false
+    if (isEditable) return false
     // A link inside a text is named by the text it lies in — same reasoning as
     // the editable field above, one step further out.
-    if (isLinkInsideLabelledText()) return false
+    if (isLinkNamedByOwnText()) return false
     return labelKind().isEmpty()
 }
 
@@ -202,18 +203,20 @@ private fun SemanticsNode.isUnlabelledClickable(): Boolean {
  * node is marked with [SemanticsProperties.LinkTestMarker] — the only marker
  * Compose puts on it — so that is what identifies it here.
  *
- * The exemption is conditional on the surrounding text actually naming something.
- * A link whose ancestors publish neither text nor a content description is still
- * reported: nothing announces it, and that is the case the check is for.
+ * The text that names the link is the link's **own** parent: that is the text node
+ * the link was drawn over, and the words the screen reader reads for it. The check
+ * therefore looks at the parent alone and does not walk further up the tree: a
+ * label that belongs to some other element higher up — a screen title, a card
+ * that merged an unrelated text into itself — names that element and not this
+ * link, and letting it stand in for the link's own name would hide a link that
+ * announces nothing.
+ *
+ * A link whose parent publishes no text of its own is still reported: nothing
+ * announces it, and that is the case the check is for.
  */
-private fun SemanticsNode.isLinkInsideLabelledText(): Boolean {
+private fun SemanticsNode.isLinkNamedByOwnText(): Boolean {
     if (config.getOrNull(SemanticsProperties.LinkTestMarker) == null) return false
-    return generateSequence(parent) { it.parent }.any { ancestor ->
-        ancestor.config.getOrNull(SemanticsProperties.Text)?.any { it.isNotBlank() } == true ||
-            ancestor.config
-                .getOrNull(SemanticsProperties.ContentDescription)
-                ?.any { it.isNotBlank() } == true
-    }
+    return parent?.config?.getOrNull(SemanticsProperties.Text)?.any { it.isNotBlank() } == true
 }
 
 /**
