@@ -40,8 +40,15 @@
 #
 #   1. every worktree's per-worktree config gets `core.bare = false` FIRST,
 #      while the extension is still off and those files are inert;
-#   2. this worktree's per-worktree config gets its hook commands;
-#   3. the extension is switched on LAST — nothing is broken at any point.
+#   2. the obsolete hooks paths are removed — this worktree's own and the
+#      shared one — because a checkout that has BOTH the old hooks path and
+#      the new hook entries runs its hooks TWICE (git runs the configured hook
+#      first and the hook in the hooks directory last);
+#   3. this worktree's per-worktree config gets its hook commands — only
+#      AFTER the paths are gone, so that the entries are never active next to
+#      the old hooks path, not even when the extension is ALREADY on;
+#   4. the extension is switched on LAST — and a write that fails puts the
+#      removed paths back, so the checkout is never left without hooks.
 #
 # The per-worktree config is written with `git config --file <path>`, never
 # with `git config --worktree`. The two commands do not write to the same
@@ -190,8 +197,8 @@ if [[ "$git_dir" == "$common_dir" && "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" != "t
 fi
 
 install_hook() {  # <file> <event> <name> <command>
-    set_value "$1" "hook.$3.command" "$4"
-    set_value "$1" "hook.$3.event" "$2"
+    set_value "$1" "hook.$3.command" "$4" || return 1
+    set_value "$1" "hook.$3.event" "$2" || return 1
 }
 
 # ── Phase 1: prepare every worktree's bare flag ─────────────────────────────
@@ -250,21 +257,8 @@ for required in pre-commit pre-push post-checkout post-merge; do
     fi
 done
 
-# ── Phase 2: the hook entries ───────────────────────────────────────────────
-#
-# Install hooks in THIS worktree's config. This does not touch other worktrees.
-#
-# The order the three implementations share: every worktree's bare flag first
-# (phase 1), then the hook entries, then the obsolete hooks paths, and the
-# SWITCH goes on LAST. Until the switch is on, the per-worktree config is
-# INERT — so the entries written here are not the ones Git runs yet, and the
-# obsolete hooks path is what runs the hooks in the meantime.
-install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
-install_hook "$worktree_config" post-checkout hk-post-checkout 'bash .githooks/post-checkout'
-install_hook "$worktree_config" post-merge  hk-post-merge  'bash .githooks/post-merge'
-install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-push'
 
-# ── The obsolete hooks paths — before the switch ───────────────────────────
+# ── Phase 2: the obsolete hooks paths — before the hook entries ─────────────
 #
 # The hooks path is what runs the hooks UNTIL the switch is on: until then the
 # per-worktree config is INERT, and Git runs the hook in the hooks directory.
@@ -272,11 +266,18 @@ install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-p
 # first, the hook in the hooks directory last (git-hook(1), git 2.54+;
 # measured on git 2.56).
 #
-# So the hooks paths go BEFORE the switch, and the SWITCH is the LAST write.
+# So the hooks paths go BEFORE the hook entries, and the entries go before the
+# switch — which is the LAST write.
+#
+# The paths go first even when the extension is ALREADY on. That is the case
+# the order used to get wrong: with the switch on, the per-worktree config is
+# not inert, so an entry written into it is LIVE — and an entry that is live
+# next to the old hooks path runs the hook a second time. So the entries are
+# written only after the paths are gone, in every case.
 #
 # Both removals are CHECKED, and a removal that did not happen stops the
-# migration BEFORE the switch: the old path is then still in place, the old
-# hooks keep running, and the new entries stay inert.
+# migration BEFORE the entries are written: the old path is then still in
+# place, the old hooks keep running, and no entry is written next to it.
 #
 # The removed values are kept, because a switch that cannot be written has to
 # PUT THEM BACK: a checkout whose old hooks are gone and whose new hooks are
@@ -288,7 +289,7 @@ install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-p
 # removal that fails leaves the hooks running either way.
 local_hooks_path="$(git config --file "$worktree_config" --get core.hooksPath 2>/dev/null || true)"
 if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
-    die "could not remove core.hooksPath from $worktree_config — the old hooks path is still in place and still runs the hooks; the switch stays off; fix the file and run this again"
+    die "could not remove core.hooksPath from $worktree_config — the old hooks path is still in place and still runs the hooks; no hook entry is written next to it, and the switch stays off; fix the file and run this again"
 fi
 
 # The obsolete shared hooks path.
@@ -340,9 +341,9 @@ if [[ -n "$shared_hooks_path" ]]; then
             # failure after a removal puts the removed path back, so the
             # checkout is left the way it was found.
             if git_layout_rollback_hooks_paths "$worktree_config" "$local_hooks_path" "$shared_config" ""; then
-                die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it; the hooks path of this worktree was put back; fix the file and run this again"
+                die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it; the hooks path of this worktree was put back; no hook entry is written next to it; fix the file and run this again"
             fi
-            die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it, AND the hooks path of this worktree could not be put back; fix the file and run this again"
+            die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it, AND the hooks path of this worktree could not be put back; no hook entry is written next to it; fix the file and run this again"
         fi
         shared_hooks_path_removed="$shared_hooks_path"
         if [[ "$legacy_shared_hooks_path" == "true" ]]; then
@@ -351,6 +352,46 @@ if [[ -n "$shared_hooks_path" ]]; then
             echo "removed the shared core.hooksPath ($shared_hooks_path) — a shared hooks path is a defect in this model; restore it if it was yours"
         fi
     fi
+fi
+
+# ── Phase 3: the hook entries — after the obsolete hooks paths ───────────
+#
+# Install hooks in THIS worktree's config. This does not touch other worktrees.
+#
+# The order the three implementations share: every worktree's bare flag first
+# (phase 1), then the obsolete hooks paths (phase 2), then the hook entries
+# (phase 3), and the SWITCH goes on LAST.
+#
+# The entries come after the paths on purpose. While the extension is off the
+# per-worktree config is INERT, so an entry written there is not the one Git
+# runs — but when the extension is ALREADY on, the very same entry is LIVE.
+# An entry that is live next to the old hooks path runs the hook TWICE, so the
+# entries are written only once the paths are gone.
+#
+# The writes are CHECKED, and the entries are made reversible first: an entry
+# that was not there before has to go away again if the migration fails, and
+# one that was there has to come back with the value it had.
+git_layout_snapshot_managed_hooks "$worktree_config"
+hook_write_failed=""
+if ! install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'; then
+    hook_write_failed=hk-pre-commit
+elif ! install_hook "$worktree_config" post-checkout hk-post-checkout 'bash .githooks/post-checkout'; then
+    hook_write_failed=hk-post-checkout
+elif ! install_hook "$worktree_config" post-merge hk-post-merge 'bash .githooks/post-merge'; then
+    hook_write_failed=hk-post-merge
+elif ! install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-push'; then
+    hook_write_failed=hk-pre-push
+fi
+if [[ -n "$hook_write_failed" ]]; then
+    # The migration takes things away only when it can finish: a failure
+    # after a removal puts the removed entries and the removed paths back,
+    # so the checkout is left the way it was found.
+    if git_layout_rollback_migration \
+        "$worktree_config" "$worktree_config" "$local_hooks_path" \
+        "$shared_config" "$shared_hooks_path_removed"; then
+        die "could not write the hook entry $hook_write_failed into $worktree_config — the hook entries and the hooks paths were put back, so the hooks that ran before still run; fix the file and run this again"
+    fi
+    die "could not write the hook entry $hook_write_failed into $worktree_config — AND the hook entries and the hooks paths could not be put back: this checkout runs no hooks until the migration succeeds; fix the file and run this again"
 fi
 
 # ── Switch the extension on — the LAST write ───────────────────────────────
@@ -370,7 +411,8 @@ fi
 # the new entries visible — so the path has to be gone before it goes on.
 #
 # And a switch that cannot be written puts the hooks paths BACK: the checkout
-# keeps running the hooks it ran before, and the new entries stay inert.
+# keeps running the hooks it ran before. The entries stay where they are —
+# they are COMPLETE, and with the extension still off they are inert.
 if [[ "$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH" != "true" ]]; then
     # git-config-shared: the extension is a repo-wide switch — it belongs in the
     # shared config of the whole repository, and the ADR that describes it says

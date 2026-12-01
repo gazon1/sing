@@ -404,6 +404,76 @@ git_layout_rollback_hooks_paths() {
     return "$rc"
 }
 
+# The hook entries the migration manages.
+#
+# The same four entries in every worktree, under the same names. The name
+# carries the event, and the `event` key says what the entry is FOR — a
+# config hook is told its event by the key, not by its name.
+GIT_LAYOUT_MANAGED_HOOK_NAMES=(hk-pre-commit hk-post-checkout hk-post-merge hk-pre-push)
+
+# git_layout_snapshot_managed_hooks <config file>
+#
+# Records the current values of the managed hook entries in
+# GIT_LAYOUT_CONFIG_SNAPSHOT — one "key<TAB>value" entry per key, and a key
+# that has no value recorded with an empty value.
+#
+# The snapshot is what makes the hook entries reversible. The migration writes
+# them into the worktree's own config, and a migration that fails afterwards
+# has to leave that config the way it found it: the entries that were not there
+# before have to go, and the ones that were there have to come back with the
+# value they had.
+git_layout_snapshot_managed_hooks() {
+    local config_file="$1" name key value
+    GIT_LAYOUT_CONFIG_SNAPSHOT=()
+    for name in "${GIT_LAYOUT_MANAGED_HOOK_NAMES[@]}"; do
+        for key in "hook.${name}.command" "hook.${name}.event"; do
+            value="$(git config --file "$config_file" --get "$key" 2>/dev/null || true)"
+            GIT_LAYOUT_CONFIG_SNAPSHOT+=("${key}"$'\t'"${value}")
+        done
+    done
+}
+
+# git_layout_config_restore_snapshot <config file>
+#
+# Puts the recorded keys back: a key that had no value is removed, a key that
+# had one is written back with it.
+#
+# Every key is restored on its own, and a key that refuses the write is
+# reported: the caller has to be able to say that the checkout was NOT put
+# back the way it was found.
+git_layout_config_restore_snapshot() {
+    local config_file="$1" entry key value rc=0
+    for entry in "${GIT_LAYOUT_CONFIG_SNAPSHOT[@]}"; do
+        key="${entry%%$'\t'*}"
+        value="${entry#*$'\t'}"
+        if [[ -z "$value" ]]; then
+            git config --file "$config_file" --unset-all "$key" >/dev/null 2>&1 || rc=1
+        else
+            git config --file "$config_file" --replace-all "$key" "$value" >/dev/null 2>&1 || rc=1
+        fi
+    done
+    return "$rc"
+}
+
+# git_layout_rollback_migration <worktree config> <local file> <local value> <shared file> <shared value>
+#
+# Puts the migration back the way it found the checkout: the hook entries
+# FIRST, then the hooks paths.
+#
+# The order matters. The entries go back before the paths, because a checkout
+# that has BOTH the old hooks path and the new entries runs its hooks TWICE
+# (git-hook(1), git 2.54+) — a rollback that put the paths back first would
+# leave exactly the state the migration exists to remove.
+#
+# The result is checked: a file that refuses the write leaves the checkout
+# without hooks, and the caller has to say so.
+git_layout_rollback_migration() {
+    local worktree_config="$1" local_file="$2" local_value="$3" shared_file="$4" shared_value="$5" rc=0
+    git_layout_config_restore_snapshot "$worktree_config" || rc=1
+    git_layout_rollback_hooks_paths "$local_file" "$local_value" "$shared_file" "$shared_value" || rc=1
+    return "$rc"
+}
+
 # git_layout_git_dir_of <root> — the git dir the checkout at <root> uses.
 #
 # An ordinary checkout's `.git` is a directory that IS its git dir; a checkout
@@ -450,6 +520,7 @@ git_layout_resolve() {
     GIT_LAYOUT_PRIMARY_WORKTREE_ROOT=""
     GIT_LAYOUT_LEGACY_HOOKS_PATHS=()
     GIT_LAYOUT_WORKTREE_CONFIG_SWITCH=false
+    GIT_LAYOUT_CONFIG_SNAPSHOT=()
 
     if [[ ! -d "$start" ]]; then
         echo "ERROR: $start is not a directory" >&2

@@ -239,29 +239,21 @@ setup-hooks:
 
     # ── The order the three implementations share ────────────────────────────
     #
-    # Every worktree's bare flag first (above), then the hook entries, then
-    # the obsolete hooks paths, and the SWITCH goes on LAST — the same order
+    # Every worktree's bare flag first (above), then the obsolete hooks paths,
+    # then the hook entries, and the SWITCH goes on LAST — the same order
     # scripts/setup-worktree.sh and `scripts/doctor.sh --fix` use.
     #
-    # The order is the fail-closed one: until the switch is on, the
-    # per-worktree config is INERT, so the hook entries written here are not
-    # the ones Git runs yet, and the obsolete hooks path is what runs the
-    # hooks in the meantime. And a checkout that has BOTH the old hooks path
-    # and the new entries runs its hooks TWICE — the configured hook first,
-    # the hook in the hooks directory last (git-hook(1), git 2.54+; measured
-    # on git 2.56). So the paths go before the switch.
-
-    install_hook() {
-        local event="$1" name="$2" command="$3"
-        git config --file "$WT_CONFIG" "hook.$name.command" "$command"
-        git config --file "$WT_CONFIG" "hook.$name.event" "$event"
-    }
-
-    # Hook commands run from the worktree root. Paths are relative to it.
-    install_hook pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
-    install_hook post-checkout hk-post-checkout 'bash .githooks/post-checkout'
-    install_hook post-merge  hk-post-merge  'bash .githooks/post-merge'
-    install_hook pre-push    hk-pre-push    'bash .githooks/pre-push'
+    # The order is the fail-closed one: a checkout that has BOTH the old hooks
+    # path and the new entries runs its hooks TWICE — the configured hook
+    # first, the hook in the hooks directory last (git-hook(1), git 2.54+;
+    # measured on git 2.56). So the paths go before the entries, and the
+    # entries go before the switch.
+    #
+    # The paths go first even when the extension is ALREADY on: while the
+    # extension is off, an entry written into the per-worktree config is
+    # INERT — but with the extension on, the very same entry is LIVE, and a
+    # live entry next to the old hooks path runs the hook twice. So the
+    # entries are written only after the paths are gone, in every case.
 
     # Remove obsolete core.hooksPath from worktree config; the shared value, if
     # any, is handled separately below.
@@ -269,16 +261,16 @@ setup-hooks:
     # The removal is CHECKED: a config file that refuses the write leaves the
     # old hooks path in place, and the migration would report success over a
     # checkout that keeps running another checkout's hooks. A removal that did
-    # not happen stops the recipe BEFORE the switch: the old path is then
-    # still in place, the old hooks keep running, and the new entries stay
-    # inert.
+    # not happen stops the recipe BEFORE the entries are written: the old path
+    # is then still in place, the old hooks keep running, and no entry is
+    # written next to it.
     #
-    # The removed value is kept: a switch that cannot be written has to PUT
-    # IT BACK, so the checkout keeps running the hooks it ran before.
+    # The removed value is kept: a write that cannot be finished has to PUT IT
+    # BACK, so the checkout keeps running the hooks it ran before.
     LOCAL_HOOKS_PATH="$(git config --file "$WT_CONFIG" --get core.hooksPath 2>/dev/null || true)"
     if ! git_layout_unset_config_key "$WT_CONFIG" core.hooksPath; then
         echo "ERROR: could not remove core.hooksPath from $WT_CONFIG." >&2
-        echo "The old hooks path is still in place and still runs the hooks — the switch stays off; fix the file and run this again." >&2
+        echo "The old hooks path is still in place and still runs the hooks — no hook entry is written next to it, and the switch stays off; fix the file and run this again." >&2
         exit 1
     fi
 
@@ -322,13 +314,13 @@ setup-hooks:
         fi
         if [[ "$remove_shared_hooks_path" == "true" ]]; then
             # The removal is CHECKED: a shared config that refuses the write
-            # leaves the old absolute hooksPath in place, and every worktree
-            # of the repository keeps running it while the recipe reports
-            # success. The file that refused the write is named, and the
-            # recipe stops BEFORE the switch goes on.
+            # leaves the old absolute hooksPath exactly where it was, and every
+            # worktree of the repository keeps running it while the recipe
+            # reports success. The file that refused the write is named, and
+            # the recipe stops BEFORE the entries are written.
             if ! git_layout_unset_config_key "$GIT_LAYOUT_SHARED_CONFIG" core.hooksPath; then
                 echo "ERROR: could not remove core.hooksPath from $GIT_LAYOUT_SHARED_CONFIG." >&2
-                echo "The old hooks path is still in place — the switch stays off; fix the file and run this again." >&2
+                echo "The old hooks path is still in place — no hook entry is written next to it, and the switch stays off; fix the file and run this again." >&2
                 if git_layout_rollback_hooks_paths "$WT_CONFIG" "$LOCAL_HOOKS_PATH" "$GIT_LAYOUT_SHARED_CONFIG" ""; then
                     echo "The hooks path of this worktree was put back." >&2
                 else
@@ -345,16 +337,57 @@ setup-hooks:
         fi
     fi
 
+    # ── The hook entries — after the obsolete hooks paths ──────────────────
+    #
+    # The entries come after the paths on purpose: an entry that is live next
+    # to the old hooks path runs the hook twice, and the entries are live
+    # whenever the extension is ALREADY on.
+    #
+    # The writes are CHECKED, and the entries are made reversible first: an
+    # entry that was not there before has to go away again if the recipe
+    # fails, and one that was there has to come back with the value it had.
+    install_hook() {
+        local event="$1" name="$2" command="$3"
+        git config --file "$WT_CONFIG" "hook.$name.command" "$command" || return 1
+        git config --file "$WT_CONFIG" "hook.$name.event" "$event" || return 1
+    }
+
+    # Hook commands run from the worktree root. Paths are relative to it.
+    git_layout_snapshot_managed_hooks "$WT_CONFIG"
+    HOOK_WRITE_FAILED=""
+    if ! install_hook pre-commit  hk-pre-commit  'bash .githooks/pre-commit'; then
+        HOOK_WRITE_FAILED=hk-pre-commit
+    elif ! install_hook post-checkout hk-post-checkout 'bash .githooks/post-checkout'; then
+        HOOK_WRITE_FAILED=hk-post-checkout
+    elif ! install_hook post-merge  hk-post-merge 'bash .githooks/post-merge'; then
+        HOOK_WRITE_FAILED=hk-post-merge
+    elif ! install_hook pre-push  hk-pre-push  'bash .githooks/pre-push'; then
+        HOOK_WRITE_FAILED=hk-pre-push
+    fi
+    if [[ -n "$HOOK_WRITE_FAILED" ]]; then
+        echo "ERROR: could not write the hook entry $HOOK_WRITE_FAILED into $WT_CONFIG." >&2
+        echo "This worktree's hooks are not installed — fix the file and run this again." >&2
+        if git_layout_rollback_migration \
+            "$WT_CONFIG" "$WT_CONFIG" "$LOCAL_HOOKS_PATH" \
+            "$GIT_LAYOUT_SHARED_CONFIG" "$SHARED_HOOKS_PATH_REMOVED"; then
+            echo "The hook entries and the hooks paths were put back, so the hooks that ran before still run." >&2
+        else
+            echo "AND the hook entries and the hooks paths could not be put back: this checkout runs no hooks until the recipe succeeds." >&2
+        fi
+        exit 1
+    fi
+
     # The per-worktree config is only visible when extensions.worktreeConfig is
-    # true. Enable it after all worktrees have core.bare=false, after this
-    # worktree's own hooks are in place, and after the obsolete hooks paths
-    # are gone — the switch is the LAST write.
+    # true. Enable it after all worktrees have core.bare=false, after the
+    # obsolete hooks paths are gone, and after this worktree's own hooks are in
+    # place — the switch is the LAST write.
     #
     # A switch that cannot be written is a repair that did not happen: the
     # hook entries written above stay inert, so the refusal names the file
     # that refused the write instead of letting the recipe report success.
     # And the hooks paths that were taken away are PUT BACK, so the checkout
-    # keeps running the hooks it ran before.
+    # keeps running the hooks it ran before. The entries stay where they are:
+    # they are COMPLETE, and with the extension still off they are inert.
     #
     # The switch is read the way Git reads it: "yes", "on" and "1" are the
     # boolean true, so a repository that already has it on is not written to
