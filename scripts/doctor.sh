@@ -549,6 +549,14 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                     echo "                    $failed_config"
                 done
                 echo "                  the switch stays off — turning it on now would break those worktrees"
+            elif ! git_layout_snapshot_managed_hooks "$worktree_config"; then
+                # The values the hook entries are about to overwrite are
+                # recorded BEFORE anything is taken away, so that a repair
+                # that fails afterwards can put them back. A file that cannot
+                # be read stops the repair here, while there is still nothing
+                # to put back.
+                echo "        NOT repaired: the hook entries in $worktree_config could not be read."
+                echo "                    Nothing was taken away, and the hooks that ran before still run"
             else
                 echo "        prepared: core.bare=false in $prepared worktree config(s) (before the switch)"
                 # ── The order the three implementations share ──────────────────
@@ -619,11 +627,11 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                     # live next to the old hooks path runs the hook twice, and
                     # the entries are live whenever the extension is ALREADY on.
                     #
-                    # The writes are CHECKED, and the entries are made
-                    # reversible first: an entry that was not there before has
-                    # to go away again if the repair fails, and one that was
-                    # there has to come back with the value it had.
-                    git_layout_snapshot_managed_hooks "$worktree_config"
+                    # The writes are CHECKED, and the entries were made
+                    # reversible above — before anything was taken away — so
+                    # an entry that was not there before has to go away again
+                    # if the repair fails, and one that was there has to come
+                    # back with the values it had.
                     hook_write_failed=""
                     for event in "${required_events[@]}"; do
                         expected_cmd="$(expected_cmd_for "$event")"
@@ -638,12 +646,16 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                         echo "        NOT repaired: the hook entry $hook_write_failed could not be written into:"
                         echo "                    $worktree_config"
                         echo "                  this worktree's hooks are not installed — fix the file and run again"
-                        if git_layout_rollback_migration \
+                        rollback_rc=0
+                        git_layout_rollback_migration \
                             "$worktree_config" "$worktree_config" "$local_hooks_path" \
-                            "$shared_config" "$shared_hooks_path_removed"; then
+                            "$shared_config" "$shared_hooks_path_removed" || rollback_rc=$?
+                        if [[ "$rollback_rc" == "0" ]]; then
                             echo "                  the hook entries and the hooks paths were put back, so the hooks that ran before still run"
+                        elif [[ "$rollback_rc" == "1" ]]; then
+                            echo "                  the hook entries were put back, but the hooks paths could not be: this checkout runs no hooks until the repair succeeds"
                         else
-                            echo "                  AND the hook entries and the hooks paths could not be put back: this checkout runs no hooks until the repair succeeds"
+                            echo "                  AND the hook entries could not be put back: the hooks paths stay away on purpose, because a checkout that has both the old hooks path and the entries the repair wrote runs its hooks twice; this checkout runs no hooks until the repair succeeds"
                         fi
                     else
                         # ── The switch — the LAST write ─────────────────────────

@@ -255,6 +255,16 @@ setup-hooks:
     # live entry next to the old hooks path runs the hook twice. So the
     # entries are written only after the paths are gone, in every case.
 
+    # The hook entries are made REVERSIBLE first — before anything is taken
+    # away — so that a recipe that fails afterwards can put them back. A file
+    # that cannot be read stops the recipe here, while there is still nothing
+    # to put back.
+    if ! git_layout_snapshot_managed_hooks "$WT_CONFIG"; then
+        echo "ERROR: could not read the hook entries in $WT_CONFIG." >&2
+        echo "Nothing was taken away, and the hooks that ran before still run — fix the file and run this again." >&2
+        exit 1
+    fi
+
     # Remove obsolete core.hooksPath from worktree config; the shared value, if
     # any, is handled separately below.
     #
@@ -343,9 +353,10 @@ setup-hooks:
     # to the old hooks path runs the hook twice, and the entries are live
     # whenever the extension is ALREADY on.
     #
-    # The writes are CHECKED, and the entries are made reversible first: an
-    # entry that was not there before has to go away again if the recipe
-    # fails, and one that was there has to come back with the value it had.
+    # The writes are CHECKED, and the entries were made reversible above —
+    # before anything was taken away — so an entry that was not there before
+    # has to go away again if the recipe fails, and one that was there has to
+    # come back with the values it had.
     install_hook() {
         local event="$1" name="$2" command="$3"
         git config --file "$WT_CONFIG" "hook.$name.command" "$command" || return 1
@@ -353,7 +364,6 @@ setup-hooks:
     }
 
     # Hook commands run from the worktree root. Paths are relative to it.
-    git_layout_snapshot_managed_hooks "$WT_CONFIG"
     HOOK_WRITE_FAILED=""
     if ! install_hook pre-commit  hk-pre-commit  'bash .githooks/pre-commit'; then
         HOOK_WRITE_FAILED=hk-pre-commit
@@ -367,12 +377,16 @@ setup-hooks:
     if [[ -n "$HOOK_WRITE_FAILED" ]]; then
         echo "ERROR: could not write the hook entry $HOOK_WRITE_FAILED into $WT_CONFIG." >&2
         echo "This worktree's hooks are not installed — fix the file and run this again." >&2
-        if git_layout_rollback_migration \
+        ROLLBACK_RC=0
+        git_layout_rollback_migration \
             "$WT_CONFIG" "$WT_CONFIG" "$LOCAL_HOOKS_PATH" \
-            "$GIT_LAYOUT_SHARED_CONFIG" "$SHARED_HOOKS_PATH_REMOVED"; then
+            "$GIT_LAYOUT_SHARED_CONFIG" "$SHARED_HOOKS_PATH_REMOVED" || ROLLBACK_RC=$?
+        if [[ "$ROLLBACK_RC" == "0" ]]; then
             echo "The hook entries and the hooks paths were put back, so the hooks that ran before still run." >&2
+        elif [[ "$ROLLBACK_RC" == "1" ]]; then
+            echo "The hook entries were put back, but the hooks paths could not be: this checkout runs no hooks until the recipe succeeds." >&2
         else
-            echo "AND the hook entries and the hooks paths could not be put back: this checkout runs no hooks until the recipe succeeds." >&2
+            echo "AND the hook entries could not be put back: the hooks paths stay away on purpose, because a checkout that has both the old hooks path and the entries the recipe wrote runs its hooks twice; this checkout runs no hooks until the recipe succeeds." >&2
         fi
         exit 1
     fi

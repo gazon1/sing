@@ -260,6 +260,14 @@ done
 
 # ── Phase 2: the obsolete hooks paths — before the hook entries ─────────────
 #
+# The hook entries are made REVERSIBLE first — before anything is taken away
+# — so that a migration that fails afterwards can put them back. A file that
+# cannot be read stops the migration here, while there is still nothing to
+# put back.
+if ! git_layout_snapshot_managed_hooks "$worktree_config"; then
+    die "could not read the hook entries in $worktree_config — nothing was taken away, and the hooks that ran before still run; fix the file and run this again"
+fi
+#
 # The hooks path is what runs the hooks UNTIL the switch is on: until then the
 # per-worktree config is INERT, and Git runs the hook in the hooks directory.
 # And while BOTH are in place, Git runs the hook TWICE — the configured hook
@@ -368,10 +376,10 @@ fi
 # An entry that is live next to the old hooks path runs the hook TWICE, so the
 # entries are written only once the paths are gone.
 #
-# The writes are CHECKED, and the entries are made reversible first: an entry
-# that was not there before has to go away again if the migration fails, and
-# one that was there has to come back with the value it had.
-git_layout_snapshot_managed_hooks "$worktree_config"
+# The writes are CHECKED, and the entries were made reversible in phase 2 —
+# before anything was taken away — so an entry that was not there before has
+# to go away again if the migration fails, and one that was there has to come
+# back with the values it had.
 hook_write_failed=""
 if ! install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'; then
     hook_write_failed=hk-pre-commit
@@ -386,12 +394,17 @@ if [[ -n "$hook_write_failed" ]]; then
     # The migration takes things away only when it can finish: a failure
     # after a removal puts the removed entries and the removed paths back,
     # so the checkout is left the way it was found.
-    if git_layout_rollback_migration \
+    rollback_rc=0
+    git_layout_rollback_migration \
         "$worktree_config" "$worktree_config" "$local_hooks_path" \
-        "$shared_config" "$shared_hooks_path_removed"; then
+        "$shared_config" "$shared_hooks_path_removed" || rollback_rc=$?
+    if [[ "$rollback_rc" == "0" ]]; then
         die "could not write the hook entry $hook_write_failed into $worktree_config — the hook entries and the hooks paths were put back, so the hooks that ran before still run; fix the file and run this again"
     fi
-    die "could not write the hook entry $hook_write_failed into $worktree_config — AND the hook entries and the hooks paths could not be put back: this checkout runs no hooks until the migration succeeds; fix the file and run this again"
+    if [[ "$rollback_rc" == "1" ]]; then
+        die "could not write the hook entry $hook_write_failed into $worktree_config — the hook entries were put back, but the hooks paths could not be: this checkout runs no hooks until the migration succeeds; fix the file and run this again"
+    fi
+    die "could not write the hook entry $hook_write_failed into $worktree_config — AND the hook entries could not be put back: the hooks paths stay away on purpose, because a checkout that has both the old hooks path and the entries the migration wrote runs its hooks twice; this checkout runs no hooks until the migration succeeds; fix the file and run this again"
 fi
 
 # ── Switch the extension on — the LAST write ───────────────────────────────

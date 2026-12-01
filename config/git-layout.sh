@@ -413,44 +413,122 @@ GIT_LAYOUT_MANAGED_HOOK_NAMES=(hk-pre-commit hk-post-checkout hk-post-merge hk-p
 
 # git_layout_snapshot_managed_hooks <config file>
 #
-# Records the current values of the managed hook entries in
-# GIT_LAYOUT_CONFIG_SNAPSHOT — one "key<TAB>value" entry per key, and a key
-# that has no value recorded with an empty value.
+# Records the current values of the managed hook entries.
 #
 # The snapshot is what makes the hook entries reversible. The migration writes
 # them into the worktree's own config, and a migration that fails afterwards
 # has to leave that config the way it found it: the entries that were not there
 # before have to go, and the ones that were there have to come back with the
-# value they had.
+# values they had.
+#
+# A hook key can hold SEVERAL values: git documents `hook.<name>.event` as a
+# multi-valued key, and a checkout that registered the same hook for two events
+# holds two values. So the snapshot keeps ALL of them, in order — `git config
+# --get` returns only the LAST value of a multi-valued key, and reading only
+# that one would silently drop the other registrations when the snapshot is
+# restored.
+#
+# The snapshot lives in two arrays:
+#   GIT_LAYOUT_CONFIG_SNAPSHOT        one record per key:
+#                                    "key<TAB>offset<TAB>count", and offset -1
+#                                    for a key that is not in the file at all
+#   GIT_LAYOUT_CONFIG_SNAPSHOT_VALUES the values, one per line, in order
+#
+# The values are kept apart from the records because a config value can hold
+# anything a line of text can hold — a tab included — and a separator would
+# not survive it.
+#
+# A key that is not in the file is recorded as such, and not as an empty
+# value: an empty value is a value, and `hook.<name>.command =` is not the
+# same thing as no `hook.<name>.command` at all.
+#
+# A file that cannot be read stops the snapshot: the migration writes nothing
+# it cannot take back.
 git_layout_snapshot_managed_hooks() {
-    local config_file="$1" name key value
+    local config_file="$1" name key rc=0
+    local -a values
     GIT_LAYOUT_CONFIG_SNAPSHOT=()
+    GIT_LAYOUT_CONFIG_SNAPSHOT_VALUES=()
     for name in "${GIT_LAYOUT_MANAGED_HOOK_NAMES[@]}"; do
         for key in "hook.${name}.command" "hook.${name}.event"; do
-            value="$(git config --file "$config_file" --get "$key" 2>/dev/null || true)"
-            GIT_LAYOUT_CONFIG_SNAPSHOT+=("${key}"$'\t'"${value}")
+            rc=0
+            git config --file "$config_file" --get-all "$key" >/dev/null 2>&1 || rc=$?
+            if [[ "$rc" == "1" ]]; then
+                # The key is not in the file at all.
+                GIT_LAYOUT_CONFIG_SNAPSHOT+=("${key}"$'\t-1'$'\t0')
+                rc=0
+                continue
+            fi
+            if [[ "$rc" != "0" ]]; then
+                return 1
+            fi
+            values=()
+            mapfile -t values < <(git config --file "$config_file" --get-all "$key" 2>/dev/null)
+            GIT_LAYOUT_CONFIG_SNAPSHOT+=(
+                "${key}"$'\t'"${#GIT_LAYOUT_CONFIG_SNAPSHOT_VALUES[@]}"$'\t'"${#values[@]}"
+            )
+            GIT_LAYOUT_CONFIG_SNAPSHOT_VALUES+=("${values[@]}")
         done
     done
+    return 0
 }
 
 # git_layout_config_restore_snapshot <config file>
 #
-# Puts the recorded keys back: a key that had no value is removed, a key that
-# had one is written back with it.
+# Puts the recorded keys back: a key that was not in the file is removed, a
+# key that was in it is written back with ALL of its values, in the order it
+# had them.
 #
-# Every key is restored on its own, and a key that refuses the write is
-# reported: the caller has to be able to say that the checkout was NOT put
-# back the way it was found.
+# The removal of a key that is not there answers 5 ("you try to unset an
+# option which does not exist") — that is the state the snapshot wants, so it
+# is a success. Treating it as a failure would report a checkout without hooks
+# over a rollback that did exactly what it was asked to do.
+#
+# The result is CHECKED, and not only the exit codes: every key is read back
+# afterwards, and a key that does not hold the recorded values again is a
+# failure. The caller has to be able to say that the checkout was NOT put back
+# the way it was found.
 git_layout_config_restore_snapshot() {
-    local config_file="$1" entry key value rc=0
-    for entry in "${GIT_LAYOUT_CONFIG_SNAPSHOT[@]}"; do
-        key="${entry%%$'\t'*}"
-        value="${entry#*$'\t'}"
-        if [[ -z "$value" ]]; then
-            git config --file "$config_file" --unset-all "$key" >/dev/null 2>&1 || rc=1
-        else
-            git config --file "$config_file" --replace-all "$key" "$value" >/dev/null 2>&1 || rc=1
+    local config_file="$1" record key offset count index value rc=0 unset_rc
+    local -a actual
+    for record in "${GIT_LAYOUT_CONFIG_SNAPSHOT[@]}"; do
+        key="${record%%$'\t'*}"
+        offset="${record#*$'\t'}"
+        offset="${offset%%$'\t'*}"
+        count="${record##*$'\t'}"
+        if [[ "$offset" == "-1" ]]; then
+            unset_rc=0
+            git config --file "$config_file" --unset-all "$key" >/dev/null 2>&1 || unset_rc=$?
+            if [[ "$unset_rc" != "0" && "$unset_rc" != "5" ]]; then
+                rc=1
+                continue
+            fi
+            actual=()
+            mapfile -t actual < <(git config --file "$config_file" --get-all "$key" 2>/dev/null)
+            [[ "${#actual[@]}" -eq 0 ]] || rc=1
+            continue
         fi
+        index=0
+        while [[ "$index" -lt "$count" ]]; do
+            value="${GIT_LAYOUT_CONFIG_SNAPSHOT_VALUES[$((offset + index))]}"
+            if [[ "$index" == "0" ]]; then
+                git config --file "$config_file" --replace-all "$key" "$value" >/dev/null 2>&1 || rc=1
+            else
+                git config --file "$config_file" --add "$key" "$value" >/dev/null 2>&1 || rc=1
+            fi
+            index=$((index + 1))
+        done
+        actual=()
+        mapfile -t actual < <(git config --file "$config_file" --get-all "$key" 2>/dev/null)
+        if [[ "${#actual[@]}" -ne "$count" ]]; then
+            rc=1
+            continue
+        fi
+        index=0
+        while [[ "$index" -lt "$count" ]]; do
+            [[ "${actual[$index]}" == "${GIT_LAYOUT_CONFIG_SNAPSHOT_VALUES[$((offset + index))]}" ]] || rc=1
+            index=$((index + 1))
+        done
     done
     return "$rc"
 }
@@ -465,11 +543,23 @@ git_layout_config_restore_snapshot() {
 # (git-hook(1), git 2.54+) — a rollback that put the paths back first would
 # leave exactly the state the migration exists to remove.
 #
+# And the paths are put back ONLY when the entries really are back. A checkout
+# whose entries could not be restored and whose old hooks path is back runs
+# its hook twice for as long as the old path is there — so the paths stay
+# away, the checkout runs no hooks, and the caller says so.
+#
+# The result says WHICH half failed:
+#   0  everything was put back
+#   1  the entries were put back, the hooks paths could not be
+#   2  the entries could not be put back — the hooks paths stay away
+#
 # The result is checked: a file that refuses the write leaves the checkout
 # without hooks, and the caller has to say so.
 git_layout_rollback_migration() {
     local worktree_config="$1" local_file="$2" local_value="$3" shared_file="$4" shared_value="$5" rc=0
-    git_layout_config_restore_snapshot "$worktree_config" || rc=1
+    if ! git_layout_config_restore_snapshot "$worktree_config"; then
+        return 2
+    fi
     git_layout_rollback_hooks_paths "$local_file" "$local_value" "$shared_file" "$shared_value" || rc=1
     return "$rc"
 }
@@ -521,6 +611,7 @@ git_layout_resolve() {
     GIT_LAYOUT_LEGACY_HOOKS_PATHS=()
     GIT_LAYOUT_WORKTREE_CONFIG_SWITCH=false
     GIT_LAYOUT_CONFIG_SNAPSHOT=()
+    GIT_LAYOUT_CONFIG_SNAPSHOT_VALUES=()
 
     if [[ ! -d "$start" ]]; then
         echo "ERROR: $start is not a directory" >&2
