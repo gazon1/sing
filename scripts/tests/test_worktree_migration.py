@@ -153,6 +153,75 @@ fi
 exec "$MIGRATION_PROBE_REAL_GIT" "$@"
 """
 
+#: A `git` that refuses to write ONE managed hook entry.
+#:
+#: The hook entries are written last of the migration, so a refusal here
+#: happens after the old hooks paths were taken away — the rollback has to put
+#: them back. The shim refuses the plain write of `hook.hk-post-merge.event`
+#: and nothing else: the removal of the hooks paths still works, and the
+#: restore of the entries still works.
+#:
+#: Two things the shim has to tell apart, and both are told by the ARGUMENTS
+#: rather than by a fixed position:
+#:
+#:   - READ from WRITE. A read (`--get`, `--get-all`) has to answer, or the
+#:     migration refuses to even take its snapshot and the test would pass for
+#:     the wrong reason — the paths would never be taken away at all.
+#:   - the plain WRITE from the RESTORE (`--replace-all`, `--add`,
+#:     `--unset-all`), which has to work for the rollback to be able to put
+#:     the entries back.
+GIT_SHIM_HOOK_WRITE = """#!/usr/bin/env bash
+if [[ "${1:-}" == "config" ]]; then
+    op=write
+    for arg in "$@"; do
+        case "$arg" in
+            --get|--get-all|--get-regexp|--get-urlmatch|--list|--name-only|--show-origin|--show-scope|--type=*|--bool|--int|--bool-or-int|--path) op=read ;;
+            --replace-all|--add|--unset-all) op=restore ;;
+        esac
+    done
+    if [[ "$op" == "write" ]]; then
+        for arg in "$@"; do
+            if [[ "$arg" == "hook.hk-post-merge.event" ]]; then
+                echo "fatal: could not lock config file" >&2
+                exit 128
+            fi
+        done
+    fi
+fi
+exec "$MIGRATION_PROBE_REAL_GIT" "$@"
+"""
+
+#: A `git` that refuses to write AND to restore ONE managed hook entry.
+#:
+#: This is the case the rollback has to be careful about: the entries cannot
+#: be put back, so the old hooks paths must STAY away — a checkout that has
+#: both the old hooks path and the entries the migration wrote runs its hook
+#: twice. The shim refuses every WRITE of `hook.hk-post-merge.event` — the
+#: plain write, the `--replace-all` of the restore and the `--unset-all` that
+#: takes a key that was not there away again — and leaves the hooks paths
+#: alone, so the two can be told apart. Reads still answer: a shim that
+#: refused them would stop the migration before it took anything away, and the
+#: test would prove nothing about the rollback.
+GIT_SHIM_ENTRY_RESTORE = """#!/usr/bin/env bash
+if [[ "${1:-}" == "config" ]]; then
+    op=write
+    for arg in "$@"; do
+        case "$arg" in
+            --get|--get-all|--get-regexp|--get-urlmatch|--list|--name-only|--show-origin|--show-scope|--type=*|--bool|--int|--bool-or-int|--path) op=read ;;
+        esac
+    done
+    if [[ "$op" != "read" ]]; then
+        for arg in "$@"; do
+            if [[ "$arg" == "hook.hk-post-merge.event" ]]; then
+                echo "fatal: could not lock config file" >&2
+                exit 128
+            fi
+        done
+    fi
+fi
+exec "$MIGRATION_PROBE_REAL_GIT" "$@"
+"""
+
 
 def recipe_body(justfile: pathlib.Path, name: str) -> str:
     """The body of the recipe `name`, dedented and without its shebang.
@@ -376,6 +445,21 @@ class MigrationFixture(unittest.TestCase):
 
     def _shared(self, key: str) -> str:
         return self._config_get(self._shared_config(), key)
+
+    def _config_get_all(self, config_file: pathlib.Path, key: str) -> list[str]:
+        """The values of a key, in order — all of them.
+
+        A hook key can hold SEVERAL values (`hook.<name>.event` is a
+        multi-valued key), and `git config --get` returns only the LAST one.
+        A rollback that keeps only that one drops the other registrations, so
+        the tests have to look at the whole list.
+        """
+        result = subprocess.run(
+            ['git', 'config', '--file', str(config_file), '--get-all', key],
+            env=self._env(),
+            capture_output=True, text=True,
+        )
+        return result.stdout.splitlines()
 
     def _break_linked_config(self) -> pathlib.Path:
         """Make the linked worktree's config file unwritable.
@@ -3246,6 +3330,215 @@ class RollbackFailureWarnsTest(MigrationFixture):
             result,
             'AND the hooks paths could not be put back: this checkout runs no '
             'hooks until the recipe succeeds',
+        )
+
+
+class HookEntryWriteFailureTest(MigrationFixture):
+    """A hook entry that cannot be written is taken away again — EXACTLY.
+
+    The hook entries are written last of the migration, so a failure there
+    happens after the old hooks paths were taken away. The rollback has to put
+    them back, and it has to put them back EXACTLY:
+
+    * a key that was not there before has to go away again — and a key that
+      refuses the removal answers 5 ("you try to unset an option which does
+      not exist"), which is the state the rollback wants, not a failure;
+    * a key that WAS there has to come back with ALL of its values — a hook
+      key can hold several values (`hook.<name>.event` is multi-valued), and
+      `git config --get` returns only the last one.
+
+    And when the entries cannot be put back at all, the old hooks paths have
+    to STAY away: a checkout that has both the old hooks path and the entries
+    the migration wrote runs its hook twice.
+    """
+
+    def _install_a_multi_valued_hook_entry(self) -> None:
+        """A hook key with TWO values — the migration's own write cannot land on it.
+
+        `git config key value` refuses to overwrite a multi-valued key, so the
+        migration fails on its own here — no shim needed, and the failure is
+        the one a real checkout hits.
+        """
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'hook.hk-pre-commit.event', 'pre-commit',
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._primary_config()),
+            '--add', 'hook.hk-pre-commit.event', 'commit-msg',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def _the_multi_valued_entry_is_intact(self, result: subprocess.CompletedProcess) -> None:
+        self.assertEqual(
+            ['pre-commit', 'commit-msg'],
+            self._config_get_all(self._primary_config(), 'hook.hk-pre-commit.event'),
+            'the rollback did not put the two event registrations back — one of '
+            'them is gone for good: ' + result.stdout + result.stderr,
+        )
+
+    def _the_entries_are_gone_again(self, result: subprocess.CompletedProcess) -> None:
+        for name in ('hk-pre-commit', 'hk-post-checkout', 'hk-post-merge', 'hk-pre-push'):
+            for suffix in ('command', 'event'):
+                key = f'hook.{name}.{suffix}'
+                values = self._config_get_all(self._primary_config(), key)
+                if name == 'hk-pre-commit' and suffix == 'event':
+                    continue
+                self.assertEqual(
+                    [], values,
+                    f'the entry {key} was left behind by the rollback — the '
+                    'checkout runs a hook the migration was supposed to take '
+                    'away: ' + result.stdout + result.stderr,
+                )
+
+    def _the_old_hooks_path_is_back(self) -> None:
+        self.assertEqual(
+            '.githooks', self._config_get(self._primary_config(), 'core.hooksPath'),
+            'the old hooks path was not put back — the checkout runs no hooks '
+            'until the migration succeeds',
+        )
+
+    def _the_old_hook_still_works(self, result: subprocess.CompletedProcess) -> None:
+        log = self.repo / 'hook-runs'
+        self._make_a_commit()
+        self.assertEqual(
+            ['hook'], self._hook_runs(log),
+            'the hooks that ran before the migration do not run after the '
+            f'rollback: {result.stdout}{result.stderr}',
+        )
+
+    def _no_missing_hooks_warning(self, result: subprocess.CompletedProcess) -> None:
+        output = result.stdout + result.stderr
+        self.assertNotIn(
+            'runs no hooks', output,
+            'the rollback did exactly what it was asked to do, and the checkout '
+            'still runs its hooks — but nobody was told it runs none: ' + output,
+        )
+
+    def _the_migration_failed(self, result: subprocess.CompletedProcess) -> None:
+        self.assertNotEqual(
+            0, result.returncode,
+            'the migration reported success over a hook entry it could not '
+            f'write: {result.stdout}{result.stderr}',
+        )
+
+    def _fail_on_a_multi_valued_entry(self, run) -> subprocess.CompletedProcess:
+        self._install_the_old_hooks_paths()
+        self._install_the_directory_hook()
+        self._install_a_multi_valued_hook_entry()
+        return run()
+
+    def test_the_doctor_puts_the_multi_valued_entry_back(self):
+        result = self._fail_on_a_multi_valued_entry(lambda: self._run_doctor('--fix'))
+
+        self._the_migration_failed(result)
+        self._the_multi_valued_entry_is_intact(result)
+        self._the_entries_are_gone_again(result)
+        self._the_old_hooks_path_is_back()
+        self._the_old_hook_still_works(result)
+        self._no_missing_hooks_warning(result)
+
+    def test_the_script_puts_the_multi_valued_entry_back(self):
+        result = self._fail_on_a_multi_valued_entry(self._run_setup_worktree)
+
+        self._the_migration_failed(result)
+        self._the_multi_valued_entry_is_intact(result)
+        self._the_entries_are_gone_again(result)
+        self._the_old_hooks_path_is_back()
+        self._the_old_hook_still_works(result)
+        self._no_missing_hooks_warning(result)
+
+    def test_the_recipe_puts_the_multi_valued_entry_back(self):
+        result = self._fail_on_a_multi_valued_entry(self._run_recipe)
+
+        self._the_migration_failed(result)
+        self._the_multi_valued_entry_is_intact(result)
+        self._the_entries_are_gone_again(result)
+        self._the_old_hooks_path_is_back()
+        self._the_old_hook_still_works(result)
+        self._no_missing_hooks_warning(result)
+
+    def _fail_on_a_hook_write(self, run) -> subprocess.CompletedProcess:
+        self._install_the_old_hooks_paths()
+        self._install_the_directory_hook()
+        self._install_the_git_shim(GIT_SHIM_HOOK_WRITE)
+        return run()
+
+    def test_the_doctor_takes_a_failed_hook_entry_away_again(self):
+        result = self._fail_on_a_hook_write(lambda: self._run_doctor('--fix'))
+
+        self._the_migration_failed(result)
+        self._the_entries_are_gone_again(result)
+        self._the_old_hooks_path_is_back()
+        self._the_old_hook_still_works(result)
+        self._no_missing_hooks_warning(result)
+
+    def test_the_script_takes_a_failed_hook_entry_away_again(self):
+        result = self._fail_on_a_hook_write(self._run_setup_worktree)
+
+        self._the_migration_failed(result)
+        self._the_entries_are_gone_again(result)
+        self._the_old_hooks_path_is_back()
+        self._the_old_hook_still_works(result)
+        self._no_missing_hooks_warning(result)
+
+    def test_the_recipe_takes_a_failed_hook_entry_away_again(self):
+        result = self._fail_on_a_hook_write(self._run_recipe)
+
+        self._the_migration_failed(result)
+        self._the_entries_are_gone_again(result)
+        self._the_old_hooks_path_is_back()
+        self._the_old_hook_still_works(result)
+        self._no_missing_hooks_warning(result)
+
+    def _the_paths_stay_away(self) -> None:
+        self.assertEqual(
+            '', self._config_get(self._primary_config(), 'core.hooksPath'),
+            'the old hooks path was put back although the entries could not be '
+            'put back — the checkout runs its hook twice',
+        )
+
+    def test_the_doctor_keeps_the_paths_away_when_the_entries_stay_away(self):
+        self._install_the_old_hooks_paths()
+        self._install_the_git_shim(GIT_SHIM_ENTRY_RESTORE)
+
+        result = self._run_doctor('--fix')
+
+        self._the_migration_failed(result)
+        self._the_paths_stay_away()
+        self.assertIn(
+            'the hook entries could not be put back', result.stdout + result.stderr,
+            'the checkout was left in a state nobody was told about: '
+            + result.stdout + result.stderr,
+        )
+
+    def test_the_script_keeps_the_paths_away_when_the_entries_stay_away(self):
+        self._install_the_old_hooks_paths()
+        self._install_the_git_shim(GIT_SHIM_ENTRY_RESTORE)
+
+        result = self._run_setup_worktree()
+
+        self._the_migration_failed(result)
+        self._the_paths_stay_away()
+        self.assertIn(
+            'the hook entries could not be put back', result.stdout + result.stderr,
+            'the checkout was left in a state nobody was told about: '
+            + result.stdout + result.stderr,
+        )
+
+    def test_the_recipe_keeps_the_paths_away_when_the_entries_stay_away(self):
+        self._install_the_old_hooks_paths()
+        self._install_the_git_shim(GIT_SHIM_ENTRY_RESTORE)
+
+        result = self._run_recipe()
+
+        self._the_migration_failed(result)
+        self._the_paths_stay_away()
+        self.assertIn(
+            'the hook entries could not be put back', result.stdout + result.stderr,
+            'the checkout was left in a state nobody was told about: '
+            + result.stdout + result.stderr,
         )
 
 
