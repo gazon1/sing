@@ -60,6 +60,14 @@ import kotlinx.collections.immutable.persistentMapOf
  * the changes that were already decided — muted, with the reason — so the user reads
  * what happened to the change they just turned down, and so a proposal that is half
  * decided still tells the whole story.
+ *
+ * ## Why the card can be closed
+ *
+ * A card that applies a change writes the very row its editor writes. An editor that
+ * is on its way out writes its draft last, and a change applied after that write
+ * would put the note back to what the card said — the text the user just wrote would
+ * be gone. So the card closes with its editor: [enabled] takes the editor's closing
+ * state, and a closed card does nothing.
  */
 @Composable
 fun ProposalCardsSection(
@@ -70,6 +78,7 @@ fun ProposalCardsSection(
     onDismiss: (ProposalId) -> Unit,
     onEdit: ((ProposalItemId, String) -> Unit)? = null,
     failures: ImmutableMap<ProposalItemId, String> = persistentMapOf(),
+    enabled: Boolean = true,
 ) {
     proposals.forEach { proposal ->
         ProposalCard(
@@ -80,6 +89,7 @@ fun ProposalCardsSection(
             onDismiss = { onDismiss(proposal.id) },
             onEdit = onEdit,
             failures = failures,
+            enabled = enabled,
         )
     }
 }
@@ -94,6 +104,7 @@ fun ProposalCard(
     onDismiss: () -> Unit,
     onEdit: ((ProposalItemId, String) -> Unit)? = null,
     failures: ImmutableMap<ProposalItemId, String> = persistentMapOf(),
+    enabled: Boolean = true,
 ) {
     var rejectingItemId by mutableStateOf<ProposalItemId?>(null)
     var editingItemId by mutableStateOf<ProposalItemId?>(null)
@@ -129,10 +140,10 @@ fun ProposalCard(
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
                 Row {
-                    TextButton(onClick = onConfirmAll) {
+                    TextButton(onClick = onConfirmAll, enabled = enabled) {
                         Text("Accept all")
                     }
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = onDismiss, enabled = enabled) {
                         Text("Dismiss")
                     }
                 }
@@ -146,6 +157,7 @@ fun ProposalCard(
                     isEditing = editingItemId == item.id,
                     editState = editState,
                     canEdit = onEdit != null,
+                    enabled = enabled,
                     failure = failures[item.id],
                     onConfirm = { onConfirm(item.id) },
                     onStartReject = { rejectingItemId = item.id },
@@ -196,6 +208,7 @@ private fun ProposalItemRow(
     isEditing: Boolean,
     editState: TextFieldState,
     canEdit: Boolean,
+    enabled: Boolean,
     failure: String?,
     onConfirm: () -> Unit,
     onStartReject: () -> Unit,
@@ -224,16 +237,16 @@ private fun ProposalItemRow(
                 modifier = Modifier.weight(1f),
             )
             if (isRejecting) {
-                TextButton(onClick = onSendReject) { Text("Send") }
-                TextButton(onClick = onCancelReject) { Text("Cancel") }
+                TextButton(onClick = onSendReject, enabled = enabled) { Text("Send") }
+                TextButton(onClick = onCancelReject, enabled = enabled) { Text("Cancel") }
             } else if (isEditing) {
-                TextButton(onClick = onSendEdit) { Text("Save") }
-                TextButton(onClick = onCancelEdit) { Text("Cancel") }
+                TextButton(onClick = onSendEdit, enabled = enabled) { Text("Save") }
+                TextButton(onClick = onCancelEdit, enabled = enabled) { Text("Cancel") }
             } else {
-                TextButton(onClick = onConfirm) { Text("✓") }
-                TextButton(onClick = onStartReject) { Text("✗") }
+                TextButton(onClick = onConfirm, enabled = enabled) { Text("✓") }
+                TextButton(onClick = onStartReject, enabled = enabled) { Text("✗") }
                 if (editable != null && canEdit) {
-                    TextButton(onClick = onStartEdit) { Text("✎") }
+                    TextButton(onClick = onStartEdit, enabled = enabled) { Text("✎") }
                 }
             }
         }

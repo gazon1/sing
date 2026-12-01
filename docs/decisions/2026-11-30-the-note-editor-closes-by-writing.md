@@ -101,6 +101,32 @@ after that write succeeded. The discard question is gone from this screen.**
   start an AI action, and both reach the content the same way the bar does.
   `NoteEditorClosingInputTest.the formatting bar cannot change the content while
   the editor closes` pins it.
+- **The AI proposal cards close with the editor, and a write that was already
+  running finishes before the editor writes.** A proposal card applies a change by
+  writing the **same note row** the editor's closing write writes:
+  `ProposalDispatch.writeNoteRow` writes the note, not the draft, and it does so
+  under the proposal's own lock — not under the editor's writer lock. Two locks,
+  one row: a change confirmed while the editor is on its way out lands *after* the
+  editor's write and puts the note back to what the card said, so the text the
+  user just wrote is gone — the defect #2724 is about, reached through the card
+  instead of through the keyboard.
+  - So the card is **closed** while the editor closes. `ProposalCardsSection` takes
+    an `enabled` flag — the way `EditorToolbar` does — and the note editor passes
+    `enabled = !closing && !proposalsState.isFrozen`. A closed card does nothing.
+  - And a write that was **already running** is not thrown away: the user asked
+    for it, and it has already claimed its change. `NoteProposalsViewModel` counts
+    the writes it has in flight, and the back press waits for that count to fall to
+    zero (`settle()`) before it asks the editor to close. The editor's write is then
+    deterministically the last one.
+  - The freeze and the count are **one step**: a write either starts before the
+    freeze — and is counted — or it is refused. Nothing slips in between.
+  - The card's closing is the editor's closing, so the **screen** coordinates it:
+    it holds both ViewModels, freezes the card synchronously on the back press,
+    and sends `NotesEditorIntent.Close` after the settle.
+  - `NoteEditorClosingProposalTest` pins the closed card (a click on it does
+    nothing), and `NoteProposalsViewModelTest` pins both halves of the
+    coordination: a frozen card applies nothing, and the close waits for the write
+    that was already running.
 - **A settled writer takes no more edits.** The closing write *settles* when the
   draft it wrote is still the draft on screen. The navigation event is queued, not
   delivered, so the editor is still on screen in the window between the settle and
@@ -337,6 +363,12 @@ the shape the bug had.
   input: a surface that could still change the content after the closing write
   settled would show text the store does not have — the same silent loss, with
   the formatting bar as the way in.
+- The proposal card closes with the editor, and the editor's write is the last
+  one. A change confirmed *before* the back press is applied — and, when it
+  changes the body, the editor's closing write then overwrites it with the text
+  that was on screen. That is the editor's rule (the user's unsaved edits win),
+  but it is a change the user asked for and did not get. One writer for the card
+  and the editor is a bigger change, tracked in #3280.
 - The title is safe in the same way. The flush is the bridge's own push, asked
   for at the moment the screen writes the draft, so it cannot be "one frame
   late" the way the awaited push was.
@@ -413,6 +445,9 @@ the shape the bug had.
 - Issue [#2724](https://github.com/gazon1/sing/issues/2724).
 - Issue [#3328](https://github.com/gazon1/sing/issues/3328) — the follow-up: the
   flush belongs to the bridge, not to the note editor alone.
+- Issue [#3280](https://github.com/gazon1/sing/issues/3280) — one writer for the
+  editor and the proposal card: the card writes the note row outside the editor's
+  writer lock, and the close has to settle the two by hand.
 - ADR `2026-11-28-the-back-swipe-is-the-navigation-s-pop.md` — `PersistenceScope`
   and why a navigation-owed write cannot ride on the screen's scope. The task
   detail still needs it; the note editor does not.

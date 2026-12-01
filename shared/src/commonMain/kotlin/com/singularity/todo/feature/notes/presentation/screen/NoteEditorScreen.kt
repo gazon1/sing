@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
@@ -74,6 +75,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -143,10 +145,24 @@ internal fun NoteEditorScreen(
     // header's button and the system gesture) flush through it.
     val titleFlush = remember { TextFieldFlush() }
 
+    // The screen's own scope: the close waits for the proposals' writes, and that
+    // wait is a coroutine.
+    val scope = rememberCoroutineScope()
+
     val onBack: () -> Unit = {
         titleFlush.flush()
         session.dispatchHtml()
-        viewModel.onIntent(NotesEditorIntent.Close)
+        // The proposals write the same note row the closing write writes, so the two
+        // must not overlap. The card closes with the editor — the way the title
+        // field and the formatting bar close — and the write that was already running
+        // finishes before the editor writes. The editor's write is then the last one:
+        // a change applied after it would put the note back to what the card said,
+        // and the text the user just wrote would be gone (#2724 review, round 18).
+        proposalsViewModel.freeze()
+        scope.launch {
+            proposalsViewModel.settle()
+            viewModel.onIntent(NotesEditorIntent.Close)
+        }
     }
     // The system back press means what the header's back button means — and
     // with the keyboard open it means "close the keyboard" first.
@@ -169,6 +185,7 @@ internal fun NoteEditorScreen(
         searchTasksForLink = viewModel::searchTasksForLink,
         onAiAction = { action -> viewModel.onIntent(NotesEditorIntent.RunAiAction(action)) },
         pendingProposals = proposalsState.proposals,
+        proposalsEnabled = !closing && !proposalsState.isFrozen,
         onConfirmProposal = { itemId ->
             proposalsViewModel.onIntent(NoteProposalsIntent.Confirm(itemId))
         },
@@ -257,6 +274,7 @@ fun NoteEditorScreenContent(
     searchTasksForLink: (suspend (String) -> List<LinkResult>)? = null,
     onAiAction: ((com.singularity.todo.feature.notes.NoteAiAction) -> Unit)? = null,
     pendingProposals: ImmutableList<AiProposal> = persistentListOf(),
+    proposalsEnabled: Boolean = true,
     onConfirmProposal: (ProposalItemId) -> Unit = {},
     onRejectProposal: (ProposalItemId, String?) -> Unit = { _, _ -> },
     onConfirmAllProposals: (ProposalId) -> Unit = {},
@@ -353,6 +371,10 @@ fun NoteEditorScreenContent(
     ) { padding ->
         Column(modifier = Modifier.padding(padding)) {
             // The changes the AI proposed for this note, waiting for the user's word.
+            //
+            // The card closes with the editor: it writes the same note row the
+            // editor's closing write writes, so a change applied while the editor is
+            // on its way out would land after that write and undo it.
             ProposalCardsSection(
                 proposals = pendingProposals,
                 onConfirm = onConfirmProposal,
@@ -361,6 +383,7 @@ fun NoteEditorScreenContent(
                 onDismiss = { proposalId -> onDismissProposal(proposalId) },
                 onEdit = onEditProposal,
                 failures = proposalFailures,
+                enabled = proposalsEnabled,
             )
             EditorTitleAndBody(
                 session = session,
