@@ -551,65 +551,88 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                 echo "                  the switch stays off — turning it on now would break those worktrees"
             else
                 echo "        prepared: core.bare=false in $prepared worktree config(s) (before the switch)"
-                # The switch is what makes the hook entries visible at all:
-                # without it, every worktree keeps reading the shared config
-                # and the entries written below stay inert. So a switch that
-                # cannot be written is a repair that did not happen — and it
-                # is reported as one, naming the file that refused the write.
+                # ── The order the three implementations share ──────────────────
                 #
-                # The switch is read the way Git reads it: "yes", "on" and "1"
-                # are the boolean true, so a repository that already has it on
-                # is not written to again — a write that cannot land is not
-                # an error then, and the repair does not report a failure
-                # that did not happen.
-                worktree_config_switch_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
-                switch_is_on=false
-                if [[ "$worktree_config_switch_state" == "true" ]]; then
-                    echo "        extensions.worktreeConfig is already on in $shared_config"
-                    switch_is_on=true
-                else
-                    # git-config-shared: the extension is a repo-wide switch — it belongs in the
-                    # shared config of the whole repository, and the ADR that describes it says
-                    # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
-                    #
-                    # A switch that cannot be written is a repair that did not happen: the
-                    # hook entries written below stay inert, so the refusal names the file
-                    # that refused the write.
-                    if ! git config extensions.worktreeConfig true; then
-                        echo "        NOT repaired: extensions.worktreeConfig could not be written into:"
-                        echo "                    $shared_config"
-                        echo "                  the hooks stay inert until the switch is on — fix the file and run again"
-                    else
-                        switch_is_on=true
+                # The hook entries are written FIRST, then the local hooks path
+                # is removed, and the SWITCH goes on LAST — the same order
+                # scripts/setup-worktree.sh and `just setup-hooks` use.
+                #
+                # The order is the fail-closed one: until the switch is on, the
+                # per-worktree config is INERT, so a failure before it leaves
+                # the repository as it was. A switch that goes on first and a
+                # hook write that fails afterwards leave a repository that is
+                # switched on with no hooks — the state the three
+                # implementations used to disagree about.
+                hook_write_failed=""
+                for event in "${required_events[@]}"; do
+                    expected_cmd="$(expected_cmd_for "$event")"
+                    hook_name="hk-${event}"
+                    if ! git config --file "$worktree_config" "hook.${hook_name}.command" "$expected_cmd" \
+                        || ! git config --file "$worktree_config" "hook.${hook_name}.event" "$event"; then
+                        hook_write_failed="$hook_name"
+                        break
                     fi
-                fi
-                if [[ "$switch_is_on" == "true" ]]; then
-                    hook_write_failed=""
-                    for event in "${required_events[@]}"; do
-                        expected_cmd="$(expected_cmd_for "$event")"
-                        hook_name="hk-${event}"
-                        if ! git config --file "$worktree_config" "hook.${hook_name}.command" "$expected_cmd" \
-                            || ! git config --file "$worktree_config" "hook.${hook_name}.event" "$event"; then
-                            hook_write_failed="$hook_name"
-                            break
-                        fi
-                    done
-                    if [[ -n "$hook_write_failed" ]]; then
-                        echo "        NOT repaired: the hook entry $hook_write_failed could not be written into:"
+                done
+                if [[ -n "$hook_write_failed" ]]; then
+                    echo "        NOT repaired: the hook entry $hook_write_failed could not be written into:"
+                    echo "                    $worktree_config"
+                    echo "                  this worktree's hooks are not installed — fix the file and run again"
+                else
+                    hooks_path_removed=true
+                    if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
+                        hooks_path_removed=false
+                        echo "        NOT repaired: core.hooksPath could not be removed from:"
                         echo "                    $worktree_config"
-                    else
-                        hooks_path_removed=true
-                        if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
-                            hooks_path_removed=false
-                            echo "        NOT repaired: core.hooksPath could not be removed from:"
-                            echo "                    $worktree_config"
-                            echo "                  the old hooks path is still in place — fix the file and run again"
+                        echo "                  the old hooks path is still in place — fix the file and run again"
+                    fi
+                    if [[ "$hooks_path_removed" == "true" ]]; then
+                        # The switch is what makes the hook entries visible at
+                        # all: without it, every worktree keeps reading the
+                        # shared config and the entries written above stay
+                        # inert. So a switch that cannot be written is a repair
+                        # that did not happen — and it is reported as one,
+                        # naming the file that refused the write.
+                        #
+                        # It is read the way Git reads it: "yes", "on" and "1"
+                        # are the boolean true, so a repository that already has
+                        # it on is not written to again — a write that cannot
+                        # land is not an error then, and the repair does not
+                        # report a failure that did not happen.
+                        worktree_config_switch_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
+                        switch_is_on=false
+                        if [[ "$worktree_config_switch_state" == "true" ]]; then
+                            echo "        extensions.worktreeConfig is already on in $shared_config"
+                            switch_is_on=true
+                        else
+                            # git-config-shared: the extension is a repo-wide switch — it belongs in the
+                            # shared config of the whole repository, and the ADR that describes it says
+                            # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
+                            #
+                            # A switch that cannot be written is a repair that did not happen: the
+                            # hook entries written above stay inert, so the refusal names the file
+                            # that refused the write.
+                            if ! git config extensions.worktreeConfig true; then
+                                echo "        NOT repaired: extensions.worktreeConfig could not be written into:"
+                                echo "                    $shared_config"
+                                echo "                  the hooks stay inert until the switch is on — fix the file and run again"
+                            else
+                                switch_is_on=true
+                            fi
                         fi
-                        if [[ "$hooks_path_removed" == "true" ]] && ! remove_obsolete_shared_hooks_path \
-                            "$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"; then
-                            hooks_path_removed=false
+                        if [[ "$switch_is_on" == "true" ]]; then
+                            if ! remove_obsolete_shared_hooks_path \
+                                "$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"; then
+                                hooks_path_removed=false
+                            fi
                         fi
-                        if [[ "$hooks_path_removed" == "true" ]]; then
+                        # The repair is COMPLETE only when the switch is on: the
+                        # hook entries are written either way, but without the
+                        # switch Git does not read them, and the worktree runs
+                        # no hooks. So the success is reported only when the
+                        # switch is on — a doctor that reported a repair that
+                        # did not happen would leave a checkout without hooks
+                        # looking healthy.
+                        if [[ "$hooks_path_removed" == "true" && "$switch_is_on" == "true" ]]; then
                             echo "        repaired: worktree config hooks installed in $worktree_config"
                         fi
                     fi

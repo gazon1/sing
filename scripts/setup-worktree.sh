@@ -217,13 +217,21 @@ for required in pre-commit pre-push post-checkout post-merge; do
 done
 
 # Install hooks in THIS worktree's config. This does not touch other worktrees.
-if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
-    die "could not remove core.hooksPath from $worktree_config — the old hooks path is still in place; fix the file and run this again"
-fi
+#
+# The order the three implementations share: the hook entries are written
+# FIRST, then the local hooks path is removed, and the SWITCH goes on LAST
+# (below). Until the switch is on, the per-worktree config is INERT — so a
+# failure before it leaves the repository as it was, and there is never a
+# moment in which the old hooks path is gone and the new hooks are not there
+# yet.
 install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
 install_hook "$worktree_config" post-checkout hk-post-checkout 'bash .githooks/post-checkout'
 install_hook "$worktree_config" post-merge  hk-post-merge  'bash .githooks/post-merge'
-install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-push' 
+install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-push'
+
+if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
+    die "could not remove core.hooksPath from $worktree_config — the old hooks path is still in place; fix the file and run this again"
+fi
 
 # Every OTHER worktree of the repository needs the bare flag too, and it needs
 # it before the extension is switched on: a worktree that Git considers bare

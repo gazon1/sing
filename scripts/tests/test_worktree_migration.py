@@ -2362,5 +2362,71 @@ class UnreadableSharedReflogTest(MigrationFixture):
         )
 
 
+class SwitchWriteFailureAgreesTest(MigrationFixture):
+    """The three implementations leave the SAME state when the switch fails.
+
+    The switch is written LAST by all three: the hook entries are written
+    first, the local hooks path is removed, and only then does the repo-wide
+    extension go on. Until the switch is on, the per-worktree config is INERT
+    — so a switch that cannot be written leaves the hooks written but
+    invisible, and the repository still runs no hooks.
+
+    The three used to disagree about this: the doctor and the recipe switched
+    the extension on FIRST, so a switch that could not be written left a
+    repository without hooks written at all, while the script had already
+    written them. The state below is the one all three leave now.
+    """
+
+    def _assert_the_same_state(self, result: subprocess.CompletedProcess) -> None:
+        self.assertNotEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the switch was switched on although it could not be written: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'bash .githooks/pre-commit',
+            self._config_get(self._primary_config(), 'hook.hk-pre-commit.command'),
+            'the hook entries are not in the worktree config: the three '
+            'implementations have to leave the same state behind: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_doctor_leaves_the_hooks_written_and_the_switch_off(self):
+        self._lock_the_shared_config()
+
+        result = self._run_doctor('--fix')
+
+        self.assertIn(
+            'NOT repaired', result.stdout,
+            'the doctor did not say that the repair failed: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_same_state(result)
+
+    def test_the_script_leaves_the_hooks_written_and_the_switch_off(self):
+        self._lock_the_shared_config()
+
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script reported success over a switch it could not write: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_same_state(result)
+
+    def test_the_recipe_leaves_the_hooks_written_and_the_switch_off(self):
+        self._lock_the_shared_config()
+
+        result = self._run_recipe()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe reported success over a switch it could not write: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_same_state(result)
+
+
 if __name__ == '__main__':
     unittest.main()

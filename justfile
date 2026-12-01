@@ -237,11 +237,48 @@ setup-hooks:
         prepare_worktree_config "$COMMONDIR/config.worktree"
     fi
 
+    # ── The order the three implementations share ────────────────────────────
+    #
+    # The hook entries are written FIRST, then the local hooks path is
+    # removed, and the SWITCH goes on LAST — the same order
+    # scripts/setup-worktree.sh and `scripts/doctor.sh --fix` use.
+    #
+    # The order is the fail-closed one: until the switch is on, the
+    # per-worktree config is INERT, so a failure before it leaves the
+    # repository as it was. A switch that goes on first and a hook write that
+    # fails afterwards leave a repository that is switched on with no hooks —
+    # the state the three implementations used to disagree about.
+
+    install_hook() {
+        local event="$1" name="$2" command="$3"
+        git config --file "$WT_CONFIG" "hook.$name.command" "$command"
+        git config --file "$WT_CONFIG" "hook.$name.event" "$event"
+    }
+
+    # Hook commands run from the worktree root. Paths are relative to it.
+    install_hook pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
+    install_hook post-checkout hk-post-checkout 'bash .githooks/post-checkout'
+    install_hook post-merge  hk-post-merge  'bash .githooks/post-merge'
+    install_hook pre-push    hk-pre-push    'bash .githooks/pre-push'
+
+    # Remove obsolete core.hooksPath from worktree config; the shared value, if
+    # any, is handled separately below after we know hooks are installed.
+    #
+    # The removal is CHECKED: a config file that refuses the write leaves the
+    # old hooks path in place, and the migration would report success over a
+    # checkout that keeps running another checkout's hooks.
+    if ! git_layout_unset_config_key "$WT_CONFIG" core.hooksPath; then
+        echo "ERROR: could not remove core.hooksPath from $WT_CONFIG." >&2
+        echo "The old hooks path is still in place — fix the file and run this again." >&2
+        exit 1
+    fi
+
     # The per-worktree config is only visible when extensions.worktreeConfig is
-    # true. Enable it after all worktrees have core.bare=false.
+    # true. Enable it after all worktrees have core.bare=false AND after this
+    # worktree's own hooks are in place.
     #
     # A switch that cannot be written is a repair that did not happen: the
-    # hook entries written below stay inert, so the refusal names the file
+    # hook entries written above stay inert, so the refusal names the file
     # that refused the write instead of letting the recipe report success.
     #
     # The switch is read the way Git reads it: "yes", "on" and "1" are the
@@ -258,30 +295,6 @@ setup-hooks:
             exit 1
         fi
     fi
-
-    # Remove obsolete core.hooksPath from worktree config; the shared value, if
-    # any, is handled separately below after we know hooks are installed.
-    #
-    # The removal is CHECKED: a config file that refuses the write leaves the
-    # old hooks path in place, and the migration would report success over a
-    # checkout that keeps running another checkout's hooks.
-    if ! git_layout_unset_config_key "$WT_CONFIG" core.hooksPath; then
-        echo "ERROR: could not remove core.hooksPath from $WT_CONFIG." >&2
-        echo "The old hooks path is still in place — fix the file and run this again." >&2
-        exit 1
-    fi
-
-    install_hook() {
-        local event="$1" name="$2" command="$3"
-        git config --file "$WT_CONFIG" "hook.$name.command" "$command"
-        git config --file "$WT_CONFIG" "hook.$name.event" "$event"
-    }
-
-    # Hook commands run from the worktree root. Paths are relative to it.
-    install_hook pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
-    install_hook post-checkout hk-post-checkout 'bash .githooks/post-checkout'
-    install_hook post-merge  hk-post-merge  'bash .githooks/post-merge'
-    install_hook pre-push    hk-pre-push    'bash .githooks/pre-push'
 
     # Remove the obsolete core.hooksPath from the shared config.
     #
