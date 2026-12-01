@@ -358,6 +358,52 @@ git_layout_unset_config_key() {
     return 0
 }
 
+# git_layout_restore_hooks_path <file> <value> — put a removed hooks path back.
+#
+# The migration removes the obsolete `core.hooksPath` BEFORE it turns the
+# repo-wide switch on, because that path is what runs the hooks until the
+# switch is on: git runs the configured hook first and the hook in the
+# hooks directory last (git-hook(1), git 2.54+), so a checkout that keeps
+# both runs its hooks TWICE.
+#
+# So the switch is the last write — and a switch that cannot be written has
+# to put the removed path back. A checkout whose old hooks are gone and
+# whose new hooks are invisible runs NO hooks at all, which is worse than
+# running them twice.
+#
+# The restore is CHECKED: a file that refuses the write leaves the checkout
+# without hooks, and the caller has to say so.
+git_layout_restore_hooks_path() {
+    local file="$1" value="$2"
+    [[ -n "$value" ]] || return 0
+    git config --file "$file" core.hooksPath "$value"
+}
+
+# git_layout_rollback_hooks_paths <local file> <local value> <shared file> <shared value>
+#
+# Put back the hooks paths the migration removed, when the switch could not
+# be written. The values are the ones that were READ before the removal; an
+# empty value means "nothing was taken away here", so the file is not
+# written at all.
+#
+# The rollback exists because the switch is the LAST write, and the removals
+# come before it: a switch that cannot be written would otherwise leave the
+# checkout with no hooks at all — the old ones gone, the new ones invisible
+# until the switch is on. The rollback puts the state back the way it was.
+#
+# The restore is CHECKED: a file that refuses the write leaves the checkout
+# without hooks, and the caller has to say so.
+git_layout_rollback_hooks_paths() {
+    local local_file="$1" local_value="$2" shared_file="$3" shared_value="$4" rc=0
+    if [[ -n "$local_value" ]]; then
+        git_layout_restore_hooks_path "$local_file" "$local_value" || rc=1
+    fi
+    if [[ -n "$shared_value" ]]; then
+        git_layout_restore_hooks_path "$shared_file" "$shared_value" || rc=1
+    fi
+    return "$rc"
+}
+
 # git_layout_git_dir_of <root> — the git dir the checkout at <root> uses.
 #
 # An ordinary checkout's `.git` is a directory that IS its git dir; a checkout

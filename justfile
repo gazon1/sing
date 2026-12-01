@@ -239,15 +239,17 @@ setup-hooks:
 
     # ── The order the three implementations share ────────────────────────────
     #
-    # The hook entries are written FIRST, then the local hooks path is
-    # removed, and the SWITCH goes on LAST — the same order
+    # Every worktree's bare flag first (above), then the hook entries, then
+    # the obsolete hooks paths, and the SWITCH goes on LAST — the same order
     # scripts/setup-worktree.sh and `scripts/doctor.sh --fix` use.
     #
     # The order is the fail-closed one: until the switch is on, the
-    # per-worktree config is INERT, so a failure before it leaves the
-    # repository as it was. A switch that goes on first and a hook write that
-    # fails afterwards leave a repository that is switched on with no hooks —
-    # the state the three implementations used to disagree about.
+    # per-worktree config is INERT, so the hook entries written here are not
+    # the ones Git runs yet, and the obsolete hooks path is what runs the
+    # hooks in the meantime. And a checkout that has BOTH the old hooks path
+    # and the new entries runs its hooks TWICE — the configured hook first,
+    # the hook in the hooks directory last (git-hook(1), git 2.54+; measured
+    # on git 2.56). So the paths go before the switch.
 
     install_hook() {
         local event="$1" name="$2" command="$3"
@@ -262,38 +264,22 @@ setup-hooks:
     install_hook pre-push    hk-pre-push    'bash .githooks/pre-push'
 
     # Remove obsolete core.hooksPath from worktree config; the shared value, if
-    # any, is handled separately below after we know hooks are installed.
+    # any, is handled separately below.
     #
     # The removal is CHECKED: a config file that refuses the write leaves the
     # old hooks path in place, and the migration would report success over a
-    # checkout that keeps running another checkout's hooks.
+    # checkout that keeps running another checkout's hooks. A removal that did
+    # not happen stops the recipe BEFORE the switch: the old path is then
+    # still in place, the old hooks keep running, and the new entries stay
+    # inert.
+    #
+    # The removed value is kept: a switch that cannot be written has to PUT
+    # IT BACK, so the checkout keeps running the hooks it ran before.
+    LOCAL_HOOKS_PATH="$(git config --file "$WT_CONFIG" --get core.hooksPath 2>/dev/null || true)"
     if ! git_layout_unset_config_key "$WT_CONFIG" core.hooksPath; then
         echo "ERROR: could not remove core.hooksPath from $WT_CONFIG." >&2
-        echo "The old hooks path is still in place — fix the file and run this again." >&2
+        echo "The old hooks path is still in place and still runs the hooks — the switch stays off; fix the file and run this again." >&2
         exit 1
-    fi
-
-    # The per-worktree config is only visible when extensions.worktreeConfig is
-    # true. Enable it after all worktrees have core.bare=false AND after this
-    # worktree's own hooks are in place.
-    #
-    # A switch that cannot be written is a repair that did not happen: the
-    # hook entries written above stay inert, so the refusal names the file
-    # that refused the write instead of letting the recipe report success.
-    #
-    # The switch is read the way Git reads it: "yes", "on" and "1" are the
-    # boolean true, so a repository that already has it on is not written to
-    # again. The read happens in the layout helper, which refuses a value Git
-    # cannot read — so the value this recipe acts on is one Git accepts.
-    if [[ "$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH" != "true" ]]; then
-        # git-config-shared: the extension is a repo-wide switch — it belongs in the
-        # shared config of the whole repository, and the ADR that describes it says
-        # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
-        if ! git config extensions.worktreeConfig true; then
-            echo "ERROR: extensions.worktreeConfig could not be written into $GIT_LAYOUT_SHARED_CONFIG." >&2
-            echo "The hooks stay inert until the switch is on — fix the file and run this again." >&2
-            exit 1
-        fi
     fi
 
     # Remove the obsolete core.hooksPath from the shared config.
@@ -309,6 +295,7 @@ setup-hooks:
     # the gate this recipe serves says the same. A relative value that is not
     # the obsolete .githooks is left alone.
     SHARED_HOOKS_PATH="$(git config --file "$GIT_LAYOUT_SHARED_CONFIG" --get core.hooksPath 2>/dev/null || true)"
+    SHARED_HOOKS_PATH_REMOVED=""
     if [[ -n "$SHARED_HOOKS_PATH" ]]; then
         remove_shared_hooks_path=false
         legacy_shared_hooks_path=false
@@ -337,17 +324,57 @@ setup-hooks:
             # The removal is CHECKED: a shared config that refuses the write
             # leaves the old absolute hooksPath in place, and every worktree
             # of the repository keeps running it while the recipe reports
-            # success. The file that refused the write is named.
+            # success. The file that refused the write is named, and the
+            # recipe stops BEFORE the switch goes on.
             if ! git_layout_unset_config_key "$GIT_LAYOUT_SHARED_CONFIG" core.hooksPath; then
                 echo "ERROR: could not remove core.hooksPath from $GIT_LAYOUT_SHARED_CONFIG." >&2
-                echo "The old hooks path is still in place — fix the file and run this again." >&2
+                echo "The old hooks path is still in place — the switch stays off; fix the file and run this again." >&2
+                if git_layout_rollback_hooks_paths "$WT_CONFIG" "$LOCAL_HOOKS_PATH" "$GIT_LAYOUT_SHARED_CONFIG" ""; then
+                    echo "The hooks path of this worktree was put back." >&2
+                else
+                    echo "AND the hooks path of this worktree could not be put back." >&2
+                fi
                 exit 1
             fi
+            SHARED_HOOKS_PATH_REMOVED="$SHARED_HOOKS_PATH"
             if [[ "$legacy_shared_hooks_path" == "true" ]]; then
                 echo "removed obsolete shared core.hooksPath ($SHARED_HOOKS_PATH)"
             else
                 echo "removed the shared core.hooksPath ($SHARED_HOOKS_PATH) — a shared hooks path is a defect in this model; restore it if it was yours"
             fi
+        fi
+    fi
+
+    # The per-worktree config is only visible when extensions.worktreeConfig is
+    # true. Enable it after all worktrees have core.bare=false, after this
+    # worktree's own hooks are in place, and after the obsolete hooks paths
+    # are gone — the switch is the LAST write.
+    #
+    # A switch that cannot be written is a repair that did not happen: the
+    # hook entries written above stay inert, so the refusal names the file
+    # that refused the write instead of letting the recipe report success.
+    # And the hooks paths that were taken away are PUT BACK, so the checkout
+    # keeps running the hooks it ran before.
+    #
+    # The switch is read the way Git reads it: "yes", "on" and "1" are the
+    # boolean true, so a repository that already has it on is not written to
+    # again. The read happens in the layout helper, which refuses a value Git
+    # cannot read — so the value this recipe acts on is one Git accepts.
+    if [[ "$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH" != "true" ]]; then
+        # git-config-shared: the extension is a repo-wide switch — it belongs in the
+        # shared config of the whole repository, and the ADR that describes it says
+        # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
+        if ! git config extensions.worktreeConfig true; then
+            echo "ERROR: extensions.worktreeConfig could not be written into $GIT_LAYOUT_SHARED_CONFIG." >&2
+            echo "The hooks stay inert until the switch is on — fix the file and run this again." >&2
+            if git_layout_rollback_hooks_paths \
+                "$WT_CONFIG" "$LOCAL_HOOKS_PATH" \
+                "$GIT_LAYOUT_SHARED_CONFIG" "$SHARED_HOOKS_PATH_REMOVED"; then
+                echo "The hooks paths were put back, so the hooks that ran before still run." >&2
+            else
+                echo "AND the hooks paths could not be put back: this checkout runs no hooks until the recipe succeeds." >&2
+            fi
+            exit 1
         fi
     fi
 

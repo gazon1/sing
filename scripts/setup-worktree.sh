@@ -194,43 +194,14 @@ install_hook() {  # <file> <event> <name> <command>
     set_value "$1" "hook.$3.event" "$2"
 }
 
+# ── Phase 1: prepare every worktree's bare flag ─────────────────────────────
+#
 # This worktree: the bare flag first (a bare worktree cannot run Git at all),
 # then its own hook commands.
 if [[ "$is_bare_main_entry" == "true" ]]; then
     echo "this is the bare repository itself, not a worktree of it — its bare flag is left alone"
 else
     prepare_worktree_config "$worktree_config"
-fi
-
-git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
-git_major="${git_version_raw%%.*}"
-git_minor_patch="${git_version_raw#*.}"
-git_minor="${git_minor_patch%%.*}"
-if [[ "$git_major" -lt 2 || ( "$git_major" -eq 2 && "$git_minor" -lt 54 ) ]]; then
-    die "git $git_version_raw does not support config-based hooks (hook.<name>.command/event, needs Git >= 2.54); upgrade git, then rerun scripts/setup-worktree.sh"
-fi
-
-for required in pre-commit pre-push post-checkout post-merge; do
-    if [[ ! -x "$root/.githooks/$required" ]]; then
-        die "$root/.githooks/$required is missing or not executable; refusing to install incomplete hook configuration"
-    fi
-done
-
-# Install hooks in THIS worktree's config. This does not touch other worktrees.
-#
-# The order the three implementations share: the hook entries are written
-# FIRST, then the local hooks path is removed, and the SWITCH goes on LAST
-# (below). Until the switch is on, the per-worktree config is INERT — so a
-# failure before it leaves the repository as it was, and there is never a
-# moment in which the old hooks path is gone and the new hooks are not there
-# yet.
-install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
-install_hook "$worktree_config" post-checkout hk-post-checkout 'bash .githooks/post-checkout'
-install_hook "$worktree_config" post-merge  hk-post-merge  'bash .githooks/post-merge'
-install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-push'
-
-if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
-    die "could not remove core.hooksPath from $worktree_config — the old hooks path is still in place; fix the file and run this again"
 fi
 
 # Every OTHER worktree of the repository needs the bare flag too, and it needs
@@ -244,13 +215,6 @@ fi
 # write stays broken, and switching the extension on anyway would turn it
 # into a bare repository. So every write is checked, and the worktree that
 # failed is named before the script gives up.
-prepare_worktree_config() {  # <config file>
-    local config_file="$1"
-    if ! git config --file "$config_file" core.bare false; then
-        die "could not write core.bare=false into $config_file — refusing to switch extensions.worktreeConfig on with an unprepared worktree"
-    fi
-}
-
 for linked_git_dir in "$common_dir"/worktrees/*; do
     [[ -d "$linked_git_dir" ]] || continue
     prepare_worktree_config "$linked_git_dir/config.worktree"
@@ -272,7 +236,124 @@ if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" \
     prepare_worktree_config "$common_dir/config.worktree"
 fi
 
-# ── Switch the extension on — last ───────────────────────────────────────────
+git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+git_major="${git_version_raw%%.*}"
+git_minor_patch="${git_version_raw#*.}"
+git_minor="${git_minor_patch%%.*}"
+if [[ "$git_major" -lt 2 || ( "$git_major" -eq 2 && "$git_minor" -lt 54 ) ]]; then
+    die "git $git_version_raw does not support config-based hooks (hook.<name>.command/event, needs Git >= 2.54); upgrade git, then rerun scripts/setup-worktree.sh"
+fi
+
+for required in pre-commit pre-push post-checkout post-merge; do
+    if [[ ! -x "$root/.githooks/$required" ]]; then
+        die "$root/.githooks/$required is missing or not executable; refusing to install incomplete hook configuration"
+    fi
+done
+
+# ── Phase 2: the hook entries ───────────────────────────────────────────────
+#
+# Install hooks in THIS worktree's config. This does not touch other worktrees.
+#
+# The order the three implementations share: every worktree's bare flag first
+# (phase 1), then the hook entries, then the obsolete hooks paths, and the
+# SWITCH goes on LAST. Until the switch is on, the per-worktree config is
+# INERT — so the entries written here are not the ones Git runs yet, and the
+# obsolete hooks path is what runs the hooks in the meantime.
+install_hook "$worktree_config" pre-commit  hk-pre-commit  'bash .githooks/pre-commit'
+install_hook "$worktree_config" post-checkout hk-post-checkout 'bash .githooks/post-checkout'
+install_hook "$worktree_config" post-merge  hk-post-merge  'bash .githooks/post-merge'
+install_hook "$worktree_config" pre-push    hk-pre-push    'bash .githooks/pre-push'
+
+# ── The obsolete hooks paths — before the switch ───────────────────────────
+#
+# The hooks path is what runs the hooks UNTIL the switch is on: until then the
+# per-worktree config is INERT, and Git runs the hook in the hooks directory.
+# And while BOTH are in place, Git runs the hook TWICE — the configured hook
+# first, the hook in the hooks directory last (git-hook(1), git 2.54+;
+# measured on git 2.56).
+#
+# So the hooks paths go BEFORE the switch, and the SWITCH is the LAST write.
+#
+# Both removals are CHECKED, and a removal that did not happen stops the
+# migration BEFORE the switch: the old path is then still in place, the old
+# hooks keep running, and the new entries stay inert.
+#
+# The removed values are kept, because a switch that cannot be written has to
+# PUT THEM BACK: a checkout whose old hooks are gone and whose new hooks are
+# invisible runs NO hooks at all.
+#
+# The order of the two removals is the safe one: this worktree's own value
+# first, the shared one second. While the switch is off, this worktree's own
+# file is INERT — the shared value is the one that runs the hooks — so a
+# removal that fails leaves the hooks running either way.
+local_hooks_path="$(git config --file "$worktree_config" --get core.hooksPath 2>/dev/null || true)"
+if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
+    die "could not remove core.hooksPath from $worktree_config — the old hooks path is still in place and still runs the hooks; the switch stays off; fix the file and run this again"
+fi
+
+# The obsolete shared hooks path.
+#
+# The old installation wrote an ABSOLUTE `core.hooksPath` into the shared
+# config: the canonical checkout's `.githooks` (or its `.git/hooks`), resolved
+# to a real path. A migration that only knows its own checkout does not
+# recognise that value, and it survives the migration — and the gate rejects
+# EVERY absolute shared hooksPath. So the value is compared the way the old
+# installation wrote it: resolved.
+#
+# An absolute shared hooksPath is removed whatever it points at: it is a
+# defect in this model (the hooks live in the worktree's own config), and the
+# gate the migration serves says the same.
+shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+shared_hooks_path_removed=""
+if [[ -n "$shared_hooks_path" ]]; then
+    obsolete_shared_hooks_path=false
+    legacy_shared_hooks_path=false
+    if [[ "$shared_hooks_path" == /* ]]; then
+        obsolete_shared_hooks_path=true
+        resolved_shared="$(readlink -f "$shared_hooks_path" 2>/dev/null || printf '%s' "$shared_hooks_path")"
+        for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
+            [[ "$legacy_path" == /* ]] || continue
+            resolved_legacy="$(readlink -f "$legacy_path" 2>/dev/null || printf '%s' "$legacy_path")"
+            if [[ "$resolved_shared" == "$resolved_legacy" ]]; then
+                legacy_shared_hooks_path=true
+                break
+            fi
+        done
+    else
+        for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
+            [[ "$legacy_path" == /* ]] && continue
+            if [[ "$shared_hooks_path" == "$legacy_path" ]]; then
+                obsolete_shared_hooks_path=true
+                legacy_shared_hooks_path=true
+                break
+            fi
+        done
+    fi
+    if [[ "$obsolete_shared_hooks_path" == "true" ]]; then
+        # The removal is CHECKED: a shared config that refuses the write
+        # leaves the old absolute hooksPath exactly where it was, and every
+        # worktree of the repository keeps running another checkout's hooks
+        # while the migration reports success. So the file that refused the
+        # write is named, and the migration fails BEFORE the switch goes on.
+        if ! git_layout_unset_config_key "$shared_config" core.hooksPath; then
+            # The migration takes things away only when it can finish: a
+            # failure after a removal puts the removed path back, so the
+            # checkout is left the way it was found.
+            if git_layout_rollback_hooks_paths "$worktree_config" "$local_hooks_path" "$shared_config" ""; then
+                die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it; the hooks path of this worktree was put back; fix the file and run this again"
+            fi
+            die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it, AND the hooks path of this worktree could not be put back; fix the file and run this again"
+        fi
+        shared_hooks_path_removed="$shared_hooks_path"
+        if [[ "$legacy_shared_hooks_path" == "true" ]]; then
+            echo "removed obsolete shared core.hooksPath ($shared_hooks_path)"
+        else
+            echo "removed the shared core.hooksPath ($shared_hooks_path) — a shared hooks path is a defect in this model; restore it if it was yours"
+        fi
+    fi
+fi
+
+# ── Switch the extension on — the LAST write ───────────────────────────────
 #
 # It is repo-wide but inert on its own: without a --worktree value, every
 # worktree still reads the shared config exactly as before. With the bare flag
@@ -282,8 +363,14 @@ fi
 # boolean true, so a repository that already has it on is not written to
 # again. The read happens in the layout helper, which refuses a value Git
 # cannot read — so the value this script acts on is one Git accepts. The
-# write is what the shared config is for, and it is checked — a switch that
-# cannot be written leaves the hook entries below inert.
+# write is what the shared config is for, and it is checked.
+#
+# It is the LAST write on purpose: a checkout that has both the old hooks
+# path and the new entries runs its hooks TWICE, and the switch is what makes
+# the new entries visible — so the path has to be gone before it goes on.
+#
+# And a switch that cannot be written puts the hooks paths BACK: the checkout
+# keeps running the hooks it ran before, and the new entries stay inert.
 if [[ "$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH" != "true" ]]; then
     # git-config-shared: the extension is a repo-wide switch — it belongs in the
     # shared config of the whole repository, and the ADR that describes it says
@@ -293,7 +380,12 @@ if [[ "$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH" != "true" ]]; then
     # hook entries written above stay inert, so the refusal names the file
     # that refused the write.
     if ! git config extensions.worktreeConfig true; then
-        die "could not write extensions.worktreeConfig into $shared_config — the hooks stay inert until the switch is on; fix the file and run this again"
+        if git_layout_rollback_hooks_paths \
+            "$worktree_config" "$local_hooks_path" \
+            "$shared_config" "$shared_hooks_path_removed"; then
+            die "could not write extensions.worktreeConfig into $shared_config — the hooks paths were put back, so the hooks that ran before still run; fix the file and run this again"
+        fi
+        die "could not write extensions.worktreeConfig into $shared_config — AND the hooks paths could not be put back: this checkout runs no hooks until the migration succeeds; fix $shared_config and run this again"
     fi
     echo "enabled extensions.worktreeConfig (repo-wide; every worktree kept core.bare = false)"
 fi
@@ -328,61 +420,7 @@ if [[ "$shared_bare_before" != "$shared_bare_after" ]]; then
     die "the shared config's core.bare changed ('$shared_bare_before' -> '$shared_bare_after')"
 fi
 
-# The obsolete shared hooks path.
-#
-# The old installation wrote an ABSOLUTE `core.hooksPath` into the shared
-# config: the canonical checkout's `.githooks` (or its `.git/hooks`), resolved
-# to a real path. A migration that only knows its own checkout does not
-# recognise that value, and it survives the migration — and the gate rejects
-# EVERY absolute shared hooksPath. So the value is compared the way the old
-# installation wrote it: resolved.
-#
-# An absolute shared hooksPath is removed whatever it points at: it is a
-# defect in this model (the hooks live in the worktree's own config), and the
-# gate the migration serves says the same.
-shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
-if [[ -n "$shared_hooks_path" ]]; then
-    obsolete_shared_hooks_path=false
-    legacy_shared_hooks_path=false
-    if [[ "$shared_hooks_path" == /* ]]; then
-        obsolete_shared_hooks_path=true
-        resolved_shared="$(readlink -f "$shared_hooks_path" 2>/dev/null || printf '%s' "$shared_hooks_path")"
-        for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
-            [[ "$legacy_path" == /* ]] || continue
-            resolved_legacy="$(readlink -f "$legacy_path" 2>/dev/null || printf '%s' "$legacy_path")"
-            if [[ "$resolved_shared" == "$resolved_legacy" ]]; then
-                legacy_shared_hooks_path=true
-                break
-            fi
-        done
-    else
-        for legacy_path in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
-            [[ "$legacy_path" == /* ]] && continue
-            if [[ "$shared_hooks_path" == "$legacy_path" ]]; then
-                obsolete_shared_hooks_path=true
-                legacy_shared_hooks_path=true
-                break
-            fi
-        done
-    fi
-    if [[ "$obsolete_shared_hooks_path" == "true" ]]; then
-        # The removal is CHECKED: a shared config that refuses the write
-        # leaves the old absolute hooksPath exactly where it was, and every
-        # worktree of the repository keeps running another checkout's hooks
-        # while the migration reports success. So the file that refused the
-        # write is named, and the migration fails.
-        if ! git_layout_unset_config_key "$shared_config" core.hooksPath; then
-            die "could not remove core.hooksPath from $shared_config — the old hooks path is still in place and every worktree would keep running it; fix the file and run this again"
-        fi
-        if [[ "$legacy_shared_hooks_path" == "true" ]]; then
-            echo "removed obsolete shared core.hooksPath ($shared_hooks_path)"
-        else
-            echo "removed the shared core.hooksPath ($shared_hooks_path) — a shared hooks path is a defect in this model; restore it if it was yours"
-        fi
-    fi
-fi
-
-echo "core.bare -> false (every worktree), hooks -> worktree config ($worktree_config); shared config untouched"
+echo "core.bare -> false (every worktree), hooks -> worktree config ($worktree_config); the shared config carries the repo-wide switch"
 
 # The SSH keepalive for the pre-push hook is NOT set here: it lives in the
 # SHARED config, written by `just setup-hooks`, because it is harmless in every

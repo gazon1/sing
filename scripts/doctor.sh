@@ -483,7 +483,7 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
             fi
         done
         if [[ "$missing_hook_script" != "true" ]]; then
-            # ── The migration order: every worktree first, the switch last ──
+            # ── The migration order: every worktree first, then the hooks ──
             #
             # `extensions.worktreeConfig` is repo-wide: the moment it is on,
             # every worktree reads `core.bare` from its OWN config.worktree.
@@ -553,16 +553,28 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                 echo "        prepared: core.bare=false in $prepared worktree config(s) (before the switch)"
                 # ── The order the three implementations share ──────────────────
                 #
-                # The hook entries are written FIRST, then the local hooks path
-                # is removed, and the SWITCH goes on LAST — the same order
-                # scripts/setup-worktree.sh and `just setup-hooks` use.
+                # 1. every worktree's bare flag is written (above),
+                # 2. this worktree's hook entries are written,
+                # 3. the obsolete hooks paths are removed,
+                # 4. and the repo-wide switch goes on LAST.
                 #
-                # The order is the fail-closed one: until the switch is on, the
-                # per-worktree config is INERT, so a failure before it leaves
-                # the repository as it was. A switch that goes on first and a
-                # hook write that fails afterwards leave a repository that is
-                # switched on with no hooks — the state the three
-                # implementations used to disagree about.
+                # The order is the fail-closed one, and the switch sits where
+                # it sits because of WHAT IT MAKES VISIBLE: until it is on, the
+                # per-worktree config is INERT, so the hook entries written in
+                # step 2 are not the ones Git runs yet. And a checkout that has
+                # BOTH the old hooks path and the new entries runs its hooks
+                # TWICE — the configured hook first, the hook in the hooks
+                # directory last (git-hook(1), git 2.54+; measured on git
+                # 2.56).
+                #
+                # So the paths go before the switch, and a removal that did
+                # not happen stops the repair before it: the old path is then
+                # still in place, the old hooks keep running, and the new
+                # entries stay inert. And a switch that cannot be written puts
+                # the paths back, so the checkout keeps running the hooks it
+                # ran before.
+                # scripts/setup-worktree.sh and `just setup-hooks` do the same
+                # thing in the same order.
                 hook_write_failed=""
                 for event in "${required_events[@]}"; do
                     expected_cmd="$(expected_cmd_for "$event")"
@@ -578,14 +590,58 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                     echo "                    $worktree_config"
                     echo "                  this worktree's hooks are not installed — fix the file and run again"
                 else
+                    # ── The obsolete hooks paths — before the switch ──────────
+                    #
+                    # The paths go BEFORE the switch, and the switch is the
+                    # LAST write: a checkout that has both the old hooks path
+                    # and the new entries runs its hooks TWICE — the
+                    # configured hook first, the hook in the hooks directory
+                    # last (git-hook(1), git 2.54+; measured on git 2.56) —
+                    # and the switch is what makes the new entries visible.
+                    #
+                    # Both removals are CHECKED, and a removal that did not
+                    # happen stops the repair BEFORE the switch: the old path
+                    # is then still in place, the old hooks keep running, and
+                    # the new entries stay inert.
+                    #
+                    # The removed values are kept, because a switch that
+                    # cannot be written has to PUT THEM BACK: a checkout
+                    # whose old hooks are gone and whose new hooks are
+                    # invisible runs NO hooks at all.
+                    local_hooks_path="$(git config --file "$worktree_config" --get core.hooksPath 2>/dev/null || true)"
                     hooks_path_removed=true
                     if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
                         hooks_path_removed=false
                         echo "        NOT repaired: core.hooksPath could not be removed from:"
                         echo "                    $worktree_config"
-                        echo "                  the old hooks path is still in place — fix the file and run again"
+                        echo "                  the old hooks path is still in place — it still runs the hooks, and the switch stays off"
+                    fi
+                    shared_hooks_path_removed=""
+                    if [[ "$hooks_path_removed" == "true" ]]; then
+                        shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+                        if [[ -n "$shared_hooks_path" ]] \
+                            && { [[ "$shared_hooks_path" == /* ]] || is_obsolete_shared_hooks_path "$shared_hooks_path"; }; then
+                            if remove_obsolete_shared_hooks_path "$shared_hooks_path"; then
+                                shared_hooks_path_removed="$shared_hooks_path"
+                            else
+                                hooks_path_removed=false
+                                # The repair takes things away only when it can
+                                # finish: a failure after a removal puts the
+                                # removed path back, so the checkout is left the
+                                # way it was found.
+                                if git_layout_rollback_hooks_paths \
+                                    "$worktree_config" "$local_hooks_path" \
+                                    "$shared_config" ""; then
+                                    echo "                  the hooks path of this worktree was put back"
+                                else
+                                    echo "                  AND the hooks path of this worktree could not be put back"
+                                fi
+                            fi
+                        fi
                     fi
                     if [[ "$hooks_path_removed" == "true" ]]; then
+                        # ── The switch — the LAST write ─────────────────────────
+                        #
                         # The switch is what makes the hook entries visible at
                         # all: without it, every worktree keeps reading the
                         # shared config and the entries written above stay
@@ -615,14 +671,15 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                                 echo "        NOT repaired: extensions.worktreeConfig could not be written into:"
                                 echo "                    $shared_config"
                                 echo "                  the hooks stay inert until the switch is on — fix the file and run again"
+                                if git_layout_rollback_hooks_paths \
+                                    "$worktree_config" "$local_hooks_path" \
+                                    "$shared_config" "$shared_hooks_path_removed"; then
+                                    echo "                  the hooks paths were put back, so the hooks that ran before still run"
+                                else
+                                    echo "                  AND the hooks paths could not be put back: this checkout runs no hooks until the repair succeeds"
+                                fi
                             else
                                 switch_is_on=true
-                            fi
-                        fi
-                        if [[ "$switch_is_on" == "true" ]]; then
-                            if ! remove_obsolete_shared_hooks_path \
-                                "$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"; then
-                                hooks_path_removed=false
                             fi
                         fi
                         # The repair is COMPLETE only when the switch is on: the
@@ -632,7 +689,7 @@ if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
                         # switch is on — a doctor that reported a repair that
                         # did not happen would leave a checkout without hooks
                         # looking healthy.
-                        if [[ "$hooks_path_removed" == "true" && "$switch_is_on" == "true" ]]; then
+                        if [[ "$switch_is_on" == "true" ]]; then
                             echo "        repaired: worktree config hooks installed in $worktree_config"
                         fi
                     fi

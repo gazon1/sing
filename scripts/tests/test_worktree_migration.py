@@ -91,6 +91,30 @@ RECIPE_SETUP_HOOKS = 'setup-hooks'
 #: dies before it repairs anything.
 JUSTFILE_DIRECTORY_STUB = 'justfile_directory() { pwd; }\n'
 
+#: A `git` that refuses to write the switch, and records what it saw.
+#:
+#: The switch is the LAST write of the migration, so the state of the hooks
+#: paths AT THAT MOMENT is the order the three implementations agree on —
+#: and the shim is what makes that moment observable. It records the hooks
+#: path of the shared config and of the worktree's own config as they are
+#: when the write is attempted, and then refuses it the way a config file
+#: that cannot be locked refuses it.
+#:
+#: Everything else is delegated to the real git: the migration reads and
+#: writes many other things, and a shim that answered for all of them would
+#: test the shim rather than the migration.
+GIT_SHIM = """#!/usr/bin/env bash
+if [[ "${1:-}" == "config" && "${2:-}" == "extensions.worktreeConfig" && "${3:-}" == "true" ]]; then
+    {
+        printf 'shared=%s\\n' "$(git config --file "$MIGRATION_PROBE_SHARED_CONFIG" --get core.hooksPath 2>/dev/null || true)"
+        printf 'worktree=%s\\n' "$(git config --file "$MIGRATION_PROBE_WORKTREE_CONFIG" --get core.hooksPath 2>/dev/null || true)"
+    } > "$MIGRATION_PROBE_RECORD"
+    echo "fatal: could not lock config file" >&2
+    exit 128
+fi
+exec "$MIGRATION_PROBE_REAL_GIT" "$@"
+"""
+
 
 def recipe_body(justfile: pathlib.Path, name: str) -> str:
     """The body of the recipe `name`, dedented and without its shebang.
@@ -148,6 +172,13 @@ class MigrationFixture(unittest.TestCase):
     #: A fixture that puts a SPACE in it gives the migration paths that a
     #: shell splits into words — the shape a path breaks on.
     repo_name = 'repo'
+
+    #: The directory prepended to PATH — the seam the `git` shim uses.
+    _probe_path: str | None = None
+
+    #: What the shim needs to know: the real git, the two config files it
+    #: reads, and the file it records what it saw in.
+    _probe_env: dict[str, str] = {}
 
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='worktree-migration-'))
@@ -246,6 +277,9 @@ class MigrationFixture(unittest.TestCase):
         # does when it DOES look — and repairs — so the variable that turns
         # the looking off is removed from their environment.
         env.pop('CI', None)
+        if self._probe_path is not None:
+            env['PATH'] = f'{self._probe_path}{os.pathsep}{env.get("PATH", "")}'
+        env.update(self._probe_env)
         return env
 
     # ── the tools under test ────────────────────────────────────────────────
@@ -336,6 +370,36 @@ class MigrationFixture(unittest.TestCase):
         shared.unlink()
         shared.symlink_to(locked_config)
         return shared
+
+    def _refuse_the_switch_write(self) -> pathlib.Path:
+        """A `git` that refuses to write the switch — and records what it saw.
+
+        The switch is the LAST write of the migration, so the state of the
+        hooks paths AT THAT MOMENT is the order the three implementations
+        agree on. The shim records it, and refuses the write the way a config
+        file that cannot be locked refuses it.
+
+        Only the switch write is refused: every other git command is answered
+        by the real git, because the migration reads and writes many other
+        things and a shim that answered for all of them would test the shim.
+        """
+        real_git = shutil.which('git')
+        if real_git is None:
+            self.skipTest('git is not on PATH')
+        probe_dir = self.tmp / 'probe-bin'
+        probe_dir.mkdir(exist_ok=True)
+        shim = probe_dir / 'git'
+        shim.write_text(GIT_SHIM, encoding='utf-8')
+        shim.chmod(0o755)
+        record = self.tmp / 'switch-write.record'
+        self._probe_path = str(probe_dir)
+        self._probe_env = {
+            'MIGRATION_PROBE_REAL_GIT': real_git,
+            'MIGRATION_PROBE_SHARED_CONFIG': str(self._shared_config()),
+            'MIGRATION_PROBE_WORKTREE_CONFIG': str(self._primary_config()),
+            'MIGRATION_PROBE_RECORD': str(record),
+        }
+        return record
 
 
 class FailClosedMigrationTest(MigrationFixture):
@@ -2365,11 +2429,12 @@ class UnreadableSharedReflogTest(MigrationFixture):
 class SwitchWriteFailureAgreesTest(MigrationFixture):
     """The three implementations leave the SAME state when the switch fails.
 
-    The switch is written LAST by all three: the hook entries are written
-    first, the local hooks path is removed, and only then does the repo-wide
-    extension go on. Until the switch is on, the per-worktree config is INERT
-    — so a switch that cannot be written leaves the hooks written but
-    invisible, and the repository still runs no hooks.
+    The order the three share: every worktree's bare flag first, then the
+    hook entries, then the repo-wide switch, and only then the obsolete
+    hooks paths. Until the switch is on, the per-worktree config is INERT —
+    so a switch that cannot be written leaves the hooks written but
+    invisible, and the obsolete hooks path still in place, which means the
+    hooks that were running keep running.
 
     The three used to disagree about this: the doctor and the recipe switched
     the extension on FIRST, so a switch that could not be written left a
@@ -2426,6 +2491,413 @@ class SwitchWriteFailureAgreesTest(MigrationFixture):
             f'{result.stdout}{result.stderr}',
         )
         self._assert_the_same_state(result)
+
+    # ── the hooks that were running keep running ───────────────────────────
+
+    def _install_an_active_hooks_path(self) -> None:
+        """Put an ACTIVE hooks path into this worktree's own config.
+
+        `.githooks` is where this repository's hooks live, so a worktree
+        whose config names it runs them. The migration removes that value —
+        but only AFTER the switch is on, so that the moment the new hooks
+        become visible is the moment the old ones stop being used. A failed
+        switch write has to leave the old hooks running.
+        """
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def _assert_the_old_hooks_are_still_there(self, result: subprocess.CompletedProcess) -> None:
+        self.assertEqual(
+            '.githooks',
+            self._config_get(self._primary_config(), 'core.hooksPath'),
+            'the old hooks path was removed although the switch could not be '
+            'written — the checkout is left with no hooks at all: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_doctor_keeps_the_old_hooks_path_when_the_switch_fails(self):
+        self._install_an_active_hooks_path()
+        self._lock_the_shared_config()
+
+        result = self._run_doctor('--fix')
+
+        self._assert_the_old_hooks_are_still_there(result)
+
+    def test_the_script_keeps_the_old_hooks_path_when_the_switch_fails(self):
+        self._install_an_active_hooks_path()
+        self._lock_the_shared_config()
+
+        result = self._run_setup_worktree()
+
+        self._assert_the_old_hooks_are_still_there(result)
+
+    def test_the_recipe_keeps_the_old_hooks_path_when_the_switch_fails(self):
+        self._install_an_active_hooks_path()
+        self._lock_the_shared_config()
+
+        result = self._run_recipe()
+
+        self._assert_the_old_hooks_are_still_there(result)
+
+
+class WorktreeConfigWriteFailureAgreesTest(MigrationFixture):
+    """A worktree config that refuses the write stops all three the same way.
+
+    The preparation of a worktree — the `core.bare = false` that every
+    worktree needs before the switch goes on — is a write into that
+    worktree's own config file. A file that refuses the write is a
+    fail-closed condition: the switch stays off, no hook entries are
+    written, and the hooks that were running keep running. The three
+    implementations have to leave the SAME state behind.
+    """
+
+    def _lock_the_primary_config(self) -> pathlib.Path:
+        """Make the primary worktree's own config unwritable, and readable.
+
+        The config is a symlink to a file in a directory that cannot be
+        written. Git resolves the symlink before it locks the file, so the
+        write fails — while every read still works, which is what leaves the
+        migration free to get as far as the write.
+        """
+        primary = self._primary_config()
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        primary.write_text('[core]\n\tbare = false\n', encoding='utf-8')
+        locked_dir = self.tmp / 'locked-primary'
+        locked_dir.mkdir()
+        locked_config = locked_dir / 'config.worktree'
+        locked_config.write_text(primary.read_text(encoding='utf-8'), encoding='utf-8')
+        locked_dir.chmod(0o555)
+        self.addCleanup(locked_dir.chmod, 0o755)
+        primary.unlink()
+        primary.symlink_to(locked_config)
+        return primary
+
+    def _assert_the_same_state(self, result: subprocess.CompletedProcess) -> None:
+        self.assertNotEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the switch was switched on although a worktree config refused the '
+            f'write: {result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            '', self._config_get(self._primary_config(), 'hook.hk-pre-commit.command'),
+            'the hook entries were written although a worktree config refused '
+            f'the write: {result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'core.bare=false',
+            result.stdout + result.stderr,
+            'the refusal did not say which write failed: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_doctor_stops_at_the_worktree_that_refuses_the_write(self):
+        self._lock_the_primary_config()
+
+        result = self._run_doctor('--fix')
+
+        self._assert_the_same_state(result)
+
+    def test_the_script_stops_at_the_worktree_that_refuses_the_write(self):
+        self._lock_the_primary_config()
+
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script reported success over a worktree config that refused '
+            f'the write: {result.stdout}{result.stderr}',
+        )
+        self._assert_the_same_state(result)
+
+    def test_the_recipe_stops_at_the_worktree_that_refuses_the_write(self):
+        self._lock_the_primary_config()
+
+        result = self._run_recipe()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe reported success over a worktree config that refused '
+            f'the write: {result.stdout}{result.stderr}',
+        )
+        self._assert_the_same_state(result)
+
+
+class SharedReflogAlwaysIsAcceptedTest(MigrationFixture):
+    """`always` is a value Git ACCEPTS, so it does not stop the migration.
+
+    `core.logallrefupdates = always` is the one string Git compares outside
+    the boolean set. The migration reads the record with the boolean
+    converter, so a reader that used the converter alone would refuse a
+    repository that works — and the record is read in EVERY layout now, so
+    the exception has to hold in every layout too.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.logallrefupdates', 'always',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def _assert_the_migration_ran(self, result: subprocess.CompletedProcess) -> None:
+        self.assertNotIn(
+            'cannot read', result.stdout + result.stderr,
+            'a value git accepts was refused: ' + result.stdout + result.stderr,
+        )
+        self.assertEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the migration did not run over a value git accepts: '
+            + result.stdout + result.stderr,
+        )
+
+    def test_the_doctor_migrates_over_the_accepted_value(self):
+        result = self._run_doctor('--fix')
+
+        self._assert_the_migration_ran(result)
+
+    def test_the_script_migrates_over_the_accepted_value(self):
+        result = self._run_setup_worktree()
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self._assert_the_migration_ran(result)
+
+    def test_the_recipe_migrates_over_the_accepted_value(self):
+        result = self._run_recipe()
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self._assert_the_migration_ran(result)
+
+
+class SwitchWriteFailureRollsBackTest(MigrationFixture):
+    """A switch that cannot be written puts the removed hooks paths BACK.
+
+    The order the three implementations share: every worktree's bare flag,
+    then the hook entries, then the obsolete hooks paths, and the switch LAST.
+
+    The switch is last because it is what makes the new entries visible, and
+    a checkout that has both the old hooks path and the new entries runs its
+    hooks TWICE. So the paths are taken away first — and a switch that cannot
+    be written has to give them back, because a checkout whose old hooks are
+    gone and whose new hooks are invisible runs NO hooks at all.
+
+    The three used to disagree about this: the doctor and the recipe switched
+    the extension on FIRST, so a switch that could not be written left a
+    repository without hooks written at all, while the script had already
+    written them.
+    """
+
+    def _install_the_old_hooks_paths(self) -> None:
+        """The old installation: a hooks path in the shared config and in the worktree's own.
+
+        The shared value is the ABSOLUTE one the old installation wrote — the
+        canonical checkout's `.githooks`, resolved — and the worktree's own
+        value is the relative one. Both are obsolete, and the migration
+        removes both.
+        """
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.hooksPath', str(self.repo / '.githooks'),
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def _assert_the_old_hooks_paths_are_back(self, result: subprocess.CompletedProcess) -> None:
+        self.assertEqual(
+            str(self.repo / '.githooks'),
+            self._shared('core.hooksPath'),
+            'the shared hooks path was not put back although the switch could '
+            'not be written — the checkout is left with no hooks at all: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            '.githooks',
+            self._config_get(self._primary_config(), 'core.hooksPath'),
+            'the hooks path of this worktree was not put back although the '
+            'switch could not be written — the checkout is left with no hooks '
+            f'at all: {result.stdout}{result.stderr}',
+        )
+        self.assertNotEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the switch was switched on although it could not be written: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_doctor_puts_the_hooks_paths_back(self):
+        self._install_the_old_hooks_paths()
+        self._refuse_the_switch_write()
+
+        result = self._run_doctor('--fix')
+
+        self._assert_the_old_hooks_paths_are_back(result)
+
+    def test_the_script_puts_the_hooks_paths_back(self):
+        self._install_the_old_hooks_paths()
+        self._refuse_the_switch_write()
+
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script reported success over a switch it could not write: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_old_hooks_paths_are_back(result)
+
+    def test_the_recipe_puts_the_hooks_paths_back(self):
+        self._install_the_old_hooks_paths()
+        self._refuse_the_switch_write()
+
+        result = self._run_recipe()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe reported success over a switch it could not write: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_old_hooks_paths_are_back(result)
+
+    # ── the switch is the LAST write ───────────────────────────────────────
+
+    def _assert_the_paths_were_gone_before_the_switch(self, record: pathlib.Path) -> None:
+        seen = record.read_text(encoding='utf-8')
+        self.assertIn(
+            'shared=\n', seen,
+            'the shared hooks path was still in place when the switch was '
+            f'written: {seen}',
+        )
+        self.assertIn(
+            'worktree=\n', seen,
+            'the hooks path of this worktree was still in place when the '
+            f'switch was written: {seen}',
+        )
+
+    def test_the_doctor_writes_the_switch_last(self):
+        self._install_the_old_hooks_paths()
+        record = self._refuse_the_switch_write()
+
+        self._run_doctor('--fix')
+
+        self._assert_the_paths_were_gone_before_the_switch(record)
+
+    def test_the_script_writes_the_switch_last(self):
+        self._install_the_old_hooks_paths()
+        record = self._refuse_the_switch_write()
+
+        self._run_setup_worktree()
+
+        self._assert_the_paths_were_gone_before_the_switch(record)
+
+    def test_the_recipe_writes_the_switch_last(self):
+        self._install_the_old_hooks_paths()
+        record = self._refuse_the_switch_write()
+
+        self._run_recipe()
+
+        self._assert_the_paths_were_gone_before_the_switch(record)
+
+
+class HooksRunOnceAfterMigrationTest(MigrationFixture):
+    """A migrated checkout runs its hooks ONCE.
+
+    Git runs the configured hook FIRST and the hook in the hooks directory
+    LAST (git-hook(1), git 2.54+), so a checkout that has both runs its hooks
+    twice. The migration removes the old hooks path before the switch makes
+    the new entries visible — and this is what that buys.
+
+    The first test is the reason the order is what it is: it is a checkout
+    that has both, and its hook runs twice. The second is the state the
+    migration leaves behind, and its hook runs once.
+    """
+
+    def _install_a_counting_hook(self) -> pathlib.Path:
+        """A pre-commit hook that counts how often it ran."""
+        counter = self.repo / 'hook-count'
+        hook = self.repo / '.githooks' / 'pre-commit'
+        hook.write_text(
+            '#!/usr/bin/env bash\nprintf "run\\n" >> hook-count\nexit 0\n',
+            encoding='utf-8',
+        )
+        hook.chmod(0o755)
+        return counter
+
+    def _commit(self) -> None:
+        (self.repo / 'a-new-file.txt').write_text('content\n', encoding='utf-8')
+        _git('add', 'a-new-file.txt', cwd=self.repo, env=self._env())
+        _git('commit', '-q', '-m', 'a commit', cwd=self.repo, env=self._env())
+
+    def _runs(self, counter: pathlib.Path) -> int:
+        if not counter.exists():
+            return 0
+        return len(counter.read_text(encoding='utf-8').splitlines())
+
+    def test_a_checkout_with_both_runs_its_hook_twice(self):
+        """The reason for the order: git runs the configured hook AND the hook in the directory."""
+        counter = self._install_a_counting_hook()
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.hooksPath', str(self.repo / '.githooks'),
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+        _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo, env=self._env())
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'hook.hk-pre-commit.command', 'bash .githooks/pre-commit',
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'hook.hk-pre-commit.event', 'pre-commit',
+            cwd=self.repo, env=self._env(),
+        )
+
+        self._commit()
+
+        self.assertEqual(
+            2, self._runs(counter),
+            'git did not run the hook twice in a checkout that has both the '
+            'hooks path and the config hooks — the order of the migration '
+            'rests on this behaviour, and this git does not have it',
+        )
+
+    def test_the_migrated_checkout_runs_its_hook_once(self):
+        counter = self._install_a_counting_hook()
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.hooksPath', str(self.repo / '.githooks'),
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+
+        result = self._run_doctor('--fix')
+        self.assertIn(
+            'repaired', result.stdout,
+            'the doctor did not repair the checkout: ' + result.stdout + result.stderr,
+        )
+
+        self._commit()
+
+        self.assertEqual(
+            1, self._runs(counter),
+            'the migrated checkout ran its hook more than once — the old '
+            'hooks path is still in place next to the new config hooks',
+        )
 
 
 if __name__ == '__main__':
