@@ -222,11 +222,17 @@ git_layout_config_bool_state() {
 # The read is PER KEY, and the reason names that key's own value: `git
 # config --file <path> --type=bool --get <key>` converts only the key that was
 # asked for, so a broken boolean in ANOTHER key of the same file does not hide
-# this one (measured on git 2.56). Git in the REPOSITORY context reads the
-# whole config set and refuses every key when any boolean in it is broken — but
-# that context also reads the global and the system config, which are none of
-# this tooling's business; the read here touches exactly the files the
-# migration writes into.
+# this one (measured on git 2.56).
+#
+# The `--file` form is used for THREE reasons, and none of them is that Git
+# would refuse more than it does: it resolves NO repository, so it works in a
+# checkout Git already considers bare — the checkout this migration exists
+# for; it reads NO global and NO system config, which are none of this
+# tooling's business; and it reads EXACTLY ONE file, the file the migration
+# writes into. The price of that narrow scope is named in the ADR: a boolean
+# key that the migration does not read, and that Git cannot read either, is a
+# repository Git itself refuses to start in, and the migration does not
+# diagnose it.
 #
 # Git lowercases the key in its message; the switch is spelled the way this
 # repository spells it, so the message says the same thing in the same words
