@@ -545,9 +545,15 @@ git_layout_resolve() {
     # The record is NECESSARY, but it is not sufficient on its own: it is a
     # SETTING, and an operator can switch reflogs on in a bare repository.
     # So the repair is made only where the record AND the shape of the tree
-    # agree that there is a work tree — a bare repository whose operator
-    # switched reflogs on has no directory whose `.git` names the common
-    # dir, and it is left alone.
+    # agree that there is a work tree.
+    #
+    # And where the record says there IS a work tree while the tree shows none
+    # — a checkout created with a separate git dir has its primary work tree
+    # somewhere else, and git records its path nowhere, so from a linked
+    # worktree the main entry cannot be found — the main entry's status is
+    # not "bare": it is UNKNOWN. So the migration refuses there: it writes
+    # nothing and does not switch the repo-wide extension on. (See the
+    # refusal below.)
     #
     # The VALUE is what is read, not the presence of the key:
     #
@@ -581,9 +587,10 @@ git_layout_resolve() {
     # a bare repository, and the write lands in the bare repository's own
     # main entry, where it affects every worktree at once.
     #
-    # The reading does not depend on WHERE the caller stands: what the main
-    # entry IS is a property of the repository, and a linked worktree asks
-    # about a main entry it cannot see.
+    # What the main entry IS is a property of the repository, but WHETHER IT
+    # CAN BE SEEN is not: a linked worktree cannot see a primary work tree
+    # that lives elsewhere, and a repository whose main entry cannot be seen
+    # is a refusal, not an answer.
     GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=true
 
     # The bare flag is validated FIRST, in every layout — not only in the
@@ -612,17 +619,64 @@ git_layout_resolve() {
         case "$reflogs_state" in
             recorded)
                 # The repository records reflogs: it was created WITH a work
-                # tree, so the "bare" claim is a corrupted flag — but only
-                # where the tree agrees that there IS a work tree. A bare
+                # tree, so the "bare" claim is a corrupted flag — and the
+                # tree has to agree that there IS a work tree. A bare
                 # repository whose operator switched reflogs on records them
                 # just like a checkout does, and it has no directory whose
                 # `.git` names the common dir. Preparing it would write
                 # `core.bare = false` into the bare repository's own main
                 # entry, un-baring it for every worktree at once — and
                 # nothing in the tree would notice.
+                #
+                # ── The main entry that cannot be identified from here ───────
+                #
+                # The repository records a work tree, and NO work tree of it is
+                # visible from this directory. That is not the same as "this is
+                # the bare repository's own main entry" — it is the SAME
+                # situation in two layouts that cannot be told apart from a
+                # linked worktree:
+                #
+                #   - the bare repository stands on its own, and this is a
+                #     linked worktree of it — the main entry is the repository
+                #     itself;
+                #
+                #   - the repository was created with a separate git dir
+                #     (`git init --separate-git-dir`), and this is a linked
+                #     worktree of it — the main entry is a CHECKOUT somewhere
+                #     else, whose `.git` names the common dir.
+                #
+                # The second layout cannot be recognised from here, because git
+                # records the checkout's path NOWHERE in the repository: git
+                # 2.56 writes no `core.worktree` for `--separate-git-dir`, and
+                # `git worktree list --porcelain` names the GIT DIR as the
+                # main worktree in both layouts (measured on git 2.56). So "no
+                # work tree is visible" does not tell the two apart.
+                #
+                # The write that would tell them apart is the destructive one:
+                # `core.bare = false` into the common dir's `config.worktree` —
+                # the primary's own config file, and the bare repository's own
+                # main entry in the other layout. It repairs a checkout in one
+                # reading and un-bares a repository in the other, so it is not
+                # written on a guess.
+                #
+                # And the repo-wide switch is not switched on either: enabling
+                # `extensions.worktreeConfig` while the primary's preparation
+                # status is unknown is how a checkout is left reading a
+                # `core.bare = true` it cannot work with.
+                #
+                # So this is a refusal, not a guess: nothing is written, and
+                # the operator is told what to do — run the migration in the
+                # repository's own main entry, where the main entry IS the
+                # checkout the caller stands in (or the bare repository's own
+                # directory), or fix `core.bare` by hand.
                 if [[ -z "$main_work_tree_root" ]]; then
-                    GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
+                    echo "ERROR: the main entry of this repository cannot be identified from here — $GIT_LAYOUT_SHARED_CONFIG claims the repository is bare and the repository records a work tree, but no work tree of it is visible from this directory, so the primary worktree's status is unknown; nothing is written here. Run this in the repository's own main entry — the checkout it was created in, or the bare repository's own directory — or fix core.bare by hand" >&2
+                    return 1
                 fi
+                # The record AND the shape of the tree agree: the repository was
+                # created WITH a work tree, and there IS one — so the "bare"
+                # claim is a corrupted flag, and the migration repairs it.
+                GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=true
                 ;;
             invalid)
                 # The record cannot be read. It is not the absence of a record
@@ -640,7 +694,9 @@ git_layout_resolve() {
                 # the bare repository's own main entry or a repository whose
                 # record is ambiguous — and an ambiguous case is left alone:
                 # writing here would un-bare the repository for every worktree
-                # at once, and nothing in the tree would notice.
+                # at once, and nothing in the tree would notice. Nothing is
+                # prepared for the main entry either, so there is nothing this
+                # migration leaves half-done.
                 GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
                 ;;
         esac

@@ -632,10 +632,18 @@ class BareMainEntryTest(MigrationFixture):
     The two are told apart by the SHAPE of the tree — a bare repository that
     stands on its own has no directory whose `.git` entry names the common
     dir — and by what the shared config records: a repository that claims to
-    be bare AND records reflogs AND has a work tree in the shape of the tree
+    be bare AND records reflogs AND shows a work tree in the shape of the tree
     was created WITH a work tree, and its bare flag is the corruption this
-    migration repairs. A repository that claims to be bare and has no work
-    tree is the bare repository's own main entry, and it is left alone.
+    migration repairs. A repository that claims to be bare and records NO
+    reflogs says nothing about how it was created, so nothing is prepared for
+    it and it is left alone.
+
+    And a repository that claims to be bare, records reflogs, and shows NO
+    work tree is a third case: its main entry cannot be identified from here
+    — a bare repository that stands on its own and a checkout created with a
+    separate git dir look the same from a linked worktree of it, and git
+    records that checkout's path nowhere. So the migration REFUSES there:
+    nothing is written, and the bare flag is untouched.
 
     The VALUE of `core.logallrefupdates` is what is read, not the presence of
     the key: a bare repository whose operator switched reflogs off says
@@ -731,6 +739,13 @@ class BareMainEntryTest(MigrationFixture):
         false` in the common dir's own `config.worktree`, which is the bare
         repository's main entry. The repository would be un-bared for every
         worktree of it at once, and nothing in the tree would notice.
+
+        So the migration REFUSES here: from a linked worktree, "no primary
+        work tree is visible" is not the same as "this is the bare
+        repository's own main entry" — a checkout created with a separate git
+        dir looks the same from here, and git records that checkout's path
+        nowhere. The main entry's status is UNKNOWN, and an unknown status is
+        a refusal, not a guess.
         """
         _git(
             'config', 'core.logallrefupdates', 'true',
@@ -1143,7 +1158,7 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         repository = self._bare_repository('bare.git')
         self.assertEqual('false', self._resolve(repository))
 
-    def test_a_bare_repository_that_records_reflogs_is_not_a_work_tree(self):
+    def test_a_bare_repository_that_records_reflogs_is_refused_from_a_linked_worktree(self):
         """The record alone does not make a checkout out of a bare repository.
 
         Reflogs are a SETTING: an operator can switch them on in a bare
@@ -1151,17 +1166,17 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
         does. The record says how the repository was configured, not what it
         IS.
 
-        The shape of the tree says what it is: a bare repository that stands
-        on its own has no directory whose `.git` entry names the common dir.
-        So the migration must not read this repository as a checkout with a
-        broken flag — the write that would follow lands in the bare
-        repository's own main entry and un-bares it for every worktree at
-        once.
-
         The question is asked from a LINKED worktree of the bare repository,
         because that is where the answer is not obvious: there the common dir
         is the bare repository itself, and the caller stands in a directory
         that IS a work tree of it.
+
+        And there the answer is not "a checkout with a broken flag" — it is
+        UNKNOWN. Two layouts look the same from a linked worktree: the bare
+        repository's own main entry, and a checkout that was created with a
+        separate git dir (git records that checkout's path nowhere — measured
+        on git 2.56). So the helper refuses instead of guessing: nothing is
+        written, and the bare repository keeps its bare flag.
         """
         repository = self._bare_repository('bare-reflogs.git')
         _git(
@@ -1174,11 +1189,17 @@ class MainEntryDiscriminatorTest(unittest.TestCase):
             str(linked), cwd=repository, env=self._env(),
         )
 
-        self.assertEqual(
-            'false',
-            self._resolve(linked),
-            'the bare repository was read as a checkout with a broken flag: '
-            'the migration would write core.bare=false into its own main entry',
+        result = self._resolve_result(linked)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the helper decided the main entry instead of refusing: '
+            + result.stdout + result.stderr,
+        )
+        self.assertIn(
+            'cannot be identified', result.stderr,
+            'the refusal did not say what it could not decide: '
+            + result.stdout + result.stderr,
         )
 
     def test_a_bare_repository_behind_a_dot_git_that_records_reflogs_is_read_as_a_work_tree(self):
@@ -1747,6 +1768,207 @@ class UnreadableSwitchTest(MigrationFixture):
             'bogus',
             self._shared('extensions.worktreeConfig'),
             'the unreadable switch was overwritten: the operator\'s value is gone',
+        )
+
+
+class SeparateGitDirPrimaryTest(MigrationFixture):
+    """A primary worktree that cannot be seen is not a bare repository.
+
+    `git init --separate-git-dir` puts the git dir somewhere else and leaves a
+    `.git` FILE in the checkout that names it. Git 2.56 writes no
+    `core.worktree` for that layout, so the checkout's path is recorded
+    NOWHERE in the repository: from a linked worktree, the primary checkout
+    cannot be found at all. (Measured on git 2.56: `git worktree list
+    --porcelain` names the GIT DIR as the main worktree in this layout, and in
+    the layout of a bare repository alike.)
+
+    So "no primary found" is not the same as "this is a bare repository": the
+    primary is either a checkout that has to be prepared, or the bare
+    repository's own main entry, which must not be touched — and the write
+    that tells them apart (`core.bare = false` into the common dir's
+    `config.worktree`, which is BOTH the primary's config file and the bare
+    repository's own main entry) is the destructive one.
+
+    The migration therefore refuses there: it writes nothing, it does not
+    switch the repo-wide extension on, and it says what the operator can do.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='separate-git-dir-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = self.tmp / 'home'
+        self.home.mkdir()
+
+        # The git dir has a name of its own — it does not end in `.git`, so it
+        # cannot be reconstructed from the name of the checkout.
+        self.git_dir = self.tmp / 'metadata'
+        self.repo = self.tmp / 'repository'
+        self.repo.mkdir()
+        _git(
+            'init', '-q', '-b', 'main',
+            '--separate-git-dir', str(self.git_dir),
+            str(self.repo),
+            cwd=self.tmp, env=self._env(),
+        )
+        _git('config', 'user.email', 'migration@example.com', cwd=self.repo, env=self._env())
+        _git('config', 'user.name', 'migration', cwd=self.repo, env=self._env())
+        self._install_checkout_files(self.repo)
+        (self.repo / 'README.md').write_text('# fixture\n', encoding='utf-8')
+        _git('add', 'README.md', cwd=self.repo, env=self._env())
+        _git('commit', '-q', '-m', 'init', cwd=self.repo, env=self._env())
+
+        self.linked = self.tmp / 'linked'
+        _git(
+            'worktree', 'add', '-q', '-b', 'linked', str(self.linked),
+            cwd=self.repo, env=self._env(),
+        )
+        self._install_checkout_files(self.linked)
+
+        self._write_sgate(self.repo, 'repo')
+        self._write_sgate(self.linked, 'linked')
+
+        # The corruption this migration repairs: the shared config claims the
+        # repository is bare. The repository's own record — it was created
+        # WITH a work tree — survives it.
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.bare', 'true',
+            cwd=self.repo, env=self._env(),
+        )
+
+    # The config files live in the separate git dir, not in the checkout.
+
+    def _shared_config(self) -> pathlib.Path:
+        return self.git_dir / 'config'
+
+    def _primary_config(self) -> pathlib.Path:
+        return self.git_dir / 'config.worktree'
+
+    def _linked_config(self) -> pathlib.Path:
+        return self.git_dir / 'worktrees' / 'linked' / 'config.worktree'
+
+    def _config_snapshot(self) -> dict[str, str]:
+        """The content of every config file the migration may write."""
+        snapshot: dict[str, str] = {}
+        for path in (self._shared_config(), self._primary_config(), self._linked_config()):
+            if path.exists():
+                snapshot[str(path)] = path.read_text(encoding='utf-8')
+        return snapshot
+
+    def test_the_doctor_refuses_a_primary_it_cannot_identify(self):
+        result = self._run_doctor('--fix', cwd=self.linked)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the doctor accepted a primary worktree it cannot identify: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot be identified', result.stdout + result.stderr,
+            'the refusal did not say what it could not decide: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_setup_worktree_script_refuses_a_primary_it_cannot_identify(self):
+        result = self._run_setup_worktree(cwd=self.linked)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script accepted a primary worktree it cannot identify: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot be identified', result.stdout + result.stderr,
+            'the refusal did not say what it could not decide: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_recipe_refuses_a_primary_it_cannot_identify(self):
+        result = self._run_recipe(cwd=self.linked)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe accepted a primary worktree it cannot identify: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot be identified', result.stdout + result.stderr,
+            'the refusal did not say what it could not decide: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_nothing_is_written(self):
+        """The refusal comes BEFORE the first write."""
+        before = self._config_snapshot()
+
+        self._run_doctor('--fix', cwd=self.linked)
+        self._run_setup_worktree(cwd=self.linked)
+        self._run_recipe(cwd=self.linked)
+
+        self.assertEqual(
+            before, self._config_snapshot(),
+            'a migration wrote into a repository whose primary it cannot see',
+        )
+
+    def test_the_switch_is_not_switched_on(self):
+        """A repo-wide switch is not switched on while the primary is unknown."""
+        self._run_doctor('--fix', cwd=self.linked)
+        self._run_setup_worktree(cwd=self.linked)
+        self._run_recipe(cwd=self.linked)
+
+        self.assertNotEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the extension was switched on while the primary worktree was '
+            'unprepared: every worktree of the repository reads its own '
+            'config.worktree from now on',
+        )
+
+    def test_the_primary_is_not_given_a_bare_flag_of_its_own(self):
+        """The primary's config file is the bare repository's main entry too."""
+        self._run_doctor('--fix', cwd=self.linked)
+        self._run_setup_worktree(cwd=self.linked)
+        self._run_recipe(cwd=self.linked)
+
+        self.assertNotEqual(
+            'false', self._config_get(self._primary_config(), 'core.bare'),
+            'the primary was given a core.bare = false on a guess: the file is '
+            'the bare repository\'s own main entry in the other reading',
+        )
+
+    def test_the_same_layout_migrates_when_the_config_does_not_claim_bare(self):
+        """The refusal is about the UNKNOWN, not about the layout.
+
+        The same repository, with a shared config that does not claim the
+        repository is bare: the main entry is a work tree in git's own
+        default reading, so the migration runs — and the primary stays
+        usable.
+        """
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.bare', 'false',
+            cwd=self.repo, env=self._env(),
+        )
+
+        result = self._run_setup_worktree(cwd=self.linked)
+
+        self.assertEqual(
+            0, result.returncode,
+            'the migration refused a repository it could decide: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the extension was not switched on: '
+            f'{result.stdout}{result.stderr}',
+        )
+        status = subprocess.run(
+            ['git', '-C', str(self.repo), 'rev-parse', '--is-bare-repository'],
+            capture_output=True, text=True, env=self._env(),
+        )
+        self.assertEqual(
+            'false', status.stdout.strip(),
+            'the primary checkout does not work after the migration: '
+            f'{status.stdout}{status.stderr}',
         )
 
 
