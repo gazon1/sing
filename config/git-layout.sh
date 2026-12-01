@@ -664,6 +664,26 @@ git_layout_resolve() {
         return 1
     fi
 
+    # The REFLOG RECORD is validated in every layout too, and not only where
+    # the bare flag is the discriminator: git reads `core.logallrefupdates`
+    # itself whenever it writes a reflog, and a value it cannot read makes
+    # those commands fail ("fatal: bad boolean config value", measured on git
+    # 2.56: `git commit` in a worktree whose file holds it fails). A record
+    # that cannot be read is a record that says nothing — and in a layout
+    # where the record is not the discriminator it would have slipped past
+    # unnoticed, so the migration would write into a repository git itself
+    # refuses to work in.
+    #
+    # The value is read through the reflog reader, so `always` — the one
+    # string git compares outside the boolean set, and a value git accepts —
+    # is not refused.
+    reflogs_state="$(git_layout_config_reflogs_state "$GIT_LAYOUT_SHARED_CONFIG")"
+    if [[ "$reflogs_state" == "invalid" ]]; then
+        reflogs_reason="$(git_layout_config_bool_reason "$GIT_LAYOUT_SHARED_CONFIG" core.logallrefupdates)"
+        echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a value git cannot read${reflogs_reason:+: $reflogs_reason} — git reads this key itself when it writes a reflog, so nothing is written here; fix the value by hand and run this again" >&2
+        return 1
+    fi
+
     # ── The per-worktree configs ────────────────────────────────────────────
     #
     # Once the switch is on, git reads every worktree's OWN config file — and
@@ -699,7 +719,9 @@ git_layout_resolve() {
         # own main entry — the repository, not a work tree of it.
         GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
     elif [[ "$bare_state" == "true" ]]; then
-        reflogs_state="$(git_layout_config_reflogs_state "$GIT_LAYOUT_SHARED_CONFIG")"
+        # The record was read and validated above — in every layout, not only
+        # in this one — so what is left here is its VALUE, and "invalid" is
+        # not among the values it can have any more.
         case "$reflogs_state" in
             recorded)
                 # The repository records reflogs: it was created WITH a work
@@ -761,16 +783,6 @@ git_layout_resolve() {
                 # created WITH a work tree, and there IS one — so the "bare"
                 # claim is a corrupted flag, and the migration repairs it.
                 GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=true
-                ;;
-            invalid)
-                # The record cannot be read. It is not the absence of a record
-                # — it is a record that says nothing — and the difference
-                # decides whether a checkout is repaired or a bare repository
-                # is left alone. So this is a refusal, not a guess: nothing is
-                # written, and the operator is told which value to fix.
-                reflogs_reason="$(git_layout_config_bool_reason "$GIT_LAYOUT_SHARED_CONFIG" core.logallrefupdates)"
-                echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a value git cannot read${reflogs_reason:+: $reflogs_reason} — the record that tells a checkout from a bare repository is unreadable, so nothing is written here; fix the value by hand and run this again" >&2
-                return 1
                 ;;
             *)
                 # The shared config claims the repository is bare, and its

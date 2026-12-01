@@ -2241,5 +2241,126 @@ class WorktreeConfigGitAcceptsTest(MigrationFixture):
         )
 
 
+class UnreadableSharedReflogTest(MigrationFixture):
+    """A shared reflog record Git cannot read stops the migration — in EVERY layout.
+
+    `core.logallrefupdates` is not only the record that tells a checkout from a
+    bare repository: Git reads it ITSELF whenever it writes a reflog, and a
+    value it cannot read makes those commands fail ("fatal: bad boolean config
+    value", measured on git 2.56: `git commit` in such a repository fails).
+
+    So the record is validated in every layout, not only where the bare flag
+    is the discriminator: an ordinary checkout — one whose shared config says
+    `core.bare = false` — is refused there as well, and nothing is written.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        # An ORDINARY checkout: the shared config says it is not bare, so the
+        # bare flag is not the discriminator here and the record is not read as
+        # part of it.
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.bare', 'false',
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.logallrefupdates', 'bogus',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def _config_snapshot(self) -> dict[str, str]:
+        """The content of every config file the migration may write."""
+        snapshot: dict[str, str] = {}
+        for path in (self._shared_config(), self._primary_config(), self._linked_config()):
+            if path.exists():
+                snapshot[str(path)] = path.read_text(encoding='utf-8')
+        return snapshot
+
+    def test_the_doctor_refuses_a_shared_reflog_value_git_cannot_read(self):
+        result = self._run_doctor('--fix')
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the doctor accepted a shared reflog record git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'core.logallrefupdates', result.stdout + result.stderr,
+            'the refusal did not name the value that has to be fixed: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_setup_worktree_script_refuses_a_shared_reflog_value_git_cannot_read(self):
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script accepted a shared reflog record git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_recipe_refuses_a_shared_reflog_value_git_cannot_read(self):
+        result = self._run_recipe()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe accepted a shared reflog record git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_no_config_file_is_written(self):
+        """The refusal comes BEFORE the first write."""
+        before = self._config_snapshot()
+
+        self._run_doctor('--fix')
+        self._run_setup_worktree()
+        self._run_recipe()
+
+        self.assertEqual(
+            before, self._config_snapshot(),
+            'a migration wrote into a repository git itself refuses to work in',
+        )
+
+    def test_the_switch_stays_off(self):
+        self._run_doctor('--fix')
+        self._run_setup_worktree()
+        self._run_recipe()
+
+        self.assertNotEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the switch was turned on over a shared config git cannot read: '
+            'every worktree of the repository reads its own config from now on',
+        )
+
+    def test_the_hooks_are_not_installed(self):
+        """A refusal installs no hooks."""
+        self._run_doctor('--fix')
+        self._run_setup_worktree()
+        self._run_recipe()
+
+        self.assertEqual(
+            '', self._config_get(self._primary_config(), 'hook.hk-pre-commit.command'),
+            'hooks were installed in a repository the migration refused: '
+            'the refusal has to come before the first write',
+        )
+
+
 if __name__ == '__main__':
     unittest.main()
