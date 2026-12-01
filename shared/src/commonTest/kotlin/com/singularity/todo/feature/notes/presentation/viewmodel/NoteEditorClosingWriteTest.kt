@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -251,6 +252,101 @@ class NoteEditorClosingWriteTest {
                 "the second back press does not queue a second navigation",
             )
             job.cancel()
+        }
+
+    /**
+     * An edit that lands after the closing write settled is not accepted.
+     *
+     * The screen leaves when the navigation event is delivered, and the event is
+     * queued — the editor is still on screen in the window between the settle and the
+     * pop. A keystroke there carries text the store cannot hold: the writer is
+     * sealed, so no write of it can land. The draft therefore keeps what was
+     * written, and so does the note.
+     */
+    @Test
+    fun `an edit after the closing write settled is not accepted`() =
+        runTest {
+            val notesRepo = FakeNotesRepository()
+            notesRepo.seed(testNote)
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val events = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events.collect { events += it }
+                }
+            runCurrent()
+
+            vm.openEditor(testNote.id.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Written by the closing write</p>"))
+            runCurrent()
+
+            vm.closeEditor()
+            runCurrent()
+
+            // The screen has not popped yet: the navigation event is queued, not
+            // delivered. The user types in that window.
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Typed after the settle</p>"))
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(
+                "<p>Written by the closing write</p>",
+                notesRepo.notes[testNote.id.value]?.bodyHtml,
+                "the note holds what the closing write stored",
+            )
+            val state = vm.stateFlow.value.draft
+            assertIs<EditorState.Editing>(state)
+            assertEquals(
+                "<p>Written by the closing write</p>",
+                state.html.value,
+                "the draft keeps what was written: it does not describe text no store holds",
+            )
+            job.cancel()
+        }
+
+    /**
+     * The editor's input is closed while the editor closes.
+     *
+     * The closing write is the last write: a keystroke that lands after it settled
+     * could not be stored, and the editor is on its way out. The screen therefore
+     * makes the editor read-only while the close runs — and a failed write opens it
+     * again, because the editor stays open and the user has to be able to type and
+     * retry.
+     */
+    @Test
+    fun `the editor closes its input while it closes and opens it again after a failed write`() =
+        runTest {
+            val notesRepo = ScriptedNotesRepository()
+            notesRepo.seed(testNote)
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            vm.openEditor(testNote.id.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Text that must survive</p>"))
+            runCurrent()
+
+            // The write waits in the repository, so the close is in flight.
+            notesRepo.gate = CompletableDeferred()
+            vm.closeEditor()
+            runCurrent()
+            notesRepo.writeStarted.await()
+
+            assertTrue(vm.isClosing.value, "the input is closed while the closing write runs")
+
+            // The write fails: the editor stays open, so the input opens again.
+            notesRepo.failNextWrite = true
+            notesRepo.gate?.complete(Unit)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertFalse(vm.isClosing.value, "the input opens again when the write failed")
         }
 
     /**

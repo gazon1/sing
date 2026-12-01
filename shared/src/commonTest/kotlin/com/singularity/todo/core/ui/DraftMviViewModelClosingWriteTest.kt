@@ -420,6 +420,54 @@ class DraftMviViewModelClosingWriteTest {
         }
 
     /**
+     * An edit that lands after the closing write settled is refused.
+     *
+     * The screen leaves when the navigation event is *delivered*, and the event is
+     * queued: the editor is still on screen in the window between the settle and the
+     * pop. A keystroke there carries a revision the seal refuses to write — the
+     * session is closed, so no write of it can land. Accepting the edit would leave
+     * the draft describing text that no store holds, and the keystroke would be lost
+     * exactly like the one #2724 is about.
+     *
+     * So the draft stops accepting changes once its writer settled: it keeps what was
+     * written, and nothing carries the late text to the store.
+     */
+    @Test
+    fun `an edit after the closing write settled is refused`() =
+        runTest {
+            val written = mutableListOf<ClosingDraft>()
+            val vm =
+                closingVm(
+                    persistBlock = { draft ->
+                        written += draft
+                        Either.Right(Unit)
+                    },
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "typed") }
+            vm.closeByWriting()
+
+            // The screen has not popped yet: the navigation event is queued, not
+            // delivered. The user types in that window.
+            vm.updateDraft { it.copy(title = "typed after the settle") }
+            advanceTimeBy(50L)
+            runCurrent()
+
+            assertEquals(
+                listOf(ClosingDraft(title = "typed")),
+                written.toList(),
+                "the late edit is not written: the writer is closed",
+            )
+            assertEquals(
+                ClosingDraft(title = "typed"),
+                vm.stateFlow.value.draft,
+                "the draft keeps what was written: it does not describe text no store holds",
+            )
+        }
+
+    /**
      * A failed closing write does not roll the committed revision back.
      *
      * The closing write repeats until the draft stops changing, so it can commit one

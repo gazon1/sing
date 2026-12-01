@@ -77,13 +77,33 @@ after that write succeeded. The discard question is gone from this screen.**
   `onNavigateBack = { navigator.back() }` pops. On failure the ViewModel emits
   `NotesUiEvent.SaveFailed`, the editor **stays open** with the text still on
   screen, and the next back press writes again.
-- The editor stays editable while the write runs, so a keystroke can land in
-  that window. The closing write therefore **repeats until the draft stops
-  changing**. The repeat lives in the base class, next to the lock it needs:
+- The editor's **input is closed while the close runs**. The closing write is the
+  last write, and the screen is about to leave: a keystroke that lands after it
+  settled could not be stored, and one that lands while it runs is text the write
+  has to store. So the screen makes the editor read-only the moment the close is
+  asked for — the title field and the rich editor — and opens it again when the
+  write fails, because the editor stays open then and the user has to be able to
+  type and retry. The closing write **repeats until the draft stops changing**:
+  the repeat is the safety net for the dispatch that was already on its way when
+  the input closed. The repeat lives in the base class, next to the lock it needs:
   `writeNowAndClose(isSettled)` writes, asks the caller whether the draft it
   wrote is still the draft on screen, and writes again while the answer is no.
   A successful write clears `isNew`, so the repeat is an UPDATE and not a second
   CREATE of the same note.
+- **A settled writer takes no more edits.** The closing write *settles* when the
+  draft it wrote is still the draft on screen. The navigation event is queued, not
+  delivered, so the editor is still on screen in the window between the settle and
+  the pop — and a keystroke there would carry a revision the seal refuses to
+  write: the session is closed, so no write of it can land. Accepting the edit
+  would leave the draft describing text that no store holds, and the keystroke
+  would be lost exactly like the one #2724 is about. The draft therefore stops
+  accepting changes once its writer settled: it keeps what was written, and the
+  store holds it. The freeze belongs to the *session* that settled, so a writer
+  that moved on to another entity keeps accepting edits.
+  - `DraftMviViewModelClosingWriteTest.an edit after the closing write settled is
+    refused` pins it, and `NoteEditorClosingWriteTest.an edit after the closing
+    write settled is not accepted` pins it for the note: the note keeps what the
+    closing write stored, and the draft does not describe anything else.
 - **The editor leaves once.** The navigation event is queued, not delivered, so a
   back press can reach the editor between the write that succeeded and the pop
   that follows it. The `closing` flag that stops a second close while the first
@@ -298,7 +318,10 @@ the shape the bug had.
 - The note editor never drops a body again: a keystroke inside the debounce
   window is written by the close, and it is written *before* the screen leaves.
   A keystroke that lands while that write runs is written too — the write repeats
-  until the draft stops changing.
+  until the draft stops changing. And a keystroke that lands after the write
+  settled cannot be written at all: the editor's input is closed while the close
+  runs, and the draft stops accepting changes once its writer settled, so the
+  note holds exactly what the editor showed.
 - The title is safe in the same way. The flush is the bridge's own push, asked
   for at the moment the screen writes the draft, so it cannot be "one frame
   late" the way the awaited push was.
