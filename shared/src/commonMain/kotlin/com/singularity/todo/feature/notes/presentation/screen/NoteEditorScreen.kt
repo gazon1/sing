@@ -87,6 +87,11 @@ internal fun NoteEditorScreen(
 ) {
     val navigator = LocalNotesNavigator.current
     val editorState by viewModel.stateFlow.collectAsStateWithLifecycle()
+    // The editor's input is closed while the editor closes: the closing write is
+    // the last write, and a keystroke that lands after it settled could not be
+    // written — the editor is on its way out, and the keystroke would be lost
+    // exactly like the one #2724 is about (#2724 review, round 16).
+    val closing by viewModel.isClosing.collectAsStateWithLifecycle()
 
     LaunchedEffect(route.noteId, route.taskId) {
         when {
@@ -155,6 +160,7 @@ internal fun NoteEditorScreen(
         session = session,
         titleFlush = titleFlush,
         noteNotFound = viewModel.noteNotFound,
+        readOnly = closing,
         onTitleChange = { title -> viewModel.onIntent(NotesEditorIntent.EditTitle(title)) },
         onSaveNow = { viewModel.onIntent(NotesEditorIntent.SaveNow) },
         onBack = onBack,
@@ -246,6 +252,7 @@ fun NoteEditorScreenContent(
     onBack: () -> Unit,
     noteNotFound: Boolean = false,
     savedVisible: Boolean = false,
+    readOnly: Boolean = false,
     searchNotesForLink: (suspend (String) -> List<LinkResult>)? = null,
     searchTasksForLink: (suspend (String) -> List<LinkResult>)? = null,
     onAiAction: ((com.singularity.todo.feature.notes.NoteAiAction) -> Unit)? = null,
@@ -352,6 +359,7 @@ fun NoteEditorScreenContent(
             EditorTitleAndBody(
                 session = session,
                 titleState = titleState,
+                readOnly = readOnly,
             )
         }
     }
@@ -419,6 +427,7 @@ typealias DraftUiStateCompat = com.singularity.todo.core.ui.DraftUiState<EditorS
 private fun EditorTitleAndBody(
     session: EditorSession,
     titleState: TextFieldState,
+    readOnly: Boolean = false,
 ) {
     val richTextState = session.richTextState
 
@@ -432,6 +441,7 @@ private fun EditorTitleAndBody(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag(TestTags.NOTE_EDITOR_TITLE_INPUT),
             lineLimits = TextFieldLineLimits.SingleLine,
+            readOnly = readOnly,
         )
 
         RichTextEditor(
@@ -447,6 +457,7 @@ private fun EditorTitleAndBody(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
                 ),
             placeholder = { Text("Start writing...") },
+            readOnly = readOnly,
         )
     }
 }

@@ -43,6 +43,9 @@ import com.singularity.todo.feature.proposals.domain.model.ProposalSource
 import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
@@ -520,8 +523,16 @@ internal class NoteEditor(
      * The close is a write, and the write is what decides whether the editor may be
      * left: a second close pressed while the first write is still running must not
      * start a second write — the first one already decided what leaves the screen.
+     *
+     * It is published because the screen closes the editor's input while it is set: a
+     * keystroke that lands after the closing write settled could not be written — the
+     * writer is sealed — and the editor is on its way out, so there is nothing to type
+     * into.
      */
-    private var closing = false
+    private val closing = MutableStateFlow(false)
+
+    /** True while the editor is closing: the screen makes the editor read-only. */
+    val isClosing: StateFlow<Boolean> = closing.asStateFlow()
 
     /**
      * Closes the editor by writing what is on screen.
@@ -544,20 +555,25 @@ internal class NoteEditor(
      * - The editor stays editable while the write runs, and a keystroke in that
      *   window is text no store holds. The screen is about to leave, so the write
      *   repeats until the draft stops changing.
+     * - The editor's input is closed while the close runs, and the draft takes no
+     *   more changes once the write settled: a keystroke after the settle could not
+     *   be written (the writer is sealed), and the screen is on its way out. The
+     *   keystroke would be lost exactly like the one #2724 is about, so there is
+     *   nothing to type.
      */
     fun closeEditor() {
-        if (closing) return
+        if (closing.value) return
         _noteNotFound = false
         val current = draft
         if (!current.isDirty) {
             // The note already holds what the editor shows — there is nothing to
             // write, so the editor may leave right away.
-            closing = true
+            closing.value = true
             rewriteWatcher.stop()
             vmScope.launch { emit(NotesUiEvent.NavigateBack) }
             return
         }
-        closing = true
+        closing.value = true
         vmScope.launch {
             // Whether the editor is on its way out. It decides what happens to the
             // `closing` flag below.
@@ -599,7 +615,7 @@ internal class NoteEditor(
                 // failed write leaves the editor open, and the next back press is
                 // the retry, so the flag goes back.
                 if (!leaving) {
-                    closing = false
+                    closing.value = false
                 }
             }
         }

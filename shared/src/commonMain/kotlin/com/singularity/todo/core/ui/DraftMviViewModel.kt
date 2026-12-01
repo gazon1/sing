@@ -287,6 +287,34 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
     private var closedRevision: Int = NO_REVISION
 
     /**
+     * The newest session whose closing write **settled**: the write stored the draft and
+     * found it unchanged, so the store holds what the editor showed.
+     *
+     * A settled writer is closed for *editing* as well as for writing. The screen leaves
+     * right after the settle, but the navigation event is queued, not delivered — the
+     * editor is still on screen until it is. A keystroke in that window would carry a
+     * revision the seal refuses to write: the session is closed, so no write of it can
+     * land ([mayWrite]). Accepting the edit would leave the draft describing text that
+     * no store holds — the very defect #2724 is about, in a smaller window.
+     *
+     * So the draft stops accepting changes once its writer settled: the editor shows what
+     * was written, and the store holds it. The screen closes the editor's input while the
+     * close runs, so the user cannot type into an editor that is on its way out.
+     *
+     * It is set when the write settles and not when the close is requested: an edit that
+     * lands *while* the closing write runs is text the write has to store — the write
+     * repeats until the draft stops changing — and refusing it would lose it.
+     */
+    @Volatile
+    private var settledWriterSession: Int = NO_SESSION
+
+    /**
+     * Whether the draft's writer settled — the closing write stored it and the screen is
+     * about to leave.
+     */
+    private fun isWriterSettled(): Boolean = writerSession <= settledWriterSession
+
+    /**
      * Whether a write that captured [session] may still land.
      *
      * It may not when the session it captured is not newer than the newest closed one:
@@ -435,7 +463,7 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         val revisionBefore = closedRevision
         var written = false
         return try {
-            val outcome = closeLoop(isSettled)
+            val outcome = closeLoop(session, isSettled)
             written = outcome is Either.Right
             outcome
         } finally {
@@ -472,16 +500,24 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * still queued when it ends lands after it — where the revision seal refuses it if
      * it carries an older snapshot.
      */
-    private suspend fun closeLoop(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> =
-        writeLock.withLock { closeUnderLock(isSettled) }
+    private suspend fun closeLoop(
+        session: Int,
+        isSettled: (written: D, live: D) -> Boolean,
+    ): Either<AppError, D> = writeLock.withLock { closeUnderLock(session, isSettled) }
 
     /**
      * The repetitions of the closing write, run with the writer's lock held.
      *
+     * @param session The editing session the close was requested for. The settle marks
+     *   *that* session as settled, so a writer that moved on to another entity in the
+     *   meantime keeps accepting edits.
      * @see closeLoop for why the lock is held for the whole write and not for one
      * repetition of it.
      */
-    private suspend fun closeUnderLock(isSettled: (written: D, live: D) -> Boolean): Either<AppError, D> {
+    private suspend fun closeUnderLock(
+        session: Int,
+        isSettled: (written: D, live: D) -> Boolean,
+    ): Either<AppError, D> {
         while (true) {
             val snapshot = draftState.value
             when (val result = persist(snapshot.value)) {
@@ -500,6 +536,11 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                     closedRevision = maxOf(closedRevision, snapshot.revision)
                     val settled = isSettled(snapshot.value, draftState.value.value)
                     if (settled) {
+                        // The writer settled: the store holds what the editor showed.
+                        // From here on the draft takes no more changes — the seal
+                        // refuses to write them, so accepting one would leave the
+                        // draft describing text that no store holds.
+                        settledWriterSession = maxOf(settledWriterSession, session)
                         return Either.Right(snapshot.value)
                     }
                 }
@@ -670,6 +711,15 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
      * stale error flag.
      */
     fun updateDraft(transform: (D) -> D) {
+        if (isWriterSettled()) {
+            // The closing write settled and the screen is on its way out. The seal
+            // refuses to write this edit — the session is closed — so accepting it
+            // would leave the draft describing text that no store holds, and the
+            // keystroke would be lost exactly like the one #2724 is about. The
+            // editor's input is closed while the close runs, so there is nothing to
+            // type here.
+            return
+        }
         // The value carries the session it belongs to: a write that carries this
         // snapshot has to know which session produced it. And the revision, which says
         // how old the snapshot is — a write may not land when it is not newer than what
