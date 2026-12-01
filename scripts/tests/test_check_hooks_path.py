@@ -169,6 +169,12 @@ class WorktreeConfigSwitchTest(HooksRepoTest):
         code, output = self.run_gate()
         self.assertEqual(0, code, output)
 
+    def test_a_switch_written_as_1_is_switched_on(self):
+        self.install_hooks()
+        self.git("config", "extensions.worktreeConfig", "1")
+        code, output = self.run_gate()
+        self.assertEqual(0, code, output)
+
     def test_a_switch_written_without_a_value_is_switched_on(self):
         self.install_hooks()
         self.git("config", "--unset", "extensions.worktreeConfig")
