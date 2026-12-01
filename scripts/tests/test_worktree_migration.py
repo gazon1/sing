@@ -115,6 +115,44 @@ fi
 exec "$MIGRATION_PROBE_REAL_GIT" "$@"
 """
 
+#: A `git` that records the hooks paths AT THE MOMENT the hook entries are
+#: written.
+#:
+#: The entries are written into the worktree's own config, and they are LIVE
+#: whenever `extensions.worktreeConfig` is already on. An entry that is live
+#: next to the old hooks path runs the hook twice — so the paths have to be
+#: gone before the entries are written. The shim makes that moment observable:
+#: it writes down what the two config files say about `core.hooksPath` when
+#: the first entry is written.
+GIT_SHIM_HOOK_ENTRY = """#!/usr/bin/env bash
+if [[ "${1:-}" == "config" && "${4:-}" == "hook.hk-pre-commit.command" ]]; then
+    {
+        printf 'shared=%s\\n' "$(git config --file "$MIGRATION_PROBE_SHARED_CONFIG" --get core.hooksPath 2>/dev/null || true)"
+        printf 'worktree=%s\\n' "$(git config --file "$MIGRATION_PROBE_WORKTREE_CONFIG" --get core.hooksPath 2>/dev/null || true)"
+    } > "$MIGRATION_PROBE_RECORD"
+fi
+exec "$MIGRATION_PROBE_REAL_GIT" "$@"
+"""
+
+#: A `git` that refuses the switch AND refuses to put a hooks path back.
+#:
+#: The rollback of a failed migration writes the removed `core.hooksPath` back
+#: into the config it came from. The shim refuses exactly that write — the
+#: removal (`--unset-all core.hooksPath`) still works, so the migration gets
+#: as far as the point where it has to give the path back, and the refusal is
+#: what the "runs no hooks" warning is about.
+GIT_SHIM_ROLLBACK = """#!/usr/bin/env bash
+if [[ "${1:-}" == "config" && "${2:-}" == "extensions.worktreeConfig" && "${3:-}" == "true" ]]; then
+    echo "fatal: could not lock config file" >&2
+    exit 128
+fi
+if [[ "${1:-}" == "config" && "${4:-}" == "core.hooksPath" ]]; then
+    echo "fatal: could not lock config file" >&2
+    exit 128
+fi
+exec "$MIGRATION_PROBE_REAL_GIT" "$@"
+"""
+
 
 def recipe_body(justfile: pathlib.Path, name: str) -> str:
     """The body of the recipe `name`, dedented and without its shebang.
@@ -371,27 +409,26 @@ class MigrationFixture(unittest.TestCase):
         shared.symlink_to(locked_config)
         return shared
 
-    def _refuse_the_switch_write(self) -> pathlib.Path:
-        """A `git` that refuses to write the switch — and records what it saw.
+    def _install_the_git_shim(self, shim: str) -> pathlib.Path:
+        """Put a `git` in front of the real one, and return the record file.
 
-        The switch is the LAST write of the migration, so the state of the
-        hooks paths AT THAT MOMENT is the order the three implementations
-        agree on. The shim records it, and refuses the write the way a config
-        file that cannot be locked refuses it.
+        The shim answers for the ONE write it cares about and delegates
+        everything else to the real git: the migration reads and writes many
+        other things, and a shim that answered for all of them would test the
+        shim rather than the migration.
 
-        Only the switch write is refused: every other git command is answered
-        by the real git, because the migration reads and writes many other
-        things and a shim that answered for all of them would test the shim.
+        The record file is where the shim writes down what it saw — the state
+        of the hooks paths at the moment the write was attempted.
         """
         real_git = shutil.which('git')
         if real_git is None:
             self.skipTest('git is not on PATH')
         probe_dir = self.tmp / 'probe-bin'
         probe_dir.mkdir(exist_ok=True)
-        shim = probe_dir / 'git'
-        shim.write_text(GIT_SHIM, encoding='utf-8')
-        shim.chmod(0o755)
-        record = self.tmp / 'switch-write.record'
+        shim_path = probe_dir / 'git'
+        shim_path.write_text(shim, encoding='utf-8')
+        shim_path.chmod(0o755)
+        record = self.tmp / 'probe.record'
         self._probe_path = str(probe_dir)
         self._probe_env = {
             'MIGRATION_PROBE_REAL_GIT': real_git,
@@ -400,6 +437,90 @@ class MigrationFixture(unittest.TestCase):
             'MIGRATION_PROBE_RECORD': str(record),
         }
         return record
+
+    def _refuse_the_switch_write(self) -> pathlib.Path:
+        """A `git` that refuses to write the switch — and records what it saw.
+
+        The switch is the LAST write of the migration, so the state of the
+        hooks paths AT THAT MOMENT is the order the three implementations
+        agree on. The shim records it, and refuses the write the way a config
+        file that cannot be locked refuses it.
+        """
+        return self._install_the_git_shim(GIT_SHIM)
+
+    def _install_the_old_hooks_paths(self) -> None:
+        """The old installation: a hooks path in the shared config and in the worktree's own.
+
+        The shared value is the ABSOLUTE one the old installation wrote — the
+        canonical checkout's `.githooks`, resolved — and the worktree's own
+        value is the relative one. Both are obsolete, and the migration
+        removes both.
+        """
+        _git(
+            'config', '--file', str(self._shared_config()),
+            'core.hooksPath', str(self.repo / '.githooks'),
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+
+    def _install_the_directory_hook(self) -> pathlib.Path:
+        """The hook in the hooks DIRECTORY — it counts how often it ran.
+
+        The counter is a log of lines, not a number: a line says WHICH hook
+        ran, so a test can tell the hook in the directory from the hook in the
+        config.
+        """
+        log = self.repo / 'hook-runs'
+        hook = self.repo / '.githooks' / 'pre-commit'
+        hook.write_text(
+            '#!/usr/bin/env bash\nprintf "hook\\n" >> hook-runs\nexit 0\n',
+            encoding='utf-8',
+        )
+        hook.chmod(0o755)
+        return log
+
+    def _install_a_config_hook(self) -> pathlib.Path:
+        """A hook in the CONFIG — one the migration does not manage.
+
+        The migration writes the `hk-*` entries; this one is named differently,
+        so it survives the migration untouched. It is the probe for "the
+        config hooks are not live": while the extension is off, git does not
+        read it, and the log stays empty.
+        """
+        log = self.repo / 'hook-runs'
+        script = self.repo / '.githooks' / 'config-pre-commit'
+        script.write_text(
+            '#!/usr/bin/env bash\nprintf "config\\n" >> hook-runs\nexit 0\n',
+            encoding='utf-8',
+        )
+        script.chmod(0o755)
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'hook.custom-pre-commit.command', 'bash .githooks/config-pre-commit',
+            cwd=self.repo, env=self._env(),
+        )
+        _git(
+            'config', '--file', str(self._primary_config()),
+            'hook.custom-pre-commit.event', 'pre-commit',
+            cwd=self.repo, env=self._env(),
+        )
+        return log
+
+    def _make_a_commit(self) -> None:
+        """A commit — the operation that RUNS the hooks."""
+        (self.repo / 'a-new-file.txt').write_text('content\n', encoding='utf-8')
+        _git('add', 'a-new-file.txt', cwd=self.repo, env=self._env())
+        _git('commit', '-q', '-m', 'a commit', cwd=self.repo, env=self._env())
+
+    def _hook_runs(self, log: pathlib.Path) -> list[str]:
+        """The lines the hooks wrote, in order."""
+        if not log.exists():
+            return []
+        return log.read_text(encoding='utf-8').splitlines()
 
 
 class FailClosedMigrationTest(MigrationFixture):
@@ -2690,25 +2811,6 @@ class SwitchWriteFailureRollsBackTest(MigrationFixture):
     written them.
     """
 
-    def _install_the_old_hooks_paths(self) -> None:
-        """The old installation: a hooks path in the shared config and in the worktree's own.
-
-        The shared value is the ABSOLUTE one the old installation wrote — the
-        canonical checkout's `.githooks`, resolved — and the worktree's own
-        value is the relative one. Both are obsolete, and the migration
-        removes both.
-        """
-        _git(
-            'config', '--file', str(self._shared_config()),
-            'core.hooksPath', str(self.repo / '.githooks'),
-            cwd=self.repo, env=self._env(),
-        )
-        _git(
-            'config', '--file', str(self._primary_config()),
-            'core.hooksPath', '.githooks',
-            cwd=self.repo, env=self._env(),
-        )
-
     def _assert_the_old_hooks_paths_are_back(self, result: subprocess.CompletedProcess) -> None:
         self.assertEqual(
             str(self.repo / '.githooks'),
@@ -2897,6 +2999,253 @@ class HooksRunOnceAfterMigrationTest(MigrationFixture):
             1, self._runs(counter),
             'the migrated checkout ran its hook more than once — the old '
             'hooks path is still in place next to the new config hooks',
+        )
+
+
+class AlreadyEnabledSwitchTest(MigrationFixture):
+    """The extension is ALREADY on: the entries are written after the paths are gone.
+
+    While the extension is off, the per-worktree config is INERT — an entry
+    written into it is not the hook git runs yet. While the extension is ON,
+    the very same entry is LIVE, and a live entry next to the old hooks path
+    runs the hook TWICE (git runs the configured hook first and the hook in
+    the hooks directory last).
+
+    So the order cannot be "the entries, then the paths": it is "the paths,
+    then the entries" — in every case, and not only when the migration turns
+    the extension on itself. A migration that writes the entries first leaves
+    a checkout that runs its hook twice for as long as the old path is there,
+    and a removal that fails afterwards leaves that double run behind.
+    """
+
+    def _switch_the_extension_on(self) -> None:
+        _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo, env=self._env())
+
+    def _assert_the_paths_were_gone_when_the_entries_were_written(
+        self, record: pathlib.Path,
+    ) -> None:
+        self.assertTrue(
+            record.exists(),
+            'the hook entries were never written — the migration did not get '
+            'that far, so this test says nothing about the order',
+        )
+        seen = record.read_text(encoding='utf-8')
+        self.assertIn(
+            'shared=\n', seen,
+            'the shared hooks path was still in place when the hook entries '
+            f'were written — the entries were live next to it: {seen}',
+        )
+        self.assertIn(
+            'worktree=\n', seen,
+            'the hooks path of this worktree was still in place when the hook '
+            f'entries were written — the entries were live next to it: {seen}',
+        )
+
+    def test_the_doctor_writes_the_entries_after_the_paths_are_gone(self):
+        self._install_the_old_hooks_paths()
+        self._switch_the_extension_on()
+        record = self._install_the_git_shim(GIT_SHIM_HOOK_ENTRY)
+
+        self._run_doctor('--fix')
+
+        self._assert_the_paths_were_gone_when_the_entries_were_written(record)
+
+    def test_the_script_writes_the_entries_after_the_paths_are_gone(self):
+        self._install_the_old_hooks_paths()
+        self._switch_the_extension_on()
+        record = self._install_the_git_shim(GIT_SHIM_HOOK_ENTRY)
+
+        self._run_setup_worktree()
+
+        self._assert_the_paths_were_gone_when_the_entries_were_written(record)
+
+    def test_the_recipe_writes_the_entries_after_the_paths_are_gone(self):
+        self._install_the_old_hooks_paths()
+        self._switch_the_extension_on()
+        record = self._install_the_git_shim(GIT_SHIM_HOOK_ENTRY)
+
+        self._run_recipe()
+
+        self._assert_the_paths_were_gone_when_the_entries_were_written(record)
+
+    def _assert_no_entry_was_written(self, result: subprocess.CompletedProcess) -> None:
+        self.assertEqual(
+            '', self._config_get(self._primary_config(), 'hook.hk-pre-commit.command'),
+            'the hook entry was written although the old hooks path was still '
+            'in place — the entry is live next to it, so the checkout runs '
+            'its hook twice: ' + result.stdout + result.stderr,
+        )
+
+    def test_the_doctor_leaves_no_entry_next_to_the_old_path(self):
+        """A removal that fails leaves the checkout as it was — with no entry."""
+        self._install_the_old_hooks_paths()
+        self._switch_the_extension_on()
+        self._lock_the_shared_config()
+
+        result = self._run_doctor('--fix')
+
+        self._assert_no_entry_was_written(result)
+
+    def test_the_script_leaves_no_entry_next_to_the_old_path(self):
+        self._install_the_old_hooks_paths()
+        self._switch_the_extension_on()
+        self._lock_the_shared_config()
+
+        result = self._run_setup_worktree()
+
+        self._assert_no_entry_was_written(result)
+
+    def test_the_recipe_leaves_no_entry_next_to_the_old_path(self):
+        self._install_the_old_hooks_paths()
+        self._switch_the_extension_on()
+        self._lock_the_shared_config()
+
+        result = self._run_recipe()
+
+        self._assert_no_entry_was_written(result)
+
+    def test_the_migrated_checkout_runs_its_hook_once(self):
+        """The point of the order, in behaviour: one run, not two."""
+        log = self._install_the_directory_hook()
+        self._install_the_old_hooks_paths()
+        self._switch_the_extension_on()
+
+        result = self._run_doctor('--fix')
+        self.assertIn(
+            'repaired', result.stdout,
+            'the doctor did not repair the checkout: ' + result.stdout + result.stderr,
+        )
+
+        self._make_a_commit()
+
+        self.assertEqual(
+            ['hook'], self._hook_runs(log),
+            'the migrated checkout did not run its hook exactly once — the '
+            'old hooks path is still in place next to the new config hooks',
+        )
+
+
+class RollbackKeepsTheHooksWorkingTest(MigrationFixture):
+    """A rolled-back migration leaves the checkout running the hooks it ran before.
+
+    A rollback is not a matter of config values: the hooks have to WORK. So
+    the test does what a developer does — it commits — and looks at what ran.
+
+    Two hooks are in play. The hook in the hooks directory is the old
+    installation, and it is what the rollback has to bring back. The hook in
+    the config is the new one, and after a rollback it cannot run at all: the
+    switch is off, so git does not read the per-worktree config. The config
+    hook that is probed here is named `custom-pre-commit` on purpose — the
+    migration does not manage it, so it survives the migration untouched and
+    says whether ANY config hook was live.
+    """
+
+    def _rollback_the_migration(self, run) -> subprocess.CompletedProcess:
+        """Run a migration that cannot finish, and leave the checkout rolled back."""
+        self._install_the_old_hooks_paths()
+        self._install_a_config_hook()
+        self._install_the_directory_hook()
+        self._refuse_the_switch_write()
+        return run()
+
+    def _assert_the_old_hook_still_works(self, result: subprocess.CompletedProcess) -> None:
+        log = self.repo / 'hook-runs'
+        self._make_a_commit()
+        self.assertEqual(
+            ['hook'], self._hook_runs(log),
+            'the hooks that ran before the migration do not run after the '
+            'rollback — the checkout was left without hooks: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertNotEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the switch was switched on although it could not be written: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_doctor_leaves_the_old_hook_working(self):
+        result = self._rollback_the_migration(lambda: self._run_doctor('--fix'))
+
+        self._assert_the_old_hook_still_works(result)
+
+    def test_the_script_leaves_the_old_hook_working(self):
+        result = self._rollback_the_migration(self._run_setup_worktree)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script reported success over a switch it could not write: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_old_hook_still_works(result)
+
+    def test_the_recipe_leaves_the_old_hook_working(self):
+        result = self._rollback_the_migration(self._run_recipe)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe reported success over a switch it could not write: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self._assert_the_old_hook_still_works(result)
+
+
+class RollbackFailureWarnsTest(MigrationFixture):
+    """A rollback that cannot put the hooks path back says the checkout runs no hooks.
+
+    The rollback is the last line of defence: a checkout whose old hooks are
+    gone and whose new hooks are invisible runs NO hooks at all — and that is
+    worse than running them twice. So when the rollback itself cannot put the
+    path back, the implementations have to say so, in those words.
+
+    The shim refuses exactly two writes: the switch, and the write that puts a
+    hooks path back. The removal still works, so the migration gets as far as
+    the point where it has to give the path back.
+    """
+
+    def _refuse_the_rollback(self) -> None:
+        self._install_the_git_shim(GIT_SHIM_ROLLBACK)
+
+    def _assert_the_warning(self, result: subprocess.CompletedProcess, expected: str) -> None:
+        output = result.stdout + result.stderr
+        self.assertIn(
+            expected, output,
+            'the checkout was left without hooks and nobody was told: ' + output,
+        )
+
+    def test_the_doctor_says_the_checkout_runs_no_hooks(self):
+        self._install_the_old_hooks_paths()
+        self._refuse_the_rollback()
+
+        result = self._run_doctor('--fix')
+
+        self._assert_the_warning(
+            result,
+            'AND the hooks paths could not be put back: this checkout runs no '
+            'hooks until the repair succeeds',
+        )
+
+    def test_the_script_says_the_checkout_runs_no_hooks(self):
+        self._install_the_old_hooks_paths()
+        self._refuse_the_rollback()
+
+        result = self._run_setup_worktree()
+
+        self._assert_the_warning(
+            result,
+            'AND the hooks paths could not be put back: this checkout runs no '
+            'hooks until the migration succeeds',
+        )
+
+    def test_the_recipe_says_the_checkout_runs_no_hooks(self):
+        self._install_the_old_hooks_paths()
+        self._refuse_the_rollback()
+
+        result = self._run_recipe()
+
+        self._assert_the_warning(
+            result,
+            'AND the hooks paths could not be put back: this checkout runs no '
+            'hooks until the recipe succeeds',
         )
 
 
