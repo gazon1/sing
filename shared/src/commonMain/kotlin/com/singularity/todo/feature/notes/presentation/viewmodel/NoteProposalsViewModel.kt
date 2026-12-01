@@ -11,6 +11,7 @@ import com.singularity.todo.core.ui.MviEvent
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.core.ui.MviViewModel
 import com.singularity.todo.feature.notes.NoteId
+import com.singularity.todo.feature.notes.NotesUiEvent
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.proposals.domain.model.AiProposal
 import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
@@ -202,6 +203,41 @@ class NoteProposalsViewModel(
         if (frozen.value) return
         frozen.value = true
         updateState { state -> state.copy(isFrozen = true) }
+    }
+
+    /**
+     * The card opens again: the editor's close failed.
+     *
+     * The card closes with the editor, and a close that failed leaves the editor
+     * open — so the card opens with it. A card that stayed closed would make the
+     * editor look broken: the user could type and retry the save, but could not
+     * answer a proposal any more.
+     *
+     * The freeze is lifted only while no write is running: the close waited for
+     * the running writes before it asked the editor to close, and a write that
+     * started after the freeze was refused.
+     */
+    private fun unfreeze() {
+        if (!frozen.value) return
+        frozen.value = false
+        updateState { state -> state.copy(isFrozen = false) }
+    }
+
+    /**
+     * What the editor reported, as the card sees it.
+     *
+     * The editor and the card are two surfaces of one screen, and only the editor
+     * knows how its close went. A close that failed leaves the editor open, so the
+     * card opens with it — otherwise the user would sit in an editor that cannot
+     * answer a proposal any more.
+     *
+     * Only [NotesUiEvent.CloseFailed] opens the card. A failed *autosave* does
+     * not: the close is still running then, and a change applied in that window
+     * would race the closing write — the text the user just wrote would be gone
+     * (#2724 review, round 18).
+     */
+    fun onEditorEvent(event: NotesUiEvent) {
+        if (event is NotesUiEvent.CloseFailed) unfreeze()
     }
 
     /**

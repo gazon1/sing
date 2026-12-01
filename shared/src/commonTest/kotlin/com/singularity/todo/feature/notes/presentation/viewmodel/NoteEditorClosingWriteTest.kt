@@ -388,7 +388,7 @@ class NoteEditorClosingWriteTest {
                 "the editor must not leave over a write that failed",
             )
             assertTrue(
-                events.any { it is NotesUiEvent.SaveFailed },
+                events.any { it is NotesUiEvent.CloseFailed },
                 "the failed write is reported to the user",
             )
             val state = vm.stateFlow.value.draft
@@ -558,7 +558,7 @@ class NoteEditorClosingWriteTest {
                 "the editor must not leave over a write that failed",
             )
             assertTrue(
-                events.any { it is NotesUiEvent.SaveFailed },
+                events.any { it is NotesUiEvent.CloseFailed },
                 "the failed write is reported to the user",
             )
 

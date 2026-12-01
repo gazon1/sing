@@ -6,6 +6,7 @@ import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
+import com.singularity.todo.feature.notes.NotesUiEvent
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.proposals.domain.model.AiProposal
@@ -280,6 +281,49 @@ class NoteProposalsViewModelTest {
                 ProposalItemStatus.Pending,
                 items.first().status,
                 "a closed card applies nothing",
+            )
+        }
+
+    @Test
+    fun `the card opens again when the editor's close failed`() =
+        runTest {
+            val itemId = seedProposal()
+
+            val ctx = viewModel()
+
+            // The editor closes, the closing write fails, and the editor stays open.
+            ctx.vm.freeze()
+            ctx.vm.onEditorEvent(NotesUiEvent.CloseFailed("storage is full"))
+
+            ctx.act { onIntent(NoteProposalsIntent.Confirm(itemId)) }
+
+            val items = proposals.watchProposal(proposalId).first()!!.items
+            assertEquals(
+                ProposalItemStatus.Confirmed,
+                items.first().status,
+                "an open card applies the change the user asked for",
+            )
+        }
+
+    @Test
+    fun `a failed autosave does not open the card while the editor closes`() =
+        runTest {
+            val itemId = seedProposal()
+
+            val ctx = viewModel()
+
+            // The close is still running: an autosave failed, but the editor is on
+            // its way out. A change applied now would race the closing write.
+            ctx.vm.freeze()
+            ctx.vm.onEditorEvent(NotesUiEvent.SaveFailed("db is down"))
+
+            ctx.act { onIntent(NoteProposalsIntent.Confirm(itemId)) }
+
+            val items = proposals.watchProposal(proposalId).first()!!.items
+            assertEquals(
+                ProposalItemStatus.Pending,
+                items.first().status,
+                "the card stays closed while the editor closes",
             )
         }
 

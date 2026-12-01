@@ -586,7 +586,11 @@ internal class NoteEditor(
                         }
                         // The editor stays open, so the watcher stays too: a note
                         // rewritten from outside must still be noticed.
-                        emit(NotesUiEvent.SaveFailed(outcome.error.toMessage("Save failed")))
+                        //
+                        // The event says *the close* failed, not that a save failed:
+                        // the proposal card opens again when the editor stays, and
+                        // stays closed while the close runs.
+                        emit(NotesUiEvent.CloseFailed(outcome.error.toMessage("Save failed")))
                         return@launch
                     }
 

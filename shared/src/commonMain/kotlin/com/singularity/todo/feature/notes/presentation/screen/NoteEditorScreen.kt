@@ -239,6 +239,9 @@ private fun EditorNotifications(
                 viewModel.events.map { event ->
                     // The pill is driven from this one collection.
                     if (event is NotesUiEvent.SavedPulse) savedPill.pulse()
+                    // The card answers the editor: a close that failed leaves the
+                    // editor open, so the card opens with it.
+                    proposalsViewModel.onEditorEvent(event)
                     event.toNotification()
                 },
                 proposalsViewModel.events.map { event ->

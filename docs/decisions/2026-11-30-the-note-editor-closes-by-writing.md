@@ -75,8 +75,13 @@ after that write succeeded. The discard question is gone from this screen.**
   `NotesUiEvent.NavigateBack`, the screen's notification mapper turns that into
   `Notification.NavigateBack`, and the screen's existing
   `onNavigateBack = { navigator.back() }` pops. On failure the ViewModel emits
-  `NotesUiEvent.SaveFailed`, the editor **stays open** with the text still on
+  `NotesUiEvent.CloseFailed`, the editor **stays open** with the text still on
   screen, and the next back press writes again.
+  - The failure has its own event, and not `SaveFailed`. A failed *autosave* says
+    nothing about the *close*, and the surfaces around the editor answer the two
+    differently: the proposal card opens again when the close failed (the editor is
+    still there) and stays closed when an autosave failed (the close is still
+    running, and a change applied in that window would race the closing write).
 - The editor's **input is closed while the close runs**. The closing write is the
   last write, and the screen is about to leave: a keystroke that lands after it
   settled could not be stored, and one that lands while it runs is text the write
@@ -120,13 +125,21 @@ after that write succeeded. The discard question is gone from this screen.**
     deterministically the last one.
   - The freeze and the count are **one step**: a write either starts before the
     freeze — and is counted — or it is refused. Nothing slips in between.
+  - **A close that failed opens the card again.** The freeze belongs to the close
+    *attempt*: the editor stays open when the closing write failed, and a card that
+    stayed closed would leave the user in an editor that cannot answer a proposal
+    any more — the user could type and retry the save, but not answer the card. So
+    the card's ViewModel takes the editor's events (`onEditorEvent`) and opens on
+    `CloseFailed`. The card is the surface that knows whether it is closed, so the
+    decision lives with it; the screen only forwards the event.
   - The card's closing is the editor's closing, so the **screen** coordinates it:
     it holds both ViewModels, freezes the card synchronously on the back press,
     and sends `NotesEditorIntent.Close` after the settle.
   - `NoteEditorClosingProposalTest` pins the closed card (a click on it does
-    nothing), and `NoteProposalsViewModelTest` pins both halves of the
-    coordination: a frozen card applies nothing, and the close waits for the write
-    that was already running.
+    nothing), and `NoteProposalsViewModelTest` pins the coordination: a frozen card
+    applies nothing, the close waits for the write that was already running, the card
+    opens again when the close failed, and a failed autosave does not open it while
+    the editor closes.
 - **A settled writer takes no more edits.** The closing write *settles* when the
   draft it wrote is still the draft on screen. The navigation event is queued, not
   delivered, so the editor is still on screen in the window between the settle and
@@ -369,6 +382,10 @@ the shape the bug had.
   that was on screen. That is the editor's rule (the user's unsaved edits win),
   but it is a change the user asked for and did not get. One writer for the card
   and the editor is a bigger change, tracked in #3280.
+- The card is closed for the length of the close **attempt**, not for the life of
+  the editor: a close that failed leaves the editor open, and the card opens with
+  it. A card that stayed closed after a failed write would look like a broken
+  editor — the user could type and retry, but not answer a proposal.
 - The title is safe in the same way. The flush is the bridge's own push, asked
   for at the moment the screen writes the draft, so it cannot be "one frame
   late" the way the awaited push was.
