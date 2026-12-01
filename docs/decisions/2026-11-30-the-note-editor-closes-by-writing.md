@@ -202,6 +202,16 @@ after that write succeeded. The discard question is gone from this screen.**
     what tells the two cases apart.
   - The handle is filled by the bridge and released when the field leaves the
     composition, so a flush after the screen is gone pushes nothing.
+  - **The scope of #2724 is expanded here, deliberately.** The issue named the
+    title field as out of scope ("it is saved by the same path and behaves the
+    same way"). The closing write writes the note's **title** as part of the
+    note, so a title that was not flushed is written stale: the body would be
+    right and the title would be the text from before the last keystroke. The
+    flush is therefore part of the closing write itself, not an unrelated
+    improvement, and the scope of the issue is expanded to cover it. What stays
+    out of scope is *generalising* the flush to the other editors — the task,
+    project and tag editors still push their fields asynchronously — and that is
+    a follow-up issue of its own.
 - The writer owns the fact that the note **exists**. `AutosaveContext` carries the
   ids of the notes this writer created, set under the writer's lock right after a
   successful create, and a write creates the note only when the draft says "new"
@@ -213,16 +223,33 @@ after that write succeeded. The discard question is gone from this screen.**
     that completes late must mark *its own* note. A single flag would let the first
     note's late creation mark the second note as created, and the second note's
     write would then update a row that was never created.
-  - The bookkeeping is set **right after the creation succeeds and before the
-    outgoing-links write**, which is a second, separate repository operation. The
-    links are written after the row exists, and they can fail on their own — a
-    failure there leaves the note in the store while the editor reports that the
-    save failed. The retry must then UPDATE that row, and it does: the writer
-    already knows it created the note, so it takes the update branch. Moving the
-    bookkeeping after the links write would make the retry create the note a
-    second time, and the store would reject the duplicate. `NoteEditorCreationTest`
-    pins the ordering: the creation succeeds, the links write fails, the retry
-    updates the row that is already there.
+  - The bookkeeping is set when the **one** write succeeds. The creation and the
+    outgoing links are a single repository call now, so there is no second
+    operation that can fail between them: a failed write stored nothing, the
+    writer does not know it created the note, and the retry creates it — and the
+    write that follows updates the row the retry created.
+    `NoteEditorCreationTest.a failed outgoing-links write stores nothing and the
+    retry creates the note once` pins it.
+- **A note write is one transaction.** The note's text and its outgoing links are
+  written by one repository call — `updateContentAndLinks`, and
+  `createWithContentAndLinks` for a note that does not exist yet — inside one
+  `unitOfWork.write`. They were two calls, and a failure of the second left the
+  first committed: a *failed* write had stored something after all.
+  - That breaks the rule the seal rollback rests on. "A failed write stored
+    nothing" is what lets a failed close roll its seal back and let the autosave
+    of the text the user still sees run. A write that stored half of itself makes
+    that rollback unsound: a write queued behind the closing write can then put
+    an older text over a text that had been committed. One transaction makes the
+    rule true again — either the note holds the new text **and** its links, or it
+    holds neither.
+  - The links are written with the text because they are one fact: a note whose
+    text is stored and whose links are not has dead backlinks. They are not
+    synced — no `DocType` describes them — so a failure here loses the column
+    locally and nothing reconciles it later.
+  - The accepted behaviour change: a failed write now stores **nothing at all**.
+    For a *new* note, a failing links write means the note row is not created
+    (it used to be created without its links). The editor reports the failure,
+    stays open, and the retry creates the note.
 - The save hooks speak about the note they wrote. `onSaved` and `onAutosaved` clear
   the live draft's `isNew` and `isDirty` only when the live draft is the note the
   write was about; a write that finished after the editor moved on to another note
@@ -333,6 +360,8 @@ the shape the bug had.
 ## Links
 
 - Issue [#2724](https://github.com/gazon1/sing/issues/2724).
+- Issue [#3328](https://github.com/gazon1/sing/issues/3328) — the follow-up: the
+  flush belongs to the bridge, not to the note editor alone.
 - ADR `2026-11-28-the-back-swipe-is-the-navigation-s-pop.md` — `PersistenceScope`
   and why a navigation-owed write cannot ride on the screen's scope. The task
   detail still needs it; the note editor does not.
