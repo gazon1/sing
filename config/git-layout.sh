@@ -280,6 +280,53 @@ git_layout_config_reflogs_state() {
     printf 'invalid\n'
 }
 
+# git_layout_worktree_config_files — the per-worktree config files of this
+# repository, one for every worktree: the PRIMARY one's (the common dir's own
+# `config.worktree`) and every LINKED worktree's.
+#
+# The list is what the migration writes into, so it is also what it has to
+# read before it writes: a file the migration does not touch is a file it
+# does not get to break either.
+git_layout_worktree_config_files() {
+    local linked_git_dir
+    if [[ -f "$GIT_LAYOUT_COMMON_DIR/config.worktree" ]]; then
+        printf '%s\n' "$GIT_LAYOUT_COMMON_DIR/config.worktree"
+    fi
+    for linked_git_dir in "$GIT_LAYOUT_COMMON_DIR"/worktrees/*; do
+        [[ -d "$linked_git_dir" ]] || continue
+        [[ -f "$linked_git_dir/config.worktree" ]] || continue
+        printf '%s\n' "$linked_git_dir/config.worktree"
+    done
+}
+
+# git_layout_config_unreadable_boolean <config file> — the first boolean key
+# in the file that Git cannot read, in Git's own words about the value.
+#
+# The keys asked for are the ones this tooling READS or WRITES: `core.bare`,
+# `core.logallrefupdates` and `extensions.worktreeConfig`. A key nobody acts
+# on is not read here — the price of that narrow scope is named in the ADR.
+#
+# `core.logallrefupdates` is asked through the reflog reader and not through
+# the boolean converter: Git itself accepts "always" in that key, so a file
+# that holds it is a file Git can read, and a reader that used the converter
+# alone would call a working repository broken.
+git_layout_config_unreadable_boolean() {
+    local file="$1" key state reason
+    [[ -f "$file" ]] || return 0
+    for key in core.bare core.logallrefupdates extensions.worktreeConfig; do
+        if [[ "$key" == "core.logallrefupdates" ]]; then
+            state="$(git_layout_config_reflogs_state "$file")"
+        else
+            state="$(git_layout_config_bool_state "$file" "$key")"
+        fi
+        [[ "$state" == "invalid" ]] || continue
+        reason="$(git_layout_config_bool_reason "$file" "$key")"
+        printf '%s\n' "$reason"
+        return 0
+    done
+    return 0
+}
+
 # git_layout_unset_config_key <config file> <section.key> — remove a key from
 # a config file, or report that it is still there.
 #
@@ -338,7 +385,7 @@ git_layout_resolve() {
     local start="${1:-$PWD}"
     local dir entry gitdir_line relative_common common_base common_parent
     local candidate resolved bare_state bare_reason reflogs_state reflogs_reason main_work_tree_root
-    local switch_state switch_reason
+    local switch_state switch_reason worktree_config_file worktree_config_reason
 
     GIT_LAYOUT_ROOT=""
     GIT_LAYOUT_GIT_DIR=""
@@ -616,6 +663,36 @@ git_layout_resolve() {
         echo "ERROR: $GIT_LAYOUT_SHARED_CONFIG holds a value git cannot read${bare_reason:+: $bare_reason} — git refuses to start in this repository too, so nothing is written here; fix the value by hand and run this again" >&2
         return 1
     fi
+
+    # ── The per-worktree configs ────────────────────────────────────────────
+    #
+    # Once the switch is on, git reads every worktree's OWN config file — and
+    # it refuses to start in a worktree whose file holds a boolean it cannot
+    # read ("fatal: bad boolean config value", measured on git 2.56: a
+    # worktree whose `config.worktree` holds `core.logallrefupdates = bogus`
+    # answers every command that reads that key with that fatal). Until the
+    # switch is on, those files are INERT — so such a value is not a broken
+    # repository yet: it is one the migration would BREAK, by switching the
+    # repo-wide extension on.
+    #
+    # The migration writes `core.bare = false` into these files, and it does
+    # not write into a file that holds a value git cannot read: the write
+    # repairs the value it writes, but it cannot repair the OTHER booleans
+    # in the same file, and such a file stays unreadable for git — so the
+    # switch would be turned on over a worktree that breaks the moment it is.
+    #
+    # So the files are read BEFORE the first write, in the one place all
+    # three implementations read them from, and a file that holds an
+    # unreadable value stops the migration there: nothing is written, and the
+    # switch stays off.
+    while IFS= read -r worktree_config_file; do
+        [[ -n "$worktree_config_file" ]] || continue
+        worktree_config_reason="$(git_layout_config_unreadable_boolean "$worktree_config_file")"
+        if [[ -n "$worktree_config_reason" ]]; then
+            echo "ERROR: $worktree_config_file holds a value git cannot read${worktree_config_reason:+: $worktree_config_reason} — git reads this file in its worktree as soon as extensions.worktreeConfig is on and refuses to start there, so nothing is written here; fix the value by hand and run this again" >&2
+            return 1
+        fi
+    done < <(git_layout_worktree_config_files)
 
     if [[ "$GIT_LAYOUT_ROOT_IS_GIT_DIR" == "true" ]]; then
         # The caller stands IN the repository: this is the bare repository's

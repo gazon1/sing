@@ -1972,5 +1972,212 @@ class SeparateGitDirPrimaryTest(MigrationFixture):
         )
 
 
+class UnreadableWorktreeConfigTest(MigrationFixture):
+    """A per-worktree config Git cannot read stops the migration.
+
+    `extensions.worktreeConfig` is repo-wide: the moment it is on, every
+    worktree reads its OWN `config.worktree`, and Git refuses to start in a
+    worktree whose file holds a boolean it cannot read ("fatal: bad boolean
+    config value" — measured on git 2.56: a worktree whose `config.worktree`
+    holds `core.logallrefupdates = bogus` fails every command that reads that
+    key, with `git commit` among them).
+
+    Until the switch is on, such a file is INERT — so the value is not a
+    broken repository yet: it is one the migration would BREAK, by switching
+    the repo-wide extension on. And the write that repairs the value the
+    migration writes (`core.bare = false`) cannot repair the OTHER booleans in
+    the same file: the file stays unreadable for Git.
+
+    So the per-worktree files are validated in the ONE place all three
+    implementations read them from, and the migration refuses there: before
+    the first write, and before the switch is turned on.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._break(self._linked_config())
+
+    def _break(self, config_file: pathlib.Path, key: str = 'core.bare',
+               value: str = 'bogus') -> pathlib.Path:
+        """Put a value Git cannot read into a per-worktree config file.
+
+        The key is written the way Git writes it — the section in brackets
+        and the name under it — so the file holds a value Git cannot READ,
+        not a line Git cannot PARSE. (A line it cannot parse is a different
+        defect, and Git names it in different words.)
+        """
+        section, _, name = key.rpartition('.')
+        config_file.write_text(f'[{section}]\n\t{name} = {value}\n', encoding='utf-8')
+        return config_file
+
+    def _restore(self, config_file: pathlib.Path) -> None:
+        """Undo a break — a worktree whose file is not there at all."""
+        if config_file.exists():
+            config_file.unlink()
+
+    def _config_snapshot(self) -> dict[str, str]:
+        """The content of every config file the migration may write."""
+        snapshot: dict[str, str] = {}
+        for path in (self._shared_config(), self._primary_config(), self._linked_config()):
+            if path.exists():
+                snapshot[str(path)] = path.read_text(encoding='utf-8')
+        return snapshot
+
+    def test_the_doctor_refuses_a_worktree_config_git_cannot_read(self):
+        result = self._run_doctor('--fix')
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the doctor accepted a worktree config git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'bad boolean config value', result.stdout + result.stderr,
+            'the refusal did not name the value in git\'s own words: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_setup_worktree_script_refuses_a_worktree_config_git_cannot_read(self):
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script accepted a worktree config git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_recipe_refuses_a_worktree_config_git_cannot_read(self):
+        result = self._run_recipe()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the recipe accepted a worktree config git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertIn(
+            'cannot read', result.stdout + result.stderr,
+            'the refusal did not say what is wrong: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_no_config_file_is_written(self):
+        """The refusal comes BEFORE the first write — not after it."""
+        before = self._config_snapshot()
+
+        self._run_doctor('--fix')
+        self._run_setup_worktree()
+        self._run_recipe()
+
+        self.assertEqual(
+            before, self._config_snapshot(),
+            'a migration wrote into a repository git itself refuses to start in',
+        )
+
+    def test_the_switch_stays_off(self):
+        """The switch is what makes the broken file visible to git."""
+        self._run_doctor('--fix')
+        self._run_setup_worktree()
+        self._run_recipe()
+
+        self.assertEqual(
+            '', self._shared('extensions.worktreeConfig'),
+            'the switch was turned on over a worktree git cannot read: '
+            'the worktree breaks the moment it is',
+        )
+
+    def test_a_value_the_write_cannot_repair_is_refused_too(self):
+        """The write repairs `core.bare` — it cannot repair the other keys.
+
+        `core.bare` is the value the migration writes, so a broken one is
+        overwritten. The booleans BESIDE it are not written at all, and a
+        file that holds one of them broken stays unreadable for Git after the
+        write — so it is refused before the write, not after it.
+        """
+        self._restore(self._linked_config())
+        self._break(self._linked_config(), key='core.logallrefupdates')
+
+        result = self._run_setup_worktree()
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script accepted a worktree config with a boolean it cannot repair: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            '', self._shared('extensions.worktreeConfig'),
+            'the switch was turned on over a worktree git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+    def test_the_primary_worktree_config_is_validated_too(self):
+        """The primary's own config file is a per-worktree config file.
+
+        It is the common dir's `config.worktree` — and it is the file the
+        linked-worktree loop does not cover, so a migration that validated
+        only the linked ones would write into it without ever reading it.
+        """
+        self._restore(self._linked_config())
+        self._break(self._primary_config())
+
+        result = self._run_setup_worktree(cwd=self.linked)
+
+        self.assertNotEqual(
+            0, result.returncode,
+            'the script accepted a primary config git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            '', self._shared('extensions.worktreeConfig'),
+            'the switch was turned on over a primary git cannot read: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+
+class WorktreeConfigGitAcceptsTest(MigrationFixture):
+    """A value Git itself accepts is not a broken config.
+
+    `core.logallrefupdates = always` is the one string Git compares outside
+    the boolean set, and it WORKS: a repository configured with it records
+    reflogs. `git config --type=bool` refuses to read that very same file —
+    so a reader that used the boolean converter alone would call a working
+    repository broken, and the migration would refuse where it could run.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._linked_config().write_text(
+            '[core]\n\tlogallrefupdates = always\n', encoding='utf-8',
+        )
+
+    def test_the_migration_is_not_refused_by_a_value_git_accepts(self):
+        result = self._run_setup_worktree()
+
+        self.assertEqual(
+            0, result.returncode,
+            'the migration refused a repository git can read: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertNotIn(
+            'cannot read', result.stdout + result.stderr,
+            'a value git itself accepts was called broken: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'true', self._shared('extensions.worktreeConfig'),
+            'the extension was not switched on: '
+            f'{result.stdout}{result.stderr}',
+        )
+
+
 if __name__ == '__main__':
     unittest.main()
