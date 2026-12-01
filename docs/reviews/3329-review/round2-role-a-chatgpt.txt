@@ -1,0 +1,228 @@
+ChatGPT said:
+PR #3329 — second-round review
+
+Reviewed head: aba81674687ef899e8f042f834e5a4ff0c8d1e67
+Base: 06f2dbabee86b328a30d0e6a588bd8fb1b80a20e
+
+The previous round's stale-URL finding is addressed. The new implementation supplies currentUrl synchronously from draftFlow.value, and LinkPreviewSlot.refresh() checks it after the repository returns. The new deterministic test exercises the precise race where the source has advanced but the flow collector has not.
+
+I do not count that previous finding against this head.
+
+The repository conventions were also checked: AGENTS.md, CONTRIBUTING.md, and the new ADR.
+
+Findings
+
+No BLOCKING or MAJOR runtime defects found.
+
+The previous stale-URL defect is fixed. I found no additional reproducible correctness, concurrency, cancellation, or data-loss defect in the shared slot.
+
+One issue remains against the stated presentation-layer acceptance criterion:
+
+SEVERITY: MINOR
+LOCATION: shared/src/commonMain/kotlin/com/singularity/todo/core/ui/linkpreview/LinkPreview.kt — koinInject<LinkPreviewCache>() and cache.imagePath(...)
+PROBLEM: The supposedly presentation-only shared composable directly obtains and accesses LinkPreviewCache. This leaves cache access inside the UI layer rather than passing presentation data into it.
+IMPACT: A future consumer cannot use this composable without the application's Koin graph and concrete cache binding. It also makes presentation tests and reuse dependent on cache infrastructure.
+EVIDENCE: LinkPreview() injects LinkPreviewCache and calls imagePath() during composition. Issue #3220 explicitly excludes cache access from composables.
+FIX: Resolve the local image path outside the composable and pass it as presentation data, keeping the card and wrapper independent of cache infrastructure.
+
+Implicit and intended decisions
+1. The shared slot has two representations of the current URL
+
+DECISION: Use both an asynchronous Flow<String?> and a synchronous currentUrl accessor.
+
+KIND: intended decision
+
+PREVIOUS: The task-specific implementation derived the current URL directly from the draft when checking a refresh result. The alternative was to make the slot own the text source.
+
+EVIDENCE: LinkPreviewSlot.kt, constructor and refresh(). ADR section Decision. The new race-condition test exercises the difference.
+
+CONSEQUENCE: The shared slot can remain domain-neutral while retaining the original synchronous stale-result guarantee.
+
+RISK: A future adapter could supply a currentUrl accessor that does not actually represent the same source as urls. That would weaken the guarantee without necessarily producing an obvious failure.
+
+CONFIRMATION: not needed
+
+2. Refresh remains explicitly initiated
+
+DECISION: Observing an address does not fetch its page. The caller must invoke refresh(url).
+
+KIND: intended decision
+
+PREVIOUS: An automatic-fetching shared slot was possible, but the previous task implementation fetched through an explicit refresh intent.
+
+EVIDENCE: LinkPreviewSlot.kt: collection uses observe(), while fetching occurs only in refresh(). TaskLinkPreviewSlot.kt retains the refresh intent.
+
+CONSEQUENCE: Recomposition and flow recollection do not independently initiate network requests.
+
+RISK: A future consumer that forgets to invoke refresh will show Loading indefinitely when no cached preview exists.
+
+CONFIRMATION: not needed
+
+3. Dismissal belongs to the displayed Ready preview
+
+DECISION: hide() derives the address from the currently displayed Ready state, rather than from the current text.
+
+KIND: intended decision
+
+PREVIOUS: Hiding the address currently named by the text was an alternative. The previous implementation deliberately used the displayed state.
+
+EVIDENCE: LinkPreviewSlot.hide().
+
+CONSEQUENCE: Loading, None, Hidden and Unavailable cannot accidentally cause a dismissal of an address that has no visible preview.
+
+RISK: If the displayed state is temporarily behind the text flow, a hide action applies to the preview actually displayed, not the newer address. This is consistent with the stated requirement.
+
+CONFIRMATION: not needed
+
+4. The shared presentation is split into a wrapper and a card
+
+DECISION: LinkPreview owns URI handling and image-path resolution; LinkPreviewCard renders the supplied state and image path.
+
+KIND: intended decision
+
+PREVIOUS: The task-specific presentation owned both responsibilities.
+
+EVIDENCE: core/ui/linkpreview/LinkPreview.kt and LinkPreviewCard.kt.
+
+CONSEQUENCE: The card itself no longer needs task types, repository access or navigation decisions.
+
+RISK: The wrapper's Koin/cache dependency still limits its independence, as described in the finding above.
+
+CONFIRMATION: not needed
+
+5. The settings toggle moves without migrating its persisted contract
+
+DECISION: Move the single toggle from Tasks settings to Interface settings, under Links, while retaining the existing Tasks settings state and intent.
+
+KIND: intended decision
+
+PREVIOUS: The toggle was presented as a task-specific setting.
+
+EVIDENCE: InterfaceSettingsScreen.kt, TasksSettingsScreen.kt, and the ADR's settings section.
+
+CONSEQUENCE: Users find the setting in a neutral location, and existing persisted preferences remain compatible.
+
+RISK: The UI location changes. Users familiar with the previous location may not immediately find it. There is no data migration risk from the implementation shown.
+
+CONFIRMATION: not needed
+
+6. URL precedence remains the responsibility of the calling feature
+
+DECISION: PreviewUrls.firstIn(text) selects the first supported web URL, without deciding whether a task should inspect its title or description.
+
+KIND: intended decision
+
+PREVIOUS: primaryIn(title) explicitly encoded title-oriented naming.
+
+EVIDENCE: PreviewUrls.kt, TaskLinkPreviewSlot.kt, and the ADR.
+
+CONSEQUENCE: Future note or description consumers can reuse the extractor without inheriting task-specific semantics.
+
+RISK: A future feature might accidentally choose the wrong text field or precedence. That responsibility now belongs to the adapter.
+
+CONFIRMATION: not needed
+
+7. The persisted setting remains task-namespaced
+
+DECISION: Keep SettingsBundle.Tasks.linkPreviewsEnabled and SettingsIntent.Tasks.UpdateLinkPreviewsEnabled even though the setting now controls previews across surfaces.
+
+KIND: implicit decision
+
+PREVIOUS: The setting could have been moved into a neutral settings domain, but doing so would require broader contract changes.
+
+EVIDENCE: The ADR explicitly retains the bundle field and persisted key.
+
+CONSEQUENCE: The presentation is domain-neutral, but the underlying settings API is still task-namespaced.
+
+RISK: As more consumers appear, the naming may become misleading and encourage unnecessary dependencies on task settings.
+
+CONFIRMATION: not needed
+
+Verification assessment
+
+The author-provided verification evidence is consistent with the scope of this change:
+
+Check
+
+	
+
+Result
+
+
+
+
+:shared:jvmTest
+
+	
+
+5,338 passed
+
+
+
+
+Stale-URL mutation test
+
+	
+
+Regression detected
+
+
+
+
+ktlint
+
+	
+
+Passed
+
+
+
+
+Easement
+
+	
+
+Passed
+
+
+
+
+detekt
+
+	
+
+Only pre-existing findings
+
+
+
+
+:desktopApp:test
+
+	
+
+12 failures, 6 reproduced on pristine main
+
+
+
+
+CI
+
+	
+
+Intentionally skipped
+
+The absence of CI is not itself a defect: the commit explicitly skips it, and the local verification evidence is supplied.
+
+Final verdict
+
+Blocking defects: None found.
+
+Major defects: None found.
+
+Minor findings: One presentation/cache-boundary issue.
+
+Previous-round finding: Fixed and covered by a deterministic regression test.
+
+Consequential decisions: Reported above.
+
+The shared-slot refactor is sound in its central concurrency and lifecycle behavior. The remaining issue is the cache dependency in the supposedly presentation-only wrapper.

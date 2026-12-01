@@ -1,0 +1,437 @@
+ChatGPT said:
+Review — PR #3329
+
+Verdict: one MINOR finding. No blocking or major findings.
+
+The refactoring is generally well-shaped. It follows the existing Kotlin Multiplatform architecture, uses existing coroutine and URL infrastructure, avoids introducing another abstraction framework, and keeps task-specific intent routing in the task adapter.
+
+The main issue is that extracting the stale-URL guard changes its correctness guarantee: the new guard checks the URL last observed by an asynchronous collector rather than the current URL in the draft.
+
+1. Findings
+Finding 1
+
+SEVERITY: MINOR
+
+LOCATION: shared/src/commonMain/kotlin/com/singularity/todo/core/linkpreview/LinkPreviewSlot.kt:92-99
+
+PROBLEM: The post-refresh stale-URL guard compares against observedUrl, which is updated asynchronously by the urls collector. It no longer checks the actual current URL at the moment the refresh completes.
+
+IMPACT: Suppose the slot observes URL A and starts fetching it. The user changes the text to URL B. Before the collector processes B, the fetch for A completes. observedUrl still contains A, so the guard accepts the result and writes A's preview into the displayed state, despite the text already containing B.
+
+EVIDENCE: The previous implementation in TaskLinkPreviewSlot.kt performed this check:
+
+Kotlin
+if (PreviewUrls.primaryIn(draftFlow.value.title.value) == url) {
+    _state.value = state
+}
+
+The new implementation checks:
+
+Kotlin
+if (observedUrl == url) {
+    _state.value = refreshed
+}
+
+The new ADR explicitly acknowledges this race and describes the incorrect preview potentially appearing for one frame.
+
+The test a late answer for an address that is no longer observed is dropped changes the URL and executes runCurrent() before completing the fetch. Consequently, it tests the case where the collector has already processed the new URL, not the race where the draft has changed but collection has not caught up.
+
+FIX: Preserve a synchronous current-URL check at the slot boundary. For example, provide a current-URL supplier alongside the observation Flow, or otherwise expose an equivalent mechanism allowing the refresh completion to verify the actual current address.
+
+Add a deterministic test that changes the underlying URL source without allowing the collector to process its emission, then completes the refresh. The old result must not be published.
+
+2. Implicit and intended decisions
+
+The following decisions are consequential even where I found no independent defect.
+
+Decision 1 — URL selection becomes text-oriented
+
+DECISION: Replace PreviewUrls.primaryIn(title) with PreviewUrls.firstIn(text).
+
+KIND: intended decision
+
+PREVIOUS: The shared extractor exposed a title-specific API, although its implementation already delegated recognition to TextLinkDetector.
+
+EVIDENCE: PreviewUrls.kt, PreviewUrlsTest.kt, issue #3218.
+
+CONSEQUENCE: The same extraction API can serve task titles, descriptions and future note bodies without introducing feature-specific extraction logic.
+
+RISK: Future callers might incorrectly assume that the extractor implements field precedence. It deliberately does not.
+
+CONFIRMATION: not needed
+
+Decision 2 — URL recognition remains delegated to TextLinkDetector
+
+DECISION: Keep TextLinkDetector as the single recognition authority rather than introducing a separate preview URL parser.
+
+KIND: intended decision
+
+PREVIOUS: The existing detector already recognized and ordered links in text.
+
+EVIDENCE: PreviewUrls.firstIn() delegates to TextLinkDetector.detect(text) and selects the first TextLink.Web.
+
+CONSEQUENCE: Link previews and clickable text continue sharing recognition rules. The preview extractor does not become another source of URL-recognition behavior.
+
+RISK: Changes to detector behavior also affect preview selection. This is intentional consistency, not an independent defect.
+
+CONFIRMATION: not needed
+
+Decision 3 — Introduce a domain-neutral LinkPreviewSlot
+
+DECISION: Move observation, refresh, dismissal and stale-result handling into a new shared slot.
+
+KIND: intended decision
+
+PREVIOUS: TaskLinkPreviewSlot owned those responsibilities directly and implemented FeatureSlot.
+
+EVIDENCE: LinkPreviewSlot.kt, TaskLinkPreviewSlot.kt, issue #3219.
+
+CONSEQUENCE: Future features can reuse the repository lifecycle without depending on task intents or task draft models.
+
+RISK: The new abstraction must preserve the old lifecycle and concurrency guarantees. Finding 1 identifies one weakened guarantee.
+
+CONFIRMATION: not needed
+
+Decision 4 — The shared slot accepts an address Flow rather than text
+
+DECISION: The slot receives Flow<String?>, not a text source.
+
+KIND: intended decision
+
+PREVIOUS: TaskLinkPreviewSlot received StateFlow<TaskDetailDraft> and extracted the address internally.
+
+EVIDENCE: ADR, rationale for LinkPreviewSlot; task adapter maps its draft into URLs.
+
+CONSEQUENCE: The shared slot does not depend on task or note representations, and each feature retains responsibility for selecting its address.
+
+RISK: The Flow interface alone does not provide synchronous access to the latest value. This is directly relevant to Finding 1.
+
+CONFIRMATION: not needed
+
+Decision 5 — Dismissal remains address-based
+
+DECISION: Hide only the preview represented by the currently displayed Ready state.
+
+KIND: intended decision
+
+PREVIOUS: The task slot already read the URL from its displayed Ready state rather than from a separately maintained current-URL field.
+
+EVIDENCE: LinkPreviewSlot.hide() and the test hiding while the card is only loading does nothing.
+
+CONSEQUENCE: Hiding during loading or when there is no displayed preview does nothing. Dismissal remains associated with the address rather than the task.
+
+RISK: The behavior depends on the displayed state being consistent with the current address. The stale-result race can temporarily undermine that consistency.
+
+CONFIRMATION: not needed
+
+Decision 6 — The shared presentation moves into core/ui
+
+DECISION: Introduce core/ui/linkpreview containing LinkPreview and LinkPreviewCard.
+
+KIND: intended decision
+
+PREVIOUS: The card and its wrapper lived under the task presentation package.
+
+EVIDENCE: New LinkPreview.kt, LinkPreviewCard.kt, ADR and issue #3220.
+
+CONSEQUENCE: Other features can reuse the presentation without importing task presentation classes.
+
+RISK: The wrapper retains Koin access to LinkPreviewCache and application URI handling. This is inherited from the previous task wrapper, not newly introduced infrastructure. Future consumers requiring different opening behavior must use the lower-level card or an appropriately generalized wrapper.
+
+CONFIRMATION: not needed
+
+Decision 7 — URI opening remains application-wide
+
+DECISION: The shared wrapper uses rememberAppUriHandler() rather than accepting an onOpen callback.
+
+KIND: implicit decision
+
+PREVIOUS: URI opening was implemented by TaskLinkPreview, outside the low-level card.
+
+EVIDENCE: New core/ui/linkpreview/LinkPreview.kt; the low-level LinkPreviewCard still accepts onOpen.
+
+CONSEQUENCE: Consumers of LinkPreview inherit the application's URI-opening policy. Feature-specific opening behavior requires using LinkPreviewCard directly.
+
+RISK: A future Notes integration might need navigation behavior that differs from the application-wide URI handler. The shared wrapper does not currently provide an override.
+
+CONFIRMATION: not needed
+
+Decision 8 — Move the preference to Interface settings
+
+DECISION: Move the single preview toggle from Tasks settings to a neutral Links section.
+
+KIND: intended decision
+
+PREVIOUS: The toggle appeared in TasksSettingsScreen and was worded specifically around task titles.
+
+EVIDENCE: InterfaceSettingsScreen.kt, TasksSettingsScreen.kt, issue #3223.
+
+CONSEQUENCE: The preference now describes behavior shared across features.
+
+RISK: Existing users must discover the setting in a different tab. The persisted value is unchanged, so there is no data migration or preference reset.
+
+CONFIRMATION: not needed
+
+Decision 9 — Preserve the existing settings serialization contract
+
+DECISION: Keep LINK_PREVIEWS_ENABLED and SettingsBundle.Tasks.linkPreviewsEnabled unchanged despite moving the UI ownership.
+
+KIND: intended decision
+
+PREVIOUS: The preference was stored and serialized under task-oriented naming.
+
+EVIDENCE: ADR and PR description; the settings state continues reading state.tasks.linkPreviewsEnabled.
+
+CONSEQUENCE: Existing installations and backup formats do not require migration.
+
+RISK: The internal settings model retains task-oriented naming for a preference that is now global. This is a deliberate compatibility tradeoff.
+
+CONFIRMATION: not needed
+
+Decision 10 — Rename preview test tags
+
+DECISION: Replace TASK_LINK_PREVIEW* with LINK_PREVIEW*.
+
+KIND: intended decision
+
+PREVIOUS: Test identifiers reflected the original feature ownership.
+
+EVIDENCE: TestTags.kt, Maestro/TAGS.md, TaskDetailLinkPreviewFlowTest.kt.
+
+CONSEQUENCE: Automation identifiers now describe the shared component rather than its current host.
+
+RISK: External automation or scripts using the old identifiers would need updating. The repository's changed flow test is updated.
+
+CONFIRMATION: not needed
+
+Decision 11 — Keep the slot lifecycle tied to the owning scope
+
+DECISION: Both observation and refresh operations use the supplied CoroutineScope.
+
+KIND: intended decision
+
+PREVIOUS: The task adapter launched both operations in its supplied scope.
+
+EVIDENCE: LinkPreviewSlot.kt, tests covering owner cancellation.
+
+CONSEQUENCE: No GlobalScope, detached work or independent lifecycle manager is introduced.
+
+RISK: A caller supplying a scope with a longer lifetime than the displayed feature could retain observation longer than intended. Correct scope selection remains the caller's responsibility.
+
+CONFIRMATION: not needed
+
+Decision 12 — No additional abstraction for URL extraction or caching
+
+DECISION: Reuse the existing URL detector, Ktor URL handling, repository and cache rather than introducing additional infrastructure.
+
+KIND: intended decision
+
+PREVIOUS: Additional URL parsers, cache layers or provider abstractions were possible alternatives.
+
+EVIDENCE: PreviewUrls.kt, LinkPreviewRepository.kt, LinkPreviewCache.kt, issue #3218.
+
+CONSEQUENCE: The refactoring concentrates on the actual reuse boundaries rather than duplicating existing infrastructure.
+
+RISK: None identified.
+
+CONFIRMATION: not needed
+
+3. Architecture and maintainability assessment
+
+Area
+
+	
+
+Assessment
+
+
+
+
+Domain boundaries
+
+	
+
+Good
+
+
+
+
+CommonMain compatibility
+
+	
+
+Good
+
+
+
+
+Android/JVM compatibility
+
+	
+
+No new platform-specific dependency
+
+
+
+
+Coroutine ownership
+
+	
+
+Good, subject to Finding 1
+
+
+
+
+URL recognition
+
+	
+
+Correct reuse
+
+
+
+
+Cache ownership
+
+	
+
+Preserved
+
+
+
+
+UI separation
+
+	
+
+Good
+
+
+
+
+Settings compatibility
+
+	
+
+Preserved
+
+
+
+
+Public API changes
+
+	
+
+Intentional
+
+
+
+
+Test organization
+
+	
+
+Good
+
+
+
+
+Abstraction complexity
+
+	
+
+Appropriate
+
+
+
+
+Scope discipline
+
+	
+
+Good
+
+Reuse versus custom implementation
+
+The implementation makes appropriate use of existing infrastructure.
+
+TextLinkDetector handles text recognition.
+
+Ktor handles URL parsing and resolution.
+
+LinkPreviewRepository remains responsible for fetching and persistence.
+
+LinkPreviewCache remains the single cache.
+
+Kotlin Flow provides observation and switching.
+
+Coroutines provide lifecycle ownership and cancellation.
+
+Existing FeatureSlot remains the task-facing adapter contract.
+
+I would not introduce another library or generic slot framework here.
+
+The new LinkPreviewSlot is justified because the existing FeatureSlot is a feature-facing state/intent abstraction, whereas this shared component needs explicit URL observation, refresh and hide operations.
+
+There is no meaningful missed dependency or obvious opportunity to eliminate the new slot through a smaller refactoring.
+
+Test quality
+
+The new tests are useful and deterministic.
+
+Particularly good:
+
+URL replacement.
+
+Null URL handling.
+
+Late refresh completion.
+
+Hide behavior while loading.
+
+Owner cancellation.
+
+Separate URL selection boundary cases.
+
+One improvement is necessary: the late-refresh test must cover the actual race identified in Finding 1, not only the case where the collector has already processed the new address.
+
+The existing Desktop flow test also provides useful regression coverage for the task integration.
+
+4. Verification and CI
+
+The supplied local verification evidence is reasonable:
+
+:shared:jvmTest passed.
+
+ktlint passed.
+
+Easement passed.
+
+Detekt findings are reported as pre-existing.
+
+Desktop failures have been compared against pristine main.
+
+There is no CI run because [skip ci] was intentional. I would not interpret that as a passing CI result.
+
+The Desktop failures described do not provide evidence of a regression in this change.
+
+5. Final assessment
+
+No blocking findings No major findings 1 minor finding
+
+The four issues are addressed with a coherent architectural direction:
+
+Neutral text-to-URL selection.
+
+Shared lifecycle and observation.
+
+Reusable presentation.
+
+Neutral preference ownership.
+
+The implementation is appropriately scoped, avoids needless dependencies, preserves persisted settings compatibility and follows the repository's existing conventions.
+
+My recommendation: fix the stale-URL guard before merging. The old implementation checked the current draft synchronously; the new implementation checks an asynchronously maintained observation. That is a real regression in a guarantee explicitly required by #3219.
+
+Apart from that issue, I would not request additional architectural refactoring.

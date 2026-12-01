@@ -1,0 +1,385 @@
+ChatGPT said:
+PR #3329 — Architecture and maintainability review
+No blocking findings
+No confirmed regressions
+Second review round
+
+Reviewed revision: aba81674687ef899e8f042f834e5a4ff0c8d1e67
+
+Comparison: 06f2dbabee86b328a30d0e6a588bd8fb1b80a20e → aba81674687ef899e8f042f834e5a4ff0c8d1e67
+
+I read the head-version AGENTS.md, CONTRIBUTING.md, CODING_STANDARDS.md, the new ADR, the four referenced issues, and the changed implementation and test files.
+
+1. Findings
+
+No confirmed architectural, maintainability, compatibility, or scope defects requiring correction.
+
+In particular:
+
+The shared slot is genuinely domain-neutral. It has no Task or Note types, intents, or feature dependencies.
+
+TaskLinkPreviewSlot remains the appropriate feature adapter.
+
+PreviewUrls.firstIn() reuses TextLinkDetector rather than introducing another recognition mechanism.
+
+The shared presentation has no task-specific API.
+
+The settings move preserves the existing persisted preference contract.
+
+The new tests exercise the important lifecycle and concurrency boundaries.
+
+The previous round's stale-URL finding is resolved. The new currentUrl accessor reads the draft synchronously, and refresh() compares against that value after the repository operation completes. The new deterministic test covers the precise collector-lag scenario. I do not consider that finding outstanding.
+
+2. Implicit and explicit decisions
+Decision 1 — Two representations of the current URL
+
+DECISION: The shared slot receives both Flow<String?> and () -> String?.
+
+KIND: intended decision
+
+PREVIOUS: The task-specific implementation derived the current URL from draftFlow.value when checking whether a refresh result was stale. The observation flow independently tracked changes.
+
+EVIDENCE: LinkPreviewSlot.kt, constructor and refresh(). ADR section Decision.
+
+CONSEQUENCE: Observation remains reactive, while stale-result validation is synchronous. The shared implementation does not need to understand the text or its owning feature.
+
+RISK: Future adapters might provide an accessor that is not actually synchronous or does not represent the same source as the flow. That would weaken stale-result protection.
+
+CONFIRMATION: not needed
+
+The ADR explicitly documents this contract. The task adapter implements it correctly.
+
+Decision 2 — The shared slot owns its collection and refresh work
+
+DECISION: Both collection and refresh coroutines use the caller-provided CoroutineScope.
+
+KIND: intended decision
+
+PREVIOUS: The task-specific slot directly owned these operations. An alternative would have been to introduce another lifecycle abstraction or a generic slot framework.
+
+EVIDENCE: LinkPreviewSlot.kt, collector and refresh(). Issue #3219 explicitly prohibits a generic framework.
+
+CONSEQUENCE: The lifecycle is reusable without introducing another ownership mechanism. Cancellation follows the owning feature's scope.
+
+RISK: The caller must provide a scope whose lifetime matches the displayed feature. A longer-lived scope would retain collection and potentially allow work to outlive the screen.
+
+CONFIRMATION: not needed
+
+This is the smallest reasonable extraction.
+
+Decision 3 — Shared presentation retains application infrastructure integration
+
+DECISION: core/ui/linkpreview/LinkPreview.kt is a shared wrapper that obtains LinkPreviewCache through Koin and uses rememberAppUriHandler().
+
+KIND: intended decision
+
+PREVIOUS: The previous TaskLinkPreview wrapper already performed these operations. The alternative was to move image-path resolution and URI handling to feature adapters and keep the shared component strictly parameter-driven.
+
+EVIDENCE: New core/ui/linkpreview/LinkPreview.kt; previous feature/tasks/presentation/components/detail/TaskLinkPreview.kt; ADR Decision section.
+
+CONSEQUENCE: The wrapper is reusable across features without duplicating image-path resolution or application URI handling. However, it is not a completely infrastructure-independent presentation component.
+
+RISK: A future consumer outside the normal Koin application graph cannot use this wrapper without providing the required dependency. Changes to image storage integration also affect the shared UI boundary.
+
+CONFIRMATION: not needed
+
+Important distinction: this is a relocation of existing infrastructure integration, not a newly introduced network fetch or cache mutation in Compose.
+
+Decision 4 — The low-level card remains state-driven
+
+DECISION: LinkPreviewCard accepts LinkPreviewState, a local image path, and open/hide callbacks rather than owning fetching or navigation.
+
+KIND: intended decision
+
+PREVIOUS: The old card was task-oriented through its package and surrounding wrapper.
+
+EVIDENCE: core/ui/linkpreview/LinkPreviewCard.kt; issue #3220.
+
+CONSEQUENCE: The same card can render task and note previews without knowing which feature owns it.
+
+RISK: Callers must supply consistent state and image-path information. An incorrect path could display an unrelated image, but this is an ordinary caller contract rather than a defect in the implementation.
+
+CONFIRMATION: not needed
+
+Decision 5 — Test-tag identifiers become domain-neutral
+
+DECISION: TASK_LINK_PREVIEW* identifiers become LINK_PREVIEW*.
+
+KIND: behavior change
+
+PREVIOUS: The identifiers were explicitly task-prefixed.
+
+EVIDENCE: TestTags.kt, Maestro/TAGS.md, and TaskDetailLinkPreviewFlowTest.kt.
+
+CONSEQUENCE: Existing in-repository tests and the catalogue use the new identifiers. External automation depending on the old identifiers would need updating.
+
+RISK: Compatibility with automation maintained outside this repository is not established.
+
+CONFIRMATION: not needed
+
+This is a reasonable naming change accompanying the extraction. The in-repository references are updated.
+
+Decision 6 — The preference moves to Interface settings
+
+DECISION: The single toggle moves into a general Links section, retaining the Tasks settings model and intent.
+
+KIND: intended decision
+
+PREVIOUS: The toggle appeared in TasksSettingsScreen with task-title-oriented wording.
+
+EVIDENCE: InterfaceSettingsScreen.kt, TasksSettingsScreen.kt, ADR, issue #3223.
+
+CONSEQUENCE: The UI now communicates that link previews are application-wide rather than task-specific.
+
+The persisted LINK_PREVIEWS_ENABLED key, default, repository property, intent and SettingsBundle.Tasks.linkPreviewsEnabled remain unchanged.
+
+RISK: The existing bundle field remains task-namespaced despite its now-global meaning. This is a deliberate compatibility tradeoff, not an immediate defect.
+
+CONFIRMATION: not needed
+
+Decision 7 — No new URL recognition framework
+
+DECISION: PreviewUrls.firstIn(text) remains a thin adapter over TextLinkDetector.
+
+KIND: intended decision
+
+PREVIOUS: A separate parser, regex, or generalized candidate framework could have been introduced.
+
+EVIDENCE: PreviewUrls.kt; issue #3218.
+
+CONSEQUENCE: Existing recognition and ordering rules remain centralized. Future features can select URLs from different text fields without duplicating recognition.
+
+RISK: Future callers must continue respecting the distinction between URL recognition and feature-specific precedence.
+
+CONFIRMATION: not needed
+
+3. Reuse and architectural approach
+
+The implementation makes good use of existing project infrastructure.
+
+Concern
+
+	
+
+Existing mechanism reused
+
+	
+
+Assessment
+
+
+
+
+URL recognition
+
+	
+
+TextLinkDetector
+
+	
+
+Correct
+
+
+
+
+URL parsing
+
+	
+
+Ktor Url, URLBuilder
+
+	
+
+Correct
+
+
+
+
+Reactive observation
+
+	
+
+Kotlin Flow
+
+	
+
+Correct
+
+
+
+
+Lifecycle ownership
+
+	
+
+Existing CoroutineScope
+
+	
+
+Correct
+
+
+
+
+Feature integration
+
+	
+
+FeatureSlot
+
+	
+
+Correct
+
+
+
+
+Dependency injection
+
+	
+
+Koin
+
+	
+
+Correct
+
+
+
+
+UI presentation
+
+	
+
+Existing Compose components
+
+	
+
+Correct
+
+
+
+
+Testing
+
+	
+
+kotlinx-coroutines-test and fakes
+
+	
+
+Correct
+
+Was new custom code justified?
+
+LinkPreviewSlot: Yes.
+
+This is a small domain-neutral extraction, not a framework. It encapsulates three related responsibilities: observation, guarded refresh and dismissal.
+
+Replacing it with a generic framework would be overengineering.
+
+currentUrl: Yes.
+
+This is an important distinction rather than redundant state. The observation flow and synchronous source accessor solve different problems.
+
+PreviewUrls.firstIn: Yes.
+
+Renaming/generalizing the existing API is preferable to introducing another URL-selection implementation.
+
+Shared UI components: Yes.
+
+The extraction removes task-specific naming and gives Notes a reusable presentation surface.
+
+Settings changes: Yes.
+
+Moving the existing preference is smaller and safer than introducing a second preference or changing serialization.
+
+I see no convincing missed opportunity to replace these changes with an existing library or standard-library functionality.
+
+4. Verification assessment
+
+Author-provided evidence at the reviewed head
+
+Check
+
+	
+
+Result
+
+
+
+
+:shared:jvmTest
+
+	
+
+5338 passed
+
+
+
+
+Mutation check for stale-URL guard
+
+	
+
+Passed
+
+
+
+
+ktlint
+
+	
+
+Passed
+
+
+
+
+Easement
+
+	
+
+Passed
+
+
+
+
+detekt
+
+	
+
+4 pre-existing findings
+
+
+
+
+:desktopApp:test
+
+	
+
+736 tests, 12 failures; 6 reproduced on pristine main
+
+There is deliberately no CI run because the commit contains [skip ci].
+
+I treat these as author-provided verification results, not independently reproduced executions.
+
+The desktop failures do not establish a regression in this change.
+
+5. Final verdict
+No blocking findings
+
+Architecture: Good. The extraction follows existing boundaries.
+
+Maintainability: Good. The shared slot is small and has a clear contract.
+
+Compatibility: Good. Persisted settings and backup serialization remain intact. Test-tag renaming is intentional.
+
+Scope discipline: Good. The four issues are addressed without introducing a generic framework or unrelated refactoring.
+
+Testing: Good. Particularly valuable is the deterministic test for the previously identified collector-lag race.
+
+Decision completeness: The ADR records the consequential architectural choices, including the synchronous accessor contract.
+
+I found no additional defect that warrants a review comment. I would not request another implementation round on architectural or maintainability grounds.

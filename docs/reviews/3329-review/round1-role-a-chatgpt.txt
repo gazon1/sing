@@ -1,0 +1,263 @@
+ChatGPT said:
+Review result
+
+MINOR — 1 finding No blocking or major defects found
+
+I reviewed the head-SHA instructions, CONTRIBUTING.md, CODING_STANDARDS.md, the ADR, the changed implementation and tests, and compared the slot implementation against its predecessor at the specified base SHA.
+
+The refactor is generally sound. The task adapter preserves the existing intent boundary, URL recognition remains delegated to TextLinkDetector, and the shared presentation retains the previous card behavior.
+
+Findings
+Finding 1
+
+SEVERITY: MINOR
+
+LOCATION: shared/src/commonMain/kotlin/com/singularity/todo/core/linkpreview/LinkPreviewSlot.kt:96-99
+
+PROBLEM: The stale-result guard checks observedUrl, which is updated asynchronously by the URL-flow collector, rather than checking the current URL source. This weakens the guard that existed before the refactor.
+
+IMPACT: Consider this sequence:
+
+The slot observes URL A.
+
+A refresh for A is in progress.
+
+The user changes the title to URL B.
+
+The refresh for A completes before the collector processes B.
+
+observedUrl still equals A, so the old result is written into _state.
+
+The collector eventually processes B and replaces the state, but the stale result can temporarily become visible. With a more asynchronous upstream Flow, the discrepancy can last longer.
+
+EVIDENCE: The previous implementation in TaskLinkPreviewSlot.kt checked:
+
+Kotlin
+if (PreviewUrls.primaryIn(draftFlow.value.title.value) == url) {
+    _state.value = state
+}
+
+The new implementation checks:
+
+Kotlin
+if (observedUrl == url) {
+    _state.value = refreshed
+}
+
+The new test, a late answer for an address that is no longer observed is dropped, changes the URL and explicitly runs the collector before completing the refresh. It does not exercise the race between the source changing and the collector processing that change.
+
+FIX: Preserve the current-source stale-result check at the caller boundary, or give the shared slot a synchronous current-URL accessor in addition to its observation Flow. Do not treat the collector's last processed emission as necessarily the current source value.
+
+Implicit and consequential decisions
+Decision 1 — The shared slot uses collector-observed state as its authority
+
+DECISION: The shared slot defines the currently observed URL as the last URL processed by its Flow collector, rather than the current value held by the source.
+
+KIND: implicit decision
+
+PREVIOUS: The task-specific implementation checked the current draft synchronously after refresh.
+
+EVIDENCE: LinkPreviewSlot.observedUrl is written exclusively inside flatMapLatest and read after previews.refresh(url).
+
+CONSEQUENCE: The shared abstraction has eventual consistency between its input Flow and its stale-result guard. This is a weaker guarantee than the previous task-specific implementation.
+
+RISK: A refresh can publish a result for a URL that the source has already stopped naming. This becomes particularly relevant when future consumers supply transformed or asynchronous Flows.
+
+CONFIRMATION: needed
+
+Decision 2 — The reusable UI wrapper retains infrastructure access
+
+DECISION: The supposedly presentation-only shared wrapper obtains LinkPreviewCache through Koin and derives the local image path itself.
+
+KIND: implicit decision
+
+PREVIOUS: The task-specific wrapper already had this dependency. The alternative was to pass the local image path into the presentation component from its owning feature.
+
+EVIDENCE: shared/src/commonMain/kotlin/com/singularity/todo/core/ui/linkpreview/LinkPreview.kt:42-55:
+
+Kotlin
+val cache: LinkPreviewCache = koinInject()
+
+It subsequently calls cache.imagePath(...).
+
+CONSEQUENCE: The new reusable composable is not entirely independent of cache infrastructure or the application's Koin graph.
+
+RISK: A future consumer cannot use this wrapper in isolation without providing the cache binding. This also makes isolated Compose previews and component tests dependent on infrastructure setup.
+
+Importantly, imagePath() is a path calculation, not a disk read or network operation. I do not consider this a demonstrated runtime defect.
+
+CONFIRMATION: needed
+
+Decision 3 — Preview visibility becomes a global interface preference
+
+DECISION: Link previews are now configured under Settings → Interface → Links rather than Settings → Tasks.
+
+KIND: intended decision
+
+PREVIOUS: The preference appeared alongside task-specific settings and was worded in terms of task titles.
+
+EVIDENCE: InterfaceSettingsScreen.kt, the new Links section, and ADR 2026-12-01-the-link-preview-seam-is-domain-neutral.md.
+
+CONSEQUENCE: The preference communicates that link previews are a cross-feature capability. The existing setting key, default, repository property, intent and serialized bundle field remain unchanged.
+
+RISK: Existing users must discover the relocated setting. There is no data migration risk from this move.
+
+CONFIRMATION: not needed
+
+Decision 4 — Test-tag names become domain-neutral
+
+DECISION: The TASK_LINK_PREVIEW_* test tags are replaced by LINK_PREVIEW_*.
+
+KIND: intended decision
+
+PREVIOUS: Preview selectors were namespaced under Tasks.
+
+EVIDENCE: TestTags.kt, Maestro/TAGS.md, and the updated TaskDetailLinkPreviewFlowTest.kt.
+
+CONSEQUENCE: The shared component now has feature-independent selectors. Any external automation relying on the old literal tag names must update its selectors.
+
+RISK: An external Maestro flow or test consumer not included in this repository could continue looking for the old names.
+
+CONFIRMATION: not needed
+
+Decision 5 — The shared slot owns both observation and refresh lifecycle
+
+DECISION: Collection and refresh operations are launched in the supplied owner scope.
+
+KIND: intended decision
+
+PREVIOUS: Both operations belonged to TaskLinkPreviewSlot.
+
+EVIDENCE: LinkPreviewSlot.kt uses scope.launch for both collection and refresh. LinkPreviewSlotTest includes owner-cancellation tests for both operations.
+
+CONSEQUENCE: Lifecycle responsibility moves into the shared abstraction. The task adapter no longer implements its own collection or refresh lifecycle.
+
+RISK: Consumers must supply a scope whose lifetime matches the displayed feature. A prematurely cancelled scope stops previews; an excessively long-lived scope retains collection and work beyond the intended screen lifetime.
+
+CONFIRMATION: not needed
+
+Final assessment
+
+Area
+
+	
+
+Assessment
+
+
+
+
+URL recognition
+
+	
+
+No regression identified
+
+
+
+
+URL selection
+
+	
+
+Correct delegation to TextLinkDetector
+
+
+
+
+Shared slot
+
+	
+
+Sound overall; stale-result race
+
+
+
+
+Cancellation
+
+	
+
+Correct ownership model
+
+
+
+
+Hide semantics
+
+	
+
+Preserved
+
+
+
+
+Null handling
+
+	
+
+No defect identified
+
+
+
+
+Repository/cache behavior
+
+	
+
+Existing behavior preserved
+
+
+
+
+SSRF protection
+
+	
+
+No new bypass identified in this refactor
+
+
+
+
+Image loading
+
+	
+
+Local image path preserved
+
+
+
+
+Settings persistence
+
+	
+
+Existing contract preserved
+
+
+
+
+Accessibility and card hierarchy
+
+	
+
+Existing implementation preserved
+
+
+
+
+Tests
+
+	
+
+Good coverage, one missing concurrency interleaving
+
+Blocking findings: none.
+
+Major findings: none.
+
+The principal issue is the weakened stale-result guard. I would fix that before considering the shared slot's concurrency contract complete.
+
+The Koin/cache dependency in the shared UI wrapper is worth resolving against issue #3220, but I would not classify it as a demonstrated correctness failure.
+
+The author reports a successful full :shared:jvmTest run. CI was intentionally skipped, and I have not independently executed the Gradle tests.
