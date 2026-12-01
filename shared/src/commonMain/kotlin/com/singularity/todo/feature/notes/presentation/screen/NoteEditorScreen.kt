@@ -341,6 +341,12 @@ fun NoteEditorScreenContent(
                     onAiClick = { overlay.show(NoteEditorSheet.AiAction) },
                     onLinkClick = { overlay.show(NoteEditorSheet.External) },
                     onInternalLinkClick = { overlay.show(NoteEditorSheet.InternalPicker()) },
+                    // The bar edits the content behind the editor's back — it applies
+                    // the action to the rich text state and dispatches the result.
+                    // While the editor closes, that would change what the editor
+                    // shows without changing what the store holds, so the bar is
+                    // closed with the rest of the editor's input.
+                    enabled = !readOnly,
                 )
             }
         },
@@ -369,7 +375,9 @@ fun NoteEditorScreenContent(
             onConfirm = { url ->
                 // The link text is the address: there is no selection to speak for it,
                 // and the address is what the user typed.
-                session.insertLink(url = url, text = url)
+                if (!readOnly) {
+                    session.insertLink(url = url, text = url)
+                }
                 overlay.dismissSheet()
             },
             onDismiss = {
@@ -389,10 +397,15 @@ fun NoteEditorScreenContent(
             onSelected = { result ->
                 // The title is what the link shows. The sheet offers a note or a task
                 // by its title, and a title it shows is a title the link can carry.
-                session.insertLink(
-                    url = result.kind.urlFor(result.id),
-                    text = result.title.ifBlank { "(Untitled)" },
-                )
+                //
+                // A closed editor takes no link: the closing write already settled,
+                // and a link inserted now would be text no store holds.
+                if (!readOnly) {
+                    session.insertLink(
+                        url = result.kind.urlFor(result.id),
+                        text = result.title.ifBlank { "(Untitled)" },
+                    )
+                }
             },
             onDismiss = {
                 overlay.dismissSheet()
@@ -403,7 +416,9 @@ fun NoteEditorScreenContent(
     if (overlay.sheet == NoteEditorSheet.AiAction) {
         NoteAiActionSheet(
             onSelect = { action ->
-                onAiAction?.invoke(action)
+                if (!readOnly) {
+                    onAiAction?.invoke(action)
+                }
                 overlay.dismissSheet()
             },
             onDismiss = {

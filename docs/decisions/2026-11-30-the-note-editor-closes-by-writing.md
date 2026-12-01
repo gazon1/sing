@@ -90,6 +90,17 @@ after that write succeeded. The discard question is gone from this screen.**
   wrote is still the draft on screen, and writes again while the answer is no.
   A successful write clears `isNew`, so the repeat is an UPDATE and not a second
   CREATE of the same note.
+- **The formatting bar closes with the rest of the input.** The bar does not type
+  into the editor: it applies the action to the rich text state and dispatches
+  the result. A read-only editor does not stop it, so a Bold pressed while the
+  editor was closing would change what the editor shows without changing what
+  the store holds — the same silent loss as the keystroke, reached through a
+  different surface. `EditorToolbar` therefore takes an `enabled` flag, and the
+  note editor passes `enabled = !readOnly`. The link and AI sheets take no change
+  either while the editor is closed: they insert a link into the content and
+  start an AI action, and both reach the content the same way the bar does.
+  `NoteEditorClosingInputTest.the formatting bar cannot change the content while
+  the editor closes` pins it.
 - **A settled writer takes no more edits.** The closing write *settles* when the
   draft it wrote is still the draft on screen. The navigation event is queued, not
   delivered, so the editor is still on screen in the window between the settle and
@@ -322,6 +333,10 @@ the shape the bug had.
   settled cannot be written at all: the editor's input is closed while the close
   runs, and the draft stops accepting changes once its writer settled, so the
   note holds exactly what the editor showed.
+- The editor shows what the store holds. That is the whole point of closing the
+  input: a surface that could still change the content after the closing write
+  settled would show text the store does not have — the same silent loss, with
+  the formatting bar as the way in.
 - The title is safe in the same way. The flush is the bridge's own push, asked
   for at the moment the screen writes the draft, so it cannot be "one frame
   late" the way the awaited push was.
