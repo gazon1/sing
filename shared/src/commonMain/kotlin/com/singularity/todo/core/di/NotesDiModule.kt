@@ -123,6 +123,7 @@ fun notesModule(): org.koin.core.module.Module =
             NotePreview(
                 repo = get(),
                 linkRepo = get(),
+                previews = get(),
                 crashReporter = get(),
             )
         }
