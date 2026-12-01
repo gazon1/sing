@@ -59,6 +59,7 @@ import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.localizedDueDateWithTime
 import com.singularity.todo.core.ui.components.rememberDialogState
 import com.singularity.todo.core.ui.preview.PreviewThemed
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -729,11 +730,23 @@ fun TaskCreateEditorContent(
      * does not belong to a renderer.
      */
     autoFocusTitle: Boolean = false,
+    /**
+     * The flush for the bridged title field. The save writes the draft, and the
+     * draft is fed by the field's push, which lands a beat after the keystroke — so
+     * the save asks for the push through the handle before it writes.
+     */
+    titleFlush: TextFieldFlush? = null,
+    /**
+     * The flush for the description field. The save writes the draft, and the
+     * field's dispatch lands a beat after the change — so the save asks for the
+     * dispatch through the handle before it writes.
+     */
+    descriptionFlush: TextFieldFlush? = null,
 ) {
     TaskEditorScaffold(
         model = model,
         callbacks = callbacks,
-        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange),
+        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange, titleFlush),
         descriptionField = {
             TaskDescriptionField(
                 taskId = model.taskId?.value ?: "",
@@ -741,6 +754,7 @@ fun TaskCreateEditorContent(
                 onDescriptionChange = onDescriptionChange,
                 alwaysEditable = true,
                 onSearchInternalLinks = callbacks.searchInternalLinks,
+                flush = descriptionFlush,
             )
         },
         isCompleted = false,

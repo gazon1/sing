@@ -55,6 +55,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -435,17 +437,79 @@ class ProjectDetailViewModel(
     /** Debouncer for silent inline edits (name, description). */
     private val debouncer = Debouncer(scope, 300.milliseconds)
 
+    /**
+     * Serialises project mutations.
+     *
+     * Every write funnels through [mutate], which persists via [UpdateProjectUseCase] — a
+     * read-modify-write — so two writes in flight would otherwise read the same row and let
+     * the second overwrite the first's edit. Debounced inline edits, the explicit flush and
+     * any other intent-driven update all pass through here.
+     */
+    private val mutationMutex = Mutex()
+
+    /** The pending debounced write for the name, cancelled by [flushDraft]. */
+    private var nameDebounceJob: Job? = null
+
+    /** The pending debounced write for the description, cancelled by [flushDraft]. */
+    private var descriptionDebounceJob: Job? = null
+
     init {
+        startDebounceJobs()
+    }
+
+    /**
+     * (Re)starts the silent debounce collectors for the name and the description.
+     *
+     * The collectors live as long as the ViewModel, not as long as a screen composition:
+     * an explicit flush cancels the pending work and writes the draft straight through, and
+     * this restarts the collectors so later edits debounce again instead of being lost.
+     */
+    private fun startDebounceJobs() {
         // Name and description edits. `mutate` re-reads the project through
         // [UpdateProjectUseCase] inside its own launch, so neither debounce can write back
         // a stale snapshot. The draft learns that its edits are persisted from the
         // repository's own echo — see [ProjectDetailDraftState.seed].
-        debouncer.debounce(draftState.state.map { it.name.value }) { name ->
-            mutate { copy(name = name) }
-        }
-        debouncer.debounce(draftState.state.map { it.description.value }) { desc ->
-            mutate { copy(description = desc) }
-        }
+        nameDebounceJob =
+            debouncer.debounce(draftState.state.map { it.name.value }) { name ->
+                mutate { copy(name = name) }
+            }
+        descriptionDebounceJob =
+            debouncer.debounce(draftState.state.map { it.description.value }) { desc ->
+                mutate { copy(description = desc) }
+            }
+    }
+
+    /**
+     * Forces a write of the pending debounced inline edits — the name and the description.
+     *
+     * The screen asks for it when the entry leaves, so an edit the user made is not still
+     * sitting in a debounce that dies with the ViewModel: the task detail screen flushes
+     * its draft the same way on dispose, and the project detail drafts are the same shape
+     * (name + description) and the same loss. The pending debounced writes are cancelled
+     * here — the flush writes the current draft straight through, the way the task detail
+     * flush writes its draft.
+     *
+     * Both fields go out as writes of the same row, exactly as the two debounced writes
+     * did; a row has no write queue of its own to share between them.
+     */
+    fun flushDraft() {
+        val draft = draftState.current
+        if (!draft.isDirty) return
+        // The flush takes over the pending debounced writes: cancelling the collectors stops
+        // them from firing their own read-modify-write after the explicit write below.
+        nameDebounceJob?.cancel()
+        descriptionDebounceJob?.cancel()
+        nameDebounceJob = null
+        descriptionDebounceJob = null
+        val name = draft.name.value
+        val description = draft.description.value
+        // One mutation for both fields: the use case persists via read-modify-write
+        // (read current row → apply transform → write), so two independent `mutate` calls
+        // would be two read-modify-write cycles that can interleave and drop one edit.
+        mutate { copy(name = name, description = description) }
+        // Restart the debounced collectors so a later edit debounces again rather than
+        // being lost when the flush took the pending work over.
+        startDebounceJobs()
     }
 
     // ─── Intent dispatcher ─────────────────────────────────────────────────────
@@ -688,8 +752,12 @@ class ProjectDetailViewModel(
      */
     private fun mutate(transform: Project.() -> Project) {
         emitError("Update project failed", ProjectDetailUiEvent::ShowError) {
-            updateProject(projectId, transform).also {
-                if (it.isSuccess) _lastEditedAt.value = clock.now()
+            // Serialised read-modify-write: debounced edits, the disposal flush and any
+            // intent-driven update all land one at a time instead of racing on the row.
+            mutationMutex.withLock {
+                updateProject(projectId, transform).also {
+                    if (it.isSuccess) _lastEditedAt.value = clock.now()
+                }
             }
         }
     }

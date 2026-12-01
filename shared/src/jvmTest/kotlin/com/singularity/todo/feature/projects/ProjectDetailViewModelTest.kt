@@ -75,6 +75,24 @@ private class CountingTaskRepository(private val delegate: TaskRepository) : Tas
     }
 }
 
+/**
+ * Counts how many times the project row is written.
+ *
+ * The flush-under-review writes both edited fields as one update; two writes of one flush
+ * would each be their own read-modify-write and can interleave, dropping one of the edits.
+ * The count is what makes the "one write" contract observable against an in-memory store,
+ * whose upsert semantics would otherwise keep the lost update invisible.
+ */
+private class CountingProjectsRepository(private val delegate: ProjectsRepository) : ProjectsRepository by delegate {
+    var updateCalls: Int = 0
+        private set
+
+    override suspend fun update(item: Project): Result<Project> {
+        updateCalls++
+        return delegate.update(item)
+    }
+}
+
 /** Fixed instant: this VM renders reminder dates, which depend on "today". */
 private val TEST_NOW: Instant = Instant.parse("2026-01-15T12:00:00Z")
 
@@ -123,6 +141,7 @@ class ProjectDetailViewModelTest {
         scope: CoroutineScope,
         taskRepo: TaskRepository = fakeTaskRepo,
         projectRepo: com.singularity.todo.feature.projects.domain.port.ProjectsRepository = fakeProjectsRepo,
+        updateProject: UpdateProjectUseCase = UpdateProjectUseCase(fakeProjectsRepo, FakeClock(TEST_NOW)),
         fakeProjectReminders: FakeProjectRemindersRepository = this.fakeProjectReminders,
         notificationsSettings: FakeNotificationsSettingsRepository = this.fakeNotificationSettings,
         recentEmojiStore: RecentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = scope),
@@ -142,7 +161,7 @@ class ProjectDetailViewModelTest {
                         clock = FakeClock(TEST_NOW),
                         unitOfWork = FakeUnitOfWork(),
                     ),
-                updateProject = UpdateProjectUseCase(fakeProjectsRepo, FakeClock(TEST_NOW)),
+                updateProject = updateProject,
                 updateTask = UpdateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW)),
                 createTaskUseCase = CreateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW), fakeCurrentUser),
                 projectReminders = fakeProjectReminders,
@@ -249,6 +268,41 @@ class ProjectDetailViewModelTest {
             val updated = fakeProjectsRepo.store["p1"]
             assertNotNull(updated)
             assertEquals(newColor, updated.color)
+        }
+
+    @Test
+    fun `flushing a dirty draft persists both edited fields in one update`() =
+        runTest {
+            seedProject()
+            val countingRepo = CountingProjectsRepository(fakeProjectsRepo)
+            val vm =
+                createVm(
+                    backgroundScope,
+                    projectRepo = countingRepo,
+                    updateProject = UpdateProjectUseCase(countingRepo, FakeClock(TEST_NOW)),
+                )
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue(vm.stateFlow.value is ProjectDetailUiState.Content)
+
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateDescription("<p>Edited description</p>"))
+            // Flush before the debounce window closes — the way the screen does on dispose.
+            val updatesBeforeFlush = countingRepo.updateCalls
+            vm.flushDraft()
+            runCurrent()
+            // Exactly one write for the whole flush: one read-modify-write, not two that can
+            // interleave and drop one field of the pair.
+            assertEquals(
+                updatesBeforeFlush + 1,
+                countingRepo.updateCalls,
+                "the flush writes both edited fields in a single project update",
+            )
+
+            val stored = fakeProjectsRepo.store["p1"]
+            assertNotNull(stored)
+            assertEquals("Renamed Project", stored.name)
+            assertEquals("<p>Edited description</p>", stored.description)
         }
 
     @Test

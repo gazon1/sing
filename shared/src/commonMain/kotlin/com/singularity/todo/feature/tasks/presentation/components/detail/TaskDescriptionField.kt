@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import com.singularity.todo.core.ui.rich.LinkUrlDialog
 import com.singularity.todo.core.ui.rich.urlFor
 import com.singularity.todo.core.ui.text.SelectableTextGroup
 import com.singularity.todo.core.ui.text.rememberAppUriHandler
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
 import com.singularity.todo.feature.tasks.presentation.theme.placeholderTextColor
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -76,6 +78,11 @@ import singularity_todo.shared.generated.resources.task_description_placeholder
  * @param alwaysEditable whether the field starts in edit mode.
  * @param onSearchInternalLinks the note/task search behind the internal-link
  *   picker. Null hides the internal-link action.
+ * @param flush the handle the screen asks for an on-demand dispatch through, or
+ *   `null` when the screen does not write what the field holds. A screen that
+ *   saves the task asks for it before the write: the dispatch lands a beat after
+ *   the change, and a save in the same frame as the last edit would write the
+ *   text from before it.
  */
 @Composable
 fun TaskDescriptionField(
@@ -85,6 +92,7 @@ fun TaskDescriptionField(
     alwaysEditable: Boolean,
     modifier: Modifier = Modifier,
     onSearchInternalLinks: (suspend (String) -> List<LinkResult>)? = null,
+    flush: TextFieldFlush? = null,
 ) {
     TaskDescriptionField(
         taskId = taskId,
@@ -94,6 +102,7 @@ fun TaskDescriptionField(
         alwaysEditable = alwaysEditable,
         modifier = modifier,
         onSearchInternalLinks = onSearchInternalLinks,
+        flush = flush,
     )
 }
 
@@ -112,6 +121,7 @@ fun TaskDescriptionField(
     alwaysEditable: Boolean,
     modifier: Modifier = Modifier,
     onSearchInternalLinks: (suspend (String) -> List<LinkResult>)? = null,
+    flush: TextFieldFlush? = null,
 ) {
     TaskDescriptionField(
         taskId = taskId,
@@ -121,6 +131,7 @@ fun TaskDescriptionField(
         alwaysEditable = alwaysEditable,
         modifier = modifier,
         onSearchInternalLinks = onSearchInternalLinks,
+        flush = flush,
     )
 }
 
@@ -133,6 +144,7 @@ private fun TaskDescriptionField(
     alwaysEditable: Boolean,
     modifier: Modifier,
     onSearchInternalLinks: (suspend (String) -> List<LinkResult>)?,
+    flush: TextFieldFlush? = null,
 ) {
     var hasUserEdited by remember(taskId) { mutableStateOf(false) }
     var seededText by remember(taskId) { mutableStateOf(text) }
@@ -141,6 +153,13 @@ private fun TaskDescriptionField(
             hasUserEdited = true
             onDescriptionChange(html)
         }
+
+    // The task-create save writes the draft through the field's dispatch, and the
+    // field dispatches through the session: the flush asks for that dispatch now,
+    // instead of waiting for the debounce to land it.
+    SideEffect {
+        flush?.bind { session.dispatchHtml() }
+    }
 
     // A static source has no revision to say the value changed: a draft is
     // restored asynchronously, and the field can compose before the store hands

@@ -293,6 +293,29 @@ class TextFieldStateBridgeUiTest {
             }
         }
 
+    /**
+     * The flush of a screen that writes through a static source — the task-create
+     * editor's save, the chat's send.
+     *
+     * The static upstream never rewrites, so the flush has one job: push the text the
+     * field holds. Type inside the debounce window, ask for the push, and the upstream
+     * has to hold the last text.
+     */
+    @Test
+    fun the_flush_pushes_the_text_the_field_holds_on_a_static_source() =
+        runIsolatedComposeTest {
+            val upstream = Upstream()
+            val flush = TextFieldFlush()
+            setContent { BridgeField(upstream, tag = STATIC_FIELD, flush = flush) }
+
+            awaitTag(STATIC_FIELD).performTextInput("Buy milk")
+            flush.flush()
+
+            assert(upstream.value == "Buy milk") {
+                "the flush must push what the field holds on a static source, got: ${upstream.value}"
+            }
+        }
+
     @Test
     fun the_flush_does_not_push_a_value_the_upstream_already_holds() =
         runIsolatedComposeTest {
@@ -416,6 +439,7 @@ class TextFieldStateBridgeUiTest {
     private fun BridgeField(
         upstream: Upstream,
         tag: String = FIELD,
+        flush: TextFieldFlush? = null,
     ) {
         val state =
             rememberBridgedTextFieldState(
@@ -424,6 +448,7 @@ class TextFieldStateBridgeUiTest {
                     upstream.pushes++
                     upstream.rewrite(newText)
                 },
+                flush = flush,
             )
         OutlinedTextField(
             state = state,

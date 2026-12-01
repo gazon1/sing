@@ -10,6 +10,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,6 +23,7 @@ import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.BottomSheetHost
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailIntent
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.presentation.components.ActiveSheet
@@ -93,6 +95,27 @@ fun ProjectDetailContent(
         }
     }
 
+    // The inline edits are debounced, and a user who types and navigates away in the same
+    // frame would otherwise leave the entry without its last keystroke: the debounce is a
+    // child of this screen's ViewModel, so it dies with the disposal that asked for it.
+    // The task detail screen flushes its draft the same way on dispose; the project
+    // detail drafts are the same shape (name + description) and the same loss, so the
+    // flush lives here too.
+    //
+    // The hero's fields are owned text, so they take a flush handle: the handle pushes the
+    // field's current text into the ViewModel immediately (the bridge's own push lands a
+    // beat later, on the next frame), and only then does the ViewModel flush its draft. That
+    // is what recovers an edit made before the bridge's first upstream push.
+    val nameFlush = remember { TextFieldFlush() }
+    val descriptionFlush = remember { TextFieldFlush() }
+    DisposableEffect(viewModel) {
+        onDispose {
+            nameFlush.flush()
+            descriptionFlush.flush()
+            viewModel.flushDraft()
+        }
+    }
+
     val contentState = state.value
     Scaffold(
         modifier = modifier,
@@ -146,6 +169,8 @@ fun ProjectDetailContent(
                         now = clock.now(),
                         nameSource = draftState.nameSource,
                         descriptionSource = draftState.descriptionSource,
+                        nameFlush = nameFlush,
+                        descriptionFlush = descriptionFlush,
                         actions = actions,
                     )
                     ProjectMetaChipsRow(ui = s.ui, actions = actions)

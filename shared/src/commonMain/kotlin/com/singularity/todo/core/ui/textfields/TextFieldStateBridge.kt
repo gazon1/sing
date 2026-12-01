@@ -394,6 +394,10 @@ fun rememberBridgedTextFieldState(
  *
  * @param source the upstream's value. Built by the owner.
  * @param onTextChanged invoked with the field text whenever the user edits it.
+ * @param flush the handle the screen asks for an on-demand push through, or `null` when the
+ *   screen does not write what the field holds. A screen that does — a save, a send, a close
+ *   that writes — passes its handle here and flushes before the write; the bridge pushes
+ *   what the field holds, guarded the same way the flush on dispose is guarded.
  * @return the [TextFieldState] to hand to the text field.
  * @see TextSource for the two shapes and why the question is a type.
  */
@@ -401,7 +405,8 @@ fun rememberBridgedTextFieldState(
 fun rememberBridgedTextFieldState(
     source: StaticText,
     onTextChanged: (String) -> Unit,
-): TextFieldState = rememberBridgedTextFieldState(source.text, onTextChanged, null)
+    flush: TextFieldFlush? = null,
+): TextFieldState = rememberBridgedTextFieldState(source.text, onTextChanged, null, flush)
 
 /**
  * The bridge itself.

@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.agenda.domain.model.RelativeBucket
@@ -129,6 +131,12 @@ private fun SavedAgendaEditor(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    // The editor's field pushes its text upstream asynchronously — the push is
+    // observed, so it lands a beat after the keystroke. The save writes the view,
+    // so it has to ask for the push to happen now, or it writes the text from before
+    // the last keystroke.
+    val nameFlush = remember { TextFieldFlush() }
+
     Column(modifier = modifier.fillMaxSize()) {
         // A single LazyColumn owns scrolling. Nesting a LazyColumn inside a
         // Column(verticalScroll()) would propagate unbounded height constraints
@@ -139,6 +147,7 @@ private fun SavedAgendaEditor(
             state = state,
             onIntent = onIntent,
             onRequestAddSection = onRequestAddSection,
+            nameFlush = nameFlush,
             modifier =
                 Modifier
                     .weight(1f)
@@ -148,7 +157,10 @@ private fun SavedAgendaEditor(
 
         SavedAgendaActionRow(
             state = state,
-            onSave = { onIntent(SavedAgendaIntent.Save) },
+            onSave = {
+                nameFlush.flush()
+                onIntent(SavedAgendaIntent.Save)
+            },
             onRequestDelete = onRequestDelete,
             modifier =
                 Modifier
@@ -169,6 +181,7 @@ private fun SavedAgendaEditorList(
     state: SavedAgendaViewState.Editing,
     onIntent: (SavedAgendaIntent) -> Unit,
     onRequestAddSection: () -> Unit,
+    nameFlush: TextFieldFlush? = null,
     modifier: Modifier = Modifier,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -188,6 +201,7 @@ private fun SavedAgendaEditorList(
                 enabled = !state.isSaving,
                 onNameChange = { onIntent(SavedAgendaIntent.NameChanged(it)) },
                 onDone = { keyboardController?.hide() },
+                nameFlush = nameFlush,
             )
         }
 
@@ -256,11 +270,13 @@ private fun SavedAgendaNameField(
     enabled: Boolean,
     onNameChange: (String) -> Unit,
     onDone: () -> Unit,
+    nameFlush: TextFieldFlush? = null,
 ) {
     val nameState =
         rememberBridgedTextFieldState(
             source = nameSource,
             onTextChanged = onNameChange,
+            flush = nameFlush,
         )
     OutlinedTextField(
         state = nameState,

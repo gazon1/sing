@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.projects.presentation.components
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,6 +17,7 @@ import com.singularity.todo.core.emoji.Emoji
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.model.ProjectTreeNode
@@ -154,6 +156,8 @@ class ProjectIdentityTest {
                     now = NOW,
                     nameSource = OwnedText(project.name, revision = 0),
                     descriptionSource = OwnedText("", revision = 0),
+                    nameFlush = remember { TextFieldFlush() },
+                    descriptionFlush = remember { TextFieldFlush() },
                     actions = ProjectDetailActions {},
                 )
             }

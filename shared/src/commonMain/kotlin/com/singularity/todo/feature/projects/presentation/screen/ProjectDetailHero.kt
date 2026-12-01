@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +37,7 @@ import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.contrastingForeground
 import com.singularity.todo.core.ui.preview.PreviewThemed
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.presentation.components.ProjectDetailActions
@@ -59,6 +61,10 @@ import kotlin.time.Instant
  *   it is what tells the field that the new text is a *replacement* rather than the
  *   echo of a keystroke the field itself produced.
  * @param descriptionSource the description, in the same shape.
+ * @param nameFlush the handle the hero asks the name field to push through before it is
+ *   written — the screen flushes it before persisting or discarding.
+ * @param descriptionFlush the handle the hero asks the description field to push through
+ *   before it is written — the screen flushes it before persisting or discarding.
  */
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -68,6 +74,8 @@ fun ProjectHeroSection(
     now: Instant,
     nameSource: OwnedText,
     descriptionSource: OwnedText,
+    nameFlush: TextFieldFlush,
+    descriptionFlush: TextFieldFlush,
     actions: ProjectDetailActions,
     modifier: Modifier = Modifier,
 ) {
@@ -77,11 +85,13 @@ fun ProjectHeroSection(
         rememberBridgedTextFieldState(
             source = nameSource,
             onTextChanged = actions::onUpdateName,
+            flush = nameFlush,
         )
     val descriptionState =
         rememberBridgedTextFieldState(
             source = descriptionSource,
             onTextChanged = actions::onUpdateDescription,
+            flush = descriptionFlush,
         )
 
     val projectColor = Color(ui.project.color)
@@ -230,6 +240,8 @@ private fun ProjectHeroSectionPreview() =
             now = PreviewSamples.now,
             nameSource = OwnedText("Website redesign", 0),
             descriptionSource = OwnedText("Ship the new landing page by the end of the sprint.", 0),
+            nameFlush = remember { TextFieldFlush() },
+            descriptionFlush = remember { TextFieldFlush() },
             actions = ProjectDetailActions.Empty,
         )
     }

@@ -37,6 +37,7 @@ import com.singularity.todo.core.ui.IntentActions
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.preview.PreviewSamples
 import org.koin.compose.viewmodel.koinViewModel
@@ -222,25 +223,36 @@ private fun AnnotationEditorForm(
     val isEditing = draft.editing != null
     // The states are created above the quote field's visibility check: a state created
     // inside the `if` would be thrown away on the first recomposition.
+    //
+    // The save writes the annotation from the draft, and the draft is fed by the
+    // fields' pushes — the save button asks for the pushes to happen now.
+    val startFlush = remember { TextFieldFlush() }
+    val endFlush = remember { TextFieldFlush() }
+    val quoteFlush = remember { TextFieldFlush() }
+    val noteFlush = remember { TextFieldFlush() }
     val startState =
         rememberBridgedTextFieldState(
             source = draft.startSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftStartChanged(it)) },
+            flush = startFlush,
         )
     val endState =
         rememberBridgedTextFieldState(
             source = draft.endSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftEndChanged(it)) },
+            flush = endFlush,
         )
     val quoteState =
         rememberBridgedTextFieldState(
             source = draft.quoteSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftQuoteChanged(it)) },
+            flush = quoteFlush,
         )
     val noteState =
         rememberBridgedTextFieldState(
             source = draft.noteSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftNoteChanged(it)) },
+            flush = noteFlush,
         )
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -275,13 +287,30 @@ private fun AnnotationEditorForm(
             label = { Text("Note") },
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onIntent(AttachmentAnnotationIntent.SubmitEditor) }) {
-                Text("Save")
-            }
-            TextButton(onClick = { onIntent(AttachmentAnnotationIntent.CloseEditor) }) {
-                Text("Cancel")
-            }
+        AnnotationEditorActions(
+            onSave = {
+                startFlush.flush()
+                endFlush.flush()
+                quoteFlush.flush()
+                noteFlush.flush()
+                onIntent(AttachmentAnnotationIntent.SubmitEditor)
+            },
+            onCancel = { onIntent(AttachmentAnnotationIntent.CloseEditor) },
+        )
+    }
+}
+
+@Composable
+private fun AnnotationEditorActions(
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onSave) {
+            Text("Save")
+        }
+        TextButton(onClick = onCancel) {
+            Text("Cancel")
         }
     }
 }
