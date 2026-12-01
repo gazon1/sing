@@ -82,19 +82,27 @@ after that write succeeded. The discard question is gone from this screen.**
     differently: the proposal card opens again when the close failed (the editor is
     still there) and stays closed when an autosave failed (the close is still
     running, and a change applied in that window would race the closing write).
-- The editor's **input is closed while the close runs**. The closing write is the
-  last write, and the screen is about to leave: a keystroke that lands after it
-  settled could not be stored, and one that lands while it runs is text the write
-  has to store. So the screen makes the editor read-only the moment the close is
-  asked for — the title field and the rich editor — and opens it again when the
-  write fails, because the editor stays open then and the user has to be able to
-  type and retry. The closing write **repeats until the draft stops changing**:
-  the repeat is the safety net for the dispatch that was already on its way when
-  the input closed. The repeat lives in the base class, next to the lock it needs:
-  `writeNowAndClose(isSettled)` writes, asks the caller whether the draft it
-  wrote is still the draft on screen, and writes again while the answer is no.
-  A successful write clears `isNew`, so the repeat is an UPDATE and not a second
-  CREATE of the same note.
+- The editor's **input closes with the close _request_, not with the write**. The
+  close has two steps, and they are not the same moment: the **request** is the back
+  press, and the **write** follows it — after the screen has waited for the
+  proposals' writes to settle. That wait is a window the user can type in, and a
+  keystroke in it is text no store holds: the title's push lands *after* the closing
+  write settled, and the writer is sealed by then, so the text is dropped exactly
+  like the one #2724 is about.
+  - So the screen makes the editor read-only **before it waits** — the title field
+    and the rich editor — and opens the input again when the write fails, because
+    the editor stays open then and the user has to be able to type and retry.
+  - **The two facts are two flags.** "The input is closed" says whether the editor
+    still accepts input; "a closing write is running" says whether a write may
+    start. The request sets the first and the write sets the second, and a guard
+    that read the first would refuse the very write the request asks for.
+  - The closing write **repeats until the draft stops changing**:
+    the repeat is the safety net for the dispatch that was already on its way when
+    the input closed. The repeat lives in the base class, next to the lock it needs:
+    `writeNowAndClose(isSettled)` writes, asks the caller whether the draft it
+    wrote is still the draft on screen, and writes again while the answer is no.
+    A successful write clears `isNew`, so the repeat is an UPDATE and not a second
+    CREATE of the same note.
 - **The formatting bar closes with the rest of the input.** The bar does not type
   into the editor: it applies the action to the rich text state and dispatches
   the result. A read-only editor does not stop it, so a Bold pressed while the
@@ -369,9 +377,14 @@ the shape the bug had.
   window is written by the close, and it is written *before* the screen leaves.
   A keystroke that lands while that write runs is written too — the write repeats
   until the draft stops changing. And a keystroke that lands after the write
-  settled cannot be written at all: the editor's input is closed while the close
-  runs, and the draft stops accepting changes once its writer settled, so the
-  note holds exactly what the editor showed.
+  settled cannot be written at all: the editor's input is closed from the close
+  *request* on, and the draft stops accepting changes once its writer settled, so
+  the note holds exactly what the editor showed.
+- The editor's input closes **before** the screen waits for the other writes it
+  owes a turn to. That wait — the proposals' settle — was a window in which the
+  user could still type into an editor that was on its way out, and a title typed
+  there was dropped: its push landed after the closing write settled, and the
+  writer was sealed by then.
 - The editor shows what the store holds. That is the whole point of closing the
   input: a surface that could still change the content after the closing write
   settled would show text the store does not have — the same silent loss, with

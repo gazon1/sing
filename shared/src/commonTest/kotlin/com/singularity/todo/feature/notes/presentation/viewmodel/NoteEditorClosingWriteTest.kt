@@ -338,7 +338,7 @@ class NoteEditorClosingWriteTest {
             runCurrent()
             notesRepo.writeStarted.await()
 
-            assertTrue(vm.isClosing.value, "the input is closed while the closing write runs")
+            assertTrue(vm.isInputClosed.value, "the input is closed while the closing write runs")
 
             // The write fails: the editor stays open, so the input opens again.
             notesRepo.failNextWrite = true
@@ -346,7 +346,73 @@ class NoteEditorClosingWriteTest {
             advanceTimeBy(1_000)
             runCurrent()
 
-            assertFalse(vm.isClosing.value, "the input opens again when the write failed")
+            assertFalse(vm.isInputClosed.value, "the input opens again when the write failed")
+        }
+
+    /**
+     * The input closes when the close is **requested**, and the write still follows.
+     *
+     * The close has two steps: the request and the write. The screen waits for the
+     * proposals' writes to settle between them, and a keystroke in that window is
+     * text no store holds — the title's push lands after the closing write settled,
+     * and the writer is sealed by then, so the text is dropped exactly like the one
+     * #2724 is about.
+     *
+     * So the request closes the input — and the write that follows it is still the
+     * write that stores what the editor showed. The two are different facts: the
+     * input is closed while no write is running yet.
+     */
+    @Test
+    fun `the input closes when the close is requested and the write still follows`() =
+        runTest {
+            val notesRepo = FakeNotesRepository()
+            notesRepo.seed(testNote)
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            val events = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events.collect { events += it }
+                }
+            runCurrent()
+
+            vm.openEditor(testNote.id.value)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Text that must survive</p>"))
+            runCurrent()
+
+            // The close is requested: the screen is about to wait for the other
+            // writes before the editor writes.
+            vm.requestClose()
+
+            assertTrue(vm.isInputClosed.value, "the input closes when the close is requested")
+            assertTrue(
+                events.none { it is NotesUiEvent.NavigateBack },
+                "the request alone does not leave the editor",
+            )
+            assertEquals(
+                "<p>Hello world</p>",
+                notesRepo.notes[testNote.id.value]?.bodyHtml,
+                "the request alone writes nothing",
+            )
+
+            // The write follows.
+            vm.closeEditor()
+            runCurrent()
+
+            assertEquals(
+                "<p>Text that must survive</p>",
+                notesRepo.notes[testNote.id.value]?.bodyHtml,
+                "the write that follows the request stores what the editor showed",
+            )
+            assertEquals(
+                1,
+                events.count { it is NotesUiEvent.NavigateBack },
+                "the editor leaves after the write that succeeded",
+            )
+            job.cancel()
         }
 
     /**

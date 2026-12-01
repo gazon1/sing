@@ -89,11 +89,12 @@ internal fun NoteEditorScreen(
 ) {
     val navigator = LocalNotesNavigator.current
     val editorState by viewModel.stateFlow.collectAsStateWithLifecycle()
-    // The editor's input is closed while the editor closes: the closing write is
-    // the last write, and a keystroke that lands after it settled could not be
-    // written — the editor is on its way out, and the keystroke would be lost
-    // exactly like the one #2724 is about (#2724 review, round 16).
-    val closing by viewModel.isClosing.collectAsStateWithLifecycle()
+    // The editor's input is closed from the close **request** on: the screen waits
+    // for the proposals' writes to settle before the editor writes, and a keystroke
+    // in that window would be text no store holds — the title's push lands after the
+    // closing write settled, and the writer is sealed by then (#2724 review, round 16
+    // and round 20).
+    val inputClosed by viewModel.isInputClosed.collectAsStateWithLifecycle()
 
     LaunchedEffect(route.noteId, route.taskId) {
         when {
@@ -152,6 +153,13 @@ internal fun NoteEditorScreen(
     val onBack: () -> Unit = {
         titleFlush.flush()
         session.dispatchHtml()
+        // The editor's input closes **with the request**, not with the write: the
+        // screen waits for the proposals' writes to settle below, and a keystroke
+        // in that window would be text no store holds — the title's push lands
+        // after the closing write settled, and the writer is sealed by then, so
+        // the text is dropped exactly like the one #2724 is about (#2724 review,
+        // round 20, role B).
+        viewModel.requestClose()
         // The proposals write the same note row the closing write writes, so the two
         // must not overlap. The card closes with the editor — the way the title
         // field and the formatting bar close — and the write that was already running
@@ -176,7 +184,7 @@ internal fun NoteEditorScreen(
         session = session,
         titleFlush = titleFlush,
         noteNotFound = viewModel.noteNotFound,
-        readOnly = closing,
+        readOnly = inputClosed,
         onTitleChange = { title -> viewModel.onIntent(NotesEditorIntent.EditTitle(title)) },
         onSaveNow = { viewModel.onIntent(NotesEditorIntent.SaveNow) },
         onBack = onBack,
@@ -185,7 +193,7 @@ internal fun NoteEditorScreen(
         searchTasksForLink = viewModel::searchTasksForLink,
         onAiAction = { action -> viewModel.onIntent(NotesEditorIntent.RunAiAction(action)) },
         pendingProposals = proposalsState.proposals,
-        proposalsEnabled = !closing && !proposalsState.isFrozen,
+        proposalsEnabled = !inputClosed && !proposalsState.isFrozen,
         onConfirmProposal = { itemId ->
             proposalsViewModel.onIntent(NoteProposalsIntent.Confirm(itemId))
         },

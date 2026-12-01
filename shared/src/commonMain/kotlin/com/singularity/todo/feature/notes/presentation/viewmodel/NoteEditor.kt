@@ -515,7 +515,26 @@ internal class NoteEditor(
             .searchTasks(query, LINK_SEARCH_MODE)
             .map { LinkResult(it.id.value, it.title, LinkKind.Task) }
 
-    // ─── Cleanup ─────────────────────────────────────────────────────────
+    // ─── Closing ─────────────────────────────────────────────────────────
+
+    /**
+     * True while the editor's input is closed.
+     *
+     * The input closes **when the close is requested**, not when the closing write
+     * starts: the request is where the wait begins. The screen waits for the
+     * proposals' writes to settle before the editor writes, and a keystroke in that
+     * window is text no store holds — the title's push lands after the closing write
+     * settled, and the writer is sealed by then, so the text is dropped exactly like
+     * the one #2724 is about.
+     *
+     * It is published because the screen closes the editor's input while it is set:
+     * the title field, the rich editor and the formatting bar all stop accepting
+     * changes.
+     */
+    private val inputClosed = MutableStateFlow(false)
+
+    /** True while the editor's input is closed: the screen makes the editor read-only. */
+    val isInputClosed: StateFlow<Boolean> = inputClosed.asStateFlow()
 
     /**
      * True while a closing write is in flight.
@@ -524,15 +543,26 @@ internal class NoteEditor(
      * left: a second close pressed while the first write is still running must not
      * start a second write — the first one already decided what leaves the screen.
      *
-     * It is published because the screen closes the editor's input while it is set: a
-     * keystroke that lands after the closing write settled could not be written — the
-     * writer is sealed — and the editor is on its way out, so there is nothing to type
-     * into.
+     * It is not the same fact as [inputClosed]: the close is *requested* first and
+     * written later, so the input is closed while no write is running yet. A guard
+     * that read the input flag would refuse the very write the request asks for.
      */
     private val closing = MutableStateFlow(false)
 
-    /** True while the editor is closing: the screen makes the editor read-only. */
-    val isClosing: StateFlow<Boolean> = closing.asStateFlow()
+    /**
+     * Closes the editor's input, without writing anything yet.
+     *
+     * The close has two steps: the **request** and the **write**. The request closes
+     * the input, the write stores what was on screen. The screen asks for the
+     * request *before* it waits for the writes it has to finish first — the
+     * proposals' — so nothing can be typed into an editor that is on its way out.
+     *
+     * The input opens again when the write fails: the editor stays open then, the
+     * user still sees their text, and the next back press is the retry.
+     */
+    fun requestClose() {
+        inputClosed.value = true
+    }
 
     /**
      * Closes the editor by writing what is on screen.
@@ -552,14 +582,15 @@ internal class NoteEditor(
      *   body that is already being written cannot land after this one and overwrite
      *   it. The write closes the writer, so a write that was queued behind it is
      *   refused instead of landing with an older snapshot.
-     * - The editor stays editable while the write runs, and a keystroke in that
-     *   window is text no store holds. The screen is about to leave, so the write
-     *   repeats until the draft stops changing.
-     * - The editor's input is closed while the close runs, and the draft takes no
-     *   more changes once the write settled: a keystroke after the settle could not
-     *   be written (the writer is sealed), and the screen is on its way out. The
-     *   keystroke would be lost exactly like the one #2724 is about, so there is
-     *   nothing to type.
+     * - The editor's input is closed **when the close is requested** — the screen
+     *   asks for that before it waits for the proposals' writes, so nothing can be
+     *   typed into an editor that is on its way out. The write still repeats until
+     *   the draft stops changing: that is the safety net for the keystroke that
+     *   slipped in before the input closed.
+     * - The draft takes no more changes once the write settled: a keystroke after
+     *   the settle could not be written (the writer is sealed), and the screen is
+     *   on its way out. The keystroke would be lost exactly like the one #2724 is
+     *   about, so there is nothing to type.
      */
     fun closeEditor() {
         if (closing.value) return
@@ -568,11 +599,13 @@ internal class NoteEditor(
         if (!current.isDirty) {
             // The note already holds what the editor shows — there is nothing to
             // write, so the editor may leave right away.
+            inputClosed.value = true
             closing.value = true
             rewriteWatcher.stop()
             vmScope.launch { emit(NotesUiEvent.NavigateBack) }
             return
         }
+        inputClosed.value = true
         closing.value = true
         vmScope.launch {
             // Whether the editor is on its way out. It decides what happens to the
@@ -617,9 +650,12 @@ internal class NoteEditor(
                 // queued, not delivered, and a second back press in that window must
                 // not queue a second navigation — the screen would pop twice. A
                 // failed write leaves the editor open, and the next back press is
-                // the retry, so the flag goes back.
+                // the retry, so the flag goes back — and the input with it, because
+                // the editor stays open and the user has to be able to type and
+                // retry.
                 if (!leaving) {
                     closing.value = false
+                    inputClosed.value = false
                 }
             }
         }
