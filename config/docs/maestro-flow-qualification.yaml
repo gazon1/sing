@@ -3732,14 +3732,14 @@ qualifications:
       return_code: 0
   Maestro/flows/notes/04-back-persists.yaml:
     fingerprint: sha256:d4bc8b0ee0e9ecca9eff051d9370b9f11a515bfc06e51504656108884a98cec0
-    qualified_at: '2026-11-30'
+    qualified_at: '2026-12-01'
     environment:
       kind: device
       api: 35
       device: RMX3938
       serial: 0O65321F32204DD5
-    commit: e498c8f0d27e
-    apk_commit_sha: e498c8f0d27e
+    commit: 2faa430644a4
+    apk_commit_sha: 2faa430644a4
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -3752,8 +3752,8 @@ qualifications:
         api: 35
         device: RMX3938
         serial: 0O65321F32204DD5
-      commit: e498c8f0d27e
-      apk_commit_sha: e498c8f0d27e
+      commit: 2faa430644a4
+      apk_commit_sha: 2faa430644a4
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -3766,8 +3766,8 @@ qualifications:
         api: 35
         device: RMX3938
         serial: 0O65321F32204DD5
-      commit: e498c8f0d27e
-      apk_commit_sha: e498c8f0d27e
+      commit: 2faa430644a4
+      apk_commit_sha: 2faa430644a4
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -3780,8 +3780,8 @@ qualifications:
         api: 35
         device: RMX3938
         serial: 0O65321F32204DD5
-      commit: e498c8f0d27e
-      apk_commit_sha: e498c8f0d27e
+      commit: 2faa430644a4
+      apk_commit_sha: 2faa430644a4
       maestro_version: 2.10.0
       return_code: 0
 exceptions:
