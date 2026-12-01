@@ -341,6 +341,11 @@ after that write succeeded. The discard question is gone from this screen.**
     For a *new* note, a failing links write means the note row is not created
     (it used to be created without its links). The editor reports the failure,
     stays open, and the retry creates the note.
+  - The transaction is **opt-in**: it is the note editor's write that has to be
+    one transaction, because the seal rollback rests on it. Other repositories
+    that write content and links keep their two-call shape — making it a
+    universal contract is a wider change than this decision takes. The human
+    owner confirmed that scope on 2026-12-01.
 - The save hooks speak about the note they wrote. `onSaved` and `onAutosaved` clear
   the live draft's `isNew` and `isDirty` only when the live draft is the note the
   write was about; a write that finished after the editor moved on to another note
@@ -394,7 +399,9 @@ the shape the bug had.
   changes the body, the editor's closing write then overwrites it with the text
   that was on screen. That is the editor's rule (the user's unsaved edits win),
   but it is a change the user asked for and did not get. One writer for the card
-  and the editor is a bigger change, tracked in #3280.
+  and the editor is a bigger change, tracked in #3280. The human owner confirmed
+  this residual on 2026-12-01: the editor's unsaved edits win, and the card's
+  change stays tracked rather than fixed here.
 - The card is closed for the length of the close **attempt**, not for the life of
   the editor: a close that failed leaves the editor open, and the card opens with
   it. A card that stayed closed after a failed write would look like a broken
