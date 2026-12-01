@@ -773,14 +773,17 @@ git_layout_resolve() {
                 return 1
                 ;;
             *)
-                # The shared config claims the repository is bare, and nothing
-                # records that it was created with a work tree. That is either
-                # the bare repository's own main entry or a repository whose
-                # record is ambiguous — and an ambiguous case is left alone:
-                # writing here would un-bare the repository for every worktree
-                # at once, and nothing in the tree would notice. Nothing is
-                # prepared for the main entry either, so there is nothing this
-                # migration leaves half-done.
+                # The shared config claims the repository is bare, and its
+                # record says nothing: the key is absent, or it is set to
+                # `false` by hand. There is no record of a work tree, so
+                # nothing is prepared for the main entry — writing here would
+                # un-bare the repository for every worktree at once, and
+                # nothing in the tree would notice.
+                #
+                # This is NOT the ambiguous case: a main entry that cannot be
+                # identified is refused, and a record that cannot be READ is
+                # refused too. What is left here is the one case that says
+                # nothing at all — and nothing is left half-done by it.
                 GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE=false
                 ;;
         esac
