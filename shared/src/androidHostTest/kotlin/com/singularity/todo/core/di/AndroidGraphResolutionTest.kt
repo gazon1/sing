@@ -13,6 +13,9 @@ import com.singularity.todo.core.files.FileSharePort
 import com.singularity.todo.core.files.FileSourceFactory
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.files.SharePort
+import com.singularity.todo.core.linkpreview.LinkPreviewCache
+import com.singularity.todo.core.linkpreview.LinkPreviewRepository
+import com.singularity.todo.core.linkpreview.PageSource
 import com.singularity.todo.core.notifications.Notifier
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.platform.HostEnvironmentPort
@@ -163,6 +166,26 @@ class AndroidGraphResolutionTest {
             // The alarm-backed scheduler: an Android `AlarmManager` binding, and the
             // JVM graph's counterpart is a no-op.
             assertNotNull(koin.get<PomodoroScheduler>())
+        } finally {
+            app.close()
+        }
+    }
+
+    @Test
+    fun `the link preview chain resolves from the android graph`() {
+        val app = androidKoin()
+        try {
+            val koin = app.koin
+
+            // The chain the Task Detail's preview runs on: the guarded fetcher, the
+            // cache with its Android image directory and DataStore, and the
+            // repository that owns both. The desktop flow test proves the same chain
+            // end to end; this proves that the *Android* half of it is there — the
+            // platform bindings a preview needs are exactly the ones the JVM graph
+            // fakes, and a missing one would only show up on the phone.
+            assertNotNull(koin.get<PageSource>())
+            assertNotNull(koin.get<LinkPreviewCache>())
+            assertNotNull(koin.get<LinkPreviewRepository>())
         } finally {
             app.close()
         }
