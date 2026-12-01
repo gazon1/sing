@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -217,6 +218,9 @@ class LinkPreviewCacheTest {
             val oldest = PreviewUrls.keyOf("HTTPS://Example.COM/0")
             cache.putImage(oldest, byteArrayOf(1))
             assertTrue(cache.imagePathOrNull(oldest) != null)
+            // The precondition: the file is on disk before the eviction, so the check
+            // below proves a deletion rather than a file that was never written.
+            assertTrue(files.exists(cache.imagePath(oldest)))
 
             val outcome = cache.put(preview("HTTPS://Example.COM/new", at = 10_000L))
 
@@ -224,6 +228,92 @@ class LinkPreviewCacheTest {
             assertNull(
                 cache.imagePathOrNull(oldest),
                 "the image of an evicted entry must not survive it — an orphan file is shown as current",
+            )
+            // The file itself, not only the reference to it.
+            assertFalse(
+                files.exists(cache.imagePath(oldest)),
+                "the image file of an evicted entry must be deleted, not only unreferenced",
+            )
+        }
+
+    @Test
+    fun `an evicted entry takes only its own image with it`() =
+        runTest {
+            val files = MapFileSystem()
+            val cache = cache(files = files)
+            // Two live entries, each with its own picture. The bound pushes the oldest
+            // one out — and only that one's file may go with it: a file a live entry
+            // still points at is the picture that entry shows.
+            val kept = PreviewUrls.keyOf("https://example.com/kept")
+            cache.put(preview("https://example.com/kept", at = 500L).copy(imageUrl = "https://example.com/kept.png"))
+            cache.putImage(kept, byteArrayOf(1))
+            repeat(LinkPreviewCache.MAX_ENTRIES - 1) { index ->
+                cache.put(preview("https://example.com/$index", at = index.toLong() + 1))
+            }
+            val oldest = PreviewUrls.keyOf("https://example.com/0")
+            cache.putImage(oldest, byteArrayOf(2))
+            // The preconditions: both pictures are on disk before the eviction, so the
+            // checks below prove a deletion and a survival rather than a file that was
+            // never written.
+            assertTrue(files.exists(cache.imagePath(oldest)))
+            assertTrue(files.exists(cache.imagePath(kept)))
+
+            val outcome = cache.put(preview("https://example.com/new", at = 10_000L))
+
+            assertEquals(1, outcome.evicted)
+            assertNull(cache.cached(oldest))
+            assertNull(
+                cache.imagePathOrNull(oldest),
+                "the image of an evicted entry must not survive it",
+            )
+            assertNotNull(
+                cache.imagePathOrNull(kept),
+                "another entry's image must survive the eviction of this one",
+            )
+            // The file itself, not only the reference to it: an evicted picture left on
+            // disk is an orphan that nothing ever shows and nothing ever removes.
+            assertFalse(
+                files.exists(cache.imagePath(oldest)),
+                "the image file of an evicted entry must be deleted, not only unreferenced",
+            )
+            assertTrue(
+                files.exists(cache.imagePath(kept)),
+                "the image file of a live entry must survive the eviction of another one",
+            )
+        }
+
+    @Test
+    fun `a replaced entry takes only its own image with it`() =
+        runTest {
+            val files = MapFileSystem()
+            val cache = cache(files = files)
+            val other = PreviewUrls.keyOf("https://example.com/other")
+            cache.put(preview("https://example.com/other").copy(imageUrl = "https://example.com/other.png"))
+            cache.putImage(other, byteArrayOf(3))
+
+            val replaced = PreviewUrls.keyOf("https://example.com/a")
+            cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/one.png"))
+            cache.putImage(replaced, byteArrayOf(1))
+            // The precondition: the file is on disk before the replacement, so the check
+            // below proves a deletion rather than a file that was never written.
+            assertTrue(files.exists(cache.imagePath(replaced)))
+            assertTrue(files.exists(cache.imagePath(other)))
+            // The page now names a different picture, so the old file goes.
+            cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/two.png"))
+
+            assertNull(cache.imagePathOrNull(replaced))
+            assertNotNull(
+                cache.imagePathOrNull(other),
+                "another entry's image must survive the replacement of this one",
+            )
+            // The file itself, not only the reference to it.
+            assertFalse(
+                files.exists(cache.imagePath(replaced)),
+                "the image file of a replaced entry must be deleted, not only unreferenced",
+            )
+            assertTrue(
+                files.exists(cache.imagePath(other)),
+                "the image file of another entry must survive the replacement of this one",
             )
         }
 

@@ -3,6 +3,7 @@ package com.singularity.todo.core.linkpreview
 import com.singularity.todo.core.error.runCatchingCancellable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -125,10 +126,10 @@ class LinkPreviewRepositoryImpl(
         if (!isOwner) {
             // The owner's coroutine holds the fetch, so a caller that gives up cancels
             // only its own `await` and leaves the answer coming for the others. If the
-            // *owner* is cancelled, the deferred is cancelled with it — and this caller,
-            // still alive, takes the work over rather than inheriting somebody else's
-            // cancellation. `ensureActive` is what tells the two apart: this coroutine's
-            // own cancellation is rethrown, the owner's is not.
+            // *owner* is cancelled, the flight fails with [PreviewOwnerGone] — and this
+            // caller, still alive, takes the work over rather than inheriting somebody
+            // else's cancellation. `ensureActive` is what tells the two apart: this
+            // coroutine's own cancellation is rethrown, the owner's is not.
             val waited = runCatchingCancellable { flight.await() }
             if (waited.isSuccess) return waited.getOrThrow()
             coroutineContext.ensureActive()
@@ -152,11 +153,19 @@ class LinkPreviewRepositoryImpl(
             return settled
         } finally {
             // Ends the flight for the waiters on **every** path, cancellation included.
-            // A deferred completed normally is already done, so `cancel()` there is a
-            // no-op; a deferred left open would hang every waiter for the life of its
-            // scope, which is the leak this `finally` exists to prevent.
-            flight.cancel()
-            mutex.withLock { inFlight.remove(key, flight) }
+            // The entry leaves the map *first*: a waiter woken by the owner's death must
+            // find no flight and take the work over, not join a dead one and spin.
+            // `NonCancellable`, because the owner is usually on its way out when this
+            // runs — a cancelled coroutine must still be able to close the flight, or
+            // the entry stays in the map for the next caller to wait on forever.
+            withContext(NonCancellable) { mutex.withLock { inFlight.remove(key, flight) } }
+            // The waiters are told the owner is gone rather than left to inherit its
+            // cancellation: a live waiter takes the work over, and `ensureActive` in
+            // the waiter still rethrows *its own* cancellation. Skipped when the flight
+            // already carries an answer — a completed deferred ignores the failure.
+            if (!flight.isCompleted) {
+                flight.completeExceptionally(PreviewOwnerGone())
+            }
         }
     }
 
@@ -211,3 +220,14 @@ class LinkPreviewRepositoryImpl(
         cache.putImage(key, image.bytes)
     }
 }
+
+/**
+ * Thrown into the waiters of a flight whose owner died.
+ *
+ * Deliberately **not** a [kotlinx.coroutines.CancellationException]: a waiter that is
+ * still alive has to be able to tell the owner's death from its own cancellation, and
+ * only the second one may end the waiter's coroutine. Signalling the owner's death
+ * with a cancellation — which is what cancelling the flight did — made every waiter
+ * inherit a cancellation nobody asked for, and the card never appeared.
+ */
+private class PreviewOwnerGone : RuntimeException("the fetch owner was cancelled")
