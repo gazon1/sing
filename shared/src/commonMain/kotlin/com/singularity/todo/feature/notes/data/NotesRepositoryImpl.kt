@@ -239,49 +239,8 @@ class NotesRepositoryImpl(
         bodyHtml: String,
     ): Result<NoteId> =
         runCatchingCancellable {
-            createNoteRow(newNoteEntity(id, title, bodyMarkdown, bodyHtml, taskId = null))
+            createNoteRow(newNoteEntity(currentUser, clock, id, title, bodyMarkdown, bodyHtml, null))
         }
-
-    /**
-     * The row of a brand-new note.
-     *
-     * Room's `@Upsert` replaces every column, so a note has to be written whole: the
-     * entity carries the structural fields (`taskId`, `kind`, `createdAt`) as well as
-     * the content. A note written without them loses them on the next save — which is
-     * how a note attached to a task used to fall out of that task's logbook.
-     */
-    private fun newNoteEntity(
-        id: NoteId,
-        title: String,
-        bodyMarkdown: String?,
-        bodyHtml: String?,
-        taskId: TaskId?,
-    ): NoteEntity {
-        val uid = currentUser.scopedUserId.value
-        val now = clock.now().toEpochMilliseconds()
-        val wordCount = bodyMarkdown?.split(Regex("\\s+"))?.count { it.isNotBlank() } ?: 0
-        return NoteEntity(
-            id = id.value,
-            userId = uid.value,
-            title = title,
-            bodyMarkdown = bodyMarkdown,
-            bodyHtml = bodyHtml,
-            kind = NoteKind.Plain,
-            parentNoteId = null,
-            isPinned = false,
-            pinnedAt = null,
-            color = null,
-            sortOrder = 0,
-            wordCount = wordCount,
-            charCount = bodyMarkdown?.length ?: 0,
-            outgoingLinks = "[]",
-            taskId = taskId?.value,
-            createdAt = now,
-            updatedAt = now,
-            deletedAt = null,
-            archivedAt = null,
-        )
-    }
 
     /** Writes a whole note row and queues it for sync — the "create" primitive. */
     private suspend fun createNoteRow(entity: NoteEntity): NoteId {
@@ -391,6 +350,72 @@ class NotesRepositoryImpl(
                 require(rows > 0) { "Note $id not found or not owned by current user" }
                 enqueueFresh(id)
             }
+        }
+
+    /**
+     * The content and the links, in one transaction.
+     *
+     * They are one fact — a note whose text is stored and whose links are not has dead
+     * backlinks — and they used to be two transactions, so a failure of the links write
+     * left the content committed. That broke the writer's rule that *a failed write
+     * stored nothing*, and a write queued behind the closing write could put older text
+     * back into the store over a text that had been committed. One transaction makes
+     * the rule true again: a failure here stores nothing at all.
+     */
+    override suspend fun updateContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                val wordCount = bodyMarkdown.split(Regex("\\s+")).count { it.isNotBlank() }
+                val rows =
+                    noteDao.updateContentForUser(
+                        id = id.value,
+                        title = title,
+                        markdown = bodyMarkdown,
+                        html = bodyHtml,
+                        wordCount = wordCount,
+                        charCount = bodyMarkdown.length,
+                        updatedAt = clock.now().toEpochMilliseconds(),
+                        userId = currentUser.scopedUserId.value.value,
+                    )
+                require(rows > 0) { "Note $id not found or not owned by current user" }
+                val linkRows =
+                    noteDao.setOutgoingLinksForUser(
+                        id = id.value,
+                        linksJson = outgoingLinks.toLinksJson(),
+                        updatedAt = clock.now().toEpochMilliseconds(),
+                        userId = currentUser.scopedUserId.value.value,
+                    )
+                require(linkRows > 0) { "Note $id not found or not owned by current user" }
+                enqueueFresh(id)
+            }
+        }
+
+    /**
+     * The creation of a note with its content and its links, in one transaction.
+     *
+     * The links are part of the row that is created, so nothing can fail between the
+     * two: the row carries its links from the start.
+     */
+    override suspend fun createWithContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+        taskId: TaskId?,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            val entity =
+                newNoteEntity(currentUser, clock, id, title, bodyMarkdown, bodyHtml, taskId)
+                    .copy(outgoingLinks = outgoingLinks.toLinksJson())
+            createNoteRow(entity)
+            Unit
         }
 
     override suspend fun archive(id: NoteId): Result<Unit> =
@@ -718,6 +743,53 @@ class NotesRepositoryImpl(
             // The attachment is written once, here, with the row that carries the content.
             // A later content save touches the content columns only, so the note stays in
             // the task's logbook.
-            createNoteRow(newNoteEntity(id, title, bodyMarkdown, bodyHtml, taskId))
+            createNoteRow(newNoteEntity(currentUser, clock, id, title, bodyMarkdown, bodyHtml, taskId))
         }
+}
+
+/**
+ * The row of a brand-new note.
+ *
+ * Room's `@Upsert` replaces every column, so a note has to be written whole: the
+ * entity carries the structural fields (`taskId`, `kind`, `createdAt`) as well as
+ * the content. A note written without them loses them on the next save — which is
+ * how a note attached to a task used to fall out of that task's logbook.
+ *
+ * It lives outside the repository so the repository stays within its size budget;
+ * it takes the user and the clock rather than reading them, so it stays a pure
+ * function of what it is given.
+ */
+private fun newNoteEntity(
+    currentUser: ProfileAwareCurrentUser,
+    clock: Clock,
+    id: NoteId,
+    title: String,
+    bodyMarkdown: String?,
+    bodyHtml: String?,
+    taskId: TaskId?,
+): NoteEntity {
+    val uid = currentUser.scopedUserId.value
+    val now = clock.now().toEpochMilliseconds()
+    val wordCount = bodyMarkdown?.split(Regex("\\s+"))?.count { it.isNotBlank() } ?: 0
+    return NoteEntity(
+        id = id.value,
+        userId = uid.value,
+        title = title,
+        bodyMarkdown = bodyMarkdown,
+        bodyHtml = bodyHtml,
+        kind = NoteKind.Plain,
+        parentNoteId = null,
+        isPinned = false,
+        pinnedAt = null,
+        color = null,
+        sortOrder = 0,
+        wordCount = wordCount,
+        charCount = bodyMarkdown?.length ?: 0,
+        outgoingLinks = "[]",
+        taskId = taskId?.value,
+        createdAt = now,
+        updatedAt = now,
+        deletedAt = null,
+        archivedAt = null,
+    )
 }

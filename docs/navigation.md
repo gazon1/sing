@@ -189,7 +189,7 @@ pop registers no handler at all** — the navigation previews the pop and lets i
 follow the finger. **A screen whose back press asks something keeps its
 handler**: a dirty draft opens a "discard changes?" dialog, and a question has
 no preview to draw — the preview of a question would be a dialog that cannot be
-answered with a finger. The four editors below are in the second group, and
+answered with a finger. The editors below are in the second group, and
 each says so in the code next to its handler (#3301).
 
 | Screen | Answers the back press with | Predictive? |
@@ -197,7 +197,7 @@ each says so in the code next to its handler (#3301).
 | Task detail (`TaskDetailContent`) | the navigation's pop; the draft flush rides along in the entry's disposal | **yes** |
 | Search (`SearchScreen`) | the navigation's pop — the screen registers no handler of its own | **yes** (#3301) |
 | Task create editor (`TaskCreateScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
-| Note editor (`NoteEditorScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
+| Note editor (`NoteEditorScreen`) | `onBack()` — the closing write happens before the pop | no (the screen answers the press itself) |
 | Project editor (`ProjectEditorScreen`) | `guardedBack()` — asks before discarding | no — it asks a question |
 | Saved agenda — the editing screen (`SavedAgendaScreen`) | `onBack()` — asks before discarding | no — it asks a question |
 | Saved agenda — the results screen (`SavedAgendaScreen`) | the navigation's pop — that branch registers no handler of its own | **yes** |
@@ -223,6 +223,14 @@ per-task mutex inside the writer, so a delayed flush cannot land after a newer
 edit of the same task and overwrite it; two different tasks never block each
 other.
 
+The note editor closes the same way (#2724). It has no "discard" question to ask:
+the editor *is* the note — it autosaves into it — so leaving it writes what is on
+screen rather than dropping it. The write happens **before** the pop, not on a scope
+that outlives it: the editor stays open while the write is decided, so a failed write
+is something the user sees (with the text still on screen) and can retry with the next
+back press. The question used to sit in front of the back press, and it asked about
+text that was about to be written anyway.
+
 On a task in a series the flush writes both fields as two series writes, and both
 are issued inside one critical section of the writer's queue.
 `UpdateTaskSeriesUseCase` serialises its read-modify-write
@@ -231,8 +239,10 @@ edit is lost (`FlushKeepsBothFieldsTest`).
 
 ADR `2026-11-28` — the back swipe is the navigation's pop. The follow-up issue
 [#3301](https://github.com/gazon1/sing/issues/3301) covered the remaining
-screens and has been carried out: the search screen's pop previews, and the four
-editors keep their handlers because they ask a question.
+screens and has been carried out: the search screen's pop previews, and the
+editors keep their handlers because they answer the press themselves — three of
+them ask a question, and the note editor writes the draft before it leaves
+(#2724).
 
 ### What was measured, and where
 
@@ -251,9 +261,9 @@ the threshold is 5%.
 Every completed gesture delivered its pop **once** on every level: it left the
 screen it was on and landed on the screen under it. A second pop would have
 gone from the root of the app and closed it — the tests assert the shell's
-title after the gesture, and the app was still there. The four editors are not
-in the table: their back press asks a question, and a question has no preview
-(#3301).
+title after the gesture, and the app was still there. The editors are not
+in the table: three of them ask a question, and a question has no preview
+(#3301); the note editor writes the draft and leaves (#2724).
 
 The runs: a realme RMX3938 (Android 15, API 35) — hardware; an AOSP emulator
 (Android 14, API 34) and a `google_apis_playstore` emulator (Android 16,

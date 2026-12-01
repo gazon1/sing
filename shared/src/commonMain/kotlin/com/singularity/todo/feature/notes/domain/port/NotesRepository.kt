@@ -110,6 +110,40 @@ interface NotesRepository :
         bodyHtml: String,
     ): Result<Unit>
 
+    /**
+     * Writes a note's content **and** its outgoing links in one transaction.
+     *
+     * The two are one fact: a note whose text is stored and whose links are not has
+     * dead backlinks. They used to be two writes, and a failure of the second left the
+     * first committed — which broke the writer's rule that *a failed write stored
+     * nothing*: a write that was queued behind the closing write could then put older
+     * text back into the store, over a text that had been committed.
+     *
+     * One transaction makes the rule true again: either both land or neither does.
+     */
+    suspend fun updateContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+    ): Result<Unit>
+
+    /**
+     * Creates a note with its content and its outgoing links in one transaction.
+     *
+     * @param taskId the task the note belongs to, or `null` for a note that belongs to
+     *   no task.
+     */
+    suspend fun createWithContentAndLinks(
+        id: NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+        taskId: com.singularity.todo.feature.tasks.domain.model.TaskId? = null,
+    ): Result<Unit>
+
     /** Archives a note. */
     suspend fun archive(id: NoteId): Result<Unit>
 

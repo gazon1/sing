@@ -12,6 +12,17 @@ sealed interface NotesUiEvent : MviEvent {
     /** Save failed. */
     data class SaveFailed(val message: String) : NotesUiEvent
 
+    /**
+     * The editor's closing write failed: the editor stays open.
+     *
+     * Not [SaveFailed]: an autosave that failed says nothing about the *close*, and
+     * the surfaces around the editor answer the two differently — the proposal card
+     * opens again when the close failed (the editor is still there), and stays closed
+     * when an autosave failed (the close is still running, and a change applied now
+     * would race the closing write).
+     */
+    data class CloseFailed(val message: String) : NotesUiEvent
+
     /** Operation failed. */
     data class Error(val message: String) : NotesUiEvent
 

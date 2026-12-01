@@ -1,0 +1,112 @@
+# Notes: the back gesture writes the body, pressed straight after the keystroke.
+#
+# The companion of `01-edit-body.yaml`: that flow dismisses the keyboard and
+# then presses back, so the editor is already settled when the back arrives.
+# This one does not dismiss anything — the body is typed and the back button
+# is pressed while the keyboard is still up, which is what a person does.
+#
+# The keyboard takes the first back press (the platform's contract: a back
+# press with the keyboard open closes the keyboard), and the second one leaves
+# the editor. The editor's own meaning of back is what writes: closing is a
+# write, and the body that was on screen a moment ago is what reaches the note
+# (#2724). The second back is sent only when the editor is still there, so the
+# flow also works when the keyboard was down already.
+#
+# The persistence is checked after a relaunch: the note is opened again from
+# the list and the body is read out of its preview, so what is asserted is what
+# the repository holds and not what the editor happened to show.
+#
+# The note is typed here rather than seeded, so its title carries ${RUN_ID}:
+# the run id names the attempt, and the runner resets the profile's content
+# before each flow, so the row does not reach the next one.
+appId: com.singularity.todo
+name: notes-back-persists
+tags:
+  - regression
+  - notes
+---
+- runFlow: ../../helpers/launch-clean.yaml
+- runFlow: ../../helpers/open-app-menu.yaml
+- scrollUntilVisible:
+    element:
+      id: menu_notes
+    direction: DOWN
+    timeout: 5000
+- tapOn:
+    id: menu_notes
+- extendedWaitUntil:
+    visible:
+      id: notes_quick_add_input
+    timeout: 5000
+- tapOn:
+    id: notes_quick_add_input
+- inputText: "${RUN_ID} Back persist"
+- pressKey: Enter
+# The quick-add creates the note and opens its editor.
+- extendedWaitUntil:
+    visible:
+      id: note_editor_title_input
+    timeout: 5000
+- tapOn:
+    id: note_editor_body
+- inputText: "Discuss roadmap"
+# The back press comes straight after the keystroke, with the keyboard still
+# up. There is no hideKeyboard here on purpose: this is the gesture the bug
+# lived in, and a flow that dismisses the keyboard first no longer makes it.
+- back
+# The keyboard takes the first back press. The editor is still open when the
+# keyboard is gone, and the second back press is what leaves it — sent only
+# when the editor is still there, so the flow also works when the keyboard was
+# down already.
+- runFlow:
+    when:
+      visible:
+        id: note_editor_body
+    commands:
+      - back
+# The note's row shows the body's snippet, so waiting for it is waiting for
+# the closing write to land.
+- extendedWaitUntil:
+    visible:
+      text: "Discuss roadmap"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: note_item_by_title_${RUN_ID}_back_persist
+    timeout: 8000
+# Reload to verify the body survives a full process restart.
+- runFlow: ../../helpers/relaunch.yaml
+- runFlow: ../../helpers/open-app-menu.yaml
+- scrollUntilVisible:
+    element:
+      id: menu_notes
+    direction: DOWN
+    timeout: 5000
+- tapOn:
+    id: menu_notes
+- extendedWaitUntil:
+    visible:
+      id: notes_quick_add_input
+    timeout: 5000
+# The row is addressed by the title the flow typed: the id is a generated
+# ULID, which the flow never learns.
+- scrollUntilVisible:
+    element:
+      id: note_item_by_title_${RUN_ID}_back_persist
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: note_item_by_title_${RUN_ID}_back_persist
+# Opening a note from the list opens its *preview*, not its editor: the
+# editor is reached from the preview's Edit action. The body is therefore
+# asserted in the preview, where it is rendered read-only.
+- scrollUntilVisible:
+    element:
+      id: note_action_edit
+    direction: DOWN
+    timeout: 8000
+- assertVisible:
+    id: note_action_edit
+- assertVisible:
+    text: "Discuss roadmap"
+- back

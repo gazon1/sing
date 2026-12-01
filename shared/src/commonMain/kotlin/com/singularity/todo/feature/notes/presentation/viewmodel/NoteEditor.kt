@@ -43,6 +43,9 @@ import com.singularity.todo.feature.proposals.domain.model.ProposalSource
 import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
@@ -131,7 +134,25 @@ internal class NoteEditor(
         val repo: NotesRepository,
         val currentUser: ProfileAwareCurrentUser,
         val log: Logger,
-    )
+    ) {
+        /**
+         * The ids of the notes this writer created in the store.
+         *
+         * The fact belongs to the writer, not to the draft. The draft's `isNew` flag
+         * is cleared by the *save hook*, which runs after the write gave the lock
+         * back — so a write that queued behind that save read a draft that still
+         * said "new" and created the note a second time. The writer knows what it
+         * created, and the two writers are serialised by the same lock, so the
+         * bookkeeping cannot disagree with the store.
+         *
+         * The bookkeeping is keyed by the note's id, not a single flag: one writer can
+         * hold two editing sessions in turn — a new note, then another — and a
+         * creation that completes late must mark *its own* note. A single flag would
+         * let the first note's late creation mark the second note as created, and the
+         * second note would then be written with an UPDATE that finds nothing.
+         */
+        val createdNoteIds: MutableSet<String> = mutableSetOf()
+    }
 
     /** The writer's dependencies, for the code paths that write outside the autosave lambda. */
     val autosaveContext: AutosaveContext get() = autosaveCtx
@@ -176,6 +197,9 @@ internal class NoteEditor(
             // updateDraft first would make open() a no-op (sameEntity early-return),
             // leaving baseline at the empty initial draft — closeEditor (discard)
             // would then revert to an empty editor instead of the opened note.
+            //
+            // The note exists: the draft says so (`isNew = false`), so the writer
+            // updates it and never creates it.
             open(opened)
             updateDraft { opened }
             rewriteWatcher.start(NoteId.fromString(noteId), { draft }) { note, html ->
@@ -205,6 +229,8 @@ internal class NoteEditor(
      */
     fun createNote(): String {
         _noteNotFound = false
+        // A new note, a new id: the writer has created nothing for it yet, and the
+        // id says which creation the writer is talking about.
         val id = NoteId.fromString(idGen.next())
         val draft =
             Editing(
@@ -241,8 +267,8 @@ internal class NoteEditor(
         // Explicit save: the text is stored, so the draft is no longer dirty and no
         // longer "new" — subsequent saves go through update. The dirty flag has to
         // go here too: only the autosave used to clear it (onAutosaved), so a
-        // back press right after an explicit Save still asked "Discard changes?"
-        // about text that was already on disk.
+        // close right after an explicit Save still saw a dirty draft for text that
+        // was already on disk.
         //
         // The two flags answer different questions, and only one of them depends on
         // content:
@@ -253,14 +279,26 @@ internal class NoteEditor(
         //   CREATE the note a second time — `writeNote` keys on exactly this flag.
         // - **`isDirty` means the text on screen differs from what is stored.** Only true
         //   when the live draft is still the one that was written: the editor stays
-        //   editable while `persist()` suspends, and `NoteEditorScreen.guardedBack` reads
-        //   *this* field, so clearing it for later text navigates away without asking.
+        //   editable while `persist()` suspends, and the closing write reads *this*
+        //   field, so clearing it for later text would leave the note without the
+        //   keystrokes.
+        //
+        // The flags are cleared for the note the write was about. The live draft may be
+        // another note — the editor can start a second note while the first is still
+        // being written — and this save says nothing about it: clearing *its* `isNew`
+        // would tell the writer that a note it never created exists.
         //
         // The returned value is computed from [saved] for the same reason — the base
         // checkpoints it, and the live draft is not what the save wrote.
         val adjusted = saved.copy(isDirty = false, isNew = false)
         val unchangedSinceWrite = draft == saved
-        updateDraft { it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false) }
+        updateDraft {
+            if (it.id != saved.id) {
+                it
+            } else {
+                it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false)
+            }
+        }
         emit(NotesUiEvent.SavedPulse)
         return adjusted
     }
@@ -292,9 +330,16 @@ internal class NoteEditor(
         // `isNew` is false unconditionally, for the reason [onSaved] documents: the note
         // exists now, and a keystroke during the write must not make the next save create
         // it again. `isDirty` only when the live draft is still the one that was written.
+        //
+        // Both flags are cleared for the note the write was about. The live draft may be
+        // another note, and this write says nothing about it.
         val unchangedSinceWrite = draft == current
         updateDraft {
-            it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false)
+            if (it.id != current.id) {
+                it
+            } else {
+                it.copy(isDirty = if (unchangedSinceWrite) false else it.isDirty, isNew = false)
+            }
         }
     }
 
@@ -470,13 +515,150 @@ internal class NoteEditor(
             .searchTasks(query, LINK_SEARCH_MODE)
             .map { LinkResult(it.id.value, it.title, LinkKind.Task) }
 
-    // ─── Cleanup ─────────────────────────────────────────────────────────
+    // ─── Closing ─────────────────────────────────────────────────────────
 
+    /**
+     * True while the editor's input is closed.
+     *
+     * The input closes **when the close is requested**, not when the closing write
+     * starts: the request is where the wait begins. The screen waits for the
+     * proposals' writes to settle before the editor writes, and a keystroke in that
+     * window is text no store holds — the title's push lands after the closing write
+     * settled, and the writer is sealed by then, so the text is dropped exactly like
+     * the one #2724 is about.
+     *
+     * It is published because the screen closes the editor's input while it is set:
+     * the title field, the rich editor and the formatting bar all stop accepting
+     * changes.
+     */
+    private val inputClosed = MutableStateFlow(false)
+
+    /** True while the editor's input is closed: the screen makes the editor read-only. */
+    val isInputClosed: StateFlow<Boolean> = inputClosed.asStateFlow()
+
+    /**
+     * True while a closing write is in flight.
+     *
+     * The close is a write, and the write is what decides whether the editor may be
+     * left: a second close pressed while the first write is still running must not
+     * start a second write — the first one already decided what leaves the screen.
+     *
+     * It is not the same fact as [inputClosed]: the close is *requested* first and
+     * written later, so the input is closed while no write is running yet. A guard
+     * that read the input flag would refuse the very write the request asks for.
+     */
+    private val closing = MutableStateFlow(false)
+
+    /**
+     * Closes the editor's input, without writing anything yet.
+     *
+     * The close has two steps: the **request** and the **write**. The request closes
+     * the input, the write stores what was on screen. The screen asks for the
+     * request *before* it waits for the writes it has to finish first — the
+     * proposals' — so nothing can be typed into an editor that is on its way out.
+     *
+     * The input opens again when the write fails: the editor stays open then, the
+     * user still sees their text, and the next back press is the retry.
+     */
+    fun requestClose() {
+        inputClosed.value = true
+    }
+
+    /**
+     * Closes the editor by writing what is on screen.
+     *
+     * The editor autosaves, so the text on screen *is* the note: throwing it away on
+     * the way out is what made the back gesture lose a body typed inside the
+     * autosave's debounce window (#2724). What the editor holds is written instead.
+     *
+     * The write happens **before** the editor is left, and the screen leaves only
+     * after it succeeded:
+     *
+     * - A failed write is not a lost text. The editor stays open, the user still
+     *   sees what they typed, and the failure is reported — the next back press
+     *   writes again. A write on a scope that outlived the screen could only be
+     *   logged: the screen was already gone, and the text was already lost.
+     * - The write is the same writer the autosave uses, under the same lock — so a
+     *   body that is already being written cannot land after this one and overwrite
+     *   it. The write closes the writer, so a write that was queued behind it is
+     *   refused instead of landing with an older snapshot.
+     * - The editor's input is closed **when the close is requested** — the screen
+     *   asks for that before it waits for the proposals' writes, so nothing can be
+     *   typed into an editor that is on its way out. The write still repeats until
+     *   the draft stops changing: that is the safety net for the keystroke that
+     *   slipped in before the input closed.
+     * - The draft takes no more changes once the write settled: a keystroke after
+     *   the settle could not be written (the writer is sealed), and the screen is
+     *   on its way out. The keystroke would be lost exactly like the one #2724 is
+     *   about, so there is nothing to type.
+     */
     fun closeEditor() {
-        // The watcher must not re-seed an editor that is on its way out.
+        if (closing.value) return
         _noteNotFound = false
-        rewriteWatcher.stop()
-        discard()
+        val current = draft
+        if (!current.isDirty) {
+            // The note already holds what the editor shows — there is nothing to
+            // write, so the editor may leave right away.
+            inputClosed.value = true
+            closing.value = true
+            rewriteWatcher.stop()
+            vmScope.launch { emit(NotesUiEvent.NavigateBack) }
+            return
+        }
+        inputClosed.value = true
+        closing.value = true
+        vmScope.launch {
+            // Whether the editor is on its way out. It decides what happens to the
+            // `closing` flag below.
+            var leaving = false
+            try {
+                when (val outcome = writeNowAndClose { written, live -> live.sameNoteContentAs(written) }) {
+                    is Either.Left -> {
+                        log.e(outcome.error.cause) {
+                            "the note editor's closing write failed: ${outcome.error.toMessage()}"
+                        }
+                        // The editor stays open, so the watcher stays too: a note
+                        // rewritten from outside must still be noticed.
+                        //
+                        // The event says *the close* failed, not that a save failed:
+                        // the proposal card opens again when the editor stays, and
+                        // stays closed while the close runs.
+                        emit(NotesUiEvent.CloseFailed(outcome.error.toMessage("Save failed")))
+                        return@launch
+                    }
+
+                    is Either.Right -> {
+                        val written = outcome.value
+                        // The note exists now: a write that follows updates it
+                        // instead of creating it a second time.
+                        updateDraft { it.copy(isNew = false) }
+                        // The text is on disk: the note holds what the user typed,
+                        // and the flags say so.
+                        rewriteWatcher.stop()
+                        updateDraft {
+                            it.copy(
+                                isDirty = if (it.sameNoteContentAs(written)) false else it.isDirty,
+                            )
+                        }
+                        leaving = true
+                        emit(NotesUiEvent.NavigateBack)
+                        return@launch
+                    }
+                }
+            } finally {
+                // The editor that leaves keeps the flag: the navigation event is
+                // queued, not delivered, and a second back press in that window must
+                // not queue a second navigation — the screen would pop twice. A
+                // failed write leaves the editor open, and the next back press is
+                // the retry, so the flag goes back — and the input with it, because
+                // the editor stays open and the user has to be able to type and
+                // retry.
+                if (!leaving) {
+                    closing.value = false
+                    inputClosed.value = false
+                }
+            }
+        }
     }
 
     private companion object {
@@ -504,59 +686,87 @@ internal class NoteEditor(
  * where "what a save writes" is decided. It is a file-level extension because the
  * autosave lambda is a constructor argument: it cannot reach `this` before the
  * superclass call.
+ *
+ * The write is **one transaction**: the content and the outgoing links are written by a
+ * single repository call. They were two calls, and a failure of the second left the
+ * first committed — so a failed write had stored something after all, and the writer's
+ * rule that a failed write stored nothing was false. A write queued behind the closing
+ * write could then put older text back into the store, over a text that had been
+ * committed. One call makes the rule true again: either the note holds the new text and
+ * its links, or it holds neither.
  */
 internal suspend fun NoteEditor.AutosaveContext.writeNote(draft: Editing): Either<AppError, Unit> {
     val noteId = NoteId.fromString(draft.id)
     // The one writer. A new note is *created* — already attached to its task, if it
     // came from a logbook — and every later save is a targeted UPDATE that touches
     // the content columns only, so it cannot detach the note again.
+    //
+    // The draft's `isNew` flag alone cannot decide this: it is cleared by the save
+    // hook, which runs after the write gave the lock back, so a write that queued
+    // behind that save would read a draft that still says "new" and create the note
+    // a second time. The writer's own bookkeeping is the truth: it created the note,
+    // so it knows — and the bookkeeping is keyed by the note's id, so a creation
+    // that completes late marks its own note and not the one being edited now.
+    val isCreate = draft.isNew && draft.id !in createdNoteIds
+    // The outgoing links are extracted from the rendered HTML and written with the
+    // content, in one transaction. This is the write path for the backlinks feature:
+    // without it, outgoing_links is never written and [[note://...]] / [[task://...]]
+    // links are dead.
+    //
+    // They are not synced — no DocType describes them, see SyncedWriteEnqueuesTest —
+    // so a failure here loses the column locally and there is no later reconciliation
+    // that would notice. That is why the write is one transaction and not two: the
+    // text and its links are one fact, and half of it is a note with dead backlinks.
+    val linkUrls = NoteContentMapper.outgoingLinkUrls(draft.html.value)
     val written =
-        if (draft.isNew) {
-            val taskId = draft.taskId
-            if (taskId != null) {
-                repo.createForTask(
-                    id = noteId,
-                    taskId = taskId,
-                    title = draft.title.value,
-                    bodyMarkdown = "",
-                    bodyHtml = draft.html.value,
-                )
-            } else {
-                repo.createWithContent(
-                    id = noteId,
-                    title = draft.title.value,
-                    bodyMarkdown = "",
-                    bodyHtml = draft.html.value,
-                )
-            }
-        } else {
-            repo.updateContent(
+        if (isCreate) {
+            repo.createWithContentAndLinks(
                 id = noteId,
                 title = draft.title.value,
                 bodyMarkdown = "",
                 bodyHtml = draft.html.value,
+                outgoingLinks = linkUrls,
+                taskId = draft.taskId,
+            )
+        } else {
+            repo.updateContentAndLinks(
+                id = noteId,
+                title = draft.title.value,
+                bodyMarkdown = "",
+                bodyHtml = draft.html.value,
+                outgoingLinks = linkUrls,
             )
         }
     // The repository reports a failure as a failed Result — it does not throw — so
     // the failure becomes a Left here instead of an exception that would be lost.
+    // The transaction rolled back, so the store holds nothing of this write: the
+    // text the user still sees is still theirs, and the next back press writes it
+    // again.
     val writeFailure = written.exceptionOrNull()
     if (writeFailure != null) {
         return Either.Left(AppError.Persistence(writeFailure.toMessage(), code = "notes.editor.persist_failed"))
     }
-    // Extract outgoing links from the rendered HTML and persist them.
-    // This is the write path for the backlinks feature: without this, outgoing_links
-    // is never written and [[note://...]] / [[task://...]] links are dead.
-    //
-    // Reported the same way as the write above, and for the same reason: without it
-    // a save reported success while the backlinks feature silently did nothing,
-    // which is the exact failure this comment claims to prevent. Outgoing links are
-    // not synced — no DocType describes them, see SyncedWriteEnqueuesTest — so a
-    // failure here loses the column locally and there is no later reconciliation
-    // that would notice.
-    val linkUrls = NoteContentMapper.outgoingLinkUrls(draft.html.value)
-    val linkFailure = repo.setOutgoingLinks(noteId, linkUrls).exceptionOrNull()
-    if (linkFailure != null) {
-        return Either.Left(AppError.Persistence(linkFailure.toMessage(), code = "notes.editor.persist_failed"))
+    // The note exists now. The bookkeeping is set here, under the writer's lock, and
+    // not by the save hook: the hook runs later and may be overtaken by the next
+    // write. It is keyed by the note's id, so it marks this note and no other.
+    if (isCreate) {
+        createdNoteIds += draft.id
     }
     return Either.Right(Unit)
 }
+
+/**
+ * Whether two drafts speak about the same note **and** hold the same content.
+ *
+ * The identity is part of the answer. Two notes can hold the same text — the user
+ * opened a second note with the same title and body while the first one was being
+ * written — and a comparison that only looked at the text would call the second note
+ * *settled*: the closing write would stop without writing it, and the editor would
+ * leave with that note's edits unwritten.
+ *
+ * The flags are not content: a write clears `isNew` and `isDirty`, so comparing whole
+ * drafts would never match the draft that was written, and the caller would read every
+ * write as a change.
+ */
+private fun Editing.sameNoteContentAs(other: Editing): Boolean =
+    id == other.id && title.value == other.title.value && html.value == other.html.value

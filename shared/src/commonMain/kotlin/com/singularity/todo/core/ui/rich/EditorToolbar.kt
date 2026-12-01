@@ -318,6 +318,13 @@ private fun activeActionTint(isActive: Boolean): Color =
  * The link actions and the AI action are optional: a surface that has no link
  * picker or no AI affordance passes `null`, and the toolbar does not offer an
  * action it cannot perform.
+ *
+ * [enabled] says whether the bar may change the content at all. A disabled bar
+ * applies nothing: the buttons are disabled, the overflow menu is closed, and no
+ * action reaches [onHtmlChange]. The editor that is on its way out — one whose
+ * closing write has already settled — needs this, because a formatting action
+ * that reached the content would change what the editor shows without changing
+ * what the store holds.
  */
 @Composable
 fun EditorToolbar(
@@ -326,6 +333,7 @@ fun EditorToolbar(
     onAiClick: (() -> Unit)? = null,
     onLinkClick: (() -> Unit)? = null,
     onInternalLinkClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     var overflowExpanded by remember { mutableStateOf(false) }
@@ -349,6 +357,7 @@ fun EditorToolbar(
                     richTextState.apply(button.action)
                     onHtmlChange()
                 },
+                enabled = enabled,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = activeActionTint(isActive)),
             ) {
                 Icon(
@@ -365,7 +374,7 @@ fun EditorToolbar(
         val canUndo = richTextState.history.canUndo
         IconButton(
             onClick = { richTextState.history.undo() },
-            enabled = canUndo,
+            enabled = enabled && canUndo,
             colors =
                 IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -380,7 +389,7 @@ fun EditorToolbar(
         val canRedo = richTextState.history.canRedo
         IconButton(
             onClick = { richTextState.history.redo() },
-            enabled = canRedo,
+            enabled = enabled && canRedo,
             colors =
                 IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -396,6 +405,7 @@ fun EditorToolbar(
         // Overflow menu
         IconButton(
             onClick = { overflowExpanded = true },
+            enabled = enabled,
             colors =
                 IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -409,7 +419,10 @@ fun EditorToolbar(
         }
 
         DropdownMenu(
-            expanded = overflowExpanded,
+            // A bar that turned disabled closes its menu: the rows inside it are
+            // disabled too, and a menu that stays open over a disabled bar is a
+            // menu that still looks available.
+            expanded = overflowExpanded && enabled,
             onDismissRequest = { overflowExpanded = false },
             // Renders in its own popup window — mapTestTagsAsResourceIds required
             // so Maestro id: selectors can find items inside the menu.
@@ -449,6 +462,7 @@ fun EditorToolbar(
                             }
                         }
                     },
+                    enabled = enabled,
                     leadingIcon = {
                         ToolbarGlyph(button = button, tint = activeActionTint(isActive))
                     },
@@ -458,7 +472,7 @@ fun EditorToolbar(
 
         // AI improve button (spacer), when the surface has an AI affordance.
         if (onAiClick != null) {
-            IconButton(onClick = onAiClick) {
+            IconButton(onClick = onAiClick, enabled = enabled) {
                 Icon(
                     Icons.Filled.AutoAwesome,
                     contentDescription = "AI improve",

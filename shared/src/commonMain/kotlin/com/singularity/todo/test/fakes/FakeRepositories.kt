@@ -126,6 +126,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2930,6 +2931,105 @@ open class FakeAttachmentRepository(
 
 // ─── NotesRepository ─────────────────────────────────────────────────────────
 
+/**
+ * The note a creation writes into the store.
+ *
+ * The counts describe the body that was written, the same rule the production
+ * write follows. One place, so two creations cannot drift apart.
+ *
+ * It lives outside the fake so the fake stays within its size budget.
+ */
+private fun fakeNote(
+    id: com.singularity.todo.feature.notes.NoteId,
+    userId: UserId,
+    title: String,
+    bodyMarkdown: String?,
+    bodyHtml: String?,
+    now: kotlin.time.Instant,
+    taskId: TaskId? = null,
+    outgoingLinks: List<String> = emptyList(),
+): com.singularity.todo.feature.notes.Note =
+    com.singularity.todo.feature.notes.Note(
+        id = id,
+        userId = userId,
+        title = title,
+        bodyMarkdown = bodyMarkdown,
+        bodyHtml = bodyHtml,
+        kind = com.singularity.todo.feature.notes.NoteKind.Plain,
+        wordCount =
+            bodyMarkdown
+                ?.split(Regex("\\s+"))
+                ?.count { it.isNotBlank() }
+                ?: 0,
+        charCount =
+            bodyMarkdown?.length
+                ?: 0,
+        taskId = taskId,
+        outgoingLinks = outgoingLinks,
+        createdAt = now,
+        updatedAt = now,
+    )
+
+/**
+ * Creates the daily note for [dateKey], or returns the existing one.
+ *
+ * It lives outside the fake so the fake stays within its size budget.
+ */
+private suspend fun fakeGetOrCreateDailyNote(
+    store: InMemoryStore<com.singularity.todo.feature.notes.Note>,
+    currentUser: ProfileAwareCurrentUser,
+    clock: Clock,
+    dateKey: String,
+    projectId: com.singularity.todo.feature.projects.domain.model.ProjectId?,
+    fromTemplateId: com.singularity.todo.feature.notes.NoteId?,
+): Result<com.singularity.todo.feature.notes.NoteId> =
+    runCatchingCancellable {
+        val uid = currentUser.scopedUserId.value
+        val existing =
+            store.state.value.values.firstOrNull {
+                it.userId == uid && it.kind == com.singularity.todo.feature.notes.NoteKind.Daily &&
+                    it.title == dateKey &&
+                    it.projectId == projectId && it.deletedAt == null
+            }
+        if (existing != null) return@runCatchingCancellable existing.id
+        val now = clock.now()
+        val newId =
+            com.singularity.todo.feature.notes
+                .NoteId(
+                    com.singularity.todo.core.ids
+                        .nextId(),
+                )
+        val template =
+            fromTemplateId?.let {
+                store.state.value.values
+                    .firstOrNull { n -> n.id == it && n.userId == uid }
+            }
+        val note =
+            com.singularity.todo.feature.notes.Note(
+                id = newId,
+                userId = uid,
+                title = dateKey,
+                bodyMarkdown = template?.bodyMarkdown,
+                bodyHtml = template?.bodyHtml,
+                kind = com.singularity.todo.feature.notes.NoteKind.Daily,
+                projectId = projectId,
+                color = template?.color,
+                wordCount =
+                    template
+                        ?.bodyMarkdown
+                        ?.split(Regex("\\s+"))
+                        ?.count { it.isNotBlank() }
+                        ?: 0,
+                charCount =
+                    template?.bodyMarkdown?.length
+                        ?: 0,
+                createdAt = now,
+                updatedAt = now,
+            )
+        store.upsert(note)
+        newId
+    }
+
 open class FakeNotesRepository(
     private val currentUser: ProfileAwareCurrentUser = FakeProfileAwareCurrentUser(),
     private val clock: Clock = FakeClock(),
@@ -2976,6 +3076,16 @@ open class FakeNotesRepository(
     var createWithContentOverride: Result<com.singularity.todo.feature.notes.NoteId>? = null
     var createNoteWithTitleOverride: Result<com.singularity.todo.feature.notes.NoteId>? = null
     var updateContentOverride: Result<Unit>? = null
+
+    /**
+     * How long [updateContent] suspends before it stores anything.
+     *
+     * A write that takes time is the window in which the user can still type — and
+     * the editor has to notice that the text it is about to leave behind changed
+     * while the write was in flight (#2724).
+     */
+    var updateContentDelayMs: Long = 0L
+
     var archiveOverride: Result<Unit>? = null
     var unarchiveOverride: Result<Unit>? = null
     var setPinnedOverride: Result<Unit>? = null
@@ -3156,23 +3266,7 @@ open class FakeNotesRepository(
         return runCatchingCancellable {
             val uid = currentUser.scopedUserId.value
             val now = clock.now()
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = id,
-                    userId = uid,
-                    title = title,
-                    bodyMarkdown = bodyMarkdown,
-                    bodyHtml = bodyHtml,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
-                    wordCount =
-                        bodyMarkdown
-                            .split(Regex("\\s+"))
-                            .count { it.isNotBlank() },
-                    charCount = bodyMarkdown.length,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
+            store.upsert(fakeNote(id, uid, title, bodyMarkdown, bodyHtml, now))
             id
         }
     }
@@ -3188,20 +3282,7 @@ open class FakeNotesRepository(
                             .nextId(),
                     )
             val now = clock.now()
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = id,
-                    userId = uid,
-                    title = title,
-                    bodyMarkdown = null,
-                    bodyHtml = null,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
-                    wordCount = 0,
-                    charCount = 0,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
+            store.upsert(fakeNote(id, uid, title, null, null, now))
             id
         }
     }
@@ -3247,6 +3328,9 @@ open class FakeNotesRepository(
     ): Result<Unit> {
         updateContentOverride?.let { return it }
         return runCatchingCancellable {
+            if (updateContentDelayMs > 0L) {
+                delay(updateContentDelayMs)
+            }
             store[id.value]?.let { existing ->
                 store.upsert(
                     existing.copy(
@@ -3328,6 +3412,74 @@ open class FakeNotesRepository(
             store[id.value]?.let { existing ->
                 store.upsert(existing.copy(outgoingLinks = links))
             }
+        }
+    }
+
+    /**
+     * The content and the links, in one write — as the production write does it.
+     *
+     * The fake models the **transaction**: the links write failing rolls the content
+     * write back, so a failed write stores nothing. That is the property the
+     * production write has, and the reason the note editor's writer may read a failed
+     * write as "nothing was stored" (#2724). A fake that stored the content and only
+     * then failed the links would model the two-write shape this fake replaced.
+     */
+    override suspend fun updateContentAndLinks(
+        id: com.singularity.todo.feature.notes.NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+    ): Result<Unit> {
+        // The links write fails first: the transaction rolls back, and nothing lands.
+        setOutgoingLinksOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        updateContentOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        return runCatchingCancellable {
+            if (updateContentDelayMs > 0L) {
+                delay(updateContentDelayMs)
+            }
+            store[id.value]?.let { existing ->
+                store.upsert(
+                    existing.copy(
+                        title = title,
+                        bodyMarkdown = bodyMarkdown,
+                        bodyHtml = bodyHtml,
+                        outgoingLinks = outgoingLinks,
+                        wordCount =
+                            bodyMarkdown
+                                .split(Regex("\\s+"))
+                                .count { it.isNotBlank() },
+                        charCount = bodyMarkdown.length,
+                        updatedAt = clock.now(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * The creation of a note with its content and its links, in one write.
+     *
+     * The links are part of the row, so there is nothing that can fail between the
+     * two: the fake models the production write, where the links travel with the row.
+     */
+    override suspend fun createWithContentAndLinks(
+        id: com.singularity.todo.feature.notes.NoteId,
+        title: String,
+        bodyMarkdown: String,
+        bodyHtml: String,
+        outgoingLinks: List<String>,
+        taskId: com.singularity.todo.feature.tasks.domain.model.TaskId?,
+    ): Result<Unit> {
+        createWithContentOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        setOutgoingLinksOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        updateContentOverride?.exceptionOrNull()?.let { return Result.failure(it) }
+        return runCatchingCancellable {
+            val uid = currentUser.scopedUserId.value
+            val now = clock.now()
+            store.upsert(
+                fakeNote(id, uid, title, bodyMarkdown, bodyHtml, now, taskId, outgoingLinks),
+            )
         }
     }
 
@@ -3432,52 +3584,7 @@ open class FakeNotesRepository(
         projectId: com.singularity.todo.feature.projects.domain.model.ProjectId?,
         fromTemplateId: com.singularity.todo.feature.notes.NoteId?,
     ): Result<com.singularity.todo.feature.notes.NoteId> =
-        runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            val existing =
-                store.state.value.values.firstOrNull {
-                    it.userId == uid && it.kind == com.singularity.todo.feature.notes.NoteKind.Daily &&
-                        it.title == dateKey &&
-                        it.projectId == projectId && it.deletedAt == null
-                }
-            if (existing != null) return@runCatchingCancellable existing.id
-            val now = clock.now()
-            val newId =
-                com.singularity.todo.feature.notes
-                    .NoteId(
-                        com.singularity.todo.core.ids
-                            .nextId(),
-                    )
-            val template =
-                fromTemplateId?.let {
-                    store.state.value.values
-                        .firstOrNull { n -> n.id == it && n.userId == uid }
-                }
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = newId,
-                    userId = uid,
-                    title = dateKey,
-                    bodyMarkdown = template?.bodyMarkdown,
-                    bodyHtml = template?.bodyHtml,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Daily,
-                    projectId = projectId,
-                    color = template?.color,
-                    wordCount =
-                        template
-                            ?.bodyMarkdown
-                            ?.split(Regex("\\s+"))
-                            ?.count { it.isNotBlank() }
-                            ?: 0,
-                    charCount =
-                        template?.bodyMarkdown?.length
-                            ?: 0,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
-            newId
-        }
+        fakeGetOrCreateDailyNote(store, currentUser, clock, dateKey, projectId, fromTemplateId)
 
     // ─── Task-logbook ───────────────────────────────────────────────────────────────
 
@@ -3597,27 +3704,7 @@ open class FakeNotesRepository(
         runCatchingCancellable {
             val uid = currentUser.scopedUserId.value
             val now = clock.now()
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = id,
-                    userId = uid,
-                    title = title,
-                    bodyMarkdown = bodyMarkdown,
-                    bodyHtml = bodyHtml,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
-                    wordCount =
-                        bodyMarkdown
-                            ?.split(Regex("\\s+"))
-                            ?.count { it.isNotBlank() }
-                            ?: 0,
-                    charCount =
-                        bodyMarkdown?.length
-                            ?: 0,
-                    taskId = taskId,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
+            store.upsert(fakeNote(id, uid, title, bodyMarkdown, bodyHtml, now, taskId))
             id
         }
 }

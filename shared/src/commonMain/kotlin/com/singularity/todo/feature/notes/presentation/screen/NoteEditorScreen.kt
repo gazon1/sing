@@ -20,10 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
@@ -38,7 +36,6 @@ import com.singularity.todo.core.text.Revisioned
 import com.singularity.todo.core.ui.DraftUiState
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ButtonSpinner
-import com.singularity.todo.core.ui.components.DiscardChangesDialog
 import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
 import com.singularity.todo.core.ui.components.Notification
@@ -46,6 +43,7 @@ import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.detail.SavedIndicator
+import com.singularity.todo.core.ui.detail.SavedPillState
 import com.singularity.todo.core.ui.detail.rememberSavedPillState
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.rich.EditorSession
@@ -54,6 +52,7 @@ import com.singularity.todo.core.ui.rich.InternalLinkPickerSheet
 import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.core.ui.rich.LinkUrlDialog
 import com.singularity.todo.core.ui.rich.urlFor
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.nav.NotesRoute
 import com.singularity.todo.feature.notes.EditorState
@@ -74,9 +73,9 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -90,6 +89,12 @@ internal fun NoteEditorScreen(
 ) {
     val navigator = LocalNotesNavigator.current
     val editorState by viewModel.stateFlow.collectAsStateWithLifecycle()
+    // The editor's input is closed from the close **request** on: the screen waits
+    // for the proposals' writes to settle before the editor writes, and a keystroke
+    // in that window would be text no store holds — the title's push lands after the
+    // closing write settled, and the writer is sealed by then (#2724 review, round 16
+    // and round 20).
+    val inputClosed by viewModel.isInputClosed.collectAsStateWithLifecycle()
 
     LaunchedEffect(route.noteId, route.taskId) {
         when {
@@ -100,13 +105,13 @@ internal fun NoteEditorScreen(
     }
 
     // Saved-pill animation: one state holder owns the timer (see SavedPillState).
-    // The filtered flow is remembered so recomposition does not restart the collector
-    // and drop a pulse that lands mid-restart.
-    val savedPulses =
-        remember(viewModel.events) {
-            viewModel.events.filterIsInstance<NotesUiEvent.SavedPulse>()
-        }
-    val savedPill = rememberSavedPillState(savedPulses)
+    //
+    // The holder is driven by the screen's *single* collection of the editor's
+    // events, not by a second one of its own: the event bus is a channel, and a
+    // channel has one consumer — two collectors split the events between them, and
+    // the close that reports "the write succeeded" could be swallowed by the pill's
+    // filter, leaving the user in an editor that refuses to close.
+    val savedPill = rememberSavedPillState()
 
     // The AI's proposed changes to this note. A note that is being created has none
     // yet, so the ViewModel is asked about an empty id and shows nothing.
@@ -116,40 +121,79 @@ internal fun NoteEditorScreen(
         }
     val proposalsState by proposalsViewModel.stateFlow.collectAsStateWithLifecycle()
 
-    // Leaving with text the editor has not stored yet asks first. `isDirty` stands
-    // until the text has been written (NoteEditor clears it in onAutosaved and in
-    // onSaved), so the guard asks only while a back press would really drop keystrokes.
-    var showDiscard by rememberSaveable { mutableStateOf(false) }
+    // The editor's session is created here, not in the content: the back gesture
+    // has to flush the editor's last keystrokes into the draft before the draft is
+    // written, and only the screen entry holds both the session and the ViewModel.
+    val session =
+        rememberEditorSession(editorState.draft) { _, html ->
+            viewModel.onIntent(NotesEditorIntent.EditBody(html))
+        }
+
+    // Leaving the editor writes what the user typed: the editor autosaves, so the
+    // text on screen *is* the note, and the back gesture is not a discard. The
+    // ViewModel writes the draft and reports back — the screen leaves when the write
+    // succeeded, and stays open (with the text still on it) when it did not (#2724).
+    //
+    // The flush comes first: the body lives inside the editor's state object, and
+    // the dispatch to the ViewModel is asynchronous — a back press in the same frame
+    // as the last keystroke would otherwise write the *previous* body, exactly the
+    // race the Save button already closes with the same call.
+    // The title's field pushes its text to the ViewModel asynchronously — the push
+    // is observed, so it lands a beat after the keystroke. The close writes the
+    // draft, so it has to ask for that push to happen *now*: a back press in the
+    // same frame as the last keystroke would otherwise write the title from before
+    // that keystroke (#2724). The handle lives here because both back paths (the
+    // header's button and the system gesture) flush through it.
+    val titleFlush = remember { TextFieldFlush() }
+
+    // The screen's own scope: the close waits for the proposals' writes, and that
+    // wait is a coroutine.
+    val scope = rememberCoroutineScope()
+
     val onBack: () -> Unit = {
-        viewModel.onIntent(NotesEditorIntent.Close)
-        navigator.back()
-    }
-    val guardedBack: () -> Unit = {
-        if (editorState.draft.isDirty) {
-            showDiscard = true
-        } else {
-            onBack()
+        titleFlush.flush()
+        session.dispatchHtml()
+        // The editor's input closes **with the request**, not with the write: the
+        // screen waits for the proposals' writes to settle below, and a keystroke
+        // in that window would be text no store holds — the title's push lands
+        // after the closing write settled, and the writer is sealed by then, so
+        // the text is dropped exactly like the one #2724 is about (#2724 review,
+        // round 20, role B).
+        viewModel.requestClose()
+        // The proposals write the same note row the closing write writes, so the two
+        // must not overlap. The card closes with the editor — the way the title
+        // field and the formatting bar close — and the write that was already running
+        // finishes before the editor writes. The editor's write is then the last one:
+        // a change applied after it would put the note back to what the card said,
+        // and the text the user just wrote would be gone (#2724 review, round 18).
+        proposalsViewModel.freeze()
+        scope.launch {
+            proposalsViewModel.settle()
+            viewModel.onIntent(NotesEditorIntent.Close)
         }
     }
     // The system back press means what the header's back button means — and
     // with the keyboard open it means "close the keyboard" first.
     //
     // The screen keeps its own handler, and with it stays outside the platform's
-    // predictive back: the back press *asks* ("discard changes?"), and a question
+    // predictive back: the back press *writes* the draft and leaves, and a write
     // has no preview to draw (#3301).
-    ImeAwareBackHandler { guardedBack() }
+    ImeAwareBackHandler { onBack() }
     NoteEditorScreenContent(
         editorState = editorState,
+        session = session,
+        titleFlush = titleFlush,
         noteNotFound = viewModel.noteNotFound,
+        readOnly = inputClosed,
         onTitleChange = { title -> viewModel.onIntent(NotesEditorIntent.EditTitle(title)) },
-        onBodyChange = { html -> viewModel.onIntent(NotesEditorIntent.EditBody(html)) },
         onSaveNow = { viewModel.onIntent(NotesEditorIntent.SaveNow) },
-        onBack = guardedBack,
+        onBack = onBack,
         savedVisible = savedPill.visible,
         searchNotesForLink = viewModel::searchNotesForLink,
         searchTasksForLink = viewModel::searchTasksForLink,
         onAiAction = { action -> viewModel.onIntent(NotesEditorIntent.RunAiAction(action)) },
         pendingProposals = proposalsState.proposals,
+        proposalsEnabled = !inputClosed && !proposalsState.isFrozen,
         onConfirmProposal = { itemId ->
             proposalsViewModel.onIntent(NoteProposalsIntent.Confirm(itemId))
         },
@@ -168,24 +212,13 @@ internal fun NoteEditorScreen(
         proposalFailures = proposalsState.failures,
     )
 
-    // "Discard" leaves and drops the text — the same thing Close has always done —
-    // but the user says so first.
-    if (showDiscard) {
-        DiscardChangesDialog(
-            onDiscard = {
-                showDiscard = false
-                onBack()
-            },
-            onKeepEditing = { showDiscard = false },
-        )
-    }
-
     // The proposals carry their own failures, on their own bus. They are merged into
     // the editor's notification stream rather than hosted separately: two hosts over
     // one editor would show two snackbars in the same place.
     EditorNotifications(
         viewModel = viewModel,
         proposalsViewModel = proposalsViewModel,
+        savedPill = savedPill,
         onNavigateBack = { navigator.back() },
     )
 }
@@ -202,12 +235,23 @@ internal fun NoteEditorScreen(
 private fun EditorNotifications(
     viewModel: NoteEditor,
     proposalsViewModel: NoteProposalsViewModel,
+    savedPill: SavedPillState,
     onNavigateBack: () -> Unit,
 ) {
+    // One collection of the editor's events, and the pill is driven from it: the
+    // event bus is a channel, and a second collector would take half the events —
+    // including the "the write succeeded, leave" one.
     val notifications =
         remember(viewModel.events, proposalsViewModel.events) {
             merge(
-                viewModel.events.map { it.toNotification() },
+                viewModel.events.map { event ->
+                    // The pill is driven from this one collection.
+                    if (event is NotesUiEvent.SavedPulse) savedPill.pulse()
+                    // The card answers the editor: a close that failed leaves the
+                    // editor open, so the card opens with it.
+                    proposalsViewModel.onEditorEvent(event)
+                    event.toNotification()
+                },
                 proposalsViewModel.events.map { event ->
                     when (event) {
                         is NoteProposalsUiEvent.ShowError -> Notification.Error(event.message)
@@ -229,16 +273,19 @@ private fun EditorNotifications(
 @Composable
 fun NoteEditorScreenContent(
     editorState: DraftUiStateCompat,
+    session: EditorSession,
+    titleFlush: TextFieldFlush,
     onTitleChange: (title: String) -> Unit,
-    onBodyChange: (html: String) -> Unit,
     onSaveNow: () -> Unit,
     onBack: () -> Unit,
     noteNotFound: Boolean = false,
     savedVisible: Boolean = false,
+    readOnly: Boolean = false,
     searchNotesForLink: (suspend (String) -> List<LinkResult>)? = null,
     searchTasksForLink: (suspend (String) -> List<LinkResult>)? = null,
     onAiAction: ((com.singularity.todo.feature.notes.NoteAiAction) -> Unit)? = null,
     pendingProposals: ImmutableList<AiProposal> = persistentListOf(),
+    proposalsEnabled: Boolean = true,
     onConfirmProposal: (ProposalItemId) -> Unit = {},
     onRejectProposal: (ProposalItemId, String?) -> Unit = { _, _ -> },
     onConfirmAllProposals: (ProposalId) -> Unit = {},
@@ -255,7 +302,6 @@ fun NoteEditorScreenContent(
     }
 
     val draft = editorState.draft
-    val session = rememberEditorSession(draft) { _, html -> onBodyChange(html) }
 
     // The field owns the title's text; the draft keeps the domain value. An external
     // title (the AI rewriting it, a sync) comes back through the bridge.
@@ -268,6 +314,7 @@ fun NoteEditorScreenContent(
         rememberBridgedTextFieldState(
             source = draft.titleSource,
             onTextChanged = onTitleChange,
+            flush = titleFlush,
         )
 
     Scaffold(
@@ -289,11 +336,13 @@ fun NoteEditorScreenContent(
                             // Flush the editor before the save reads the draft.
                             //
                             // The body lives inside the editor's state object, and the
-                            // dispatch to the ViewModel is asynchronous: a save issued in
-                            // the same frame as the last keystroke would otherwise persist
-                            // the *previous* body — the user typed, pressed save, and the
-                            // note came back without the text. The flush is a no-op when
-                            // the dispatch has already happened.
+                            // title inside the title's field, and both reach the
+                            // ViewModel asynchronously: a save issued in the same frame
+                            // as the last keystroke would otherwise persist the
+                            // *previous* text — the user typed, pressed save, and the
+                            // note came back without it. The flushes are no-ops when the
+                            // dispatches have already happened.
+                            titleFlush.flush()
                             session.dispatchHtml()
                             onSaveNow()
                         },
@@ -321,12 +370,22 @@ fun NoteEditorScreenContent(
                     onAiClick = { overlay.show(NoteEditorSheet.AiAction) },
                     onLinkClick = { overlay.show(NoteEditorSheet.External) },
                     onInternalLinkClick = { overlay.show(NoteEditorSheet.InternalPicker()) },
+                    // The bar edits the content behind the editor's back — it applies
+                    // the action to the rich text state and dispatches the result.
+                    // While the editor closes, that would change what the editor
+                    // shows without changing what the store holds, so the bar is
+                    // closed with the rest of the editor's input.
+                    enabled = !readOnly,
                 )
             }
         },
     ) { padding ->
         Column(modifier = Modifier.padding(padding)) {
             // The changes the AI proposed for this note, waiting for the user's word.
+            //
+            // The card closes with the editor: it writes the same note row the
+            // editor's closing write writes, so a change applied while the editor is
+            // on its way out would land after that write and undo it.
             ProposalCardsSection(
                 proposals = pendingProposals,
                 onConfirm = onConfirmProposal,
@@ -335,10 +394,12 @@ fun NoteEditorScreenContent(
                 onDismiss = { proposalId -> onDismissProposal(proposalId) },
                 onEdit = onEditProposal,
                 failures = proposalFailures,
+                enabled = proposalsEnabled,
             )
             EditorTitleAndBody(
                 session = session,
                 titleState = titleState,
+                readOnly = readOnly,
             )
         }
     }
@@ -348,7 +409,9 @@ fun NoteEditorScreenContent(
             onConfirm = { url ->
                 // The link text is the address: there is no selection to speak for it,
                 // and the address is what the user typed.
-                session.insertLink(url = url, text = url)
+                if (!readOnly) {
+                    session.insertLink(url = url, text = url)
+                }
                 overlay.dismissSheet()
             },
             onDismiss = {
@@ -368,10 +431,15 @@ fun NoteEditorScreenContent(
             onSelected = { result ->
                 // The title is what the link shows. The sheet offers a note or a task
                 // by its title, and a title it shows is a title the link can carry.
-                session.insertLink(
-                    url = result.kind.urlFor(result.id),
-                    text = result.title.ifBlank { "(Untitled)" },
-                )
+                //
+                // A closed editor takes no link: the closing write already settled,
+                // and a link inserted now would be text no store holds.
+                if (!readOnly) {
+                    session.insertLink(
+                        url = result.kind.urlFor(result.id),
+                        text = result.title.ifBlank { "(Untitled)" },
+                    )
+                }
             },
             onDismiss = {
                 overlay.dismissSheet()
@@ -382,7 +450,9 @@ fun NoteEditorScreenContent(
     if (overlay.sheet == NoteEditorSheet.AiAction) {
         NoteAiActionSheet(
             onSelect = { action ->
-                onAiAction?.invoke(action)
+                if (!readOnly) {
+                    onAiAction?.invoke(action)
+                }
                 overlay.dismissSheet()
             },
             onDismiss = {
@@ -406,6 +476,7 @@ typealias DraftUiStateCompat = com.singularity.todo.core.ui.DraftUiState<EditorS
 private fun EditorTitleAndBody(
     session: EditorSession,
     titleState: TextFieldState,
+    readOnly: Boolean = false,
 ) {
     val richTextState = session.richTextState
 
@@ -419,6 +490,7 @@ private fun EditorTitleAndBody(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag(TestTags.NOTE_EDITOR_TITLE_INPUT),
             lineLimits = TextFieldLineLimits.SingleLine,
+            readOnly = readOnly,
         )
 
         RichTextEditor(
@@ -434,6 +506,7 @@ private fun EditorTitleAndBody(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
                 ),
             placeholder = { Text("Start writing...") },
+            readOnly = readOnly,
         )
     }
 }
@@ -444,20 +517,20 @@ private fun EditorTitleAndBody(
 @Composable
 private fun NoteEditorScreenEditingPreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
+        val draft =
+            EditorState.Editing(
+                id = "n1",
+                title = Revisioned.initial("Meeting Notes"),
+                html = Revisioned.initial("<p>Discussed <b>Q4 goals</b> with the team.</p>"),
+                isDirty = false,
+            )
+        val session = rememberEditorSession(draft) { _, _ -> }
         NotesPreviewWrapper {
             NoteEditorScreenContent(
-                editorState =
-                    DraftUiStateCompat(
-                        draft =
-                            EditorState.Editing(
-                                id = "n1",
-                                title = Revisioned.initial("Meeting Notes"),
-                                html = Revisioned.initial("<p>Discussed <b>Q4 goals</b> with the team.</p>"),
-                                isDirty = false,
-                            ),
-                    ),
+                editorState = DraftUiStateCompat(draft = draft),
+                session = session,
+                titleFlush = remember { TextFieldFlush() },
                 onTitleChange = { },
-                onBodyChange = { },
                 onSaveNow = {},
                 onBack = {},
                 // The AI action sheet opens from the toolbar's AI button and is held
@@ -473,20 +546,20 @@ private fun NoteEditorScreenEditingPreview() =
 @Composable
 private fun NoteEditorScreenDirtyPreview() =
     PreviewThemed(darkTheme = true, useSurface = false) {
+        val draft =
+            EditorState.Editing(
+                id = "n2",
+                title = Revisioned.initial("Draft"),
+                html = Revisioned.initial("<p>Work in progress...</p>"),
+                isDirty = true,
+            )
+        val session = rememberEditorSession(draft) { _, _ -> }
         NotesPreviewWrapper {
             NoteEditorScreenContent(
-                editorState =
-                    DraftUiStateCompat(
-                        draft =
-                            EditorState.Editing(
-                                id = "n2",
-                                title = Revisioned.initial("Draft"),
-                                html = Revisioned.initial("<p>Work in progress...</p>"),
-                                isDirty = true,
-                            ),
-                    ),
+                editorState = DraftUiStateCompat(draft = draft),
+                session = session,
+                titleFlush = remember { TextFieldFlush() },
                 onTitleChange = { },
-                onBodyChange = { },
                 onSaveNow = {},
                 onBack = {},
                 // The AI action sheet opens from the toolbar's AI button and is held

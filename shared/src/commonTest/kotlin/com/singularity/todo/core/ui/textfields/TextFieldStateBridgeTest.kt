@@ -218,4 +218,43 @@ class TextFieldStateBridgeTest {
             ),
         )
     }
+
+    @Test
+    fun onDemandFlushSendsThePendingEdit() {
+        // The upstream still holds the value before the last keystroke. The screen asks
+        // for the push *now* — it is about to write the draft, and the write would
+        // otherwise store the text from before the keystroke (#2724).
+        assertTrue(
+            shouldFlushOnDemand(
+                fieldText = "abcd",
+                externalText = "abc",
+                isRewritePending = false,
+            ),
+        )
+    }
+
+    @Test
+    fun onDemandFlushSkipsAValueTheUpstreamAlreadyHolds() {
+        // The push already landed: there is nothing to send.
+        assertFalse(
+            shouldFlushOnDemand(
+                fieldText = "abcd",
+                externalText = "abcd",
+                isRewritePending = false,
+            ),
+        )
+    }
+
+    @Test
+    fun onDemandFlushDeclinesWhileTheUpstreamHoldsAReplacement() {
+        // The upstream replaced the value and the field has not taken it yet: the field
+        // is *behind*, and pushing what it holds would undo the replacement.
+        assertFalse(
+            shouldFlushOnDemand(
+                fieldText = "abc",
+                externalText = "rewritten",
+                isRewritePending = true,
+            ),
+        )
+    }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -133,6 +134,67 @@ internal fun shouldFlushOnDispose(
 ): Boolean = shouldPushFieldText(fieldText, externalText) && externalText in pushedValues
 
 /**
+ * Decides whether a bridged field's text must be pushed upstream **now**.
+ *
+ * The bridge's own push is asynchronous: the text is observed, so it lands a beat
+ * after the keystroke. A screen that writes what the field holds — a note editor
+ * that saves on the way out — has to ask for the push to happen *now*, or it writes
+ * the text from before the last keystroke.
+ *
+ * Two questions, and the second one is the careful one:
+ *
+ * - **Does the upstream already hold this text?** Then there is nothing to push.
+ * - **Did the upstream replace the value?** Then the field is behind, and pushing
+ *   what it holds would undo the replacement. The owner says so with the count of
+ *   replacements, and the field reads it: a count that moved while the field still
+ *   holds the old text means the replacement has not reached the field yet.
+ *
+ * Everything else is a pending edit — the upstream is behind, the field holds
+ * something the upstream does not — and it goes out now.
+ *
+ * @param fieldText the text the field currently holds.
+ * @param externalText the upstream value.
+ * @param isRewritePending `true` when the upstream replaced the value and the field
+ *   has not taken it yet.
+ * @return `true` when [fieldText] must be pushed upstream now.
+ */
+internal fun shouldFlushOnDemand(
+    fieldText: String,
+    externalText: String,
+    isRewritePending: Boolean,
+): Boolean = !isRewritePending && fieldText != externalText
+
+/**
+ * A handle to a bridged field's edit that has not reached the upstream yet.
+ *
+ * The bridge pushes a field's text upstream asynchronously — the push is observed,
+ * so it lands a beat after the keystroke. A screen that writes what the field holds
+ * has to ask for that push to happen *now*, or it writes the text from before the
+ * last keystroke.
+ *
+ * The bridge fills the handle in; the caller only calls [flush]. A handle that was
+ * never filled in — the field was never composed — flushes nothing.
+ */
+class TextFieldFlush {
+    private var action: (() -> Unit)? = null
+
+    /** Binds the bridge's push. */
+    internal fun bind(action: () -> Unit) {
+        this.action = action
+    }
+
+    /** Unbinds: the field left the composition, and there is nothing left to push. */
+    internal fun unbind() {
+        action = null
+    }
+
+    /** Pushes the field's current text upstream, if the upstream is behind. */
+    fun flush() {
+        action?.invoke()
+    }
+}
+
+/**
  * What the bridge remembers between emissions.
  *
  * Plain fields, not snapshot state: nothing composes from these values, they are only
@@ -145,6 +207,16 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
 
     /** The texts the field pushed upstream, oldest first, bounded. */
     val pushedValues: MutableList<String> = mutableListOf()
+
+    /**
+     * The text of a replacement the field has not taken yet.
+     *
+     * The upstream declared a replacement and the bridge has consumed the
+     * declaration, but the field still shows the old text. Until the field takes
+     * the new text, the field is *behind* — and what it holds is not what the
+     * upstream wants.
+     */
+    var pendingRewriteText: String? = null
 
     /**
      * The last revision token the bridge saw.
@@ -166,6 +238,73 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
             pushedValues.removeAt(0)
         }
     }
+
+    /**
+     * Decides whether the upstream replaced the value and the field has not taken it.
+     *
+     * Two moments count as *the field is behind*:
+     *
+     * - The upstream declared a replacement the bridge has not consumed yet — the
+     *   count moved, so the value that came with it is a rewrite.
+     * - The bridge consumed the declaration and is writing the new text into the
+     *   field, but the field still shows the old one.
+     *
+     * In both moments the field is behind, and pushing what it holds would undo the
+     * replacement. In every other moment the field is ahead: the upstream is the one
+     * that is behind, and what the field holds is the pending edit.
+     *
+     * @param fieldText the text the field currently holds.
+     * @param externalText the upstream value.
+     * @param revision the owner's count of the replacements, or `null` when the
+     *   upstream never declares a rewrite.
+     * @return `true` when the upstream replaced the value and the field is behind.
+     */
+    fun isRewritePending(
+        fieldText: String,
+        externalText: String,
+        revision: Long?,
+    ): Boolean {
+        val pending = pendingRewriteText
+        if (pending != null) {
+            if (pending == fieldText || pending != externalText) {
+                // The field took the replacement, or the upstream moved on: the
+                // replacement is not waiting any more.
+                pendingRewriteText = null
+            } else {
+                return true
+            }
+        }
+        return revision != null && revision != lastRevision
+    }
+}
+
+/**
+ * Pushes the field's text upstream, now.
+ *
+ * The bridge's own push is asynchronous — the text is observed, so it lands a beat
+ * after the keystroke. A screen that writes what the field holds asks for the push
+ * to happen *now*, or it writes the text from before the last keystroke.
+ *
+ * @param state the field's state.
+ * @param history what the bridge remembers between emissions.
+ * @param externalText the upstream value.
+ * @param onTextChanged invoked with the field text.
+ * @param revision the owner's count of the replacements, or `null` when the upstream
+ *   never declares a rewrite.
+ */
+private fun pushFieldTextNow(
+    state: TextFieldState,
+    history: BridgeHistory,
+    externalText: String,
+    onTextChanged: (String) -> Unit,
+    revision: Long?,
+) {
+    val text = state.text.toString()
+    val rewritePending = history.isRewritePending(text, externalText, revision)
+    if (!shouldFlushOnDemand(text, externalText, rewritePending)) return
+    history.lastEmitted = text
+    history.recordPush(text)
+    onTextChanged(text)
 }
 
 /**
@@ -222,6 +361,33 @@ fun rememberBridgedTextFieldState(
 /**
  * Owns the text of a state-based text field and keeps a ViewModel-owned string in sync.
  *
+ * This is the overload for a screen that *writes* what the field holds: the note
+ * editor saves on the way out, and the bridge's own push is asynchronous — the text
+ * is observed, so it lands a beat after the keystroke. A screen that writes the draft
+ * in the same frame as the last keystroke would otherwise write the text from before
+ * that keystroke (#2724).
+ *
+ * The handle is the ask: the screen calls [TextFieldFlush.flush] before it writes, and
+ * the bridge pushes what the field holds — unless the upstream replaced the value and
+ * the field has not taken it yet, in which case the field is behind and pushing would
+ * undo the replacement.
+ *
+ * @param source the upstream's value and the authority over it. Built by the owner.
+ * @param onTextChanged invoked with the field text whenever the user edits it.
+ * @param flush the handle the screen asks for the push through.
+ * @return the [TextFieldState] to hand to the text field.
+ * @see TextSource for the two shapes and why the question is a type.
+ */
+@Composable
+fun rememberBridgedTextFieldState(
+    source: OwnedText,
+    onTextChanged: (String) -> Unit,
+    flush: TextFieldFlush,
+): TextFieldState = rememberBridgedTextFieldState(source.text, onTextChanged, source.revision, flush)
+
+/**
+ * Owns the text of a state-based text field and keeps a ViewModel-owned string in sync.
+ *
  * The upstream replaces the value only with values the field never produced — it loads the
  * value once, or clears it — so the echo guard needs no lifting and there is no counter to
  * read.
@@ -244,18 +410,22 @@ fun rememberBridgedTextFieldState(
  * @param onTextChanged invoked with the field text whenever the user edits it.
  * @param revision the owner's count of the replacements, or `null` when the upstream never
  *   declares a rewrite.
+ * @param flush the handle the screen asks for an on-demand push through, or `null` when
+ *   the screen does not write what the field holds.
  */
 @Composable
 private fun rememberBridgedTextFieldState(
     externalText: String,
     onTextChanged: (String) -> Unit,
     revision: Long?,
+    flush: TextFieldFlush? = null,
 ): TextFieldState {
     // Seeded from the upstream: a field that starts empty while the upstream holds a loaded value
     // would push that empty value back on its first emission and wipe what was loaded.
     val state = rememberTextFieldState(initialText = externalText)
     val currentExternal by rememberUpdatedState(externalText)
     val currentOnTextChanged by rememberUpdatedState(onTextChanged)
+    val currentRevision by rememberUpdatedState(revision)
 
     val history = remember { BridgeHistory(externalText, revision) }
 
@@ -280,6 +450,9 @@ private fun rememberBridgedTextFieldState(
         val isRewrite = revision != null && revision != history.lastRevision
         if (isRewrite) {
             history.lastRevision = revision
+            // Until the field takes the replacement, the field is behind: what it holds
+            // is not what the upstream wants, and an on-demand push must not undo it.
+            history.pendingRewriteText = externalText
         }
         val shouldPull =
             shouldPullExternalText(
@@ -292,7 +465,27 @@ private fun rememberBridgedTextFieldState(
         if (shouldPull) {
             state.setTextAndPlaceCursorAtEnd(externalText)
         }
+        if (isRewrite) {
+            history.pendingRewriteText = null
+        }
     }
+
+    // The on-demand push. The screen that writes what the field holds asks for it
+    // through the handle, and the bridge pushes what the field holds — unless the
+    // upstream replaced the value and the field has not taken it yet.
+    val pushNow =
+        remember(state, history) {
+            {
+                pushFieldTextNow(
+                    state = state,
+                    history = history,
+                    externalText = currentExternal,
+                    onTextChanged = currentOnTextChanged,
+                    revision = currentRevision,
+                )
+            }
+        }
+    SideEffect { flush?.bind(pushNow) }
 
     // The last edit must not be lost when the field leaves the composition. The push above
     // is asynchronous — the emission lands on the next frame — so a user who types and
@@ -308,6 +501,7 @@ private fun rememberBridgedTextFieldState(
     // frame) has an upstream value the field never pushed, and the flush declines.
     DisposableEffect(state) {
         onDispose {
+            flush?.unbind()
             val text = state.text.toString()
             history.lastEmitted = text
             if (!shouldFlushOnDispose(text, currentExternal, history.pushedValues)) return@onDispose

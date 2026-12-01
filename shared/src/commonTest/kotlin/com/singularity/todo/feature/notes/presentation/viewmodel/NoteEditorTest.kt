@@ -25,6 +25,7 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
@@ -292,37 +293,102 @@ class NoteEditorTest {
             assertFalse(savedState.isNew)
         }
 
+    /**
+     * A keystroke that lands while the closing write is in flight must be written too.
+     *
+     * The editor stays editable while the write runs, so the screen can be about to
+     * leave while the text on it has already changed. The write repeats until the
+     * draft stops changing — otherwise the last keystrokes would be dropped exactly
+     * like the ones inside the autosave debounce (#2724).
+     */
     @Test
-    fun `closeEditor clears state without saving`() =
+    fun `a keystroke during the closing write is written before the editor leaves`() =
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
             val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
 
+            val left = mutableListOf<NotesUiEvent>()
+            val job =
+                launch {
+                    vm.events
+                        .filterIsInstance<NotesUiEvent.NavigateBack>()
+                        .collect { left += it }
+                }
+            runCurrent()
+
             vm.openEditor(testNote.id.value)
             advanceTimeBy(1_000)
             runCurrent()
 
-            vm.onIntent(NotesEditorIntent.EditBody("<p>Unsaved changes</p>"))
-
+            vm.onIntent(NotesEditorIntent.EditBody("<p>First</p>"))
             runCurrent()
-            advanceTimeBy(100L) // well under debounce
 
-            val dirtyState = vm.stateFlow.value.draft
-            assertIs<EditorState.Editing>(dirtyState)
-            assertTrue(dirtyState.isDirty)
-
-            // Close without saving — draft reverts to the last opened state (discard);
-            // the note in the repo must be untouched.
+            // The write takes a second, so the keystroke below lands while it runs.
+            notesRepo.updateContentDelayMs = 1_000L
             vm.closeEditor()
             runCurrent()
 
-            val restoredState = vm.stateFlow.value.draft
-            assertIs<EditorState.Editing>(restoredState)
-            assertEquals("<p>Hello world</p>", restoredState.html.value)
-            assertFalse(restoredState.isDirty)
-            // Original content unchanged in the repo
-            assertEquals("<p>Hello world</p>", notesRepo.notes[testNote.id.value]?.bodyHtml)
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Typed while the write was running</p>"))
+            runCurrent()
+
+            // The closing write repeats until the draft stops changing, and the
+            // autosave the same keystroke armed shares the writer's lock — so the
+            // writes take turns and the last one is the closing write.
+            advanceTimeBy(5_000)
+            runCurrent()
+
+            assertEquals(
+                "<p>Typed while the write was running</p>",
+                notesRepo.notes[testNote.id.value]?.bodyHtml,
+                "the keystroke that landed during the closing write is stored too",
+            )
+            assertEquals(
+                1,
+                left.size,
+                "the editor leaves once, after the newest text is stored",
+            )
+            job.cancel()
+        }
+
+    /**
+     * A save and a close at the same moment create the note **once**.
+     *
+     * The save writes the note and then clears the draft's "new" flag — but the flag
+     * is cleared by the save *hook*, which runs after the write gave the writer's lock
+     * back. A close that queued behind that write read a draft that still said "new"
+     * and created the note a second time: an upsert that overwrites whatever the note
+     * holds and enqueues a second sync for the same row.
+     *
+     * The writer owns the fact instead: it knows what it created.
+     */
+    @Test
+    fun `a save and a close at the same moment create the note once`() =
+        runTest {
+            val notesRepo = CountingNotesRepository()
+            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+
+            vm.createNote()
+            runCurrent()
+            vm.onIntent(NotesEditorIntent.EditBody("<p>Typed once</p>"))
+            runCurrent()
+
+            // The create takes a second, so the closing write queues behind it.
+            notesRepo.createDelayMs = 1_000L
+
+            vm.onIntent(NotesEditorIntent.SaveNow)
+            runCurrent()
+            vm.closeEditor()
+            runCurrent()
+
+            advanceTimeBy(5_000)
+            runCurrent()
+
+            assertEquals(
+                1,
+                notesRepo.createCalls,
+                "the note is created once, no matter how many writes queued behind it",
+            )
         }
 
     @Test
@@ -496,12 +562,12 @@ class NoteEditorTest {
     /**
      * The production shape of the checkpoint race, in the editor that actually runs it.
      *
-     * `NoteEditor.onSaved` clears `Editing.isDirty`, and `NoteEditorScreen.guardedBack`
-     * reads *that* field — not `DraftUiState.isDirty`. The editor stays editable while
+     * `NoteEditor.onSaved` clears `Editing.isDirty`, and the closing write reads
+     * *that* field — not `DraftUiState.isDirty`. The editor stays editable while
      * `persist()` suspends, so text typed during the write used to have its dirty flag
-     * wiped by the hook: Back navigated away without asking, and the keystrokes were
-     * lost. The base class's own checkpoint cannot prevent that — the flag lives in the
-     * draft, and only the subclass writes it.
+     * wiped by the hook: the editor believed there was nothing to write, and the
+     * keystrokes were lost. The base class's own checkpoint cannot prevent that — the flag
+     * lives in the draft, and only the subclass writes it.
      */
     @Test
     fun `a save does not clear the dirty flag of text typed while it was writing`() =
@@ -514,15 +580,22 @@ class NoteEditorTest {
             // would run the gate at assignment instead of when the store is written.
             val notesRepo =
                 object : FakeNotesRepository() {
-                    override suspend fun updateContent(
+                    override suspend fun updateContentAndLinks(
                         id: NoteId,
                         title: String,
                         bodyMarkdown: String,
                         bodyHtml: String,
+                        outgoingLinks: List<String>,
                     ): Result<Unit> {
                         writeStarted.complete(Unit)
                         releaseWrite.await()
-                        return super.updateContent(id, title, bodyMarkdown, bodyHtml)
+                        return super.updateContentAndLinks(
+                            id = id,
+                            title = title,
+                            bodyMarkdown = bodyMarkdown,
+                            bodyHtml = bodyHtml,
+                            outgoingLinks = outgoingLinks,
+                        )
                     }
                 }
             notesRepo.seed(testNote)
@@ -552,8 +625,8 @@ class NoteEditorTest {
             assertEquals("<p>typed during the save</p>", state.html.value)
             assertTrue(
                 state.isDirty,
-                "the back guard reads this flag: clearing it for unstored text navigates away " +
-                    "without asking, and the note loses the keystrokes",
+                "the closing write reads this flag: clearing it for unstored text leaves the " +
+                    "note without the keystrokes",
             )
         }
 
@@ -612,9 +685,11 @@ class NoteEditorTest {
         }
 
     /**
-     * An explicit save is the checkpoint. Closing the editor discards back to it —
-     * so the text that was saved stays, and the text the editor was opened with
-     * does not come back over it.
+     * An explicit save is the checkpoint, and closing keeps what was saved.
+     *
+     * The closing write does not bring the text the editor was opened with back over
+     * the saved text: the note holds the text that was saved, and the editor holds
+     * the same.
      */
     @Test
     fun `after an explicit save, closing the editor keeps the saved text`() =
@@ -737,17 +812,26 @@ class NoteEditorTest {
                 object : CountingNotesRepository() {
                     var holds = false
 
-                    override suspend fun createWithContent(
+                    override suspend fun createWithContentAndLinks(
                         id: NoteId,
                         title: String,
                         bodyMarkdown: String,
                         bodyHtml: String,
-                    ): Result<NoteId> {
+                        outgoingLinks: List<String>,
+                        taskId: com.singularity.todo.feature.tasks.domain.model.TaskId?,
+                    ): Result<Unit> {
                         if (holds) {
                             writeStarted.complete(Unit)
                             releaseWrite.await()
                         }
-                        return super.createWithContent(id, title, bodyMarkdown, bodyHtml)
+                        return super.createWithContentAndLinks(
+                            id = id,
+                            title = title,
+                            bodyMarkdown = bodyMarkdown,
+                            bodyHtml = bodyHtml,
+                            outgoingLinks = outgoingLinks,
+                            taskId = taskId,
+                        )
                     }
                 }
             val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
@@ -798,13 +882,33 @@ class NoteEditorTest {
 private open class CountingNotesRepository : FakeNotesRepository() {
     var createCalls = 0
 
-    override suspend fun createWithContent(
+    /**
+     * How long a create takes.
+     *
+     * A create that takes time is the window in which a second write queues behind
+     * it — and the writer has to know that the note exists by then.
+     */
+    var createDelayMs: Long = 0L
+
+    override suspend fun createWithContentAndLinks(
         id: NoteId,
         title: String,
         bodyMarkdown: String,
         bodyHtml: String,
-    ): Result<NoteId> {
+        outgoingLinks: List<String>,
+        taskId: com.singularity.todo.feature.tasks.domain.model.TaskId?,
+    ): Result<Unit> {
         createCalls += 1
-        return super.createWithContent(id, title, bodyMarkdown, bodyHtml)
+        if (createDelayMs > 0L) {
+            delay(createDelayMs)
+        }
+        return super.createWithContentAndLinks(
+            id = id,
+            title = title,
+            bodyMarkdown = bodyMarkdown,
+            bodyHtml = bodyHtml,
+            outgoingLinks = outgoingLinks,
+            taskId = taskId,
+        )
     }
 }

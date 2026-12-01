@@ -11,6 +11,7 @@ import com.singularity.todo.core.ui.MviEvent
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.core.ui.MviViewModel
 import com.singularity.todo.feature.notes.NoteId
+import com.singularity.todo.feature.notes.NotesUiEvent
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.proposals.domain.model.AiProposal
 import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
@@ -25,6 +26,9 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -38,6 +42,16 @@ import kotlinx.coroutines.launch
 data class NoteProposalsUiState(
     val proposals: ImmutableList<AiProposal> = persistentListOf(),
     val failures: ImmutableMap<ProposalItemId, String> = persistentMapOf(),
+    /**
+     * The card is closed: the editor is on its way out.
+     *
+     * A card that applies a change writes the same note row the editor's closing
+     * write writes. The editor's write is the last one, so a change applied after it
+     * would put the note back to what the card said — and the text the user just
+     * wrote would be gone. The card closes with the editor, the way the title field
+     * and the formatting bar close.
+     */
+    val isFrozen: Boolean = false,
 )
 
 /** What the user did about a proposed change. */
@@ -117,6 +131,23 @@ class NoteProposalsViewModel(
         )
 
     /**
+     * The writes that are running.
+     *
+     * The card writes the note row the editor's closing write writes, and the two
+     * must not overlap: the editor's write is the last one. This is the count the
+     * editor's close waits for — a write that was already running finishes first.
+     */
+    private val running = MutableStateFlow(0)
+
+    /**
+     * Whether the card is closed.
+     *
+     * A plain flag rather than a state of its own: the card's closing is the
+     * editor's closing, and the editor's closing is not something this card decides.
+     */
+    private val frozen = MutableStateFlow(false)
+
+    /**
      * The reasons, mirrored into the state the editor draws from.
      *
      * The decisions keep the reasons — one store, whatever the surface — and this
@@ -157,18 +188,102 @@ class NoteProposalsViewModel(
         super.onCleared()
     }
 
+    /**
+     * The card stops acting: the editor is on its way out.
+     *
+     * A closed card writes nothing. The editor's closing write is the last write on
+     * the note, and a change applied after it would put the note back to what the
+     * card said — the text the user just wrote would be gone (#2724 review,
+     * round 18).
+     *
+     * The freeze is one step with the start of a write, so a write cannot slip in
+     * between the two: both happen on the thread the intents arrive on.
+     */
+    fun freeze() {
+        if (frozen.value) return
+        frozen.value = true
+        updateState { state -> state.copy(isFrozen = true) }
+    }
+
+    /**
+     * The card opens again: the editor's close failed.
+     *
+     * The card closes with the editor, and a close that failed leaves the editor
+     * open — so the card opens with it. A card that stayed closed would make the
+     * editor look broken: the user could type and retry the save, but could not
+     * answer a proposal any more.
+     *
+     * The freeze is lifted only while no write is running: the close waited for
+     * the running writes before it asked the editor to close, and a write that
+     * started after the freeze was refused.
+     */
+    private fun unfreeze() {
+        if (!frozen.value) return
+        frozen.value = false
+        updateState { state -> state.copy(isFrozen = false) }
+    }
+
+    /**
+     * What the editor reported, as the card sees it.
+     *
+     * The editor and the card are two surfaces of one screen, and only the editor
+     * knows how its close went. A close that failed leaves the editor open, so the
+     * card opens with it — otherwise the user would sit in an editor that cannot
+     * answer a proposal any more.
+     *
+     * Only [NotesUiEvent.CloseFailed] opens the card. A failed *autosave* does
+     * not: the close is still running then, and a change applied in that window
+     * would race the closing write — the text the user just wrote would be gone
+     * (#2724 review, round 18).
+     */
+    fun onEditorEvent(event: NotesUiEvent) {
+        if (event is NotesUiEvent.CloseFailed) unfreeze()
+    }
+
+    /**
+     * Waits for the writes that were already running.
+     *
+     * A write that started before the freeze is not thrown away: the user asked for
+     * it, and it has already claimed its change. It finishes first, and the editor's
+     * closing write lands after it — so the two writes have an order, and the
+     * editor's is the last one.
+     */
+    suspend fun settle() {
+        freeze()
+        running.first { it == 0 }
+    }
+
+    /**
+     * Runs one mutation, and counts it while it runs.
+     *
+     * The count is what [settle] waits for. The check and the count are one step, so
+     * a freeze that lands in between cannot be missed: a write either starts before
+     * the freeze — and is counted — or it is refused.
+     */
+    private fun mutate(block: suspend () -> Unit) {
+        if (frozen.value) return
+        running.update { it + 1 }
+        vmScope.launch {
+            try {
+                block()
+            } finally {
+                running.update { it - 1 }
+            }
+        }
+    }
+
     override fun onIntent(intent: NoteProposalsIntent) {
         when (intent) {
             is NoteProposalsIntent.Confirm -> {
-                vmScope.launch { decisions.applyChange(intent.itemId) }
+                mutate { decisions.applyChange(intent.itemId) }
             }
 
             is NoteProposalsIntent.Reject -> {
-                vmScope.launch { decisions.turnDownChange(intent.itemId, intent.reason) }
+                mutate { decisions.turnDownChange(intent.itemId, intent.reason) }
             }
 
             is NoteProposalsIntent.ConfirmAll -> {
-                vmScope.launch { decisions.applyAll(intent.proposalId) }
+                mutate { decisions.applyAll(intent.proposalId) }
             }
 
             is NoteProposalsIntent.Dismiss -> {
@@ -179,11 +294,11 @@ class NoteProposalsViewModel(
                         .firstOrNull { it.id == intent.proposalId }
                         ?.pendingItems
                         .orEmpty()
-                vmScope.launch { decisions.dismiss { waiting } }
+                mutate { decisions.dismiss { waiting } }
             }
 
             is NoteProposalsIntent.Edit -> {
-                vmScope.launch { decisions.changeValue(intent.itemId, intent.text) }
+                mutate { decisions.changeValue(intent.itemId, intent.text) }
             }
         }
     }

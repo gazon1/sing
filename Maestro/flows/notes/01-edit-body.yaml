@@ -7,6 +7,10 @@
 # The editor autosaves, so what this asserts is that the body is still there
 # after the app is restarted and the note is opened again.
 #
+# The body is written by the back gesture rather than by the save button: closing
+# the editor writes what is on screen (#2724), and the flow leaves the editor the
+# way a person does — with the keyboard dismissed and the back button pressed.
+#
 # Opening a note from the list opens its *preview*, not its editor: the editor
 # is reached from the preview's Edit action. The body is therefore asserted in
 # the preview, where it is rendered read-only.
@@ -47,11 +51,15 @@ tags:
     id: note_editor_body
 - inputText: "Discuss roadmap"
 - hideKeyboard
-# The editor autosaves, but the debounce may not have fired yet: the save button
-# flushes the body into the note and does not pop the screen.
-- tapOn:
-    id: note_editor_save
+# The back gesture is a write, not a discard: the body typed inside the autosave's
+# debounce window is written when the editor closes (#2724). The note's row shows
+# the body's snippet, so waiting for it is waiting for that write to land — and
+# waiting here is what makes the process kill below safe.
 - back
+- extendedWaitUntil:
+    visible:
+      text: "Discuss roadmap"
+    timeout: 10000
 # Reload to verify the body survives a full process restart.
 - runFlow: ../../helpers/relaunch.yaml
 - runFlow: ../../helpers/open-app-menu.yaml
