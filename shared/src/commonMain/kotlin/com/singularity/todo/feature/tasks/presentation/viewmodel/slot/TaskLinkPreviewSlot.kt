@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
 import com.singularity.todo.core.linkpreview.LinkPreviewRepository
+import com.singularity.todo.core.linkpreview.LinkPreviewSlot
 import com.singularity.todo.core.linkpreview.LinkPreviewState
 import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.core.ui.featureSlot.FeatureSlot
@@ -8,15 +9,8 @@ import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskLinkPreviewIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailDraft
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 
 /**
  * The link preview under the task's title.
@@ -25,11 +19,16 @@ import kotlinx.coroutines.launch
  *
  * The address comes from the **title draft**, not from the saved title: the preview
  * follows the title as the user types it, so pasting a link shows the card without a
- * save round trip. [PreviewUrls.primaryIn] is the one rule for which address that is.
+ * save round trip. [PreviewUrls.firstIn] is the one rule for which address that is.
+ *
+ * The preview itself — the observe/refresh lifecycle, the dismissal and the guard
+ * against a late answer — is [LinkPreviewSlot]'s, which knows nothing about tasks.
+ * What is left here is the task's own half: which address the title names, and where
+ * the two intents go.
  *
  * ## Why opening the screen fetches, and recomposing it does not
  *
- * [state] is fed by the repository's cache read, which is a flow over a preference —
+ * The state is fed by the repository's cache read, which is a flow over a preference —
  * free to collect and free to re-collect. The page is fetched once, from
  * [onIntent]`(Refresh)`, which the screen calls from a `LaunchedEffect` keyed by the
  * address. A recomposition re-reads the cache and asks the network for nothing.
@@ -41,59 +40,45 @@ import kotlinx.coroutines.launch
  * that would not load is not a failure worth interrupting them over.
  *
  * @param previews the repository, which owns the cache and the guarded fetch.
+ * @param scope the scope that owns the collection and the fetch.
+ * @param draftFlow the title as the user is typing it.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class TaskLinkPreviewSlot(
-    private val previews: LinkPreviewRepository,
-    private val scope: CoroutineScope,
+    previews: LinkPreviewRepository,
+    scope: CoroutineScope,
     private val draftFlow: StateFlow<TaskDetailDraft>,
 ) : FeatureSlot<LinkPreviewState, TaskLinkPreviewIntent> {
-    private val _state = MutableStateFlow<LinkPreviewState>(LinkPreviewState.None)
-    override val state: StateFlow<LinkPreviewState> = _state.asStateFlow()
-
-    /** The title as the user is typing it — the text a preview follows. */
-    private val titleFlow: Flow<String> = draftFlow.map { it.title.value }
-
     /**
-     * The card follows the title's address.
+     * The address the title names right now, read from the draft itself.
      *
-     * Started as a field, not from an `init` block: a coroutine launched from `init` can
-     * observe the object before it is finished, and the rule that forbids it is the one
-     * this field exists to satisfy.
+     * The draft is the truth about what the title says — the slot's collector sees it a
+     * step later — so this is what decides whether a late answer still belongs on screen.
      */
-    private val collector =
-        scope.launch {
-            titleFlow
-                .map { PreviewUrls.primaryIn(it) }
-                .distinctUntilChanged()
-                .flatMapLatest { url -> previews.observe(url) }
-                .collect { _state.value = it }
-        }
+    private val currentUrl: () -> String? = { PreviewUrls.firstIn(draftFlow.value.title.value) }
+
+    private val slot =
+        LinkPreviewSlot(
+            previews = previews,
+            scope = scope,
+            // The title as the user is typing it — the text a preview follows.
+            urls = draftFlow.map { PreviewUrls.firstIn(it.title.value) },
+            currentUrl = currentUrl,
+        )
+
+    override val state: StateFlow<LinkPreviewState> = slot.state
 
     override fun onIntent(intent: TaskLinkPreviewIntent) {
         when (intent) {
             TaskDetailIntent.Domain.RefreshLinkPreview -> {
-                val url = PreviewUrls.primaryIn(draftFlow.value.title.value) ?: return
-                scope.launch {
-                    val state = previews.refresh(url)
-                    // The title may have changed while the page was in flight. The card
-                    // describes *the address in the title now*, so a late answer for an
-                    // address the title no longer names must not be put on screen — the
-                    // collector already shows the newer one, and this would overwrite it
-                    // with a card for a link the user has since edited away.
-                    if (PreviewUrls.primaryIn(draftFlow.value.title.value) == url) {
-                        _state.value = state
-                    }
-                }
+                // The address is read from the draft here rather than from the slot's
+                // own observation: the draft is the truth about what the title says
+                // now, and the slot observes it a step behind.
+                val url = currentUrl() ?: return
+                slot.refresh(url)
             }
 
             TaskDetailIntent.Domain.HideLinkPreview -> {
-                // The address the card is *showing*, read from the state rather than from
-                // a field the collector also writes: a field written by two coroutines is
-                // two answers to "which address is on screen", and a hide that lands on
-                // the wrong one is a dismissal the user did not make.
-                val url = (_state.value as? LinkPreviewState.Ready)?.preview?.url ?: return
-                scope.launch { previews.hide(url) }
+                slot.hide()
             }
         }
     }

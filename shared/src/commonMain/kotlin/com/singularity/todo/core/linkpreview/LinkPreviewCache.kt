@@ -50,7 +50,7 @@ import kotlinx.coroutines.flow.map
  * with this link in its title", and the same link in another task is the same thing the
  * user already dismissed. It is also why dismissing writes nothing to the task: the
  * title keeps its address, and the address remains tappable — the requirement that a
- * hidden preview must not change the title is structural here, because nothing here can
+ * hidden preview must not change the text is structural here, because nothing here can
  * reach a task row.
  *
  * @param dataStore the settings store. A preview is a few hundred bytes of text and

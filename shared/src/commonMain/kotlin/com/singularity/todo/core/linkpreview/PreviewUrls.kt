@@ -7,16 +7,16 @@ import io.ktor.http.Url
 import io.ktor.http.takeFrom
 
 /**
- * Which address a task title previews, and what to cache it under.
+ * Which address a piece of text previews, and what to cache it under.
  *
- * ## The primary address
+ * ## The first address
  *
- * A title may hold several addresses. The card previews **the first one that is a
- * web address**, in the order it appears in the title. The rule is the detector's
+ * A text may hold several addresses. The preview shows **the first one that is a
+ * web address**, in the order it appears in the text. The rule is the detector's
  * own order, so there is no second opinion about what an address is: the same
  * [TextLinkDetector] that underlines the links decides which one is first. The
  * other addresses are left exactly as they are — they stay tappable, and nothing
- * rewrites the title.
+ * rewrites the text.
  *
  * An internal link (`task://…`) is never previewed: it points inside the app, and
  * fetching it would be a request to nothing.
@@ -38,13 +38,17 @@ import io.ktor.http.takeFrom
  */
 object PreviewUrls {
     /**
-     * The address to preview for [title], or null when the title has no web address.
+     * The first web address in [text], or null when the text has none.
      *
-     * @param title the task title, as the user typed it.
+     * Which text is looked at — a title, a description, a note body — is the
+     * caller's business: this only says which address of that text a preview
+     * shows.
+     *
+     * @param text the text to scan, as the user typed it.
      */
-    fun primaryIn(title: String): String? =
+    fun firstIn(text: String): String? =
         TextLinkDetector
-            .detect(title)
+            .detect(text)
             .firstNotNullOfOrNull { (it.link as? TextLink.Web)?.url }
 
     /**

@@ -56,7 +56,7 @@ interface LinkPreviewRepository {
  * ## What a failure means
  *
  * A page that cannot be read is [LinkPreviewState.Unavailable] — not an error the
- * screen reports, and not a state that removes the address from the title. Whatever
+ * screen reports, and not a state that removes the address from the text. Whatever
  * the cache already held for that address is kept, so a site that is briefly down
  * degrades to the card from earlier rather than to nothing.
  *
@@ -183,7 +183,7 @@ class LinkPreviewRepositoryImpl(
      * Fetches [url], reads its metadata, stores it, and answers with it.
      *
      * The image is fetched after the entry is stored and its failure is dropped on
-     * purpose: the picture is optional, the title is the card.
+     * purpose: the picture is optional, the page's title is the card.
      */
     private suspend fun fetchAndStore(
         url: String,

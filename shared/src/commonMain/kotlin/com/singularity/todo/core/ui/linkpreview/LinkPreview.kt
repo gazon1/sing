@@ -1,4 +1,4 @@
-package com.singularity.todo.feature.tasks.presentation.components.detail
+package com.singularity.todo.core.ui.linkpreview
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -10,7 +10,7 @@ import com.singularity.todo.core.ui.text.rememberAppUriHandler
 import org.koin.compose.koinInject
 
 /**
- * The link preview under the title, wired to the app's own address handling.
+ * The link preview, wired to the app's own address handling.
  *
  * ## Why the address is resolved here and not in the card
  *
@@ -27,11 +27,17 @@ import org.koin.compose.koinInject
  * check the page itself went through. The path is derived from the address, so it is
  * stable across recomposition and needs no lookup.
  *
- * @param state what the slot holds.
+ * ## Who dismisses it
+ *
+ * The dismissal is a callback and not a decision: this component shows the preview and
+ * says when it was dismissed, and the surface that owns the preview decides what that
+ * means — a task hides its own card, a note will hide its own.
+ *
+ * @param state what the preview holds.
  * @param onHide dismisses the card for the address.
  */
 @Composable
-fun TaskLinkPreview(
+fun LinkPreview(
     state: LinkPreviewState,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,

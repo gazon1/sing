@@ -18,6 +18,7 @@ import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.localizedShortDateWithYear
+import com.singularity.todo.core.ui.linkpreview.LinkPreview
 import com.singularity.todo.feature.attachments.AttachmentsIntent
 import com.singularity.todo.feature.attachments.AttachmentsUiEvent
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
@@ -30,7 +31,6 @@ import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
 import com.singularity.todo.feature.tasks.presentation.components.detail.RelatedTaskItemUi
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorContent
-import com.singularity.todo.feature.tasks.presentation.components.detail.TaskLinkPreview
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskOptionalProperty
 import com.singularity.todo.feature.tasks.presentation.components.detail.hiddenOptionalProperties
 import com.singularity.todo.feature.tasks.presentation.components.detail.rememberSavedOptionalProperties
@@ -112,7 +112,7 @@ internal fun TaskDetailEditor(
                     coordinator.onIntent(TaskDetailIntent.Domain.RefreshLinkPreview)
                 }
             }
-            TaskLinkPreview(
+            LinkPreview(
                 state = preview,
                 onHide = { coordinator.onIntent(TaskDetailIntent.Domain.HideLinkPreview) },
             )

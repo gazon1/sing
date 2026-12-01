@@ -35,7 +35,7 @@ data class LinkPreview(
 
 /** A preview as the screen shows it. */
 sealed interface LinkPreviewState {
-    /** Nothing to preview — the title carries no supported address. */
+    /** Nothing to preview — the text carries no supported address. */
     data object None : LinkPreviewState
 
     /** The metadata is being read. */
@@ -47,7 +47,7 @@ sealed interface LinkPreviewState {
     /**
      * The page could not be read.
      *
-     * Not an error message: the address in the title still works, and the card
+     * Not an error message: the address still works, and the card
      * for a failed read is a quiet line rather than a broken one.
      */
     data object Unavailable : LinkPreviewState

@@ -309,26 +309,26 @@ object TestTags {
     /** The line under the hero that says when a completed task was completed. */
     const val TASK_DETAIL_COMPLETED_LABEL = "task_detail_completed_label"
 
-    /** The link preview card under the task title. */
-    const val TASK_LINK_PREVIEW = "task_link_preview"
+    /** The link preview card. */
+    const val LINK_PREVIEW = "link_preview"
 
     /** The site name line of the link preview card. */
-    const val TASK_LINK_PREVIEW_SITE = "task_link_preview_site"
+    const val LINK_PREVIEW_SITE = "link_preview_site"
 
     /** The page title line of the link preview card. */
-    const val TASK_LINK_PREVIEW_TITLE = "task_link_preview_title"
+    const val LINK_PREVIEW_TITLE = "link_preview_title"
 
     /** The page description line of the link preview card. */
-    const val TASK_LINK_PREVIEW_DESCRIPTION = "task_link_preview_description"
+    const val LINK_PREVIEW_DESCRIPTION = "link_preview_description"
 
     /** The preview picture, drawn only when one was stored. */
-    const val TASK_LINK_PREVIEW_IMAGE = "task_link_preview_image"
+    const val LINK_PREVIEW_IMAGE = "link_preview_image"
 
-    /** The control that dismisses the preview without touching the title. */
-    const val TASK_LINK_PREVIEW_HIDE = "task_link_preview_hide"
+    /** The control that dismisses the preview without touching the text. */
+    const val LINK_PREVIEW_HIDE = "link_preview_hide"
 
     /** The thin progress line shown while a preview is being read. */
-    const val TASK_LINK_PREVIEW_LOADING = "task_link_preview_loading"
+    const val LINK_PREVIEW_LOADING = "link_preview_loading"
 
     /** The bar's copy of the task title, shown once the hero has scrolled away. */
     const val TASK_DETAIL_BAR_TITLE = "task_detail_bar_title"

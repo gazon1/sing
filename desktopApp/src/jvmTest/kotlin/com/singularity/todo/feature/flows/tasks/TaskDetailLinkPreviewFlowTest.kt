@@ -89,7 +89,7 @@ class TaskDetailLinkPreviewFlowTest {
 
             // The card is drawn under the hero, with the page's own title and the
             // publisher's own name for itself.
-            assertTagDisplayed(TestTags.TASK_LINK_PREVIEW)
+            assertTagDisplayed(TestTags.LINK_PREVIEW)
             assertTextDisplayed(FIRST_PAGE_TITLE)
             assertTextDisplayed(SITE_NAME)
 
@@ -106,7 +106,7 @@ class TaskDetailLinkPreviewFlowTest {
             overrides = module { single<PageSource> { source } },
         ) { koin ->
             openTask(koin, WEB_TASK)
-            assertTagDisplayed(TestTags.TASK_LINK_PREVIEW)
+            assertTagDisplayed(TestTags.LINK_PREVIEW)
 
             // The title turns into a field when it is tapped; the preview is mounted
             // under the hero in both states, so the card does not blink out of the
@@ -116,7 +116,7 @@ class TaskDetailLinkPreviewFlowTest {
             // touch at its centre: the title holds a link, and a touch there would
             // open the address instead of editing the title.
             enterTitleEdit(WEB_TASK)
-            assertTagDisplayed(TestTags.TASK_LINK_PREVIEW)
+            assertTagDisplayed(TestTags.LINK_PREVIEW)
             assertTextDisplayed(FIRST_PAGE_TITLE)
         }
 
@@ -133,13 +133,13 @@ class TaskDetailLinkPreviewFlowTest {
             // An internal address is not a page: nothing is fetched for it, and the
             // card has nothing to draw. Structural, not a race — the address never
             // reaches the repository, so no answer can arrive later.
-            assertTagNotExists(TestTags.TASK_LINK_PREVIEW)
+            assertTagNotExists(TestTags.LINK_PREVIEW)
             assertEquals(emptyList(), source.requested)
 
             // A title with no address at all is the same case with nothing to fetch.
             clickScreenBack()
             openTask(koin, PLAIN_TASK)
-            assertTagNotExists(TestTags.TASK_LINK_PREVIEW)
+            assertTagNotExists(TestTags.LINK_PREVIEW)
             assertEquals(emptyList(), source.requested)
         }
 
@@ -159,7 +159,7 @@ class TaskDetailLinkPreviewFlowTest {
             // A page that would not load draws no card, and the address in the title
             // stays: the title is the user's own text, and the preview is an addition
             // to it, never a replacement.
-            assertTagNotExists(TestTags.TASK_LINK_PREVIEW)
+            assertTagNotExists(TestTags.LINK_PREVIEW)
             assertTextDisplayed(BROKEN_TASK)
         }
 
@@ -172,16 +172,16 @@ class TaskDetailLinkPreviewFlowTest {
             overrides = module { single<PageSource> { source } },
         ) { koin ->
             openTask(koin, WEB_TASK)
-            assertTagDisplayed(TestTags.TASK_LINK_PREVIEW)
+            assertTagDisplayed(TestTags.LINK_PREVIEW)
 
-            clickTag(TestTags.TASK_LINK_PREVIEW_HIDE)
-            awaitTagGone(TestTags.TASK_LINK_PREVIEW)
+            clickTag(TestTags.LINK_PREVIEW_HIDE)
+            awaitTagGone(TestTags.LINK_PREVIEW)
 
             // Reopening asks again, and the dismissal is the user's answer: the card
             // does not come back on its own, and the page is not fetched a second time.
             clickScreenBack()
             openTask(koin, WEB_TASK)
-            assertTagNotExists(TestTags.TASK_LINK_PREVIEW)
+            assertTagNotExists(TestTags.LINK_PREVIEW)
             assertEquals(listOf(FIRST_URL), source.requested)
         }
 
@@ -209,7 +209,7 @@ class TaskDetailLinkPreviewFlowTest {
             waitForIdle()
 
             // The card is about the address in the title now: the second page's.
-            assertTagDisplayed(TestTags.TASK_LINK_PREVIEW)
+            assertTagDisplayed(TestTags.LINK_PREVIEW)
             assertTextDisplayed(SECOND_PAGE_TITLE)
             assertTextNotExists(FIRST_PAGE_TITLE)
         }
