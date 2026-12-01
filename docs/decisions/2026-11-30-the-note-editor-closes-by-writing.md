@@ -170,6 +170,19 @@ after that write succeeded. The discard question is gone from this screen.**
     - The revision seal is raised and rolled back **with** the session seal: a
       failed closing write stored nothing, and the autosave of the text the user
       still sees has to be allowed to run.
+      - The watermark does **not** go back below what the closing write already
+        committed. The closing write repeats until the draft stops changing, so it
+        can commit one repetition and fail on the next — and the committed
+        repetition is in the store. Rolling the watermark back to where it was
+        before the close would let the write that is queued behind the closing
+        write — carrying an older snapshot — pass the check and put the older text
+        back over the text that was committed. The **session** seal goes back (the
+        editor stays open); the **revision** watermark stays where the last
+        committed repetition left it.
+      - `DraftMviViewModelClosingWriteTest.a failed closing write does not roll the
+        committed revision back` pins it: the closing write commits one repetition,
+        the next one fails, and the older snapshot that was queued behind it does
+        not reach the store.
     - `DraftMviViewModelClosingWriteTest.a stale autosave of a later session
       does not land after the closing write` pins it: the editor closes, another
       entity is opened while the closing write is suspended, the debounce fires

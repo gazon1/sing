@@ -429,9 +429,9 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
         // it out.
         val sealedBefore = closedWriterSession
         closedWriterSession = maxOf(sealedBefore, session)
-        // The revision seal is rolled back with the session seal: a failed write stored
-        // nothing, and the editor stays open, so the autosave of the text the user still
-        // sees has to be allowed to run.
+        // The revision watermark is where the closing write's own writes left it: a
+        // failed write stored nothing *of its own*, so the autosave of the text the
+        // user still sees has to be allowed to run.
         val revisionBefore = closedRevision
         var written = false
         return try {
@@ -444,7 +444,13 @@ abstract class DraftMviViewModel<D : Any, I : MviIntent, E : MviEvent>(
                 // too — otherwise the autosave of the text the user still sees would be
                 // refused for the rest of the editor's life.
                 closedWriterSession = sealedBefore
-                closedRevision = revisionBefore
+                // The watermark does not go back below what this closing write ALREADY
+                // committed. The closing write repeats until the draft stops changing,
+                // and an earlier repetition may have stored its text before a later one
+                // failed. Rolling the watermark back to where it was before the close
+                // would let a write that is queued behind the closing write — carrying
+                // an older snapshot — land on top of the text that was committed.
+                closedRevision = maxOf(revisionBefore, closedRevision)
             }
         }
     }

@@ -418,4 +418,87 @@ class DraftMviViewModelClosingWriteTest {
                 "the stale autosave of the newer session does not land: $autosaved",
             )
         }
+
+    /**
+     * A failed closing write does not roll the committed revision back.
+     *
+     * The closing write repeats until the draft stops changing, so it can commit one
+     * repetition and fail on the next: the editor stays open, and the writer has to
+     * stay open too — the autosave of the text the user still sees has to be allowed
+     * to run.
+     *
+     * But the revisions the closing write ALREADY committed are in the store, and the
+     * write that is queued behind it carries an older snapshot. If the revision
+     * watermark went back to where it was before the close, that queued write would
+     * pass the check and put the older text back — over the text the closing write
+     * had just committed.
+     */
+    @Test
+    fun `a failed closing write does not roll the committed revision back`() =
+        runTest {
+            val autosaved = mutableListOf<ClosingDraft>()
+            val persisted = mutableListOf<ClosingDraft>()
+            val release = CompletableDeferred<Unit>()
+            var keystroke: (() -> Unit)? = null
+            var attempts = 0
+            val vm =
+                closingVm(
+                    autosaveBlock = { draft -> autosaved += draft },
+                    persistBlock = { draft ->
+                        attempts++
+                        when (attempts) {
+                            // The first repetition takes a moment, so the debounce fires
+                            // while it runs and its autosave queues behind the closing write.
+                            1 -> {
+                                release.await()
+                                persisted += draft
+                                Either.Right(Unit)
+                            }
+
+                            // The second repetition commits the newer text, and the user
+                            // types again while it runs.
+                            2 -> {
+                                keystroke?.invoke()
+                                persisted += draft
+                                Either.Right(Unit)
+                            }
+
+                            // The third repetition fails: the editor stays open.
+                            else -> {
+                                Either.Left(AppError.Persistence("boom", code = "test.write_failed"))
+                            }
+                        }
+                    },
+                )
+            advanceTimeBy(20L)
+            runCurrent()
+
+            vm.updateDraft { it.copy(title = "typed") }
+            // The closing write takes the lock and holds it.
+            val closing = backgroundScope.launch { vm.closeByWriting() }
+            runCurrent()
+
+            // The debounce fires now: the autosave queues behind the closing write and
+            // carries the older snapshot.
+            advanceTimeBy(50L)
+            runCurrent()
+            // The user types while the closing write is in flight.
+            vm.updateDraft { it.copy(title = "newer") }
+            keystroke = { vm.updateDraft { it.copy(title = "newest") } }
+
+            release.complete(Unit)
+            advanceTimeBy(50L)
+            runCurrent()
+            closing.join()
+
+            assertEquals(
+                listOf(ClosingDraft(title = "typed"), ClosingDraft(title = "newer")),
+                persisted.toList(),
+                "the closing write committed two repetitions; the third one failed",
+            )
+            assertTrue(
+                autosaved.none { it == ClosingDraft(title = "typed") },
+                "the queued autosave of the older snapshot does not land over the committed text: $autosaved",
+            )
+        }
 }
