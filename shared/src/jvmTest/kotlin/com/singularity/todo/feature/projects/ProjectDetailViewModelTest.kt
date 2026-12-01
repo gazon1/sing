@@ -2,6 +2,7 @@
 
 package com.singularity.todo.feature.projects
 
+import androidx.lifecycle.ViewModelStore
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeZoneProvider
@@ -21,6 +22,7 @@ import com.singularity.todo.feature.projects.presentation.FakePreferencesDataSto
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.state.ProjectBriefUiState
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
+import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -41,6 +43,8 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -146,6 +150,22 @@ class ProjectDetailViewModelTest {
         notificationsSettings: FakeNotificationsSettingsRepository = this.fakeNotificationSettings,
         recentEmojiStore: RecentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = scope),
         projectReview: ProjectReviewUseCase? = null,
+        /**
+         * The scope the ViewModel's own coroutines run on.
+         *
+         * Defaults to the test scope. The lifecycle test overrides it with a scope that
+         * carries its own `Job`, so destroying the ViewModel cancels that `Job` and not
+         * the test's scope.
+         */
+        vmScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
+        /**
+         * The scope the draft writer owns.
+         *
+         * The writer's write must outlive the ViewModel, so its scope is not the
+         * ViewModel's — the lifecycle test hands it the test's scope, which the
+         * ViewModel's teardown cannot cancel.
+         */
+        writerScope: CoroutineScope = scope,
     ): ProjectDetailViewModel {
         val vm =
             ProjectDetailViewModel(
@@ -169,7 +189,8 @@ class ProjectDetailViewModelTest {
                 recentEmojiStore = recentEmojiStore,
                 clock = FakeClock(TEST_NOW),
                 projectReview = projectReview,
-                scope = AutoCloseableCoroutineScope(scope.coroutineContext),
+                scope = vmScope,
+                draftWriter = ProjectDetailDraftWriter(writerScope),
             )
         return vm
     }
@@ -280,6 +301,10 @@ class ProjectDetailViewModelTest {
                     backgroundScope,
                     projectRepo = countingRepo,
                     updateProject = UpdateProjectUseCase(countingRepo, FakeClock(TEST_NOW)),
+                    // The writer's scope is the test's own scope — the shape of the
+                    // application scope in production: the ViewModel's teardown cannot
+                    // reach it, so the write it started lands.
+                    writerScope = this,
                 )
             advanceTimeBy(1_000)
             runCurrent()
@@ -290,6 +315,9 @@ class ProjectDetailViewModelTest {
             // Flush before the debounce window closes — the way the screen does on dispose.
             val updatesBeforeFlush = countingRepo.updateCalls
             vm.flushDraft()
+            // The write is started on the writer's scope; `runCurrent` runs what is
+            // scheduled now. No virtual time passes, so the restarted debounce
+            // collectors have not fired yet — the flush write is the only write.
             runCurrent()
             // Exactly one write for the whole flush: one read-modify-write, not two that can
             // interleave and drop one field of the pair.
@@ -301,6 +329,59 @@ class ProjectDetailViewModelTest {
 
             val stored = fakeProjectsRepo.store["p1"]
             assertNotNull(stored)
+            assertEquals("Renamed Project", stored.name)
+            assertEquals("<p>Edited description</p>", stored.description)
+        }
+
+    /**
+     * The write the disposal asks for outlives the ViewModel that asked for it.
+     *
+     * The disposal that flushes the draft is the same disposal that clears the ViewModel,
+     * so a write on the ViewModel's own scope is cancelled by the very ask that wanted
+     * it — the edit is thrown away by the navigation that was supposed to keep it (#3298).
+     *
+     * So the test destroys the ViewModel *immediately* after the flush, before the write
+     * could have landed, and then checks that both edited fields reached the repository.
+     */
+    @Test
+    fun `the flush write survives the destruction of the ViewModel`() =
+        runTest {
+            seedProject()
+            val countingRepo = CountingProjectsRepository(fakeProjectsRepo)
+            // The ViewModel's own scope carries its own `Job`: clearing the ViewModel
+            // cancels that `Job` and nothing else, so the write is not cancelled by the
+            // very teardown that asked for it.
+            val vmJob = SupervisorJob(requireNotNull(backgroundScope.coroutineContext[Job]))
+            val vm =
+                createVm(
+                    backgroundScope,
+                    projectRepo = countingRepo,
+                    updateProject = UpdateProjectUseCase(countingRepo, FakeClock(TEST_NOW)),
+                    vmScope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext + vmJob),
+                    // The writer's scope is the test's own scope — the shape of the
+                    // application scope in production: the ViewModel's teardown cannot
+                    // reach it, so the write it started lands.
+                    writerScope = this,
+                )
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue(vm.stateFlow.value is ProjectDetailUiState.Content)
+
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateDescription("<p>Edited description</p>"))
+            vm.flushDraft()
+
+            // The screen leaves in the same breath as the flush: the ViewModel is gone
+            // before the write could have landed.
+            ViewModelStore().apply {
+                put("project-detail", vm)
+                clear()
+            }
+
+            advanceUntilIdle()
+
+            val stored = fakeProjectsRepo.store["p1"]
+            assertNotNull(stored, "the flush write did not reach the repository at all")
             assertEquals("Renamed Project", stored.name)
             assertEquals("<p>Edited description</p>", stored.description)
         }

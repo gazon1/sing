@@ -2,6 +2,7 @@ package com.singularity.todo.core.di
 
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
+import com.singularity.todo.core.observability.crashReportingFailureHandler
 import com.singularity.todo.feature.ai.use_cases.ProjectReviewUseCase
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.data.DataStoreProjectsTreeSettingsRepository
@@ -15,6 +16,7 @@ import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
+import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectEditorViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeViewModel
@@ -90,6 +92,18 @@ fun projectsModule(): org.koin.core.module.Module =
                 // project detail screen down with it.
                 projectReview = getOptionalOrNull<ProjectReviewUseCase> { reportBrokenAi(it) },
                 crashReporter = get(),
+                draftWriter = get(),
+            )
+        }
+
+        // The writer that owns the write the project detail's disposal asks for.
+        //
+        // The scope is the writer's own and lives as long as the writer, so the write
+        // survives the screen that asked for it — and the ViewModel that would otherwise
+        // have owned it.
+        single {
+            ProjectDetailDraftWriter(
+                createBackgroundScope(crashReportingFailureHandler(get())),
             )
         }
 

@@ -104,7 +104,27 @@ class ProjectDetailViewModel(
      * is still a project detail screen.
      */
     private val projectReview: ProjectReviewUseCase? = null,
-    crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
+    /**
+     * The reporter the handled failures go to.
+     *
+     * Held, not just passed on: the flush write outlives the ViewModel, so its failure
+     * is reported from a scope this ViewModel does not own — and by then the event bus
+     * that would have told the user is closed. The report is what is left.
+     */
+    private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
+    /**
+     * The writer that owns the write the disposal asks for.
+     *
+     * The draft is flushed by the disposal that destroys this screen, so the write it
+     * starts cannot belong to the ViewModel's scope: the ViewModel is cleared by that
+     * same disposal, and the write would be cancelled by the very ask that wanted it
+     * (#3298). The writer's own scope owns it instead.
+     *
+     * Required, and not defaulted: a default would build a writer here that nothing
+     * owns and nobody cancels, and the ownership of that scope would be invisible at
+     * every other place that constructs the ViewModel.
+     */
+    private val draftWriter: ProjectDetailDraftWriter,
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<ProjectDetailUiState, ProjectDetailIntent.Domain, ProjectDetailUiEvent>(
         initialState = ProjectDetailUiState.Loading,
@@ -491,6 +511,10 @@ class ProjectDetailViewModel(
      *
      * Both fields go out as writes of the same row, exactly as the two debounced writes
      * did; a row has no write queue of its own to share between them.
+     *
+     * The write is started on the [draftWriter]'s own scope, not on this ViewModel's: the
+     * disposal that asks for the flush is the same disposal that clears the ViewModel, so
+     * a write on the ViewModel's scope would be cancelled by its own ask.
      */
     fun flushDraft() {
         val draft = draftState.current
@@ -506,10 +530,30 @@ class ProjectDetailViewModel(
         // One mutation for both fields: the use case persists via read-modify-write
         // (read current row → apply transform → write), so two independent `mutate` calls
         // would be two read-modify-write cycles that can interleave and drop one edit.
-        mutate { copy(name = name, description = description) }
+        draftWriter.write {
+            val result =
+                mutationMutex.withLock {
+                    updateProject(projectId) { project -> project.copy(name = name, description = description) }
+                }
+            result
+                .onSuccess { _lastEditedAt.value = clock.now() }
+                .onFailure { failure -> reportFlushFailure(failure) }
+        }
         // Restart the debounced collectors so a later edit debounces again rather than
         // being lost when the flush took the pending work over.
         startDebounceJobs()
+    }
+
+    /**
+     * Reports a flush write that failed.
+     *
+     * The screen is gone by the time the write fails — the user left, and the write
+     * outlived them — so there is nobody left to tell. The report is the only trace that
+     * the edit was lost, and an edit that is lost silently is the defect this whole path
+     * exists to prevent.
+     */
+    private fun reportFlushFailure(failure: Throwable) {
+        crashReporter.report(failure, FLUSH_FAILURE_ISSUE_KEY)
     }
 
     // ─── Intent dispatcher ─────────────────────────────────────────────────────
@@ -752,8 +796,9 @@ class ProjectDetailViewModel(
      */
     private fun mutate(transform: Project.() -> Project) {
         emitError("Update project failed", ProjectDetailUiEvent::ShowError) {
-            // Serialised read-modify-write: debounced edits, the disposal flush and any
-            // intent-driven update all land one at a time instead of racing on the row.
+            // Serialised read-modify-write: debounced edits and any intent-driven update
+            // land one at a time instead of racing on the row. The disposal flush takes
+            // the same lock, on the writer's own scope.
             mutationMutex.withLock {
                 updateProject(projectId, transform).also {
                     if (it.isSuccess) _lastEditedAt.value = clock.now()
@@ -787,5 +832,16 @@ class ProjectDetailViewModel(
                 }
             }
         }
+    }
+
+    private companion object {
+        /**
+         * The issue key a failed flush write is grouped under.
+         *
+         * Machine-shaped, like every key that goes off-device: a fixed literal, never
+         * derived from the failure's message or type. The write it names is the one the
+         * disposal asked for — the last edit of a project that was left behind.
+         */
+        const val FLUSH_FAILURE_ISSUE_KEY: String = "project.draft_flush_failed"
     }
 }
