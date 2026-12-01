@@ -218,6 +218,9 @@ class LinkPreviewCacheTest {
             val oldest = PreviewUrls.keyOf("HTTPS://Example.COM/0")
             cache.putImage(oldest, byteArrayOf(1))
             assertTrue(cache.imagePathOrNull(oldest) != null)
+            // The precondition: the file is on disk before the eviction, so the check
+            // below proves a deletion rather than a file that was never written.
+            assertTrue(files.exists(cache.imagePath(oldest)))
 
             val outcome = cache.put(preview("HTTPS://Example.COM/new", at = 10_000L))
 
@@ -249,6 +252,11 @@ class LinkPreviewCacheTest {
             }
             val oldest = PreviewUrls.keyOf("https://example.com/0")
             cache.putImage(oldest, byteArrayOf(2))
+            // The preconditions: both pictures are on disk before the eviction, so the
+            // checks below prove a deletion and a survival rather than a file that was
+            // never written.
+            assertTrue(files.exists(cache.imagePath(oldest)))
+            assertTrue(files.exists(cache.imagePath(kept)))
 
             val outcome = cache.put(preview("https://example.com/new", at = 10_000L))
 
@@ -286,6 +294,10 @@ class LinkPreviewCacheTest {
             val replaced = PreviewUrls.keyOf("https://example.com/a")
             cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/one.png"))
             cache.putImage(replaced, byteArrayOf(1))
+            // The precondition: the file is on disk before the replacement, so the check
+            // below proves a deletion rather than a file that was never written.
+            assertTrue(files.exists(cache.imagePath(replaced)))
+            assertTrue(files.exists(cache.imagePath(other)))
             // The page now names a different picture, so the old file goes.
             cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/two.png"))
 
