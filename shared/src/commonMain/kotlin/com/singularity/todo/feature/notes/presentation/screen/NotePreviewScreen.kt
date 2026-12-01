@@ -59,6 +59,7 @@ import com.mohamedrejeb.richeditor.annotation.ExperimentalRichTextApi
 import com.mohamedrejeb.richeditor.model.rememberRichTextState
 import com.mohamedrejeb.richeditor.ui.material3.RichText
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.linkpreview.LinkPreviewState
 import com.singularity.todo.core.links.InternalLinkSchemes
 import com.singularity.todo.core.platform.TimeConstants
 import com.singularity.todo.core.refresh.RefreshableContent
@@ -68,6 +69,7 @@ import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
 import com.singularity.todo.core.ui.detail.ConfirmationSheet
+import com.singularity.todo.core.ui.linkpreview.LinkPreview
 import com.singularity.todo.core.ui.text.SelectableTextGroup
 import com.singularity.todo.core.ui.text.rememberAppUriHandler
 import com.singularity.todo.feature.nav.NotesRoute
@@ -109,6 +111,7 @@ fun NotePreviewScreen(
 ) {
     val navigator = LocalNotesNavigator.current
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
+    val linkPreview by viewModel.linkPreview.collectAsStateWithLifecycle()
     val sheets = rememberOverlayState<NotePreviewSheet>()
 
     LaunchedEffect(route.noteId) {
@@ -117,12 +120,14 @@ fun NotePreviewScreen(
 
     NotePreviewScreenContent(
         state = state,
+        linkPreview = linkPreview,
         onBack = { navigator.back() },
         onEdit = { navigator.openEditor(route.noteId) },
         onDelete = { sheets.show(NotePreviewSheet.DeleteConfirm) },
         onBacklinksClick = { sheets.show(NotePreviewSheet.Backlinks) },
         onNavigateToNote = { navigator.openPreview(it) },
         onNavigateToTask = { navigator.openTask(it) },
+        onHideLinkPreview = { viewModel.onIntent(NotePreviewIntent.HideLinkPreview) },
     )
 
     // Delete confirmation sheet
@@ -168,6 +173,9 @@ fun NotePreviewScreenContent(
     onBacklinksClick: () -> Unit,
     onNavigateToNote: (NoteId) -> Unit,
     onNavigateToTask: (TaskId) -> Unit,
+    /** What the preview card shows; [LinkPreviewState.None] when the note has none. */
+    linkPreview: LinkPreviewState = LinkPreviewState.None,
+    onHideLinkPreview: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -299,6 +307,19 @@ fun NotePreviewScreenContent(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 onNavigateToNote = onNavigateToNote,
                                 onNavigateToTask = onNavigateToTask,
+                            )
+                        }
+
+                        // The preview of the note's first external link, under the body.
+                        //
+                        // The card is the shared one — the same component a task shows —
+                        // and it draws nothing while there is nothing to show, so it is
+                        // only placed when the note names an address at all.
+                        if (linkPreview != LinkPreviewState.None) {
+                            LinkPreview(
+                                state = linkPreview,
+                                onHide = onHideLinkPreview,
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
 
