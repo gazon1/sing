@@ -45,6 +45,22 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   the bridge recognises the replacement from the upstream's own movement: a value
   the upstream holds that it did not hold before, and that the field never pushed,
   is one the upstream wrote itself.
+- **A flush asked for on the way out is asked for by the component that owns the
+  field.** The bridge unbinds a handle when the field leaves the composition, and
+  Compose disposes in the reverse order of registration — a parent's `onDispose` runs
+  *after* its children's. A parent that flushes on the way out therefore flushes a
+  handle that is already unbound, and the flush does nothing. The component that owns
+  the field asks for it in its own disposal, registered *after* the field, so it is
+  disposed *before* it and the handle is still bound. The handle keeps its unbind:
+  a bound callback that outlives its field is the stale callback the unbind exists
+  to prevent.
+- **A write that has to outlive its ViewModel needs its own ownership.** A screen
+  that writes on the way out — a draft flushed as the page is left — writes from a
+  ViewModel that is being destroyed at that very moment. A write on the ViewModel's
+  own scope is cancelled with it, and the last edit never reaches the database. Such
+  a write runs on a scope that belongs to the write (`ProjectDetailDraftWriter`, the
+  same shape as `TaskDetailDraftWriter`), and the failure is reported through the
+  ViewModel's crash reporter, because the screen that would have shown it is gone.
 
 ## Consequences
 
@@ -63,6 +79,21 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
 - The recognition cannot tell an upstream that replaced the value with a text the
   field pushed *earlier* from an upstream that lags behind. The lagging case wins,
   the same trade-off the owned source solves with its count.
+- A flush that is asked for in a disposal is asked for by the field's owner. The
+  project detail's hero owns its two fields, so the hero asks for the flush when it
+  leaves the composition — and the page's own disposal asks the ViewModel for the
+  write. `ProjectHeroFlushTest` pins the order: the upstream in that test accepts a
+  delivery only while the composition is torn down, so a delivery there can only be
+  the flush the hero asked for.
+- The project detail's flush write runs on the writer's own scope, so it survives the
+  ViewModel's destruction. `the flush write survives the destruction of the ViewModel`
+  pins it: the ViewModel is closed right after the flush, and the repository still
+  receives both edited fields.
+- A write whose scope is not the ViewModel's does not order itself against the
+  ViewModel's other writes. The project detail's debounced write and its flushed write
+  can land in either order, and a screen that was reopened in between can be
+  overwritten by the older write. The same race exists between two debounced writes
+  and is not new here.
 
 ## Links
 

@@ -227,6 +227,33 @@ user cleared a field and navigated away, which is a far larger loss. The behavio
 pinned by `flushDeclinesWhenTheUpstreamNeverReceivedAPush`; a change to it has to change
 that test on purpose.
 
+### Who asks for the flush, and who owns the write
+
+A flush asked for *on the way out* — in a disposal — is asked for by the component that
+**owns the field**, not by the screen around it:
+
+```kotlin
+// In the component that renders the field, after the field was created:
+DisposableEffect(nameFlush) {
+    onDispose { nameFlush.flush() }
+}
+```
+
+Compose disposes in the **reverse order of registration**, and the bridge unbinds the
+handle when the field leaves the composition. A parent that flushes in its own
+`onDispose` therefore flushes a handle that is *already unbound*, and the flush does
+nothing — the bug is silent, because the parent looks like it flushed. The effect above
+is registered *after* the field, so it is disposed *before* it, while the handle is still
+bound. Do not "fix" this by removing the bridge's `unbind()`: the unbind is what keeps a
+stale callback from outliving its field.
+
+A screen that **writes on the way out** (a draft flushed as the page is left) writes from
+a ViewModel that is being destroyed at that moment. A write on the ViewModel's own scope
+is cancelled with it and the last edit never reaches the database. Such a write runs on a
+scope that belongs to the **write** — `ProjectDetailDraftWriter`, `TaskDetailDraftWriter` —
+and reports its failure through the ViewModel's crash reporter, because the screen that
+would have shown the failure is gone by then.
+
 ## 7. Testing
 
 | What | Where |
@@ -234,6 +261,8 @@ that test on purpose.
 | a filtering or validation rule | `shared/src/commonTest/kotlin/com/singularity/todo/core/ui/textfields/TextFieldTransformationsTest.kt` — pure functions |
 | a push/pull guard | `shared/src/commonTest/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridgeTest.kt` — pure functions |
 | the bridge as a composed field | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridgeUiTest.kt` |
+| a flush asked for on the way out | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/projects/presentation/screen/ProjectHeroFlushTest.kt` |
+| a write that outlives its ViewModel | `shared/src/jvmTest/kotlin/com/singularity/todo/feature/projects/ProjectDetailViewModelTest.kt` |
 | a screen's own field | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/` |
 
 **`shared` has no Compose test capability.** Compose UI tests live in `desktopApp/src/jvmTest`.
