@@ -2931,6 +2931,105 @@ open class FakeAttachmentRepository(
 
 // ─── NotesRepository ─────────────────────────────────────────────────────────
 
+/**
+ * The note a creation writes into the store.
+ *
+ * The counts describe the body that was written, the same rule the production
+ * write follows. One place, so two creations cannot drift apart.
+ *
+ * It lives outside the fake so the fake stays within its size budget.
+ */
+private fun fakeNote(
+    id: com.singularity.todo.feature.notes.NoteId,
+    userId: UserId,
+    title: String,
+    bodyMarkdown: String?,
+    bodyHtml: String?,
+    now: kotlin.time.Instant,
+    taskId: TaskId? = null,
+    outgoingLinks: List<String> = emptyList(),
+): com.singularity.todo.feature.notes.Note =
+    com.singularity.todo.feature.notes.Note(
+        id = id,
+        userId = userId,
+        title = title,
+        bodyMarkdown = bodyMarkdown,
+        bodyHtml = bodyHtml,
+        kind = com.singularity.todo.feature.notes.NoteKind.Plain,
+        wordCount =
+            bodyMarkdown
+                ?.split(Regex("\\s+"))
+                ?.count { it.isNotBlank() }
+                ?: 0,
+        charCount =
+            bodyMarkdown?.length
+                ?: 0,
+        taskId = taskId,
+        outgoingLinks = outgoingLinks,
+        createdAt = now,
+        updatedAt = now,
+    )
+
+/**
+ * Creates the daily note for [dateKey], or returns the existing one.
+ *
+ * It lives outside the fake so the fake stays within its size budget.
+ */
+private suspend fun fakeGetOrCreateDailyNote(
+    store: InMemoryStore<com.singularity.todo.feature.notes.Note>,
+    currentUser: ProfileAwareCurrentUser,
+    clock: Clock,
+    dateKey: String,
+    projectId: com.singularity.todo.feature.projects.domain.model.ProjectId?,
+    fromTemplateId: com.singularity.todo.feature.notes.NoteId?,
+): Result<com.singularity.todo.feature.notes.NoteId> =
+    runCatchingCancellable {
+        val uid = currentUser.scopedUserId.value
+        val existing =
+            store.state.value.values.firstOrNull {
+                it.userId == uid && it.kind == com.singularity.todo.feature.notes.NoteKind.Daily &&
+                    it.title == dateKey &&
+                    it.projectId == projectId && it.deletedAt == null
+            }
+        if (existing != null) return@runCatchingCancellable existing.id
+        val now = clock.now()
+        val newId =
+            com.singularity.todo.feature.notes
+                .NoteId(
+                    com.singularity.todo.core.ids
+                        .nextId(),
+                )
+        val template =
+            fromTemplateId?.let {
+                store.state.value.values
+                    .firstOrNull { n -> n.id == it && n.userId == uid }
+            }
+        val note =
+            com.singularity.todo.feature.notes.Note(
+                id = newId,
+                userId = uid,
+                title = dateKey,
+                bodyMarkdown = template?.bodyMarkdown,
+                bodyHtml = template?.bodyHtml,
+                kind = com.singularity.todo.feature.notes.NoteKind.Daily,
+                projectId = projectId,
+                color = template?.color,
+                wordCount =
+                    template
+                        ?.bodyMarkdown
+                        ?.split(Regex("\\s+"))
+                        ?.count { it.isNotBlank() }
+                        ?: 0,
+                charCount =
+                    template?.bodyMarkdown?.length
+                        ?: 0,
+                createdAt = now,
+                updatedAt = now,
+            )
+        store.upsert(note)
+        newId
+    }
+
 open class FakeNotesRepository(
     private val currentUser: ProfileAwareCurrentUser = FakeProfileAwareCurrentUser(),
     private val clock: Clock = FakeClock(),
@@ -3167,23 +3266,7 @@ open class FakeNotesRepository(
         return runCatchingCancellable {
             val uid = currentUser.scopedUserId.value
             val now = clock.now()
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = id,
-                    userId = uid,
-                    title = title,
-                    bodyMarkdown = bodyMarkdown,
-                    bodyHtml = bodyHtml,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
-                    wordCount =
-                        bodyMarkdown
-                            .split(Regex("\\s+"))
-                            .count { it.isNotBlank() },
-                    charCount = bodyMarkdown.length,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
+            store.upsert(fakeNote(id, uid, title, bodyMarkdown, bodyHtml, now))
             id
         }
     }
@@ -3199,20 +3282,7 @@ open class FakeNotesRepository(
                             .nextId(),
                     )
             val now = clock.now()
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = id,
-                    userId = uid,
-                    title = title,
-                    bodyMarkdown = null,
-                    bodyHtml = null,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
-                    wordCount = 0,
-                    charCount = 0,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
+            store.upsert(fakeNote(id, uid, title, null, null, now))
             id
         }
     }
@@ -3408,23 +3478,7 @@ open class FakeNotesRepository(
             val uid = currentUser.scopedUserId.value
             val now = clock.now()
             store.upsert(
-                com.singularity.todo.feature.notes.Note(
-                    id = id,
-                    userId = uid,
-                    title = title,
-                    bodyMarkdown = bodyMarkdown,
-                    bodyHtml = bodyHtml,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
-                    wordCount =
-                        bodyMarkdown
-                            .split(Regex("\\s+"))
-                            .count { it.isNotBlank() },
-                    charCount = bodyMarkdown.length,
-                    createdAt = now,
-                    updatedAt = now,
-                    taskId = taskId,
-                    outgoingLinks = outgoingLinks,
-                ),
+                fakeNote(id, uid, title, bodyMarkdown, bodyHtml, now, taskId, outgoingLinks),
             )
         }
     }
@@ -3530,52 +3584,7 @@ open class FakeNotesRepository(
         projectId: com.singularity.todo.feature.projects.domain.model.ProjectId?,
         fromTemplateId: com.singularity.todo.feature.notes.NoteId?,
     ): Result<com.singularity.todo.feature.notes.NoteId> =
-        runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            val existing =
-                store.state.value.values.firstOrNull {
-                    it.userId == uid && it.kind == com.singularity.todo.feature.notes.NoteKind.Daily &&
-                        it.title == dateKey &&
-                        it.projectId == projectId && it.deletedAt == null
-                }
-            if (existing != null) return@runCatchingCancellable existing.id
-            val now = clock.now()
-            val newId =
-                com.singularity.todo.feature.notes
-                    .NoteId(
-                        com.singularity.todo.core.ids
-                            .nextId(),
-                    )
-            val template =
-                fromTemplateId?.let {
-                    store.state.value.values
-                        .firstOrNull { n -> n.id == it && n.userId == uid }
-                }
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = newId,
-                    userId = uid,
-                    title = dateKey,
-                    bodyMarkdown = template?.bodyMarkdown,
-                    bodyHtml = template?.bodyHtml,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Daily,
-                    projectId = projectId,
-                    color = template?.color,
-                    wordCount =
-                        template
-                            ?.bodyMarkdown
-                            ?.split(Regex("\\s+"))
-                            ?.count { it.isNotBlank() }
-                            ?: 0,
-                    charCount =
-                        template?.bodyMarkdown?.length
-                            ?: 0,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
-            newId
-        }
+        fakeGetOrCreateDailyNote(store, currentUser, clock, dateKey, projectId, fromTemplateId)
 
     // ─── Task-logbook ───────────────────────────────────────────────────────────────
 
@@ -3695,27 +3704,7 @@ open class FakeNotesRepository(
         runCatchingCancellable {
             val uid = currentUser.scopedUserId.value
             val now = clock.now()
-            val note =
-                com.singularity.todo.feature.notes.Note(
-                    id = id,
-                    userId = uid,
-                    title = title,
-                    bodyMarkdown = bodyMarkdown,
-                    bodyHtml = bodyHtml,
-                    kind = com.singularity.todo.feature.notes.NoteKind.Plain,
-                    wordCount =
-                        bodyMarkdown
-                            ?.split(Regex("\\s+"))
-                            ?.count { it.isNotBlank() }
-                            ?: 0,
-                    charCount =
-                        bodyMarkdown?.length
-                            ?: 0,
-                    taskId = taskId,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note)
+            store.upsert(fakeNote(id, uid, title, bodyMarkdown, bodyHtml, now, taskId))
             id
         }
 }
