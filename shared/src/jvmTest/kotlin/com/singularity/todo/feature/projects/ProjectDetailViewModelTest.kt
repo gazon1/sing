@@ -312,13 +312,10 @@ class ProjectDetailViewModelTest {
 
             vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
             vm.onIntent(ProjectDetailIntent.Domain.UpdateDescription("<p>Edited description</p>"))
-            // Flush before the debounce window closes — the way the screen does on dispose.
+            // Flush before the debounce window closes — the way the screen does when the
+            // user navigates away. The flush is awaited: it returns when the write landed.
             val updatesBeforeFlush = countingRepo.updateCalls
             vm.flushDraft()
-            // The write is started on the writer's scope; `runCurrent` runs what is
-            // scheduled now. No virtual time passes, so the restarted debounce
-            // collectors have not fired yet — the flush write is the only write.
-            runCurrent()
             // Exactly one write for the whole flush: one read-modify-write, not two that can
             // interleave and drop one field of the pair.
             assertEquals(
@@ -369,7 +366,9 @@ class ProjectDetailViewModelTest {
 
             vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
             vm.onIntent(ProjectDetailIntent.Domain.UpdateDescription("<p>Edited description</p>"))
-            vm.flushDraft()
+            // The disposal cannot await the write — it is not a suspending context — so
+            // it asks for it and lets the writer's scope carry it out.
+            vm.flushDraftOnDispose()
 
             // The screen leaves in the same breath as the flush: the ViewModel is gone
             // before the write could have landed.
