@@ -1,0 +1,45 @@
++0.00s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++0.28s  openDrawer    OK    0.28s
++0.67s  tapTab(Statistics)    OK    0.67s
++0.67s  assertCurrentTab(Statistics)    OK    0.00s
++0.67s  awaitTag(shell_back_button)    OK    0.00s
++0.67s  awaitTag(shell_back_button)    OK    0.00s
++0.76s  awaitContentDescription(Add task)    OK    0.07s
++0.76s  assertCurrentTab(Today)    OK    0.00s
++0.76s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++1.23s  openDrawer    OK    0.48s
++1.46s  tapTab(Notes)    OK    0.70s
++1.46s  assertCurrentTab(Notes)    OK    0.00s
++1.46s  awaitTag(shell_back_button)    OK    0.00s
++1.46s  awaitTag(shell_back_button)    OK    0.00s
++1.49s  awaitContentDescription(Add task)    OK    0.03s
++1.49s  assertCurrentTab(Today)    OK    0.00s
++1.49s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++1.85s  openDrawer    OK    0.36s
++2.08s  tapTab(AI Chat)    OK    0.59s
++2.08s  assertCurrentTab(AI Chat)    OK    0.00s
++2.08s  awaitTag(shell_back_button)    OK    0.00s
++2.08s  awaitTag(shell_back_button)    OK    0.00s
++2.11s  awaitContentDescription(Add task)    OK    0.03s
++2.11s  assertCurrentTab(Today)    OK    0.00s
++2.11s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++2.56s  openDrawer    OK    0.45s
++2.72s  tapTab(Proposals)    OK    0.61s
++2.72s  assertCurrentTab(Proposals)    OK    0.00s
++2.72s  awaitTag(shell_back_button)    OK    0.00s
++2.72s  awaitTag(shell_back_button)    OK    0.00s
++2.75s  awaitContentDescription(Add task)    OK    0.03s
++2.75s  assertCurrentTab(Today)    OK    0.00s
++2.75s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++3.18s  openDrawer    OK    0.44s
++3.78s  tapTab(Search)    OK    1.03s
++3.78s  assertCurrentTab(Search)    OK    0.00s
++3.78s  awaitTag(shell_back_button)    OK    0.00s
++3.78s  awaitTag(shell_back_button)    OK    0.00s
++3.90s  awaitContentDescription(Add task)    OK    0.09s
++3.90s  assertCurrentTab(Today)    OK    0.00s
++3.90s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++4.37s  openDrawer    OK    0.47s
++4.51s  tapTab(Archive)    OK    0.61s
++4.51s  assertCurrentTab(Archive)    OK    0.00s
++9.51s  awaitTag(shell_back_button)    FAIL  5.00s  AssertionError: Tag 'shell_back_button' is not in the semantics tree.
