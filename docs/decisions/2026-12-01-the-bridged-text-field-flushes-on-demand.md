@@ -61,6 +61,54 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   a write runs on a scope that belongs to the write (`ProjectDetailDraftWriter`, the
   same shape as `TaskDetailDraftWriter`), and the failure is reported through the
   ViewModel's crash reporter, because the screen that would have shown it is gone.
+- **The flush that navigates is awaited.** A flush is not a "the write has started"
+  signal; it is the write's outcome. `flushDraft()` suspends until the write has
+  landed and returns `Result<Unit>`. A screen that leaves on the result leaves only
+  when the edit is in the repository; a screen that gets a failure stays, and the
+  failure is told to the user. The write still belongs to the writer — awaiting it
+  does not make the caller its owner, and a caller that is cancelled while it waits
+  does not cancel the write.
+- **One write mechanism.** The debounced edit and the explicit flush write through the
+  same path: one read-modify-write under one lock. A flush is one write — it waits
+  for the write that is already running instead of writing the same draft a second
+  time, and the debounce that wakes up after a flush does not write the draft the
+  flush has already written. The values a write carries are read *inside* the lock:
+  the writer's scope runs on a background dispatcher, so two writes can reach the lock
+  in an order that is not the order they were started in, and a snapshot taken before
+  the lock could land after a newer write and undo it.
+- **A write that was refused is not repeated behind the user's back.** The debounce
+  writes what changed; a value it already tried is not tried again, because the user
+  was told and a second attempt would only tell them twice. The explicit save and the
+  disposal are different: the user asked, and the disposal is the last chance the edit
+  has, so both try again.
+- **The screen says which fields take part in its submit.** The attachment annotation
+  edits its offsets only while the note is created, and shows the quoted words only
+  while it is created. A submit therefore flushes the fields that take part in it:
+  the quote and the offsets when the note is created, the note alone when it is
+  edited. A field that is not part of the form does not take part in the submit.
+
+### The project detail's draft
+
+The draft owns the text while the screen is open. The rules below are the contract
+between the field, the draft and the repository.
+
+- **Who owns the text.** The draft (`ProjectDetailDraftState`) owns the name and the
+  description from the first keystroke until the repository accepts them. The field
+  is a view of the draft; the repository holds the copy that survives the screen.
+- **Who may rewrite the upstream.** The repository may — a sync from another device, a
+  rename made on another screen. The draft takes such a rewrite only while it holds
+  no unsaved edits. A rewrite that arrives while the user is typing waits, and the
+  next write carries the user's text over it.
+- **What happens on conflict.** The user's unsaved edits win, on every path: a dirty
+  draft is never re-seeded.
+- **What the flush guarantees.** That the write has landed, or that it has not. The
+  result says which.
+- **What dispose does.** It asks for the write and does not wait: it is not a
+  suspending context, and the screen it tears down is the thing that asked. The write
+  belongs to the writer, so it lands whether or not the screen is still there.
+- **Who is responsible for the write completing.** The writer's scope. The ViewModel
+  starts the write and remembers it; the writer owns it; only the writer's scope can
+  cancel it.
 
 ## Consequences
 
@@ -89,6 +137,17 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   ViewModel's destruction. `the flush write survives the destruction of the ViewModel`
   pins it: the ViewModel is closed right after the flush, and the repository still
   receives both edited fields.
+- The project detail's flush is awaited, and the screen's back button navigates on the
+  result: the write lands before the screen goes, and a refused write keeps the user
+  on the screen with the failure told to them.
+- One flush is one write. The flush waits for the write that is already running, the
+  debounce that wakes up after it does not write the same draft again, and the
+  disposal that follows a flush does not write it a second time. The rules of the
+  matrix are pinned by `ProjectDetailDraftFlushTest`: the awaited flush, the flush
+  that meets the debounce, the disposal that follows it, the refused write, the edit
+  made after the flush, and the cancelled write.
+- A refused write is reported once and is not reported as a saved draft. The debounce
+  does not try the same value again; the explicit save and the disposal do.
 - A write whose scope is not the ViewModel's does not order itself against the
   ViewModel's other writes. The project detail's debounced write and its flushed write
   can land in either order, and a screen that was reopened in between can be

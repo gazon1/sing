@@ -254,6 +254,13 @@ scope that belongs to the **write** — `ProjectDetailDraftWriter`, `TaskDetailD
 and reports its failure through the ViewModel's crash reporter, because the screen that
 would have shown the failure is gone by then.
 
+A flush that a **navigation** asks for is not the same flush. A disposal cannot wait, but
+a navigation can: the flush suspends until the write has landed and returns
+`Result<Unit>`, and the screen leaves on the result — so the user leaves knowing the edit
+is in the repository, and stays (with the failure told to them) when it is not. Awaiting
+the write does not make the caller its owner: the write still belongs to the write's own
+scope, so a caller that is cancelled while it waits does not cancel the write.
+
 ## 7. Testing
 
 | What | Where |
@@ -263,6 +270,7 @@ would have shown the failure is gone by then.
 | the bridge as a composed field | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridgeUiTest.kt` |
 | a flush asked for on the way out | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/projects/presentation/screen/ProjectHeroFlushTest.kt` |
 | a write that outlives its ViewModel | `shared/src/jvmTest/kotlin/com/singularity/todo/feature/projects/ProjectDetailViewModelTest.kt` |
+| the flush's own rules (one flush = one write) | `shared/src/jvmTest/kotlin/com/singularity/todo/feature/projects/ProjectDetailDraftFlushTest.kt` |
 | a screen's own field | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/` |
 
 **`shared` has no Compose test capability.** Compose UI tests live in `desktopApp/src/jvmTest`.
