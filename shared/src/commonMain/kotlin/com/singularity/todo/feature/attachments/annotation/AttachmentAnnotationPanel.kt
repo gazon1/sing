@@ -291,10 +291,21 @@ private fun AnnotationEditorForm(
         )
         AnnotationEditorActions(
             onSave = {
-                startFlush.flush()
-                endFlush.flush()
-                quoteFlush.flush()
-                noteFlush.flush()
+                // The fields that take part in this submit.
+                //
+                // The offsets are editable only while the note is created, and the quoted
+                // words are shown only while it is created: an edit changes the words of
+                // the note, never what it points at. A field that is not part of the form
+                // does not take part in the submit — otherwise the API would allow the
+                // disabled fields to send data, and the contract of the form would be
+                // "four fields, of which two are ignored".
+                val fieldsInSubmit =
+                    if (isEditing) {
+                        listOf(noteFlush)
+                    } else {
+                        listOf(startFlush, endFlush, quoteFlush, noteFlush)
+                    }
+                fieldsInSubmit.forEach { it.flush() }
                 onIntent(AttachmentAnnotationIntent.SubmitEditor)
             },
             onCancel = { onIntent(AttachmentAnnotationIntent.CloseEditor) },
