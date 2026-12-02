@@ -1,7 +1,9 @@
 package com.singularity.todo.feature.projects.presentation.viewmodel
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
@@ -45,4 +47,17 @@ class ProjectDetailDraftWriter(
      * flush does not block, and the navigation does not wait for it.
      */
     fun write(block: suspend () -> Unit): Job = scope.launch { block() }
+
+    /**
+     * Starts [block] on the writer's own scope and hands back the running write.
+     *
+     * The [Deferred] is how a caller waits for a write it did not start: the screen that
+     * asks for the flush on the way out waits for the write the debounced edit already
+     * started, instead of writing the same draft a second time.
+     *
+     * Awaiting it does not make the caller an owner of it. The write belongs to the
+     * writer, so a caller that is cancelled while it waits — the screen that is torn
+     * down — does not cancel the write: the edit still lands.
+     */
+    fun <T> start(block: suspend () -> T): Deferred<T> = scope.async { block() }
 }

@@ -100,12 +100,17 @@ fun ProjectDetailContent(
     // child of this screen's ViewModel, so it dies with the disposal that asked for it.
     // The task detail screen flushes its draft the same way on dispose; the project
     // detail drafts are the same shape (name + description) and the same loss, so the
-    // flush lives here too.
+    // draft is written on dispose too.
+    //
+    // The write belongs to the ViewModel, not to this screen: it runs in a scope of its
+    // own so that it outlives the ViewModel's destruction, and it is the ViewModel that
+    // knows which values the last write carried — that is how the write here and the write
+    // the back button awaits do not happen twice.
     //
     // The hero's fields are owned text, so they take a flush handle: the handle pushes the
     // field's current text into the ViewModel immediately (the bridge's own push lands a
-    // beat later, on the next frame), and only then does the ViewModel flush its draft. That
-    // is what recovers an edit made before the bridge's first upstream push.
+    // beat later, on the next frame), and only then does the ViewModel write its draft.
+    // That is what recovers an edit made before the bridge's first upstream push.
     //
     // The handle is flushed by the hero itself, in the hero's own disposal: the bridge
     // unbinds a handle when the field leaves the composition, and this effect is registered
@@ -117,7 +122,7 @@ fun ProjectDetailContent(
     val descriptionFlush = remember { TextFieldFlush() }
     DisposableEffect(viewModel) {
         onDispose {
-            viewModel.flushDraft()
+            viewModel.flushDraftOnDispose()
         }
     }
 
@@ -128,7 +133,18 @@ fun ProjectDetailContent(
             ProjectDetailTopBar(
                 state = state,
                 actions = actions,
-                onBack = { nav.back() },
+                onBack = {
+                    // The save lands before the screen goes.
+                    //
+                    // The write outlives the screen, but a navigation that does not wait
+                    // for it leaves the user with an edit that may or may not have been
+                    // saved. Awaiting it makes the outcome known: the screen is left when
+                    // the write landed, and stays — with the failure told to the user —
+                    // when it did not.
+                    scope.launch {
+                        if (viewModel.flushDraft().isSuccess) nav.back()
+                    }
+                },
             )
         },
         bottomBar = {
