@@ -160,9 +160,10 @@ class TextFieldStateBridgeTest {
     fun pullIgnoresStaleEchoAfterManyLocalChanges() {
         // Bounded content-history guards can forget older pushed values; generation-based
         // tracking must still treat them as echoes when the upstream lags behind.
-        val pushed = buildMap {
-            for (i in 1..40) put("v$i", i.toLong())
-        }
+        val pushed =
+            buildMap {
+                for (i in 1..40) put("v$i", i.toLong())
+            }
         assertFalse(
             shouldPullExternalText(
                 externalText = "v1",

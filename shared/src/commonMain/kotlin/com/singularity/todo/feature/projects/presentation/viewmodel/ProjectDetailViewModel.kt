@@ -739,27 +739,27 @@ class ProjectDetailViewModel(
                 try {
                     last.await()
                     var latest = writerScope.draftWrite
-                if (latest != null && latest !== last && !latest.isCompleted) {
-                    latest.await()
-                    latest = writerScope.draftWrite
-                }
-                val current = writerScope.draftState.current
-                if (!current.isDirty) return@write
-                val currentValues = writerScope.draftValues(current)
-                if (
-                    latest != null &&
-                    latest.isCompleted &&
-                    !latest.isCancelled &&
-                    latest.getCompleted().let { it.result.isSuccess && it.values == currentValues }
-                ) {
-                    return@write
-                }
-                writerScope.draftWriteGeneration =
-                    writerScope.writeCoordinator?.nextGeneration()
-                        ?: (writerScope.draftWriteGeneration + 1)
-                val followUp = writerScope.draftWriter.start { writerScope.writeCurrentDraft() }
-                writerScope.draftWrite = followUp
-                followUp.await()
+                    if (latest != null && latest !== last && !latest.isCompleted) {
+                        latest.await()
+                        latest = writerScope.draftWrite
+                    }
+                    val current = writerScope.draftState.current
+                    if (!current.isDirty) return@write
+                    val currentValues = writerScope.draftValues(current)
+                    if (
+                        latest != null &&
+                        latest.isCompleted &&
+                        !latest.isCancelled &&
+                        latest.getCompleted().let { it.result.isSuccess && it.values == currentValues }
+                    ) {
+                        return@write
+                    }
+                    writerScope.draftWriteGeneration =
+                        writerScope.writeCoordinator?.nextGeneration()
+                            ?: (writerScope.draftWriteGeneration + 1)
+                    val followUp = writerScope.draftWriter.start { writerScope.writeCurrentDraft() }
+                    writerScope.draftWrite = followUp
+                    followUp.await()
                 } finally {
                     writerScope.disposeFollowUpScheduled = false
                 }
