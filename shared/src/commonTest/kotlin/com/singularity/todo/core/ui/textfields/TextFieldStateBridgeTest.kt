@@ -59,7 +59,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abc",
                 lastEmitted = "a",
                 currentText = "a",
-                pushedValues = listOf("abc", "a"),
+                pushedGenerationByValue = mapOf("abc" to 1L, "a" to 2L),
             ),
         )
     }
@@ -73,7 +73,7 @@ class TextFieldStateBridgeTest {
                 externalText = "rewritten",
                 lastEmitted = "a",
                 currentText = "a",
-                pushedValues = listOf("abc", "a"),
+                pushedGenerationByValue = mapOf("abc" to 1L, "a" to 2L),
             ),
         )
     }
@@ -87,7 +87,7 @@ class TextFieldStateBridgeTest {
                 externalText = "",
                 lastEmitted = "abc",
                 currentText = "abc",
-                pushedValues = listOf("abc"),
+                pushedGenerationByValue = mapOf("abc" to 1L),
             ),
         )
     }
@@ -103,7 +103,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abc",
                 lastEmitted = "abcd",
                 currentText = "abcd",
-                pushedValues = listOf("a", "ab", "abc"),
+                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
                 isDeliberateRewrite = true,
             ),
         )
@@ -117,7 +117,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abcd",
                 lastEmitted = "abcd",
                 currentText = "abcd",
-                pushedValues = listOf("abcd"),
+                pushedGenerationByValue = mapOf("abcd" to 1L),
                 isDeliberateRewrite = true,
             ),
         )
@@ -132,7 +132,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abc",
                 lastEmitted = "abcd",
                 currentText = "abcd",
-                pushedValues = listOf("a", "ab", "abc"),
+                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
             ),
         )
     }
@@ -157,6 +157,23 @@ class TextFieldStateBridgeTest {
     }
 
     @Test
+    fun pullIgnoresStaleEchoAfterManyLocalChanges() {
+        // Bounded content-history guards can forget older pushed values; generation-based
+        // tracking must still treat them as echoes when the upstream lags behind.
+        val pushed = buildMap {
+            for (i in 1..40) put("v$i", i.toLong())
+        }
+        assertFalse(
+            shouldPullExternalText(
+                externalText = "v1",
+                lastEmitted = "v40",
+                currentText = "v40",
+                pushedGenerationByValue = pushed,
+            ),
+        )
+    }
+
+    @Test
     fun flushPushesThePendingEditWhenTheUpstreamIsBehind() {
         // The upstream still holds the value before the last keystroke — the field pushed
         // it, the upstream has not applied it yet. The edit is pending, and it must go
@@ -165,7 +182,7 @@ class TextFieldStateBridgeTest {
             shouldFlushOnDispose(
                 fieldText = "abcd",
                 externalText = "abc",
-                pushedValues = listOf("a", "ab", "abc"),
+                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
             ),
         )
     }
@@ -179,7 +196,7 @@ class TextFieldStateBridgeTest {
             shouldFlushOnDispose(
                 fieldText = "abc",
                 externalText = "",
-                pushedValues = listOf("a", "ab"),
+                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L),
             ),
         )
     }
@@ -191,30 +208,27 @@ class TextFieldStateBridgeTest {
             shouldFlushOnDispose(
                 fieldText = "abc",
                 externalText = "abc",
-                pushedValues = listOf("a", "ab", "abc"),
+                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
             ),
         )
     }
 
     @Test
     fun flushDeclinesWhenTheUpstreamNeverReceivedAPush() {
-        // The accepted price of the flush, pinned.
+        // Content alone is ambiguous here: the upstream value was never pushed by this
+        // field, which can mean either "user typed first char before any push landed" or
+        // "upstream was replaced externally to the initial value". The dispose guard stays
+        // conservative and does not push.
         //
-        // The user typed one character and left in the same frame: the push is
-        // asynchronous, so the upstream never received *any* value from the field and
-        // holds something the field never pushed. The flush declines, and that one
-        // character is lost.
-        //
-        // The alternative — pushing on every dispose — would resurrect a discarded
-        // draft every time a user cleared a field and navigated away, which is a far
-        // larger loss than one character. The trade-off is accepted; this test is what
-        // "accepted" means: the behaviour is deliberate, not an accident, and a change
-        // to it has to change this test on purpose.
+        // Screens that must preserve a first unsaved character before an explicit
+        // write/navigation flush on demand while the handle is still bound
+        // (shouldFlushOnDemand / TextFieldFlush.flush). This test pins the conservative
+        // dispose guard, not acceptance of data loss on save/back paths.
         assertFalse(
             shouldFlushOnDispose(
                 fieldText = "a",
                 externalText = "",
-                pushedValues = emptyList(),
+                pushedGenerationByValue = emptyMap(),
             ),
         )
     }
@@ -267,7 +281,7 @@ class TextFieldStateBridgeTest {
             isStaticReplacementPending(
                 externalText = "",
                 lastExternalText = "abc",
-                pushedValues = listOf("abc"),
+                pushedGenerationByValue = mapOf("abc" to 1L),
             ),
         )
     }
@@ -280,7 +294,7 @@ class TextFieldStateBridgeTest {
             isStaticReplacementPending(
                 externalText = "abc",
                 lastExternalText = "",
-                pushedValues = listOf("abc"),
+                pushedGenerationByValue = mapOf("abc" to 1L),
             ),
         )
     }
@@ -293,7 +307,7 @@ class TextFieldStateBridgeTest {
             isStaticReplacementPending(
                 externalText = "abc",
                 lastExternalText = "abc",
-                pushedValues = listOf("abc"),
+                pushedGenerationByValue = mapOf("abc" to 1L),
             ),
         )
     }
@@ -311,7 +325,7 @@ class TextFieldStateBridgeTest {
                     isStaticReplacementPending(
                         externalText = "",
                         lastExternalText = "abc",
-                        pushedValues = listOf("abc"),
+                        pushedGenerationByValue = mapOf("abc" to 1L),
                     ),
             ),
         )

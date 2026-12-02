@@ -20,6 +20,7 @@ import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.ProjectCloseOutcome
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.model.ParentOption
@@ -126,6 +127,8 @@ class ProjectDetailViewModel(
      * every other place that constructs the ViewModel.
      */
     private val draftWriter: ProjectDetailDraftWriter,
+    /** Serializes project writes across ViewModels; null disables stale-write dropping. */
+    private val writeCoordinator: ProjectWriteCoordinator? = null,
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<ProjectDetailUiState, ProjectDetailIntent.Domain, ProjectDetailUiEvent>(
         initialState = ProjectDetailUiState.Loading,
@@ -481,6 +484,16 @@ class ProjectDetailViewModel(
      */
     private var draftWrite: Deferred<DraftWrite>? = null
 
+    /**
+     * Generation token for the last draft write intent started by this ViewModel.
+     * A newer generation invalidates older in-flight/stale writes for the same project
+     * when a [ProjectWriteCoordinator] is configured.
+     */
+    private var draftWriteGeneration: Long = 0L
+
+    /** At most one dispose follow-up waiting for an in-flight write. */
+    private var disposeFollowUpScheduled: Boolean = false
+
     init {
         startDebounceJobs()
     }
@@ -530,6 +543,7 @@ class ProjectDetailViewModel(
         // The write belongs to the writer, not to this ViewModel: the disposal that asks
         // for the flush is the same disposal that clears the ViewModel, and a write on the
         // ViewModel's scope would be cancelled by its own ask.
+        draftWriteGeneration = writeCoordinator?.nextGeneration() ?: (draftWriteGeneration + 1)
         val write = draftWriter.start { writeCurrentDraft() }
         draftWrite = write
         vmScope.launch {
@@ -558,8 +572,9 @@ class ProjectDetailViewModel(
             if (!draft.isDirty) {
                 return@withLock DraftWrite(values, Result.success(Unit))
             }
+            val generation = draftWriteGeneration
             val result =
-                updateProject(projectId) { project ->
+                updateProject(projectId, generation = generation) { project ->
                     project.copy(
                         name = values.name,
                         description = values.description ?: project.description,
@@ -683,6 +698,7 @@ class ProjectDetailViewModel(
      *   draft as it is now, so the draft has to be written again.
      */
     private suspend fun writeNewDraft(): Result<Unit>? {
+        draftWriteGeneration = writeCoordinator?.nextGeneration() ?: (draftWriteGeneration + 1)
         val write = draftWriter.start { writeCurrentDraft() }
         draftWrite = write
         val written = write.await()
@@ -713,8 +729,46 @@ class ProjectDetailViewModel(
             val written = last.getCompleted()
             if (written.result.isSuccess && written.values == values) return
         }
+        if (last != null && !last.isCompleted) {
+            // A write is already in flight. Keep at most one follow-up that waits for
+            // it and writes only if a newer revision is still dirty afterwards.
+            if (disposeFollowUpScheduled) return
+            disposeFollowUpScheduled = true
+            val writerScope = this
+            draftWriter.write {
+                try {
+                    last.await()
+                    var latest = writerScope.draftWrite
+                if (latest != null && latest !== last && !latest.isCompleted) {
+                    latest.await()
+                    latest = writerScope.draftWrite
+                }
+                val current = writerScope.draftState.current
+                if (!current.isDirty) return@write
+                val currentValues = writerScope.draftValues(current)
+                if (
+                    latest != null &&
+                    latest.isCompleted &&
+                    !latest.isCancelled &&
+                    latest.getCompleted().let { it.result.isSuccess && it.values == currentValues }
+                ) {
+                    return@write
+                }
+                writerScope.draftWriteGeneration =
+                    writerScope.writeCoordinator?.nextGeneration()
+                        ?: (writerScope.draftWriteGeneration + 1)
+                val followUp = writerScope.draftWriter.start { writerScope.writeCurrentDraft() }
+                writerScope.draftWrite = followUp
+                followUp.await()
+                } finally {
+                    writerScope.disposeFollowUpScheduled = false
+                }
+            }
+            return
+        }
         draftDebounceJob?.cancel()
         draftDebounceJob = null
+        draftWriteGeneration = writeCoordinator?.nextGeneration() ?: (draftWriteGeneration + 1)
         val write = draftWriter.start { writeCurrentDraft() }
         draftWrite = write
     }
@@ -986,7 +1040,9 @@ class ProjectDetailViewModel(
             // update land one at a time instead of racing on the row. The draft's write
             // takes the same lock, on the writer's own scope.
             mutationMutex.withLock {
-                updateProject(projectId, transform).also {
+                // User-intent mutations are serialized but not stale-dropped: dropping an
+                // explicit intent because another write won a race would lose user input.
+                updateProject(projectId, generation = null, transform = transform).also {
                     if (it.isSuccess) _lastEditedAt.value = clock.now()
                 }
             }

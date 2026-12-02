@@ -11,6 +11,7 @@ import com.singularity.todo.feature.projects.domain.ProjectsDomain
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.state.ProjectEditorIntent
 import com.singularity.todo.feature.projects.domain.usecase.CreateProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.FakePreferencesDataStore
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
@@ -53,7 +54,7 @@ class ProjectEditorViewModelTest {
     ) = ProjectEditorViewModel(
         projectId = projectId,
         createProject = CreateProjectUseCase(fakeProjectsRepo, Clock.System, fakeCurrentUser),
-        updateProject = UpdateProjectUseCase(fakeProjectsRepo, Clock.System),
+        updateProject = UpdateProjectUseCase(fakeProjectsRepo, Clock.System, ProjectWriteCoordinator()),
         projectsRepo = fakeProjectsRepo,
         recentEmojiStore = recentEmojiStore,
         scope = testScope(scope),

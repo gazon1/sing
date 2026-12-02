@@ -13,6 +13,7 @@ import com.singularity.todo.feature.projects.domain.port.ProjectsTreeSettingsRep
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.CreateProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
@@ -50,7 +51,8 @@ fun projectsModule(): org.koin.core.module.Module =
         // ─── Use Cases ─────────────────────────────────────────────────────
 
         factory { CreateProjectUseCase(get(), get(), get()) }
-        factoryOf(::UpdateProjectUseCase)
+        single { ProjectWriteCoordinator() }
+        factory { UpdateProjectUseCase(repo = get(), clock = get(), coordinator = get()) }
         factory { DeleteProjectUseCase(get<ProjectsRepository>(), get()) }
         factory { CloseProjectUseCase(get(), get(), get(), get()) }
 
@@ -93,6 +95,7 @@ fun projectsModule(): org.koin.core.module.Module =
                 projectReview = getOptionalOrNull<ProjectReviewUseCase> { reportBrokenAi(it) },
                 crashReporter = get(),
                 draftWriter = get(),
+                writeCoordinator = get(),
             )
         }
 

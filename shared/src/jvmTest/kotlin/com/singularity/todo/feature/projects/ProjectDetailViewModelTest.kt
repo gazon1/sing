@@ -17,6 +17,7 @@ import com.singularity.todo.feature.projects.domain.state.ProjectDetailIntent
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.FakePreferencesDataStore
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
@@ -145,7 +146,9 @@ class ProjectDetailViewModelTest {
         scope: CoroutineScope,
         taskRepo: TaskRepository = fakeTaskRepo,
         projectRepo: com.singularity.todo.feature.projects.domain.port.ProjectsRepository = fakeProjectsRepo,
-        updateProject: UpdateProjectUseCase = UpdateProjectUseCase(fakeProjectsRepo, FakeClock(TEST_NOW)),
+        writeCoordinator: ProjectWriteCoordinator? = null,
+        updateProject: UpdateProjectUseCase =
+            UpdateProjectUseCase(projectRepo, FakeClock(TEST_NOW), writeCoordinator),
         fakeProjectReminders: FakeProjectRemindersRepository = this.fakeProjectReminders,
         notificationsSettings: FakeNotificationsSettingsRepository = this.fakeNotificationSettings,
         recentEmojiStore: RecentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = scope),
@@ -191,6 +194,7 @@ class ProjectDetailViewModelTest {
                 projectReview = projectReview,
                 scope = vmScope,
                 draftWriter = ProjectDetailDraftWriter(writerScope),
+                writeCoordinator = writeCoordinator,
             )
         return vm
     }

@@ -11,6 +11,7 @@ import com.singularity.todo.feature.projects.domain.state.ProjectDetailIntent
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.FakePreferencesDataStore
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
@@ -28,10 +29,12 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -151,6 +154,7 @@ class ProjectDetailDraftFlushTest {
         scope: CoroutineScope,
         writerScope: CoroutineScope,
         vmScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
+        writeCoordinator: ProjectWriteCoordinator? = null,
     ): ProjectDetailViewModel {
         val vm =
             ProjectDetailViewModel(
@@ -166,7 +170,7 @@ class ProjectDetailDraftFlushTest {
                         clock = FakeClock(FLUSH_TEST_NOW),
                         unitOfWork = FakeUnitOfWork(),
                     ),
-                updateProject = UpdateProjectUseCase(fixture.countingRepo, FakeClock(FLUSH_TEST_NOW)),
+                updateProject = UpdateProjectUseCase(fixture.countingRepo, FakeClock(FLUSH_TEST_NOW), writeCoordinator),
                 updateTask = UpdateTaskUseCase(fixture.fakeTaskRepo, FakeClock(FLUSH_TEST_NOW)),
                 createTaskUseCase =
                     CreateTaskUseCase(
@@ -181,6 +185,7 @@ class ProjectDetailDraftFlushTest {
                 crashReporter = crashReporter,
                 scope = vmScope,
                 draftWriter = ProjectDetailDraftWriter(writerScope),
+                writeCoordinator = writeCoordinator,
             )
         // The baseline the draft is compared against. Seeded here rather than waited for
         // from the repository observer: the observer's identity flow does not settle under
@@ -235,6 +240,96 @@ class ProjectDetailDraftFlushTest {
 
             assertEquals(1, fixture.countingRepo.updateCalls, "the draft was written twice")
             assertEquals("Renamed Project", fixture.storedName())
+        }
+
+    @Test
+    fun `a stale old-VM draft write does not overwrite a newer write when coordinated`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val currentUser = FakeProfileAwareCurrentUser(dispatcher = dispatcher)
+            val baseRepo =
+                FakeProjectsRepository(
+                    currentUser = currentUser,
+                    clock = FakeClock(FLUSH_TEST_NOW),
+                ).also {
+                    it.seed(
+                        Project(
+                            id = PROJECT_ID,
+                            name = PROJECT_NAME,
+                            color = 0xFF2196F3.toInt(),
+                            description = null,
+                            icon = null,
+                            parentId = null,
+                            isDeleted = false,
+                            createdAt = FLUSH_TEST_NOW,
+                            updatedAt = FLUSH_TEST_NOW,
+                            userId = UserId("test-user"),
+                        ),
+                    )
+                }
+
+            val gate = CompletableDeferred<Unit>()
+            val gatedRepo =
+                object : ProjectsRepository by baseRepo {
+                    var updates = 0
+
+                    override suspend fun update(item: Project): Result<Project> {
+                        updates++
+                        if (updates == 1) gate.await()
+                        return baseRepo.update(item)
+                    }
+                }
+            val coordinator = ProjectWriteCoordinator()
+            val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
+
+            fun vmFor(repo: ProjectsRepository): ProjectDetailViewModel =
+                ProjectDetailViewModel(
+                    projectId = PROJECT_ID,
+                    projectRepo = repo,
+                    taskRepo = FakeTaskRepository(),
+                    tagGroupRepo = FakeTagGroupRepository(currentUser),
+                    deleteProject = DeleteProjectUseCase(baseRepo, FakeTaskRepository()),
+                    closeProject =
+                        CloseProjectUseCase(
+                            projectRepo = baseRepo,
+                            taskRepo = FakeTaskRepository(),
+                            clock = FakeClock(FLUSH_TEST_NOW),
+                            unitOfWork = FakeUnitOfWork(),
+                        ),
+                    updateProject = UpdateProjectUseCase(repo, FakeClock(FLUSH_TEST_NOW), coordinator),
+                    updateTask = UpdateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW)),
+                    createTaskUseCase =
+                        CreateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW), currentUser),
+                    projectReminders = FakeProjectRemindersRepository(),
+                    notificationsSettings = FakeNotificationsSettingsRepository(),
+                    recentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = backgroundScope),
+                    clock = FakeClock(FLUSH_TEST_NOW),
+                    crashReporter = crashReporter,
+                    scope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext),
+                    draftWriter = ProjectDetailDraftWriter(writerScope),
+                    writeCoordinator = coordinator,
+                )
+
+            val oldVm = vmFor(gatedRepo)
+            val newVm = vmFor(baseRepo)
+            oldVm.draftState.seed(PROJECT_NAME, "")
+            newVm.draftState.seed(PROJECT_NAME, "")
+            advanceUntilIdle()
+
+            oldVm.onIntent(ProjectDetailIntent.Domain.UpdateName("Old"))
+            val oldFlush = async { oldVm.flushDraft() }
+            advanceUntilIdle() // old write holds coordinator lock and waits on gate
+
+            newVm.onIntent(ProjectDetailIntent.Domain.UpdateName("New"))
+            val newFlush = async { newVm.flushDraft() }
+            advanceUntilIdle() // new write is blocked on coordinator lock
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue(oldFlush.await().isSuccess)
+            assertTrue(newFlush.await().isSuccess)
+            assertEquals("New", baseRepo.get(PROJECT_ID)?.name)
         }
 
     /**

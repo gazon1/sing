@@ -15,16 +15,6 @@ import com.singularity.todo.core.text.StaticText
 import com.singularity.todo.core.text.TextSource
 
 /**
- * The number of pushed values the bridge remembers.
- *
- * The history exists to recognise a *lagging* upstream — one that echoes a value the
- * field pushed a moment ago. A handful of values covers the window in which an
- * upstream can be behind, and the bound keeps a long typing session from growing the
- * list without end.
- */
-private const val RECENT_PUSH_LIMIT = 16
-
-/**
  * Decides whether an upstream value must overwrite the text a field currently holds.
  *
  * The upstream may lag behind what the user has already typed. A value the upstream
@@ -38,52 +28,35 @@ private const val RECENT_PUSH_LIMIT = 16
  * on the values the field handed out is what keeps the field's text and the upstream's
  * copy in agreement without fighting the user.
  *
- * The values the field handed out are two different things, and the difference matters:
+ * Push tracking is generation-based and unbounded within a field session: each local
+ * push records a generation for that value. A value the field ever pushed is treated as
+ * echo/lag (unless the upstream declares a rewrite) — this keeps the old safety tradeoff
+ * while avoiding the bounded content-history failure mode (>16 local changes).
  *
- * - The **last value the field held** — the text it displays right now, including the
- *   seed it started with. A field that was seeded and never edited handed out its
- *   seed, so an upstream that later clears its value is a change from outside the
- *   field and must be applied. A guard on the last *pushed* value would compare the
- *   cleared value against the empty string the field never pushed, call it an echo,
- *   and leave the stale text on screen.
- * - The **values the field pushed** — the texts it actually sent upstream. These are
- *   the echoes to recognise. A value the field pushed and then no longer holds is an
- *   upstream that is *behind*, not one that is rewriting: applying it would undo the
- *   user's most recent edit with a value the app already moved past.
- *
- * The trade-off this buys: an upstream that *deliberately* rewrites the field to a
- * value the field pushed earlier is not applied. The two cases are indistinguishable
- * from the field's side — both arrive as "a value I sent a moment ago" — and the
- * stale case is the one that destroys work, so it wins.
- *
- * The one way out is [isDeliberateRewrite]: an upstream that *knows* it is rewriting
- * says so, and the guard is lifted for that value. See [rememberBridgedTextFieldState]
- * for how the upstream says it.
+ * Trade-off for static sources: if upstream deliberately rewrites to a previously-pushed
+ * value, content alone cannot distinguish it from lag; owned sources resolve this via
+ * revision ([isDeliberateRewrite]).
  *
  * @param externalText the upstream value.
  * @param lastEmitted the last text the field held.
  * @param currentText the text the field currently holds.
- * @param pushedValues the texts the field pushed upstream, oldest first.
- * @param isDeliberateRewrite `true` when the upstream declared this value a rewrite
- *   rather than an echo. The echo guard does not apply to it; the only question left
- *   is whether the field already shows it.
+ * @param pushedGenerationByValue the latest push generation for each text the field pushed.
+ * @param isDeliberateRewrite `true` when the upstream declared this value a rewrite.
  * @return `true` when [externalText] must be written into the field.
  */
 internal fun shouldPullExternalText(
     externalText: String,
     lastEmitted: String,
     currentText: String,
-    pushedValues: List<String> = emptyList(),
+    pushedGenerationByValue: Map<String, Long> = emptyMap(),
     isDeliberateRewrite: Boolean = false,
 ): Boolean =
     if (isDeliberateRewrite) {
-        // A declared rewrite wins over whatever the field holds — but there is nothing to
-        // write when the field already shows that text.
         externalText != currentText
     } else {
         externalText != lastEmitted &&
             externalText != currentText &&
-            pushedValues.none { it == externalText }
+            externalText !in pushedGenerationByValue
     }
 
 /**
@@ -106,39 +79,37 @@ internal fun shouldPushFieldText(
 /**
  * Decides whether the field's text must be pushed when the field leaves the composition.
  *
- * Two conditions, and the second is the one that matters:
+ * Three states, and only one of them is pushed:
  *
- * - The upstream must not already hold the text — otherwise there is nothing to push.
- * - The upstream must be *behind*: its value must be one the field pushed. An upstream
- *   that changed from the outside — a discarded draft, a cleared query — is not behind,
- *   it is ahead, and the text on screen is the text that was discarded. Pushing it back
- *   would resurrect what the user threw away.
+ * - The upstream already holds the text — nothing to push.
+ * - The upstream is *behind*: its value is the last known upstream/pushed echo, so the
+ *   field is ahead and the edit must be preserved.
+ * - The upstream moved to a value the field never pushed and never held as an upstream
+ *   echo — a replacement from outside (discarded draft, cleared query). Pushing would
+ *   resurrect discarded text, so it must not happen.
  *
- * **The trade-off is accepted, and it is pinned by a test.** The price is one character
- * in the rarest case: a field whose upstream has received *no* push at all — the user
- * typed one character and left in the same frame — has an upstream value the field never
- * pushed, so the flush declines and that character is lost. The alternative is to push
- * on every dispose, which would resurrect a discarded draft every time a user cleared a
- * field and navigated away. The draft is worth more than the character, and the
- * character is recoverable by typing it again.
+ * A field whose upstream received no push yet has an upstream value the field never
+ * pushed. That case is ambiguous from content alone, so this guard stays conservative:
+ * it does not push. Screens that must preserve the very first unsaved character before
+ * a write/navigation use an explicit [TextFieldFlush] and call [shouldFlushOnDemand].
  *
  * @param fieldText the text the field currently holds.
  * @param externalText the upstream value.
- * @param pushedValues the texts the field pushed upstream, oldest first.
+ * @param pushedGenerationByValue the latest push generation for each text the field pushed.
  * @return `true` when the field's text must be pushed on the way out.
  */
 internal fun shouldFlushOnDispose(
     fieldText: String,
     externalText: String,
-    pushedValues: List<String>,
-): Boolean = shouldPushFieldText(fieldText, externalText) && externalText in pushedValues
+    pushedGenerationByValue: Map<String, Long>,
+): Boolean = shouldPushFieldText(fieldText, externalText) && externalText in pushedGenerationByValue
 
 /**
  * Decides whether a static upstream replaced the value and the field has not taken it yet.
  *
  * A static source carries no count of the replacements, so the replacement is recognised
- * from the upstream's own movement: the value the bridge last saw it hold, and the values
- * the field pushed.
+ * from the upstream's own movement: the value the bridge last saw it hold, and the
+ * generation-based push map.
  *
  * - **The upstream still holds what it held** → the field is *ahead*: what it holds is the
  *   pending edit, and the flush must send it.
@@ -154,14 +125,14 @@ internal fun shouldFlushOnDispose(
  *
  * @param externalText the upstream value.
  * @param lastExternalText the value the bridge last saw the upstream hold.
- * @param pushedValues the texts the field pushed upstream, oldest first.
+ * @param pushedGenerationByValue the latest push generation for each text the field pushed.
  * @return `true` when the upstream replaced the value and the field has not taken it yet.
  */
 internal fun isStaticReplacementPending(
     externalText: String,
     lastExternalText: String,
-    pushedValues: List<String>,
-): Boolean = externalText != lastExternalText && pushedValues.none { it == externalText }
+    pushedGenerationByValue: Map<String, Long>,
+): Boolean = externalText != lastExternalText && externalText !in pushedGenerationByValue
 
 /**
  * Decides whether a bridged field's text must be pushed upstream **now**.
@@ -210,14 +181,14 @@ internal fun shouldFlushOnDemand(
 class TextFieldFlush {
     private var action: (() -> Unit)? = null
 
-    /** Binds the bridge's push. */
+    /** Binds the bridge's push. A handle is owned by one field at a time. */
     internal fun bind(action: () -> Unit) {
         this.action = action
     }
 
-    /** Unbinds: the field left the composition, and there is nothing left to push. */
-    internal fun unbind() {
-        action = null
+    /** Unbinds this handle's action if it is still the one bound. */
+    internal fun unbind(action: () -> Unit) {
+        if (this.action === action) this.action = null
     }
 
     /** Pushes the field's current text upstream, if the upstream is behind. */
@@ -246,8 +217,14 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
      */
     var lastExternalText: String = initialText
 
-    /** The texts the field pushed upstream, oldest first, bounded. */
-    val pushedValues: MutableList<String> = mutableListOf()
+    /** Latest local push generation by text value. */
+    val pushedGenerationByValue: MutableMap<String, Long> = mutableMapOf()
+
+    /** Monotonic local push generation; used to order push/echo observations. */
+    var nextPushGeneration: Long = 0L
+
+    /** Generation of the latest upstream observation for values this field pushed. */
+    var lastObservedPushedGeneration: Long = -1L
 
     /**
      * The text of a replacement the field has not taken yet.
@@ -272,12 +249,17 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
      */
     var lastRevision: Long? = initialRevision
 
-    /** Records a text the field handed out, dropping the oldest when the bound is hit. */
-    fun recordPush(text: String) {
-        pushedValues += text
-        while (pushedValues.size > RECENT_PUSH_LIMIT) {
-            pushedValues.removeAt(0)
-        }
+    /** Records a text the field pushed upstream. */
+    fun recordPush(text: String): Long {
+        val generation = nextPushGeneration++
+        pushedGenerationByValue[text] = generation
+        return generation
+    }
+
+    /** Records that upstream was observed at [text]. */
+    fun recordObservedExternal(text: String) {
+        val generation = pushedGenerationByValue[text] ?: return
+        lastObservedPushedGeneration = maxOf(lastObservedPushedGeneration, generation)
     }
 
     /**
@@ -319,7 +301,7 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
             }
         }
         if (revision != null) return revision != lastRevision
-        return isStaticReplacementPending(externalText, lastExternalText, pushedValues)
+        return isStaticReplacementPending(externalText, lastExternalText, pushedGenerationByValue)
     }
 }
 
@@ -346,7 +328,20 @@ private fun pushFieldTextNow(
 ) {
     val text = state.text.toString()
     val rewritePending = history.isRewritePending(text, externalText, revision)
-    if (!shouldFlushOnDemand(text, externalText, rewritePending)) return
+    if (rewritePending) return
+
+    if (text == externalText) {
+        val pushedGeneration = history.pushedGenerationByValue[text]
+        val hasPendingLocalPush =
+            pushedGeneration != null && pushedGeneration > history.lastObservedPushedGeneration
+        if (!hasPendingLocalPush) return
+        history.lastEmitted = text
+        history.lastObservedPushedGeneration =
+            maxOf(history.lastObservedPushedGeneration, pushedGeneration)
+        onTextChanged(text)
+        return
+    }
+
     history.lastEmitted = text
     history.recordPush(text)
     onTextChanged(text)
@@ -494,8 +489,14 @@ private fun rememberBridgedTextFieldState(
                 // the field held, and the seed is one of them.
                 history.lastEmitted = text
                 if (!shouldPushFieldText(text, currentExternal)) return@collect
-                history.recordPush(text)
+                val generation = history.recordPush(text)
                 currentOnTextChanged(text)
+                // If upstream is already at this value, record the observation so a
+                // later on-demand flush can still detect a newer pending local edit.
+                if (currentExternal == text) {
+                    history.lastObservedPushedGeneration =
+                        maxOf(history.lastObservedPushedGeneration, generation)
+                }
             }
     }
 
@@ -515,12 +516,13 @@ private fun rememberBridgedTextFieldState(
                 externalText = externalText,
                 lastEmitted = history.lastEmitted,
                 currentText = state.text.toString(),
-                pushedValues = history.pushedValues,
+                pushedGenerationByValue = history.pushedGenerationByValue,
                 isDeliberateRewrite = isRewrite,
             )
         if (shouldPull) {
             state.setTextAndPlaceCursorAtEnd(externalText)
         }
+        history.recordObservedExternal(externalText)
         if (isRewrite) {
             history.pendingRewriteText = null
         }
@@ -545,28 +547,30 @@ private fun rememberBridgedTextFieldState(
                 )
             }
         }
-    SideEffect { flush?.bind(pushNow) }
 
-    // The last edit must not be lost when the field leaves the composition. The push above
-    // is asynchronous — the emission lands on the next frame — so a user who types and
-    // navigates away in the same frame leaves the upstream one character behind.
+    // The handle is bound to this field's push while this field owns it. The binding
+    // is keyed by the pair: a handle that changes is unbound from the old field before
+    // it is bound to the new one, and the disposal unbinds the exact handle that was
+    // bound. Binding in SideEffect would leave a replaced handle bound to a field that
+    // is still composed, and unbinding only by the current parameter would miss the
+    // handle that was replaced.
     //
-    // The flush is guarded by the upstream being *behind*: its value must be one the
-    // field pushed. An upstream that changed from the outside — a discarded draft, a
-    // cleared query — is not behind, it is ahead, and the text on screen is the text
-    // that was discarded. Pushing it back would resurrect what the user threw away.
-    //
-    // The price is one character in the rarest case: a field whose upstream has not
-    // received *any* push yet (the user typed one character and left in the same
-    // frame) has an upstream value the field never pushed, and the flush declines.
-    DisposableEffect(state) {
+    // The dispose push below is in the same effect so the handle stays bound until
+    // after that push: an owner that flushes on the way out does it from its own
+    // disposal, and Compose disposes children before parents — the field's effect
+    // runs after the owner's, so the handle must still be bound when the owner asks.
+    // A separate DisposableEffect(state) would have the same key lifetime, but keeping
+    // bind/push/unbind in one effect makes the ordering explicit.
+    DisposableEffect(state, flush) {
+        flush?.bind(pushNow)
         onDispose {
-            flush?.unbind()
             val text = state.text.toString()
             history.lastEmitted = text
-            if (!shouldFlushOnDispose(text, currentExternal, history.pushedValues)) return@onDispose
-            history.recordPush(text)
-            currentOnTextChanged(text)
+            if (shouldFlushOnDispose(text, currentExternal, history.pushedGenerationByValue)) {
+                history.recordPush(text)
+                currentOnTextChanged(text)
+            }
+            flush?.unbind(pushNow)
         }
     }
 

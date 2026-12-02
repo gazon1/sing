@@ -20,8 +20,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
+import com.singularity.todo.feature.nav.ProjectsRoute
 import com.singularity.todo.feature.projects.presentation.nav.LocalProjectsNavigator
-import com.singularity.todo.feature.projects.presentation.nav.PreviewProjectsNavigator
+import com.singularity.todo.feature.projects.presentation.nav.ProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
@@ -37,6 +38,7 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.helpers.ScreenWithOwners
 import com.singularity.todo.test.helpers.awaitTag
+import com.singularity.todo.test.helpers.clickTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,7 +118,10 @@ class ProjectDetailContentFlushTest {
             var visible by mutableStateOf(true)
             setContent {
                 if (visible) {
-                    CompositionLocalProvider(LocalProjectsNavigator provides PreviewProjectsNavigator()) {
+                    CompositionLocalProvider(LocalProjectsNavigator provides ProjectsNavigator(
+                        backStack = androidx.navigation3.runtime.NavBackStack(ProjectsRoute.List),
+                        onExitGraph = {},
+                    )) {
                         ScreenWithOwners {
                             ProjectDetailContent(viewModel = vm)
                         }
@@ -142,6 +147,85 @@ class ProjectDetailContentFlushTest {
             val stored = projectsRepo.observe(PROJECT_ID).filterNotNull().first()
             assertEquals("Original!", stored.name)
             assertEquals("Desc!", stored.description)
+        }
+
+    @Test
+    fun `back flushes last char and stays when repo refuses write`() =
+        runIsolatedComposeTest {
+            val now = Instant.parse("2026-12-01T12:00:00Z")
+            val dispatcher = Dispatchers.Unconfined
+            val currentUser = FakeProfileAwareCurrentUser(initialUserId = USER_ID, dispatcher = dispatcher)
+            val baseRepo =
+                FakeProjectsRepository(currentUser = currentUser).also { repo ->
+                    repo.seed(
+                        Project(
+                            id = PROJECT_ID,
+                            name = "Original",
+                            color = 0xFF2196F3.toInt(),
+                            description = "Desc",
+                            createdAt = now,
+                            updatedAt = now,
+                            userId = USER_ID,
+                        ),
+                    )
+                }
+            val failingRepo =
+                object : com.singularity.todo.feature.projects.domain.port.ProjectsRepository by baseRepo {
+                    override suspend fun update(item: Project): Result<Project> =
+                        Result.failure(IllegalStateException("repo refusal"))
+                }
+            val taskRepo = FakeTaskRepository()
+            val clock = FakeClock(now)
+            val vmJob = SupervisorJob()
+            val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
+            val vmScope = AutoCloseableCoroutineScope(SupervisorJob(vmJob) + dispatcher)
+            val vm =
+                ProjectDetailViewModel(
+                    projectId = PROJECT_ID,
+                    projectRepo = failingRepo,
+                    taskRepo = taskRepo,
+                    tagGroupRepo = FakeTagGroupRepository(currentUser),
+                    deleteProject = DeleteProjectUseCase(baseRepo, taskRepo),
+                    closeProject =
+                        CloseProjectUseCase(
+                            projectRepo = baseRepo,
+                            taskRepo = taskRepo,
+                            clock = clock,
+                            unitOfWork = FakeUnitOfWork(),
+                        ),
+                    updateProject = UpdateProjectUseCase(failingRepo, clock),
+                    updateTask = UpdateTaskUseCase(taskRepo, clock),
+                    createTaskUseCase = CreateTaskUseCase(taskRepo, clock, currentUser),
+                    projectReminders = FakeProjectRemindersRepository(),
+                    notificationsSettings = FakeNotificationsSettingsRepository(),
+                    recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
+                    clock = clock,
+                    scope = vmScope,
+                    draftWriter = ProjectDetailDraftWriter(writerScope),
+                )
+            var backCalls = 0
+            val nav = object : ProjectsNavigator(
+                backStack = androidx.navigation3.runtime.NavBackStack(ProjectsRoute.List),
+                onExitGraph = {},
+            ) {
+                override fun back() { backCalls++ }
+            }
+
+            setContent {
+                CompositionLocalProvider(LocalProjectsNavigator provides nav) {
+                    ScreenWithOwners {
+                        ProjectDetailContent(viewModel = vm)
+                    }
+                }
+            }
+
+            waitForIdle()
+            awaitTag(TestTags.PROJECT_DETAIL_NAME_INPUT).performTextInput("!")
+            clickTag(TestTags.TOP_BAR_BACK_BUTTON)
+            waitForIdle()
+
+            assertEquals(0, backCalls)
+            assertEquals("Original", baseRepo.observe(PROJECT_ID).filterNotNull().first().name)
         }
 
     private companion object {

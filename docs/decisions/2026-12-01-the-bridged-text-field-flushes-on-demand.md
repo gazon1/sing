@@ -41,10 +41,12 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   holds less than the upstream is behind: the upstream replaced the value and the
   field has not taken it yet, and pushing what the field holds would undo the
   replacement — a cleared draft comes back. An **owned** source declares the
-  replacement with its count of replacements; a **static** source has no count, so
-  the bridge recognises the replacement from the upstream's own movement: a value
-  the upstream holds that it did not hold before, and that the field never pushed,
-  is one the upstream wrote itself.
+  replacement with its revision; a **static** source has no revision, so the bridge
+  recognises replacement from the upstream's own movement and from a generation-based
+  push map (not a bounded content window). The static-source check is still
+  content/generation-based: if upstream deliberately rewrites to a previously-pushed
+  value, static sources cannot distinguish that from lag; such mutable
+  externally-rewritten sources should use [OwnedText]/revision.
 - **A flush asked for on the way out is asked for by the component that owns the
   field.** The bridge unbinds a handle when the field leaves the composition, and
   Compose disposes in the reverse order of registration — a parent's `onDispose` runs
@@ -72,15 +74,18 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   same path: one read-modify-write under one lock. A flush is one write — it waits
   for the write that is already running instead of writing the same draft a second
   time, and the debounce that wakes up after a flush does not write the draft the
-  flush has already written. The values a write carries are read *inside* the lock:
-  the writer's scope runs on a background dispatcher, so two writes can reach the lock
-  in an order that is not the order they were started in, and a snapshot taken before
-  the lock could land after a newer write and undo it.
+  flush has already written. Disposal keeps at most one follow-up write when an
+  in-flight write completes and a newer dirty revision remains. The values a write
+  carries are read *inside* the lock: the writer's scope runs on a background
+  dispatcher, so two writes can reach the lock in an order that is not the order they
+  were started in, and a snapshot taken before the lock could land after a newer
+  write and undo it.
 - **A write that was refused is not repeated behind the user's back.** The debounce
   writes what changed; a value it already tried is not tried again, because the user
-  was told and a second attempt would only tell them twice. The explicit save and the
-  disposal are different: the user asked, and the disposal is the last chance the edit
-  has, so both try again.
+  was told and a second attempt would only tell them twice. The explicit save
+  (`flushDraft()`/back) and disposal are different: the user asked, or disposal is the
+  last chance the edit has, so both try again. `flushDraft()` returns the write
+  outcome; UI back navigates only on success.
 - **The screen says which fields take part in its submit.** The attachment annotation
   edits its offsets only while the note is created, and shows the quoted words only
   while it is created. A submit therefore flushes the fields that take part in it:
@@ -148,11 +153,12 @@ between the field, the draft and the repository.
   made after the flush, and the cancelled write.
 - A refused write is reported once and is not reported as a saved draft. The debounce
   does not try the same value again; the explicit save and the disposal do.
-- A write whose scope is not the ViewModel's does not order itself against the
-  ViewModel's other writes. The project detail's debounced write and its flushed write
-  can land in either order, and a screen that was reopened in between can be
-  overwritten by the older write. The same race exists between two debounced writes
-  and is not new here.
+- Project writes going through `UpdateProjectUseCase` can be coordinated by an
+  app-scoped `ProjectWriteCoordinator` (per-project lock + generation). Snapshot/draft
+  writes pass a generation and are stale-dropped; explicit user-intent mutations are
+  serialized with `generation = null` so intent is not dropped. This covers coordinated
+  project-detail/editor/update paths, but it is not a repository-wide optimistic
+  version check for every possible project write path.
 
 ## Links
 

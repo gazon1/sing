@@ -136,11 +136,16 @@ fun ProjectDetailContent(
                 onBack = {
                     // The save lands before the screen goes.
                     //
-                    // The write outlives the screen, but a navigation that does not wait
-                    // for it leaves the user with an edit that may or may not have been
-                    // saved. Awaiting it makes the outcome known: the screen is left when
-                    // the write landed, and stays — with the failure told to the user —
-                    // when it did not.
+                    // The text lives in the field until the bridge pushes it upstream, and
+                    // the push is asynchronous — a keystroke in the same frame as the tap
+                    // is still in the field. Flush the fields into the draft first; only
+                    // then write the draft. The write outlives the screen, but a
+                    // navigation that does not wait for it leaves the user with an edit
+                    // that may or may not have been saved. Awaiting it makes the outcome
+                    // known: the screen is left when the write landed, and stays — with
+                    // the failure told to the user — when it did not.
+                    nameFlush.flush()
+                    descriptionFlush.flush()
                     scope.launch {
                         if (viewModel.flushDraft().isSuccess) nav.back()
                     }
