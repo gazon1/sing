@@ -89,7 +89,7 @@ private class CountingDraftRepository(private val delegate: FakeProjectsReposito
  * | ------------------------------------- | ------------------------------------------------ |
  * | last character + immediate save        | `ProjectHeroFlushTest` (the screen)               |
  * | external clear + immediate save        | `TextFieldStateBridgeUiTest` (the bridge)         |
- * | field removed from the composition     | `TextFieldBridgeLifecycleTest` (the bridge)       |
+ * | field removed from the composition     | `TextFieldStateBridgeUiTest` — *the last edit reaches the upstream when the field leaves the composition* |
  * | whole screen removed                   | `the flush write survives the destruction of the ViewModel` |
  * | flush simultaneous with the debounce   | `a flush that meets the debounce writes the draft once` |
  * | two fields of one object               | `flushing a dirty draft persists both edited fields in one update` |
