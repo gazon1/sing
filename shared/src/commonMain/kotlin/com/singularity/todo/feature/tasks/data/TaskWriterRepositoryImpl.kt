@@ -694,6 +694,38 @@ internal class TaskWriterRepositoryImpl(
         }
 
     /**
+     * Archives the whole series, in one transaction.
+     *
+     * The member set is read *inside* the write, so a member another writer adds
+     * between the read and the loop is archived with the rest — the snapshot class
+     * this decision closed for the detach, the merge and the series write, and the
+     * last place it was still open (#3280). Every member is written, so a series
+     * that returns success has no live member left behind.
+     *
+     * @return the ids that were archived.
+     */
+    suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                val members = seriesMembers(seriesId)
+                // The patch and the row commit together, and the undo has to put back
+                // exactly what went away, so the ids are collected as they are written.
+                val archived =
+                    members.map { member ->
+                        val ts = clock.now().toEpochMilliseconds()
+                        val rows = taskDao.softDeleteForUser(member.id.value, ts, uid.value)
+                        require(rows > 0) {
+                            "Task ${member.id.value} not found or not owned by current user"
+                        }
+                        enqueueFresh(member.id)
+                        member.id
+                    }
+                archived
+            }
+        }
+
+    /**
      * The merge: both series are read and written in one transaction, so the join
      * is made on the series as they stand now.
      */

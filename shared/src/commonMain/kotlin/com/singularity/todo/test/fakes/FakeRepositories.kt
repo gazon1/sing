@@ -1214,13 +1214,20 @@ open class FakeTaskRepository(
         createOverride?.let { return it }
         createCallOverride?.invoke(item.title)?.let { return it }
         return runCatchingCancellable {
-            TaskSeriesShape.requireRuleLivesInSeries(item)
-            val uid = currentUserId()
-            requireOwnedByCurrentUser(item, uid)
-            val written = item.copy(userId = uid)
-            store.upsert(written)
-            afterCreate?.invoke(written)
-            written
+            // Inside the write boundary, as `TaskRepositoryImpl.create` is inside its
+            // unit of work: the boundary serialises writers and restores the store
+            // when a write fails. A create that wrote around it would be a write the
+            // other boundaries cannot see — and a rollback would then take it away
+            // with the rows it was never part of.
+            writeBoundary.write {
+                TaskSeriesShape.requireRuleLivesInSeries(item)
+                val uid = currentUserId()
+                requireOwnedByCurrentUser(item, uid)
+                val written = item.copy(userId = uid)
+                store.upsert(written)
+                afterCreate?.invoke(written)
+                written
+            }
         }
     }
 
@@ -1470,6 +1477,29 @@ open class FakeTaskRepository(
     ): Result<Task> =
         runCatchingCancellable {
             writeBoundary.write { seriesMutations.detachFromSeries(taskId, decide) }
+        }
+
+    /**
+     * Archives the whole series inside one write boundary, as production archives it
+     * inside one transaction: the members are read *inside* the boundary, so a member
+     * another writer adds is archived with the rest, and a refused member fails the
+     * whole archive rather than leaving half of it written.
+     */
+    override suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> =
+        runCatchingCancellable {
+            writeBoundary.write {
+                val uid = currentUserId()
+                val members = seriesWrites.members(seriesId)
+                if (members.isEmpty()) {
+                    throw IllegalStateException("Series $seriesId has no members")
+                }
+                members.map { member ->
+                    store[member.id.value]?.takeIf { it.userId == uid }
+                        ?: throw IllegalArgumentException("Task not found or not owned: ${member.id.value}")
+                    store.upsert(member.copy(userId = uid, archivedAt = clock.now()))
+                    member.id
+                }
+            }
         }
 
     /**

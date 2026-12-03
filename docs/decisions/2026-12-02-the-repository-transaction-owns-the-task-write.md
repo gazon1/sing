@@ -287,10 +287,10 @@ guarantee (atomic commit) into the one the writers need (atomic read-modify-writ
   rule that differs from the one the persisted row carries. Every production caller writes
   the template into the series in the same transaction before it materialises it, so the
   refusal fires for a caller that lost the row — which is what the refusal is for. The
-  fake scopes its reads by the current user and does not re-stamp the row on `create` the
-  way production does, so a test that creates a row under another user id sees an empty
-  series; such a test gives the fake and the caller the same current user, the way
-  production hands both the same scope.
+  fake scopes its reads by the current user and stamps `create` the way production does, so
+  a test that creates a row under another user id gets that row refused rather than
+  stored — the same answer production gives, and the one this section lists among the
+  paths the fake holds to production's rule.
 - The fake is not *stronger* than production. Its detach refuses a task that is not
   there, or that belongs to another user — the same refusal production makes — so a test
   cannot pass on a fake that invents a row the database would not have.
@@ -657,7 +657,7 @@ has no read to go stale, so it is not in the class at all.
 | `togglePinned` | reads the row inside the transaction, writes the flipped flag | **at the boundary** (it reads through the DAO inside `UnitOfWork.write`) |
 | `softDelete`, `restore`, `complete`, `completeOccurrence`, `reopen`, `moveDueDate` | point `UPDATE` with the guard in SQL | **safe** — nothing is written back from a read |
 | `archiveCompletedTasks` (archive) | point `UPDATE` over the completed rows; the before/after diff is read inside the same transaction | **safe** |
-| `archiveSeries` (`UpdateTaskSeriesUseCase`) | one point `UPDATE` per member | **not covered — #3280 owns it** — no row is written back from a snapshot, but the *set* of members is read outside any transaction, so a member another writer adds between that read and the loop stays active while the call reports success; and a member whose `softDelete` fails is dropped from the result rather than failing the whole archive |
+| `archiveSeries` (`TaskRepository.archiveSeries`) | reads the members inside the write, archives each one | **at the boundary** — the member set is read inside the transaction that archives it, so a member another writer adds is archived with the rest and a refused member fails the whole archive; the ids that come back are the ids that were written |
 | `CompleteRecurringTaskUseCase` | a point `UPDATE` for the closed occurrence, a new row for the next one | **safe** — no existing row is written back from a snapshot; the rule, the anchor and the missed copies are derived from the occurrence the transaction re-read |
 | `MaterializeRecurringSeriesUseCase` | reads the members, plans the window and writes it | **at the boundary** — the plan is made inside the transaction that writes it, from the series as it stands at that moment |
 | `MaterializeRecurringSeriesUseCase.startSeries` | writes the row that becomes the template | **at the boundary** — the row is read inside the transaction that stamps the series id on it, and a row that already carries a series id is refused |
@@ -666,18 +666,20 @@ has no read to go stale, so it is not in the class at all.
 | `DetachTaskFromSeriesUseCase` | reads the task and the members **outside** the transaction, writes up to two whole rows | **at the boundary** — `detachFromSeries` reads the task and its members inside the transaction and writes the rows the decision names |
 | `MergeTaskSeriesUseCase` | reads two series **outside** the transaction, writes the merged batch whole | **at the boundary** — `mergeSeries` reads both series inside the transaction and writes the batch the decision names |
 
-#### What the table does **not** say
+#### The last one that was open
 
-Two rows above are not claims of safety, and reading the table as a completed audit would be
-reading more than it says.
+`archiveSeries` was the remaining gap under #3280, and this decision closes it rather than
+recording it. It used to read `getSeries` in the use case and then archive each member with
+its own write, so the *member set* was a snapshot taken outside a transaction: a member
+another writer added between that read and the loop stayed active although the call returned
+success, and a member whose `softDelete` failed was dropped from the returned ids instead of
+failing the archive.
 
-`archiveSeries` is the remaining gap, tracked under #3280: its *member set* is a snapshot
-taken outside a transaction, so a member added between that read and the loop is not
-archived although the call returns success, and a member whose own `softDelete` fails is
-dropped from the returned ids rather than failing the archive. That is the same snapshot
-class this decision closed for the detach, the merge and the series write, and it is not
-closed here — the issue's acceptance criteria name the archive explicitly, and this ADR
-records it as outstanding rather than as covered.
+Both are the same snapshot class this decision closed for the detach, the merge and the
+series write, so it is closed the same way — `TaskRepository.archiveSeries` reads the
+members inside the write and archives them there. The archive now reports success only when
+no live member is left behind, and the ids it returns are the ids it wrote. The use case
+keeps its signature and delegates.
 
 #### The ones that were not covered, and now are
 

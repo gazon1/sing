@@ -191,20 +191,13 @@ class UpdateTaskSeriesUseCase(
      * that was rebuilt from "the members of that id" would restore a series
      * that had meanwhile changed.
      *
-     * The archive is not one transaction: each member is archived by its own
-     * write, so a writer that changes the series in between is not lost — it is
-     * archived or it is not, and the series it left behind keeps its own
-     * members. The series-wide archive is tracked under #3280.
+     * The member set and the writes are one transaction, at the repository boundary:
+     * `TaskRepository.archiveSeries` reads the members inside the write, so a member
+     * another writer adds between the read and the loop is archived with the rest,
+     * and a member whose own write is refused fails the whole archive instead of
+     * being dropped from the answer. The ids that come back are the ids that were
+     * written. This was the last snapshot-membership gap (#3280); it is closed here
+     * rather than documented.
      */
-    suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> {
-        val members = repo.getSeries(seriesId)
-        if (members.isEmpty()) {
-            return Result.failure(IllegalStateException("Series $seriesId has no members"))
-        }
-        val archived = mutableListOf<TaskId>()
-        members.forEach { member ->
-            repo.softDelete(member.id).onSuccess { archived += member.id }
-        }
-        return Result.success(archived)
-    }
+    suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> = repo.archiveSeries(seriesId)
 }

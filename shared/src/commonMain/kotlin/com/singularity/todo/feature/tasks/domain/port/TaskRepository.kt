@@ -499,6 +499,20 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
     ): Result<Task>
 
     /**
+     * Archives every member of [seriesId] — in one transaction.
+     *
+     * The member set is read inside the write, so the set that is archived is the
+     * set the database holds at that moment: a member another writer added is
+     * archived with the rest, and a member whose own write is refused fails the
+     * whole archive rather than being dropped from the answer. The archive reports
+     * success only when no live member is left behind.
+     *
+     * @param seriesId the series to archive.
+     * @return the ids that were archived, so the undo can restore exactly them.
+     */
+    suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>>
+
+    /**
      * Makes two series one series — in one transaction.
      *
      * ## Why this exists

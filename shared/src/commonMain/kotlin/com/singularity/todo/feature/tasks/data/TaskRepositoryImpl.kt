@@ -432,6 +432,8 @@ class TaskRepositoryImpl(
         decide: (task: Task, members: List<Task>) -> List<Task>,
     ): Result<Task> = writer.detachFromSeries(taskId, decide)
 
+    override suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> = writer.archiveSeries(seriesId)
+
     override suspend fun mergeSeries(
         seriesId: TaskSeriesId,
         otherSeriesId: TaskSeriesId,

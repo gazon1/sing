@@ -177,6 +177,34 @@ class UpdateTaskSeriesUseCaseTest {
         }
 
     @Test
+    fun `archiving a series reads its members inside the write, so a member added first is archived`() =
+        runTest {
+            // The member set is read at the repository boundary, inside the write, not
+            // by this use case beforehand: a snapshot taken here would miss a member
+            // another writer adds between the read and the loop, and the archive would
+            // report success with that member still live (#3280).
+            val repo = repoFor(alice)
+            repo.seed(member("s1"))
+            // A member arrives on another connection before the archive runs.
+            repo.seed(member("s2"))
+            val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
+
+            val archived = useCase.archiveSeries(seriesId)
+            advanceUntilIdle()
+
+            assertEquals(
+                setOf("s1", "s2"),
+                archived.getOrNull()?.map { it.value }?.toSet(),
+                "every member the database held at the write is archived",
+            )
+            assertTrue(
+                repo.tasks.value.values
+                    .all { it.archivedAt != null },
+                "no live member is left behind by an archive that reported success",
+            )
+        }
+
+    @Test
     fun `archiving a series that is not there is a failure`() =
         runTest {
             val repo = repoFor(alice)
