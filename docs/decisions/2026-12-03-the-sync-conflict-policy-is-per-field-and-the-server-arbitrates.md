@@ -1,7 +1,7 @@
 ---
 title: "The sync conflict policy is per field and the server arbitrates"
 date: 2026-12-03
-status: open
+status: accepted
 tags: [sync, conflict, projects, coordinator, draft]
 ---
 
