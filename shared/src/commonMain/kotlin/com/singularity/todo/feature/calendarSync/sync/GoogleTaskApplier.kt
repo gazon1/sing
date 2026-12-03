@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.calendarSync.sync
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingResult
 import com.singularity.todo.core.ids.IdGenerator
 import com.singularity.todo.core.ids.UserId
@@ -274,15 +275,56 @@ class GoogleTaskApplier(
         merge: MergeResult,
         remote: GoogleEvent,
     ): ApplyResult {
-        if (!remote.isLive) return ApplyResult()
-        val edits = GoogleEventTaskMapper.editsFor(merge, remote, timeZone())
-        if (edits.isEmpty) return ApplyResult()
+        val edits = editsToApply(merge, remote) ?: return ApplyResult()
+        return when (val outcome = writeEdits(taskId, edits)) {
+            is WriteOutcome.Written -> {
+                // Only a move drags the reminders. Rescheduling on a rename would shift a
+                // notification by however many characters the new title happens to have.
+                val moved = if (edits.movesTime) moveReminders(outcome.before, outcome.after) else 0
+                ApplyResult(updated = 1, remindersMoved = moved)
+            }
 
-        // The transform runs inside the repository's write transaction, so it sees the
-        // row the database holds at the moment of the write. The before/after pair is the
-        // one that was actually written — and it is captured here, not read again, because
-        // a second read could observe a later writer and move the reminders by the wrong
-        // delta.
+            is WriteOutcome.Failed -> {
+                logger.w(outcome.error) {
+                    "Could not apply Google change to task $taskId"
+                }
+                ApplyResult(failed = 1)
+            }
+
+            WriteOutcome.NotFound, WriteOutcome.Unchanged -> {
+                ApplyResult()
+            }
+        }
+    }
+
+    /**
+     * The edits the merge asks for, or null when there is nothing to write.
+     *
+     * An event that is no longer live and a merge that decided nothing for the task
+     * are the same case: there is nothing left to write to.
+     */
+    private fun editsToApply(
+        merge: MergeResult,
+        remote: GoogleEvent,
+    ): GoogleEventTaskMapper.TaskEdits? {
+        if (!remote.isLive) return null
+        val edits = GoogleEventTaskMapper.editsFor(merge, remote, timeZone())
+        return edits.takeIf { !it.isEmpty }
+    }
+
+    /**
+     * The write of the edits to the task, and what it did.
+     *
+     * The transform runs inside the repository's write transaction, so it sees the
+     * row the database holds at the moment of the write. The before/after pair is the
+     * one that was actually written — and it is captured here, not read again, because
+     * a second read could observe a later writer and move the reminders by the wrong
+     * delta.
+     */
+    private suspend fun writeEdits(
+        taskId: TaskId,
+        edits: GoogleEventTaskMapper.TaskEdits,
+    ): WriteOutcome {
         var before: Task? = null
         var after: Task? = null
         val written =
@@ -302,21 +344,42 @@ class GoogleTaskApplier(
             // "nothing left to write to" case as a deleted task seen up front — the
             // engine will notice on the next pass, and counting it as a failed write
             // would make a normal deletion look like a sync error.
-            if (error is com.singularity.todo.core.error.AppError.NotFound) {
-                return ApplyResult()
+            return if (error is AppError.NotFound) {
+                WriteOutcome.NotFound
+            } else {
+                WriteOutcome.Failed(error)
             }
-            logger.w(error) {
-                "Could not apply Google change to task $taskId"
-            }
-            return ApplyResult(failed = 1)
         }
+        val beforeTask = before
+        val afterTask = after
+        return if (beforeTask == null || afterTask == null) {
+            WriteOutcome.Unchanged
+        } else {
+            WriteOutcome.Written(beforeTask, afterTask)
+        }
+    }
 
-        val beforeTask = before ?: return ApplyResult()
-        val afterTask = after ?: return ApplyResult()
-        // Only a move drags the reminders. Rescheduling on a rename would shift a
-        // notification by however many characters the new title happens to have.
-        val moved = if (edits.movesTime) moveReminders(beforeTask, afterTask) else 0
-        return ApplyResult(updated = 1, remindersMoved = moved)
+    /**
+     * What one write of the remote change to a task did.
+     *
+     * The four cases are the four answers the caller has to tell apart: the row
+     * was rewritten, the row was not there any more, the write was refused, or
+     * the merge did not change the row. They are a type rather than a set of
+     * early exits, so the answer reaches the caller as one value.
+     */
+    private sealed interface WriteOutcome {
+        /** The row was rewritten: [before] is what it was, [after] what it is. */
+        data class Written(val before: Task, val after: Task) : WriteOutcome
+
+        /** The task was not there any more — there was nothing left to write to. */
+        data object NotFound : WriteOutcome
+
+        /** The write was refused. The cause is nullable because a failed
+         * `Result` may carry no cause at all. */
+        data class Failed(val error: Throwable?) : WriteOutcome
+
+        /** The merge did not change the row, so nothing was written. */
+        data object Unchanged : WriteOutcome
     }
 
     /**
