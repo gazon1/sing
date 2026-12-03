@@ -66,15 +66,18 @@ internal class FakeTaskSeriesWrites(
                 // row of the batch: `isOneSeries` answers true for a batch that
                 // carries no series id at all, so it alone would let a caller align
                 // unrelated standalone tasks to one of them.
-                require(TaskSeriesShape.seriesIdOf(tasks) != null) {
-                    "A work source was given for a batch that is not a series"
-                }
-                // The source has to belong to *this series*, not necessarily to the
-                // batch: an occurrence-only edit answers with one row and is still
-                // aligned to the series' canonical work, which is a row of the same
-                // series that the decision did not name.
-                require(workSource.seriesId != null && workSource.seriesId == TaskSeriesShape.seriesIdOf(tasks)) {
-                    "The work source ${workSource.id} does not belong to this series"
+                val seriesId =
+                    TaskSeriesShape.seriesIdOf(tasks)
+                        ?: throw IllegalArgumentException("A work source was given for a batch that is not a series")
+                // Membership is established against the store, not against the
+                // `seriesId` a caller put on the object: a caller can copy any row and
+                // give it this series' id, and the fake must refuse what production
+                // refuses.
+                require(
+                    holdsInSeries(seriesId, workSource) ||
+                        tasks.any { it.id == workSource.id },
+                ) {
+                    "The work source ${workSource.id} is not a row of series $seriesId"
                 }
                 TaskSeriesInvariants.alignedTo(tasks, workSource)
             } else {
@@ -107,6 +110,17 @@ internal class FakeTaskSeriesWrites(
         // `writeSeriesBatch` returns the rows it wrote, not the rows it was handed.
         written.firstOrNull()?.let { realign(it) }
         return written
+    }
+
+    /** Whether the store holds [member] in [seriesId] — the fake's membership check. */
+    private suspend fun holdsInSeries(
+        seriesId: TaskSeriesId,
+        member: Task,
+    ): Boolean {
+        val uid = currentUserId()
+        return store
+            .values()
+            .any { it.userId == uid && it.seriesId == seriesId && it.id == member.id }
     }
 
     /**
