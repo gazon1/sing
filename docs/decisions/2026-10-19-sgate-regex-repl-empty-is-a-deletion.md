@@ -1,8 +1,7 @@
 ---
 title: "An empty regex replacement is a deletion, and sgate refused to import because of it"
 date: 2026-10-19
-status: open
-review-by: 2026-12-01
+status: accepted
 tags: ["tooling", "python", "ci", "gates"]
 ---
 
@@ -122,3 +121,21 @@ in a test rather than in CI.
 - `scripts/tests/test_sgate_controls.py` — regression tests
 - `docs/decisions/2026-10-06-a-gate-that-lies-is-worse-than-no-gate.md` — the rule this broke
 - `docs/decisions/2026-10-07-android-maintenance-needs-a-ci-gate.md` — the same shape seen from the other end
+
+## Resolution (accepted)
+
+Resolved 2026-12-03: the fix is in the tree and the registry assembles.
+
+Verified:
+
+- `scripts/src/sgate/controls.py:74` declares `repl: str | None = None`, and line 99
+  rejects only the unset case: `if self.kind == "regex" and self.repl is None:` raises
+  `ValueError("edit 'regex' needs 'repl')`. A declaration that forgot the replacement
+  still raises; a declaration that says `repl=''` constructs.
+- The comments at lines 21-22 and 93-95 spell out the distinction the fix rests on:
+  an empty replacement is a deletion (`re.sub(pattern, '', ...)`), not an omission.
+- The second half — the test that would have caught it — is live:
+  `scripts/tests/test_sgate_controls.py:37` imports `GATE_CONTROLS` from
+  `sgate.commands._registry` and asserts the registry assembles (lines 144-146). A
+  single invalid `Edit` declaration fails the import, so the gate surface cannot
+  silently die again.
