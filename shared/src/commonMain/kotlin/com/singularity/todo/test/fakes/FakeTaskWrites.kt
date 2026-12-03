@@ -4,6 +4,7 @@ import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
+import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -139,6 +140,11 @@ internal class FakeTaskWrites(
             require(updated.id == id) {
                 "A task update cannot change the addressed task ID: $id -> ${updated.id}"
             }
+            // The same refusal the production repository makes: a generic update
+            // edits a row, it does not move it between series. A rule checked in
+            // the fake and not in production is a rule the tests do not hold the
+            // production code to.
+            TaskSeriesDecisions.requireMembershipUnchanged(current, updated)
             requireOwnedByCurrentUser(updated, uid)
             TaskSeriesShape.requireRuleLivesInSeries(updated)
             if (updated == current) return@write current

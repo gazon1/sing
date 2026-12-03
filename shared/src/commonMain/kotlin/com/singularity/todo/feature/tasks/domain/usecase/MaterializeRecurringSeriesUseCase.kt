@@ -189,16 +189,8 @@ class MaterializeRecurringSeriesUseCase(
                 // is, not as the caller last saw it.
                 val current =
                     repo
-                        .updateWith(task.id) { row ->
-                            // A row that already carries a series id is another writer's
-                            // series: the row is not turned into a second one.
-                            if (row.seriesId != null) {
-                                throw IllegalStateException(
-                                    "Task ${task.id} is already in a series: ${row.seriesId}",
-                                )
-                            }
-                            row.copy(seriesId = seriesId, recurrence = rule, updatedAt = clock.now())
-                        }.getOrThrow()
+                        .startRecurringSeries(task.id, seriesId, rule)
+                        .getOrThrow()
                 // The materialisation is planned from the row that was written, not
                 // from the caller's copy of it: the plan belongs to the row the
                 // database holds.

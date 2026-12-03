@@ -421,6 +421,15 @@ class TaskRepositoryImpl(
         decide: (task: Task, members: List<Task>) -> List<Task>,
     ): Result<List<Task>> = writer.updateTaskOrSeries(taskId, then, decide)
 
+    override suspend fun startRecurringSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        rule: RecurrenceSpec,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writer.startRecurringSeries(taskId, seriesId, rule)
+        }
+
     override suspend fun adoptIntoSeries(
         taskId: TaskId,
         seriesId: TaskSeriesId,

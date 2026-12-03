@@ -15,6 +15,7 @@ import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesInvariants
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
@@ -137,6 +138,12 @@ internal class TaskWriterRepositoryImpl(
                 require(updated.id == id) {
                     "A task update cannot change the addressed task ID: $id -> ${updated.id}"
                 }
+                // The membership of a row is not an edit of that row: it is a
+                // change of the series, and the series operations are the ones
+                // that decide on it. A row that left its series through this
+                // write would leave the rest of the series behind without a
+                // decision — a series of one that the database cannot explain.
+                TaskSeriesDecisions.requireMembershipUnchanged(current, updated)
                 if (updated == current) return@write current
                 val written = writeTask(updated)
                 // The patch is enqueued here, in the transaction that wrote the row:
@@ -144,6 +151,52 @@ internal class TaskWriterRepositoryImpl(
                 enqueueFresh(written.id)
                 written
             }
+        }
+
+    /**
+     * The start of a recurring series: a row that stands alone becomes the first
+     * member of a new series and carries the rule the series repeats by.
+     *
+     * This is an operation of its own because the generic update refuses to
+     * change the membership of a row: a membership change is a change of the
+     * series, and the series operations read the series inside the transaction
+     * and decide on it as a whole (see
+     * [TaskSeriesDecisions.requireMembershipUnchanged]).
+     *
+     * The row is read inside the transaction that writes it, so the decision is
+     * made on the row as the database holds it *now*. A row that already carries
+     * a series id is another writer's series — it is refused, and the refusal
+     * is the write: two series around one row are two stories about one piece
+     * of work.
+     */
+    suspend fun startRecurringSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        rule: RecurrenceSpec,
+    ): Task =
+        unitOfWork.write {
+            val uid = currentUser.scopedUserId.value
+            val current =
+                taskDao.freshTask(taskId.value, uid)
+                    ?: throw AppError.NotFound("Task $taskId not found", code = "task.not_found")
+            val held = current.seriesId
+            if (held != null) {
+                throw IllegalStateException(
+                    "Task ${taskId.value} is already in a series: ${held.value}",
+                )
+            }
+            val started =
+                writeTask(
+                    current.copy(
+                        seriesId = seriesId,
+                        recurrence = rule,
+                        updatedAt = clock.now(),
+                    ),
+                )
+            // The patch is enqueued here, in the transaction that wrote the row:
+            // the row and the patch that describes it commit together.
+            enqueueFresh(started.id)
+            started
         }
 
     /**

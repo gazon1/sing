@@ -113,6 +113,7 @@ import com.singularity.todo.feature.tags.domain.model.TagGroupId
 import com.singularity.todo.feature.tags.domain.model.UpdateTagGroupInput
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -1032,7 +1033,7 @@ open class FakeTaskRepository(
     private val seriesWrites = FakeTaskSeriesWrites(store, writeBoundary, { currentUserId() }, clock)
 
     /** The multi-row mutations this repository makes inside its write. */
-    private val seriesMutations = FakeTaskSeriesMutations(store, seriesWrites) { currentUserId() }
+    private val seriesMutations = FakeTaskSeriesMutations(store, seriesWrites, { currentUserId() }, clock)
 
     private val tagWrites = FakeTaskTagWrites(store, seriesWrites) { currentUserId() }
 
@@ -1360,6 +1361,23 @@ open class FakeTaskRepository(
     ): Result<Task> =
         runCatchingCancellable {
             writeBoundary.write { seriesMutations.adoptIntoSeries(taskId, seriesId, then) }
+        }
+
+    /**
+     * The start of a recurring series: a row that stands alone becomes the first
+     * member of a new series.
+     *
+     * The same critical section the production repository runs it in, and the
+     * same refusal: a row that already carries a series id is another writer's
+     * series.
+     */
+    override suspend fun startRecurringSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        rule: RecurrenceSpec,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.startRecurringSeries(taskId, seriesId, rule) }
         }
 
     /**

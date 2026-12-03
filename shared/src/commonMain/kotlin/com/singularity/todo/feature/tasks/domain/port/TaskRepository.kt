@@ -5,6 +5,7 @@ import com.singularity.todo.core.repository.SoftDeletable
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -70,6 +71,16 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      *
      * The same thing [update] writes: the whole row, the outgoing links, the series
      * repair around it, and the sync patch — one unit of work, all of it.
+     *
+     * ## What it may not do
+     *
+     * It may not change the **membership** of the row — the series the row
+     * belongs to. A membership change is not an edit of a row: it is a change
+     * of the series, and the series operations read the series inside the
+     * transaction and decide on it as a whole (see [startRecurringSeries],
+     * [adoptIntoSeries], [detachFromSeries]). A row that left its series here
+     * would leave the rest of the series behind without a decision — a series
+     * of one that the database cannot explain.
      *
      * @param id the task to change.
      * @param transform what to change; it sees the task as the database holds it *now*.
@@ -466,6 +477,39 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
         taskId: TaskId,
         seriesId: TaskSeriesId,
         then: suspend (Task) -> Unit,
+    ): Result<Task>
+
+    /**
+     * Turns a row that stands alone into the first member of a new recurring
+     * series — in one transaction.
+     *
+     * ## Why this is an operation of its own
+     *
+     * [updateWith] refuses to change the membership of the row it writes: a
+     * membership change is a change of the series, and the series operations
+     * read the series inside the transaction and decide on it as a whole. The
+     * start of a recurring series is such a change — the row gains a series id
+     * and the rule the series repeats by — so it is a statement of its own.
+     *
+     * ## Where the row is read
+     *
+     * The row is read inside the transaction that writes it, so the start is
+     * made on the row as the database holds it *now*. A row another writer has
+     * changed in the meantime starts as it is, not as the caller last saw it.
+     *
+     * A row that already carries a series id is another writer's series: it is
+     * refused, and the refusal is the write — two series around one row are
+     * two stories about one piece of work.
+     *
+     * @param taskId the row that becomes the first member.
+     * @param seriesId the series the row joins.
+     * @param rule the rule the series repeats by.
+     * @return the row as it stands after the start, or a failure.
+     */
+    suspend fun startRecurringSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        rule: RecurrenceSpec,
     ): Result<Task>
 
     /**

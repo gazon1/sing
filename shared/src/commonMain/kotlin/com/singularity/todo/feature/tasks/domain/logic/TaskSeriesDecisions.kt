@@ -209,6 +209,42 @@ object TaskSeriesDecisions {
     }
 
     /**
+     * The rule a generic single-row update may not break: it may not change the
+     * membership of the row it writes.
+     *
+     * A membership change is not an edit of a row. It is a change of the series
+     * itself — which rows are in it, and what they say about the work — and the
+     * operations that make such a change read the series inside the transaction
+     * and decide on it as a whole: the detach refuses to leave one row of a
+     * two-member series behind, the adoption refuses a row that is already in a
+     * series, the merge refuses a row that stays behind.
+     *
+     * A row written through the generic update can do none of that. It moves
+     * one row out of a series of two and leaves the other row behind — a series
+     * of one that the database cannot explain — or moves a row into a series it
+     * was never read with. The write reports success and the series says
+     * something the caller never decided.
+     *
+     * The rule is here, in one place, because two writers answer it: the
+     * production repository and the fake the tests run against. A rule checked
+     * in one of them and not in the other is a rule the tests do not hold the
+     * production code to.
+     *
+     * @param before the row as the database held it.
+     * @param after the row the caller wants to write.
+     */
+    fun requireMembershipUnchanged(
+        before: Task,
+        after: Task,
+    ) {
+        require(before.seriesId == after.seriesId) {
+            "A task update cannot change the series membership of ${before.id.value}: " +
+                "${before.seriesId} -> ${after.seriesId}. " +
+                "A membership change is a series operation."
+        }
+    }
+
+    /**
      * The shared fields a row that leaves its series may still carry.
      *
      * The repeat rule goes with the series id — a rule on a row that stands

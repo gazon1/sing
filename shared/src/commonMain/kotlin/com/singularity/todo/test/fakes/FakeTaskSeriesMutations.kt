@@ -4,9 +4,11 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
+import kotlin.time.Clock
 
 /**
  * The multi-row task mutations the fake task repository makes inside its write.
@@ -22,7 +24,43 @@ internal class FakeTaskSeriesMutations(
     private val store: InMemoryStore<Task>,
     private val seriesWrites: FakeTaskSeriesWrites,
     private val currentUserId: suspend () -> UserId,
+    private val clock: Clock,
 ) {
+    /**
+     * The start of a recurring series: a row that stands alone becomes the first
+     * member of a new series and carries the rule the series repeats by.
+     *
+     * The same refusal the production repository makes: a row that already
+     * carries a series id is another writer's series, and the refusal is the
+     * write — two series around one row are two stories about one piece of work.
+     */
+    suspend fun startRecurringSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        rule: RecurrenceSpec,
+    ): Task {
+        val uid = currentUserId()
+        val current =
+            store[taskId.value]?.takeIf { it.userId == uid }
+                ?: throw AppError.NotFound("Task $taskId not found", code = "task.not_found")
+        val held = current.seriesId
+        if (held != null) {
+            throw IllegalStateException(
+                "Task ${taskId.value} is already in a series: ${held.value}",
+            )
+        }
+        val started =
+            current.copy(
+                seriesId = seriesId,
+                recurrence = rule,
+                updatedAt = clock.now(),
+            )
+        TaskSeriesShape.requireRuleLivesInSeries(started)
+        store.upsert(started)
+        seriesWrites.realign(started)
+        return started
+    }
+
     /**
      * The adoption of a legacy repeating row into a series.
      *
