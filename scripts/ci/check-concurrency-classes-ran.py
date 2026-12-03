@@ -174,7 +174,7 @@ def check(results_dir: pathlib.Path, expected: list[str]) -> tuple[bool, list[st
 
 
 @click.command()
-@click.option("--quiet", is_flag=True, help="print the success summary only when it is clean")
+@click.option("--quiet", is_flag=True, help="suppress the success summary; diagnostics are still printed")
 @click.option(
     "--results-dir",
     default="shared/build/test-results/jvmTest",

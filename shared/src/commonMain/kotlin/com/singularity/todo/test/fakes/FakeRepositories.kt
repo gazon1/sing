@@ -1441,7 +1441,20 @@ open class FakeTaskRepository(
                     "The decision changes the series of ${task.id}: " +
                         "${task.seriesId} -> ${addressed.seriesId}"
                 }
-                val written = if (rows.isEmpty()) emptyList() else seriesWrites.writeBatch(rows)
+                // The canonical source is chosen from the *whole* series as it stands
+                // after this write, not from the decision's subset — an occurrence-only
+                // edit answers with one row, and taking that row as the source would
+                // realign the rest of the series to an occurrence whose shared fields
+                // lost the race. Production computes the same thing and passes it.
+                val postWriteSeries = members.map { member -> rows.find { it.id == member.id } ?: member }
+                val workSource =
+                    if (postWriteSeries.isNotEmpty()) TaskSeriesShape.sourceOf(postWriteSeries) else null
+                val written =
+                    if (rows.isEmpty()) {
+                        emptyList()
+                    } else {
+                        seriesWrites.writeBatch(rows, workSource = workSource)
+                    }
                 // The callback runs inside the write, the way production runs it in
                 // the same transaction: a write it makes is a savepoint of this one.
                 insideTheWrite { then(written) }

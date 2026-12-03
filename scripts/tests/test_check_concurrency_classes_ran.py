@@ -135,22 +135,27 @@ class ExecutedByClassTest(unittest.TestCase):
         # satisfies it too. This pins the *delegation* — the checker is asked to
         # discover through `iter_result_files`, so a future rewrite that swaps in
         # its own glob fails here even if it globs the same directory.
-        calls = []
         real = gate.iter_result_files
 
-        def spying(directory):
-            calls.append(directory)
-            return real(directory)
-
         with _results() as d:
+            # A valid report is on disk and must NOT be seen: the canonical reader is
+            # told to return nothing, so a checker that calls it and then globs the
+            # directory anyway finds the class and fails here. Spying on the call
+            # proved invocation, not delegation — an implementation could call it and
+            # discard the result.
             _write(d, 'TEST-A.xml', '<testcase name="x()" classname="A"/>')
-            gate.iter_result_files = spying
+            gate.iter_result_files = lambda directory: []
             try:
                 executed = gate.executed_by_class(d)
+                problems = gate.find_problems(d, ['A'])
             finally:
                 gate.iter_result_files = real
-            self.assertEqual({'A': 1}, executed)
-            self.assertEqual([d], calls, "discovery went through the canonical reader")
+            self.assertEqual({}, executed, "the canonical reader's answer is what is read")
+            self.assertNotEqual(
+                [],
+                problems,
+                "and a class the reader did not report is not proved",
+            )
 
     def test_a_nested_report_is_not_discovered(self):
         # The canonical reader discovers direct children of the results directory.
