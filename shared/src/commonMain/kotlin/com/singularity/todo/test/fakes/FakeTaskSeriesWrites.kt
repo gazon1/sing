@@ -69,8 +69,12 @@ internal class FakeTaskSeriesWrites(
                 require(TaskSeriesShape.seriesIdOf(tasks) != null) {
                     "A work source was given for a batch that is not a series"
                 }
-                require(tasks.any { it.id == workSource.id }) {
-                    "The work source ${workSource.id} is not a row of the batch"
+                // The source has to belong to *this series*, not necessarily to the
+                // batch: an occurrence-only edit answers with one row and is still
+                // aligned to the series' canonical work, which is a row of the same
+                // series that the decision did not name.
+                require(workSource.seriesId != null && workSource.seriesId == TaskSeriesShape.seriesIdOf(tasks)) {
+                    "The work source ${workSource.id} does not belong to this series"
                 }
                 TaskSeriesInvariants.alignedTo(tasks, workSource)
             } else {

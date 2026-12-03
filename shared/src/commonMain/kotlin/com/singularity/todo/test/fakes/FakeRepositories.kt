@@ -1506,6 +1506,9 @@ open class FakeTaskRepository(
                 if (members.isEmpty()) {
                     throw IllegalStateException("Series $seriesId has no members")
                 }
+                // One timestamp for the whole batch, as `TaskRepository.archiveSeries`
+                // reads it once: the members went away together, and an undo restores
+                // them as one action.
                 val now = clock.now()
                 members.map { member ->
                     store[member.id.value]?.takeIf { it.userId == uid }

@@ -627,8 +627,9 @@ profile could read it, and a rejected batch left half a fixture behind. It now s
 runs the batch inside its own write boundary so a refusal leaves nothing, which is what the
 fake has instead of a transaction.
 
-One path does not fit the sentence above, and the difference is a rule rather than an
-omission. The detach's decision **may not move the owner**: `requireDetachDecision` compares
+One path cannot *produce* the case that sentence is about, and the difference is a rule
+rather than an omission — the path still stamps and still answers with what it wrote. The
+detach's decision **may not move the owner**: `requireDetachDecision` compares
 the row against the row the database holds with the shared fields masked, so a decision that
 answered with an anonymous id where the store holds a user's id is refused outright. The
 detach therefore cannot produce the case the other paths are about, and its stamping and its

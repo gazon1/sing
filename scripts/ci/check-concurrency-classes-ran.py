@@ -35,7 +35,7 @@ even when every expected class was proved beside it.
 
 Usage:
     python3 scripts/ci/check-concurrency-classes-ran.py --results-dir shared/build/test-results/jvmTest --class a.b.C --class d.e.F
-    python3 scripts/ci/check-concurrency-classes-ran.py --quiet
+    python3 scripts/ci/check-concurrency-classes-ran.py --class a.b.C --quiet
 
 Exit codes:
     0 — every named class ran at least one test

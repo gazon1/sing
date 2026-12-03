@@ -166,8 +166,10 @@ internal class TaskWriterRepositoryImpl(
      *   destination's source from the destination series alone, and a joined row
      *   that happens to be the newest row in the batch must not become the work.
      *   The parameter is bound: the batch must be one series and [workSource] must
-     *   be one of its rows, because a source for a batch of tasks that stand alone
-     *   would align unrelated tasks to one of them.
+     *   belong to that series — not necessarily to the batch, because an
+     *   occurrence-only edit answers with one row and is still aligned to the
+     *   series' canonical work. A source for a batch of tasks that stand alone is
+     *   refused, because it would align unrelated tasks to one of them.
      */
     suspend fun writeSeriesBatch(
         tasks: List<Task>,
@@ -191,8 +193,12 @@ internal class TaskWriterRepositoryImpl(
                 require(TaskSeriesShape.seriesIdOf(tasks) != null) {
                     "A work source was given for a batch that is not a series"
                 }
-                require(tasks.any { it.id == workSource.id }) {
-                    "The work source ${workSource.id} is not a row of the batch"
+                // The source has to belong to *this series*, not necessarily to the
+                // batch: an occurrence-only edit answers with one row and is still
+                // aligned to the series' canonical work, which is a row of the same
+                // series that the decision did not name.
+                require(workSource.seriesId != null && workSource.seriesId == TaskSeriesShape.seriesIdOf(tasks)) {
+                    "The work source ${workSource.id} does not belong to this series"
                 }
                 TaskSeriesInvariants.alignedTo(tasks, workSource)
             } else {
@@ -714,11 +720,15 @@ internal class TaskWriterRepositoryImpl(
                 // while the screen said the series went away. The refusal is stated
                 // once, here, and the fake answers the same way.
                 require(members.isNotEmpty()) { "Series $seriesId has no members" }
+                // One timestamp for the whole batch, read once: the members went away
+                // together, and an undo that restores them at the same instant is one
+                // action. Reading the clock per member would stamp a series archived in
+                // one call with as many instants as it has rows.
+                val ts = clock.now().toEpochMilliseconds()
                 // The patch and the row commit together, and the undo has to put back
                 // exactly what went away, so the ids are collected as they are written.
                 val archived =
                     members.map { member ->
-                        val ts = clock.now().toEpochMilliseconds()
                         val rows = taskDao.softDeleteForUser(member.id.value, ts, uid.value)
                         require(rows > 0) {
                             "Task ${member.id.value} not found or not owned by current user"
