@@ -520,8 +520,8 @@ class TextFieldStateBridgeTest {
     }
 
     /**
-     * The fingerprint is the value's length and a hash of its characters, so two
-     * values of the same length do not share a key.
+     * The fingerprint is the value's length and the SHA-256 of its bytes, so two
+     * values of the same length do not share a key unless their bytes hash alike.
      */
     @Test
     fun twoOversizedValuesOfTheSameLengthAreDifferentPushes() {
@@ -538,6 +538,27 @@ class TextFieldStateBridgeTest {
         )
         assertTrue(first in history.pushedGenerationByValue, "the first push is held")
         assertTrue(second in history.pushedGenerationByValue, "the second push is held")
+    }
+
+    /**
+     * The fingerprint must be wide enough that two pushes do not merge: a merged push
+     * is read as an external rewrite, and that overwrites newer text.
+     *
+     * The key of an oversized value is the marker, the 256-bit digest and the value's
+     * length — so the ledger's own accounting says how wide the fingerprint is.
+     */
+    @Test
+    fun theFingerprintIsA256BitDigestSoTwoPushesDoNotMerge() {
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        val oversized = "h".repeat(PUSH_LEDGER_MAX_KEY_LENGTH + 1)
+        history.recordPush(oversized)
+
+        val expected = 1 + 64 + 1 + oversized.length.toString().length
+        assertEquals(
+            expected,
+            history.pushedGenerationByValue.characters,
+            "the fingerprint is a 256-bit digest, not a short hash",
+        )
     }
 
     /**

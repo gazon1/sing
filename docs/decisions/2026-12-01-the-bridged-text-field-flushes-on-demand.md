@@ -64,11 +64,15 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   bounded even when the upstream never acknowledges. The newest push is never
   evicted.
   The hard limit is a real ceiling: a value too long to be a key is held under a
-  bounded fingerprint of itself — its length and a hash of its characters — so
+  bounded fingerprint of itself — its length and the SHA-256 of its bytes — so
   even a single oversized paste cannot put the ledger over the limit. The ledger
   still answers "did the field push this value?" for that value: the fingerprint
   stands for it. A value and a fingerprint live in separate key spaces, so
-  neither can be taken for the other.
+  neither can be taken for the other. The fingerprint's identity is
+  probabilistic — no bounded key can stand for every value of every length
+  without a collision — but a 256-bit digest makes that practically
+  unreachable, and the alternative is a merged push, which the bridge reads as
+  an external rewrite and which overwrites newer text.
   The ledger's order is the order of the pushes: a value that is pushed again
   becomes the newest entry. A re-pushed value is in flight anew, and an entry
   that kept its old slot could be evicted as one of the oldest while a newer

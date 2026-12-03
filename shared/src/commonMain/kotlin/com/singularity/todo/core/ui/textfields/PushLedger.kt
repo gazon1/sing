@@ -1,5 +1,7 @@
 package com.singularity.todo.core.ui.textfields
 
+import okio.ByteString.Companion.encodeUtf8
+
 /**
  * The longest value the push ledger stores as itself.
  *
@@ -16,8 +18,11 @@ internal const val PUSH_LEDGER_MAX_KEY_LENGTH: Int = 1024
  * itself: without that, one paste of a large description would put the ledger over its
  * own memory limit, and the limit would be a promise the ledger cannot keep.
  *
- * The fingerprint is the value's length and a hash of its characters, so two values of
- * the same length do not share a key unless their characters hash alike.
+ * The fingerprint is the value's length and the SHA-256 of its bytes. Two values of
+ * the same length do not share a key unless their bytes hash alike, and SHA-256 makes
+ * that practically unreachable: the ledger's identity is still probabilistic, because
+ * no bounded key can stand for every value of every length without a collision, but
+ * the chance of one is far below the chance of a cosmic-ray bit flip in the same key.
  *
  * The two kinds of keys live in separate spaces: a value is stored under a marker of
  * its own, a fingerprint under another. Without that separation a value that happens to
@@ -102,19 +107,15 @@ internal class PushLedger {
         }
 
     /**
-     * A bounded stand-in for a value: its length and a hash of its characters.
+     * A bounded stand-in for a value: its length and the SHA-256 of its bytes.
      *
-     * FNV-1a. The hash is not a security primitive — it only has to tell two different
-     * values of the same length apart.
+     * SHA-256 rather than a short non-cryptographic hash: a collision here is not a
+     * lost keystroke but a merged push, and the bridge reads a merged push as an
+     * external rewrite — which overwrites newer text. The hash is not used as a
+     * security primitive; it only has to tell two different values apart, and the
+     * cheap hashes are the ones that fail to.
      */
-    private fun fingerprint(value: String): String {
-        var hash = FNV_OFFSET_BASIS
-        for (character in value) {
-            hash = hash xor character.code.toLong()
-            hash *= FNV_PRIME
-        }
-        return "${hash.toULong().toString(16)}:${value.length}"
-    }
+    private fun fingerprint(value: String): String = value.encodeUtf8().sha256().hex() + ":" + value.length
 
     companion object {
         /** The marker that keeps a value's key apart from a fingerprint's key. */
@@ -122,12 +123,6 @@ internal class PushLedger {
 
         /** The marker that keeps a fingerprint's key apart from a value's key. */
         private const val FINGERPRINT_MARKER = "\u0002"
-
-        /** FNV-1a's offset basis. */
-        private const val FNV_OFFSET_BASIS = -3750763034362895579L
-
-        /** FNV-1a's prime. */
-        private const val FNV_PRIME = 1099511628211L
 
         /** A ledger that holds the given pushes. */
         internal fun of(vararg pushes: Pair<String, Long>): PushLedger =
