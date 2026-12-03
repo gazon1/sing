@@ -8,6 +8,9 @@ import androidx.room3.Upsert
 import com.singularity.todo.feature.notes.KnowledgeArticle
 import kotlinx.coroutines.flow.Flow
 
+// LargeClass is suppressed for now: the task queries are one Room DAO by
+// design, and splitting it into several interfaces is a change of its own.
+@Suppress("LargeClass")
 @Dao
 interface TaskDao {
     @Query("SELECT * FROM tasks WHERE user_id = :userId AND archived_at IS NULL ORDER BY due_date ASC, is_pinned DESC")
