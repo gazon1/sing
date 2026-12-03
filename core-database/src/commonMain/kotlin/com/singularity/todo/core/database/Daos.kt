@@ -9,23 +9,26 @@ import com.singularity.todo.feature.notes.KnowledgeArticle
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-interface TaskDao {
+interface TaskDao :
+    TaskOverviewQueries,
+    TaskSingleTaskQueries,
+    TaskSeriesQueries,
+    TaskSubtaskQueries,
+    TaskFilterQueries,
+    TaskWriteCommands,
+    TaskBlockingQueries,
+    TaskTagLinkQueries,
+    TaskDependencyQueries,
+    TaskOutgoingLinkQueries,
+    TaskLifecycleQueries,
+    TaskCrossRefObservations
+
+/**
+ * Task list reads: the active list, the trash, the someday bucket and the date and project projections.
+ */
+interface TaskOverviewQueries {
     @Query("SELECT * FROM tasks WHERE user_id = :userId AND archived_at IS NULL ORDER BY due_date ASC, is_pinned DESC")
     fun watchActive(userId: String): Flow<List<TaskEntity>>
-
-    @Query("SELECT * FROM tasks WHERE id = :id")
-    fun watchById(id: String): Flow<TaskEntity?>
-
-    /**
-     * Scoped read. [watchById] / [getById] filter by id alone, so a repository
-     * using them can return another user's task; these are the user-scoped
-     * counterparts every repository read path should use.
-     */
-    @Query("SELECT * FROM tasks WHERE id = :id AND user_id = :userId")
-    fun watchByIdForUser(
-        id: String,
-        userId: String,
-    ): Flow<TaskEntity?>
 
     @Query("SELECT * FROM tasks WHERE user_id = :userId AND archived_at IS NOT NULL ORDER BY archived_at DESC")
     fun watchTrash(userId: String): Flow<List<TaskEntity>>
@@ -93,7 +96,41 @@ interface TaskDao {
         from: String,
         to: String,
     ): Flow<List<TaskEntity>>
+}
 
+/**
+ * Single-task reads by id, each next to its owner-scoped counterpart.
+ */
+interface TaskSingleTaskQueries {
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    fun watchById(id: String): Flow<TaskEntity?>
+
+    /**
+     * Scoped read. [watchById] / [getById] filter by id alone, so a repository
+     * using them can return another user's task; these are the user-scoped
+     * counterparts every repository read path should use.
+     */
+    @Query("SELECT * FROM tasks WHERE id = :id AND user_id = :userId")
+    fun watchByIdForUser(
+        id: String,
+        userId: String,
+    ): Flow<TaskEntity?>
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun getById(id: String): TaskEntity?
+
+    /** Scoped counterpart of [getById] — see [watchByIdForUser]. */
+    @Query("SELECT * FROM tasks WHERE id = :id AND user_id = :userId")
+    suspend fun getByIdForUser(
+        id: String,
+        userId: String,
+    ): TaskEntity?
+}
+
+/**
+ * Recurring-series reads.
+ */
+interface TaskSeriesQueries {
     /**
      * The rows of one series, in date order.
      *
@@ -118,6 +155,31 @@ interface TaskDao {
         userId: String,
     ): List<TaskEntity>
 
+    /**
+     * The active profile's legacy repeating rows: a rule but no series.
+     *
+     * The launch repair adopts these into series. The condition — a rule and no
+     * `series_id` — is exactly the shape the old one-row model left behind, and it
+     * is a new statement on an existing table: `recurrence_rule` is indexed, and
+     * nothing about the schema changes.
+     *
+     * Trashed rows are included: a legacy repeating task that was trashed before
+     * the repair ran still carries a rule and no series id, and leaving it
+     * unadopted means a restore would resurrect a rule without a series. The
+     * repair adopts the row (stamping the series id) but does not materialise its
+     * window — trashed work stays trashed.
+     */
+    @Query(
+        "SELECT * FROM tasks WHERE user_id = :userId " +
+            "AND recurrence_rule IS NOT NULL AND series_id IS NULL ORDER BY due_date ASC",
+    )
+    suspend fun legacyRecurringForUser(userId: String): List<TaskEntity>
+}
+
+/**
+ * Subtask reads and the subtask reorder write.
+ */
+interface TaskSubtaskQueries {
     /**
      * Direct children of [parentId], in the order the user gave them.
      *
@@ -196,27 +258,12 @@ interface TaskDao {
         updatedAt: Long,
         userId: String,
     ): Int
+}
 
-    /**
-     * The active profile's legacy repeating rows: a rule but no series.
-     *
-     * The launch repair adopts these into series. The condition — a rule and no
-     * `series_id` — is exactly the shape the old one-row model left behind, and it
-     * is a new statement on an existing table: `recurrence_rule` is indexed, and
-     * nothing about the schema changes.
-     *
-     * Trashed rows are included: a legacy repeating task that was trashed before
-     * the repair ran still carries a rule and no series id, and leaving it
-     * unadopted means a restore would resurrect a rule without a series. The
-     * repair adopts the row (stamping the series id) but does not materialise its
-     * window — trashed work stays trashed.
-     */
-    @Query(
-        "SELECT * FROM tasks WHERE user_id = :userId " +
-            "AND recurrence_rule IS NOT NULL AND series_id IS NULL ORDER BY due_date ASC",
-    )
-    suspend fun legacyRecurringForUser(userId: String): List<TaskEntity>
-
+/**
+ * Filtered task reads: tags, priorities, a regular expression and the pinned flag.
+ */
+interface TaskFilterQueries {
     /**
      * Returns tasks that carry [tagId] either directly or via any tag group
      * inherited by their project.
@@ -352,17 +399,12 @@ interface TaskDao {
         ts: Long,
         userId: String,
     ): Int
+}
 
-    @Query("SELECT * FROM tasks WHERE id = :id")
-    suspend fun getById(id: String): TaskEntity?
-
-    /** Scoped counterpart of [getById] — see [watchByIdForUser]. */
-    @Query("SELECT * FROM tasks WHERE id = :id AND user_id = :userId")
-    suspend fun getByIdForUser(
-        id: String,
-        userId: String,
-    ): TaskEntity?
-
+/**
+ * Ownership-scoped task writes.
+ */
+interface TaskWriteCommands {
     @Upsert
     suspend fun upsert(task: TaskEntity)
 
@@ -471,7 +513,12 @@ interface TaskDao {
         updatedAt: Long,
         userId: String,
     ): Int
+}
 
+/**
+ * Reads of the blocking relations between tasks.
+ */
+interface TaskBlockingQueries {
     /**
      * The ids among [taskIds] that have an open blocking prerequisite.
      *
@@ -532,7 +579,12 @@ interface TaskDao {
         userId: String,
         verb: String,
     ): List<TaskEntity>
+}
 
+/**
+ * Tag cross-reference reads and writes.
+ */
+interface TaskTagLinkQueries {
     /**
      * Inserts a tag cross-ref only when the owning task belongs to [userId].
      *
@@ -624,7 +676,12 @@ interface TaskDao {
         taskId: String,
         userId: String,
     ): List<String>
+}
 
+/**
+ * Task dependency reads and writes.
+ */
+interface TaskDependencyQueries {
     // ── Task dependencies ─────────────────────────────────────────────────────
     //
     // Two projections of the same graph, and they answer different questions.
@@ -823,7 +880,12 @@ interface TaskDao {
         taskId: String,
         userId: String,
     ): Int
+}
 
+/**
+ * Outgoing link writes and backlink reads.
+ */
+interface TaskOutgoingLinkQueries {
     // ── Outgoing links ─────────────────────────────────────────────────────────
 
     @Query("UPDATE tasks SET outgoing_links = :linksJson, updated_at = :updatedAt WHERE id = :id AND user_id = :userId")
@@ -872,7 +934,12 @@ interface TaskDao {
         url: String,
         userId: String,
     ): List<TaskEntity>
+}
 
+/**
+ * Owner-scoped erase, backup and archive writes.
+ */
+interface TaskLifecycleQueries {
     @Query("SELECT * FROM tasks WHERE user_id = :userId")
     suspend fun listAllForUser(userId: String): List<TaskEntity>
 
@@ -965,6 +1032,45 @@ interface TaskDao {
     @Query("SELECT * FROM task_tags WHERE task_id IN (SELECT id FROM tasks WHERE user_id = :userId)")
     suspend fun listAllTagsForUser(userId: String): List<TaskTagCrossRef>
 
+    /**
+     * Archives completed tasks **for one user only**.
+     *
+     * The previous unscoped form swept every user's completed tasks in a single
+     * UPDATE, which is a cross-user write. Kept user-scoped by construction.
+     */
+    @Query(
+        """
+        UPDATE tasks SET archived_at = :ts, updated_at = :ts
+        WHERE user_id = :userId AND completed_at IS NOT NULL AND archived_at IS NULL
+        """,
+    )
+    suspend fun archiveCompletedForUser(
+        ts: Long,
+        userId: String,
+    ): Int
+
+    /**
+     * The number of rows [archiveCompletedForUser] would move: completed and not
+     * archived, for one user.
+     *
+     * A projection rather than a read of the rows. The Archive screen needs one
+     * number to label its bulk action and to refuse an empty sweep; loading every
+     * live task with its tags and blocking edges to count the completed ones pays
+     * for rows the count never shows.
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM tasks
+        WHERE user_id = :userId AND completed_at IS NOT NULL AND archived_at IS NULL
+        """,
+    )
+    fun watchArchivableCountForUser(userId: String): Flow<Int>
+}
+
+/**
+ * Selector-scoped cross-reference observations.
+ */
+interface TaskCrossRefObservations {
     // ── Selector-scoped cross-references ────────────────────────────────────────
     //
     // The [observeTagCrossRefs] / [observeDependencyCrossRefs] pair answers "every
@@ -1040,40 +1146,6 @@ interface TaskDao {
         seriesId: String,
         userId: String,
     ): Flow<List<TaskDependencyCrossRef>>
-
-    /**
-     * Archives completed tasks **for one user only**.
-     *
-     * The previous unscoped form swept every user's completed tasks in a single
-     * UPDATE, which is a cross-user write. Kept user-scoped by construction.
-     */
-    @Query(
-        """
-        UPDATE tasks SET archived_at = :ts, updated_at = :ts
-        WHERE user_id = :userId AND completed_at IS NOT NULL AND archived_at IS NULL
-        """,
-    )
-    suspend fun archiveCompletedForUser(
-        ts: Long,
-        userId: String,
-    ): Int
-
-    /**
-     * The number of rows [archiveCompletedForUser] would move: completed and not
-     * archived, for one user.
-     *
-     * A projection rather than a read of the rows. The Archive screen needs one
-     * number to label its bulk action and to refuse an empty sweep; loading every
-     * live task with its tags and blocking edges to count the completed ones pays
-     * for rows the count never shows.
-     */
-    @Query(
-        """
-        SELECT COUNT(*) FROM tasks
-        WHERE user_id = :userId AND completed_at IS NOT NULL AND archived_at IS NULL
-        """,
-    )
-    fun watchArchivableCountForUser(userId: String): Flow<Int>
 
     /**
      * Non-suspend Flow of all tag cross-references for the given [userId].
