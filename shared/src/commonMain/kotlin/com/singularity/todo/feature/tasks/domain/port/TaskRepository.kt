@@ -507,6 +507,9 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      * whole archive rather than being dropped from the answer. The archive reports
      * success only when no live member is left behind.
      *
+     * A series that has no members is refused: an archive that succeeded for it
+     * would tell the undo to restore nothing while the screen said it went away.
+     *
      * @param seriesId the series to archive.
      * @return the ids that were archived, so the undo can restore exactly them.
      */

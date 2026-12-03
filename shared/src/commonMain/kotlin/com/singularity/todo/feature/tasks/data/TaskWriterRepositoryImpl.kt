@@ -709,6 +709,11 @@ internal class TaskWriterRepositoryImpl(
             unitOfWork.write {
                 val uid = currentUser.scopedUserId.value
                 val members = seriesMembers(seriesId)
+                // A series that is not there is a mistake in the caller, and an archive
+                // that reports success for it would tell the undo to restore nothing
+                // while the screen said the series went away. The refusal is stated
+                // once, here, and the fake answers the same way.
+                require(members.isNotEmpty()) { "Series $seriesId has no members" }
                 // The patch and the row commit together, and the undo has to put back
                 // exactly what went away, so the ids are collected as they are written.
                 val archived =

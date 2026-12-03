@@ -28,6 +28,11 @@ least one test case that was not skipped. A missing report directory, an empty
 report, a report belonging to another class, and a class whose every test was
 skipped are all failures — "I could not see it" is never a pass.
 
+`--quiet` suppresses the clean-run summary only, not diagnostics. A malformed
+report is still named on stderr in quiet mode: the summary is what a passing run
+owes nobody, while an unreadable report is evidence the reader has to know about
+even when every expected class was proved beside it.
+
 Usage:
     python3 scripts/ci/check-concurrency-classes-ran.py --results-dir shared/build/test-results/jvmTest --class a.b.C --class d.e.F
     python3 scripts/ci/check-concurrency-classes-ran.py --quiet
@@ -169,7 +174,7 @@ def check(results_dir: pathlib.Path, expected: list[str]) -> tuple[bool, list[st
 
 
 @click.command()
-@click.option("--quiet", is_flag=True, help="print failures only")
+@click.option("--quiet", is_flag=True, help="print the success summary only when it is clean")
 @click.option(
     "--results-dir",
     default="shared/build/test-results/jvmTest",

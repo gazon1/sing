@@ -1493,10 +1493,13 @@ open class FakeTaskRepository(
                 if (members.isEmpty()) {
                     throw IllegalStateException("Series $seriesId has no members")
                 }
+                val now = clock.now()
                 members.map { member ->
                     store[member.id.value]?.takeIf { it.userId == uid }
                         ?: throw IllegalArgumentException("Task not found or not owned: ${member.id.value}")
-                    store.upsert(member.copy(userId = uid, archivedAt = clock.now()))
+                    // Both stamps, as `softDeleteForUser` writes both:
+                    // `UPDATE tasks SET archived_at = :ts, updated_at = :ts`.
+                    store.upsert(member.copy(userId = uid, archivedAt = now, updatedAt = now))
                     member.id
                 }
             }

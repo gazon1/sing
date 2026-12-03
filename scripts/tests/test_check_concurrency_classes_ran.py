@@ -130,6 +130,28 @@ class ExecutedByClassTest(unittest.TestCase):
             self.assertEqual({'A': 1}, executed)
             self.assertIn('TEST-enc.xml', err.getvalue())
 
+    def test_discovery_is_delegated_to_the_canonical_reader(self):
+        # The direct-child rule is not enough on its own: a local `glob("*.xml")`
+        # satisfies it too. This pins the *delegation* — the checker is asked to
+        # discover through `iter_result_files`, so a future rewrite that swaps in
+        # its own glob fails here even if it globs the same directory.
+        calls = []
+        real = gate.iter_result_files
+
+        def spying(directory):
+            calls.append(directory)
+            return real(directory)
+
+        with _results() as d:
+            _write(d, 'TEST-A.xml', '<testcase name="x()" classname="A"/>')
+            gate.iter_result_files = spying
+            try:
+                executed = gate.executed_by_class(d)
+            finally:
+                gate.iter_result_files = real
+            self.assertEqual({'A': 1}, executed)
+            self.assertEqual([d], calls, "discovery went through the canonical reader")
+
     def test_a_nested_report_is_not_discovered(self):
         # The canonical reader discovers direct children of the results directory.
         # A gate that globbed recursively would be green on a report the
@@ -258,6 +280,20 @@ class CliTest(unittest.TestCase):
                 locked.chmod(0o700)
             self.assertEqual(2, code)
             self.assertIn('cannot be read', err)
+
+    def test_quiet_keeps_a_malformed_report_on_stderr(self):
+        # `--quiet` suppresses the clean-run summary, not diagnostics: a report that
+        # could not be read is evidence the reader has to know about even when every
+        # expected class was proved beside it.
+        with _results() as d:
+            (d / 'TEST-bad.xml').write_text('<testsuite', encoding='utf-8')
+            _write(d, 'TEST-A.xml', '<testcase name="x()" classname="A"/>')
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, out, err_text = self._run(['--class', 'A', '--quiet'], d)
+            self.assertEqual(0, code)
+            self.assertEqual('', out, "the summary is what --quiet suppresses")
+            self.assertIn('TEST-bad.xml', err_text, "and the diagnostic is not")
 
     def test_a_missing_directory_is_an_io_error(self):
         with _results() as d:
