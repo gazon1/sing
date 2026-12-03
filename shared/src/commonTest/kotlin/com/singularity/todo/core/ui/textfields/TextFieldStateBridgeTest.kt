@@ -60,7 +60,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abc",
                 lastEmitted = "a",
                 currentText = "a",
-                pushedGenerationByValue = mapOf("abc" to 1L, "a" to 2L),
+                pushedGenerationByValue = PushLedger.of("abc" to 1L, "a" to 2L),
             ),
         )
     }
@@ -74,7 +74,7 @@ class TextFieldStateBridgeTest {
                 externalText = "rewritten",
                 lastEmitted = "a",
                 currentText = "a",
-                pushedGenerationByValue = mapOf("abc" to 1L, "a" to 2L),
+                pushedGenerationByValue = PushLedger.of("abc" to 1L, "a" to 2L),
             ),
         )
     }
@@ -88,7 +88,7 @@ class TextFieldStateBridgeTest {
                 externalText = "",
                 lastEmitted = "abc",
                 currentText = "abc",
-                pushedGenerationByValue = mapOf("abc" to 1L),
+                pushedGenerationByValue = PushLedger.of("abc" to 1L),
             ),
         )
     }
@@ -104,7 +104,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abc",
                 lastEmitted = "abcd",
                 currentText = "abcd",
-                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
+                pushedGenerationByValue = PushLedger.of("a" to 1L, "ab" to 2L, "abc" to 3L),
                 isDeliberateRewrite = true,
             ),
         )
@@ -118,7 +118,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abcd",
                 lastEmitted = "abcd",
                 currentText = "abcd",
-                pushedGenerationByValue = mapOf("abcd" to 1L),
+                pushedGenerationByValue = PushLedger.of("abcd" to 1L),
                 isDeliberateRewrite = true,
             ),
         )
@@ -133,7 +133,7 @@ class TextFieldStateBridgeTest {
                 externalText = "abc",
                 lastEmitted = "abcd",
                 currentText = "abcd",
-                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
+                pushedGenerationByValue = PushLedger.of("a" to 1L, "ab" to 2L, "abc" to 3L),
             ),
         )
     }
@@ -162,8 +162,8 @@ class TextFieldStateBridgeTest {
         // Bounded content-history guards can forget older pushed values; generation-based
         // tracking must still treat them as echoes when the upstream lags behind.
         val pushed =
-            buildMap {
-                for (i in 1..40) put("v$i", i.toLong())
+            PushLedger().apply {
+                for (i in 1..40) record("v$i", i.toLong())
             }
         assertFalse(
             shouldPullExternalText(
@@ -184,7 +184,7 @@ class TextFieldStateBridgeTest {
             shouldFlushOnDispose(
                 fieldText = "abcd",
                 externalText = "abc",
-                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
+                pushedGenerationByValue = PushLedger.of("a" to 1L, "ab" to 2L, "abc" to 3L),
             ),
         )
     }
@@ -198,7 +198,7 @@ class TextFieldStateBridgeTest {
             shouldFlushOnDispose(
                 fieldText = "abc",
                 externalText = "",
-                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L),
+                pushedGenerationByValue = PushLedger.of("a" to 1L, "ab" to 2L),
             ),
         )
     }
@@ -210,7 +210,7 @@ class TextFieldStateBridgeTest {
             shouldFlushOnDispose(
                 fieldText = "abc",
                 externalText = "abc",
-                pushedGenerationByValue = mapOf("a" to 1L, "ab" to 2L, "abc" to 3L),
+                pushedGenerationByValue = PushLedger.of("a" to 1L, "ab" to 2L, "abc" to 3L),
             ),
         )
     }
@@ -230,7 +230,7 @@ class TextFieldStateBridgeTest {
             shouldFlushOnDispose(
                 fieldText = "a",
                 externalText = "",
-                pushedGenerationByValue = emptyMap(),
+                pushedGenerationByValue = PushLedger(),
             ),
         )
     }
@@ -283,7 +283,7 @@ class TextFieldStateBridgeTest {
             isStaticReplacementPending(
                 externalText = "",
                 lastExternalText = "abc",
-                pushedGenerationByValue = mapOf("abc" to 1L),
+                pushedGenerationByValue = PushLedger.of("abc" to 1L),
             ),
         )
     }
@@ -296,7 +296,7 @@ class TextFieldStateBridgeTest {
             isStaticReplacementPending(
                 externalText = "abc",
                 lastExternalText = "",
-                pushedGenerationByValue = mapOf("abc" to 1L),
+                pushedGenerationByValue = PushLedger.of("abc" to 1L),
             ),
         )
     }
@@ -309,7 +309,7 @@ class TextFieldStateBridgeTest {
             isStaticReplacementPending(
                 externalText = "abc",
                 lastExternalText = "abc",
-                pushedGenerationByValue = mapOf("abc" to 1L),
+                pushedGenerationByValue = PushLedger.of("abc" to 1L),
             ),
         )
     }
@@ -327,7 +327,7 @@ class TextFieldStateBridgeTest {
                     isStaticReplacementPending(
                         externalText = "",
                         lastExternalText = "abc",
-                        pushedGenerationByValue = mapOf("abc" to 1L),
+                        pushedGenerationByValue = PushLedger.of("abc" to 1L),
                     ),
             ),
         )
@@ -344,7 +344,7 @@ class TextFieldStateBridgeTest {
             history.recordPush(text)
             history.recordObservedExternal(text)
         }
-        val chars = history.pushedGenerationByValue.keys.sumOf { it.length }
+        val chars = history.pushedGenerationByValue.characters
         assertTrue(
             chars <= PUSH_LEDGER_CHARACTER_BUDGET,
             "an acknowledged push must not stay in the ledger; the ledger held $chars chars",
@@ -360,7 +360,7 @@ class TextFieldStateBridgeTest {
         val history = BridgeHistory(initialText = "", initialRevision = null)
         val texts = (1..200).map { "v$it-" + "x".repeat(100) }
         texts.forEach { history.recordPush(it) }
-        val chars = history.pushedGenerationByValue.keys.sumOf { it.length }
+        val chars = history.pushedGenerationByValue.characters
         assertTrue(
             chars > PUSH_LEDGER_CHARACTER_BUDGET,
             "the pushes have to pass the budget for this test to say anything; they held $chars chars",
@@ -383,7 +383,7 @@ class TextFieldStateBridgeTest {
             newest = "v$i-" + "x".repeat(100)
             history.recordPush(newest)
         }
-        val chars = history.pushedGenerationByValue.keys.sumOf { it.length }
+        val chars = history.pushedGenerationByValue.characters
         assertTrue(
             chars <= PUSH_LEDGER_HARD_CHARACTER_LIMIT,
             "the ledger held $chars chars; the hard limit is $PUSH_LEDGER_HARD_CHARACTER_LIMIT",
@@ -429,6 +429,115 @@ class TextFieldStateBridgeTest {
             ),
             "the disposal path must not resend B while the owned rewrite is pending",
         )
+    }
+
+    /**
+     * The ledger's order is the order of the pushes.
+     *
+     * A value that is pushed again is in flight anew, so it must not be evicted as
+     * one of the oldest pushes: its late echo would be read as an external rewrite
+     * and would overwrite the newer text. The map the ledger keeps in keeps the old
+     * slot of an existing key, so the ledger has to move the entry itself.
+     */
+    @Test
+    fun aRePushedValueIsTheNewestEntryAndSurvivesTheEviction() {
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        val repeated = "keep-me"
+        history.recordPush(repeated)
+        repeat(500) { i -> history.recordPush("v$i-" + "x".repeat(100)) }
+        // Pushed again: the value is in flight anew.
+        history.recordPush(repeated)
+        repeat(300) { i -> history.recordPush("w$i-" + "x".repeat(100)) }
+
+        assertTrue(
+            repeated in history.pushedGenerationByValue,
+            "a re-pushed value is the newest push and must not be evicted as the oldest one",
+        )
+    }
+
+    /**
+     * A paste of a large description is one value longer than the ledger's own limit.
+     * Held as itself, it would put the ledger over the limit on its own — and the
+     * limit would be a promise the ledger cannot keep.
+     */
+    @Test
+    fun anOversizedValueIsHeldUnderABoundedFingerprint() {
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        val oversized = "h".repeat(PUSH_LEDGER_HARD_CHARACTER_LIMIT + 1)
+        history.recordPush(oversized)
+
+        val chars = history.pushedGenerationByValue.characters
+        assertTrue(
+            chars <= PUSH_LEDGER_HARD_CHARACTER_LIMIT,
+            "the ledger held $chars chars; the hard limit is $PUSH_LEDGER_HARD_CHARACTER_LIMIT",
+        )
+    }
+
+    /**
+     * The ledger's job is not to keep the value but to answer "did the field push this
+     * value?". An oversized value must still be recognised, or its late echo is read
+     * as an external rewrite and overwrites the newer text.
+     */
+    @Test
+    fun anOversizedValueIsStillRecognisedAsTheFieldsOwnPush() {
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        val oversized = "h".repeat(PUSH_LEDGER_HARD_CHARACTER_LIMIT + 1)
+        history.recordPush(oversized)
+
+        assertTrue(
+            oversized in history.pushedGenerationByValue,
+            "the field's own push must be recognised",
+        )
+        assertFalse(
+            isStaticReplacementPending(
+                externalText = oversized,
+                lastExternalText = "",
+                pushedGenerationByValue = history.pushedGenerationByValue,
+            ),
+            "the upstream's echo of an oversized push is not an external rewrite",
+        )
+    }
+
+    /**
+     * A value that fits the ledger is held as itself, and one that does not is held
+     * under a fingerprint — the two live in separate spaces, so neither can be taken
+     * for the other.
+     */
+    @Test
+    fun aShortValueIsNotTakenForAnOversizedOne() {
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        val oversized = "a".repeat(PUSH_LEDGER_MAX_KEY_LENGTH + 1)
+        history.recordPush(oversized)
+        history.recordPush("aaaa")
+
+        assertEquals(
+            2,
+            history.pushedGenerationByValue.size,
+            "the two values are two pushes",
+        )
+        assertTrue(oversized in history.pushedGenerationByValue, "the oversized push is held")
+        assertTrue("aaaa" in history.pushedGenerationByValue, "the short push is held")
+    }
+
+    /**
+     * The fingerprint is the value's length and a hash of its characters, so two
+     * values of the same length do not share a key.
+     */
+    @Test
+    fun twoOversizedValuesOfTheSameLengthAreDifferentPushes() {
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        val first = "a".repeat(PUSH_LEDGER_MAX_KEY_LENGTH + 1)
+        val second = "b".repeat(PUSH_LEDGER_MAX_KEY_LENGTH + 1)
+        history.recordPush(first)
+        history.recordPush(second)
+
+        assertEquals(
+            2,
+            history.pushedGenerationByValue.size,
+            "the two values are two pushes",
+        )
+        assertTrue(first in history.pushedGenerationByValue, "the first push is held")
+        assertTrue(second in history.pushedGenerationByValue, "the second push is held")
     }
 
     @Test

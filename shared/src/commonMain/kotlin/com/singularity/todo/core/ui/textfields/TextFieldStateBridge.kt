@@ -50,7 +50,7 @@ internal fun shouldPullExternalText(
     externalText: String,
     lastEmitted: String,
     currentText: String,
-    pushedGenerationByValue: Map<String, Long> = emptyMap(),
+    pushedGenerationByValue: PushLedger = PushLedger(),
     isDeliberateRewrite: Boolean = false,
 ): Boolean =
     if (isDeliberateRewrite) {
@@ -103,7 +103,7 @@ internal fun shouldPushFieldText(
 internal fun shouldFlushOnDispose(
     fieldText: String,
     externalText: String,
-    pushedGenerationByValue: Map<String, Long>,
+    pushedGenerationByValue: PushLedger,
 ): Boolean = shouldPushFieldText(fieldText, externalText) && externalText in pushedGenerationByValue
 
 /**
@@ -124,7 +124,7 @@ internal fun shouldFlushOnDisposal(
     fieldText: String,
     externalText: String,
     isRewritePending: Boolean,
-    pushedGenerationByValue: Map<String, Long>,
+    pushedGenerationByValue: PushLedger,
 ): Boolean =
     !isRewritePending &&
         shouldFlushOnDispose(fieldText, externalText, pushedGenerationByValue)
@@ -156,7 +156,7 @@ internal fun shouldFlushOnDisposal(
 internal fun isStaticReplacementPending(
     externalText: String,
     lastExternalText: String,
-    pushedGenerationByValue: Map<String, Long>,
+    pushedGenerationByValue: PushLedger,
 ): Boolean = externalText != lastExternalText && externalText !in pushedGenerationByValue
 
 /**
@@ -249,6 +249,10 @@ internal const val PUSH_LEDGER_CHARACTER_BUDGET: Int = 8 * 1024
  * rewrite — the shortcut the ledger's budget already documents — but a ledger
  * that grows forever is a leak, and a leak in a field the user cannot close is
  * worse than the shortcut.
+ *
+ * The ceiling is real: every key the ledger holds is bounded (see
+ * [PUSH_LEDGER_MAX_KEY_LENGTH]), so not even a single oversized value can put the
+ * ledger over the limit — the value is held under a fingerprint of itself.
  */
 internal const val PUSH_LEDGER_HARD_CHARACTER_LIMIT: Int = 64 * 1024
 
@@ -275,14 +279,11 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
     /**
      * Latest local push generation by text value.
      *
-     * Insertion order is generation order, so the oldest entries are the ones at the
-     * front: that is what lets [recordPush] keep the ledger under its memory budget
-     * without forgetting the pushes that are still in flight.
+     * The ledger's order is the order of the pushes, so the oldest entries are the
+     * ones at the front: that is what lets [recordPush] keep the ledger under its
+     * memory budget without forgetting the pushes that are still in flight.
      */
-    val pushedGenerationByValue: LinkedHashMap<String, Long> = LinkedHashMap()
-
-    /** How many characters the push ledger holds, so the budget check is O(1). */
-    private var pushedCharacters: Int = 0
+    val pushedGenerationByValue: PushLedger = PushLedger()
 
     /**
      * The text of the last push the field handed to the upstream, or `null` when it
@@ -327,15 +328,9 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
     /** Records a text the field pushed upstream. */
     fun recordPush(text: String): Long {
         val generation = nextPushGeneration++
-        val previousGeneration = pushedGenerationByValue.put(text, generation)
-        // The key is the text, so re-pushing a value does not change the character count.
-        // Re-pushing moves the value to the in-flight generation: drop any stale acknowledged
-        // accounting for the old generation before adding the new one.
-        if (previousGeneration == null) {
-            pushedCharacters += text.length
-        } else if (previousGeneration <= lastObservedPushedGeneration) {
-            // Old generation was acknowledged; the new one is in-flight. Character count unchanged.
-        }
+        // The ledger's order is the generation order: a value that is pushed again
+        // becomes the newest entry, not the one it was first pushed as.
+        pushedGenerationByValue.record(text, generation)
         lastPushedText = text
         pruneAcknowledgedPushes()
         trimLedger()
@@ -357,9 +352,9 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
      * first — and the newest stays, because a lagging upstream may still echo it back.
      */
     private fun trimLedger() {
-        if (pushedCharacters <= PUSH_LEDGER_CHARACTER_BUDGET) return
+        if (pushedGenerationByValue.characters <= PUSH_LEDGER_CHARACTER_BUDGET) return
         pruneAcknowledgedPushes()
-        if (pushedCharacters <= PUSH_LEDGER_HARD_CHARACTER_LIMIT) return
+        if (pushedGenerationByValue.characters <= PUSH_LEDGER_HARD_CHARACTER_LIMIT) return
         evictOldestPushes()
     }
 
@@ -371,13 +366,7 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
      * back, and the whole point of the ledger is to recognise that echo.
      */
     private fun evictOldestPushes() {
-        val entries = pushedGenerationByValue.entries.iterator()
-        while (entries.hasNext() && pushedCharacters > PUSH_LEDGER_HARD_CHARACTER_LIMIT) {
-            if (pushedGenerationByValue.size == 1) return
-            val entry = entries.next()
-            entries.remove()
-            pushedCharacters -= entry.key.length
-        }
+        pushedGenerationByValue.evictOldest(PUSH_LEDGER_HARD_CHARACTER_LIMIT)
     }
 
     /**
@@ -390,19 +379,12 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
     private fun pruneAcknowledgedPushes() {
         val ackedThrough = lastObservedPushedGeneration
         if (ackedThrough < 0L) return
-        val entries = pushedGenerationByValue.entries.iterator()
-        while (entries.hasNext()) {
-            val entry = entries.next()
-            if (entry.value <= ackedThrough) {
-                entries.remove()
-                pushedCharacters -= entry.key.length
-            }
-        }
+        pushedGenerationByValue.removeAcknowledged(ackedThrough)
     }
 
     /** Records that upstream was observed at [text]. */
     fun recordObservedExternal(text: String) {
-        val generation = pushedGenerationByValue[text] ?: return
+        val generation = pushedGenerationByValue.generationOf(text) ?: return
         if (generation <= lastObservedPushedGeneration) return
         lastObservedPushedGeneration = generation
         pruneAcknowledgedPushes()
@@ -480,7 +462,7 @@ private fun pushFieldTextNow(
     if (rewritePending) return
 
     if (text == externalText) {
-        val pushedGeneration = history.pushedGenerationByValue[text]
+        val pushedGeneration = history.pushedGenerationByValue.generationOf(text)
         val hasPendingLocalPush =
             pushedGeneration != null && pushedGeneration > history.lastObservedPushedGeneration
         if (!hasPendingLocalPush) return

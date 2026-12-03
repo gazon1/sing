@@ -63,6 +63,17 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   past it the oldest unacknowledged pushes are evicted, so the ledger's memory is
   bounded even when the upstream never acknowledges. The newest push is never
   evicted.
+  The hard limit is a real ceiling: a value too long to be a key is held under a
+  bounded fingerprint of itself — its length and a hash of its characters — so
+  even a single oversized paste cannot put the ledger over the limit. The ledger
+  still answers "did the field push this value?" for that value: the fingerprint
+  stands for it. A value and a fingerprint live in separate key spaces, so
+  neither can be taken for the other.
+  The ledger's order is the order of the pushes: a value that is pushed again
+  becomes the newest entry. A re-pushed value is in flight anew, and an entry
+  that kept its old slot could be evicted as one of the oldest while a newer
+  value was still in flight — its late echo would then be read as an external
+  rewrite and would overwrite the newer text.
 - **A flush asked for on the way out is asked for by the component that owns the
   field.** The bridge unbinds a handle when the field leaves the composition, and
   Compose disposes in the reverse order of registration — a parent's `onDispose` runs
