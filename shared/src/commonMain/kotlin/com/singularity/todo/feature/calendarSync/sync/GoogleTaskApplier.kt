@@ -338,25 +338,28 @@ class GoogleTaskApplier(
                     updated
                 }
             }
-        if (written.isFailure) {
-            val error = written.exceptionOrNull()
-            // A task that disappeared between the merge and the write is the same
-            // "nothing left to write to" case as a deleted task seen up front — the
-            // engine will notice on the next pass, and counting it as a failed write
-            // would make a normal deletion look like a sync error.
-            return if (error is AppError.NotFound) {
-                WriteOutcome.NotFound
-            } else {
-                WriteOutcome.Failed(error)
-            }
-        }
-        val beforeTask = before
-        val afterTask = after
-        return if (beforeTask == null || afterTask == null) {
-            WriteOutcome.Unchanged
-        } else {
-            WriteOutcome.Written(beforeTask, afterTask)
-        }
+        return written.fold(
+            onSuccess = {
+                val beforeTask = before
+                val afterTask = after
+                if (beforeTask == null || afterTask == null) {
+                    WriteOutcome.Unchanged
+                } else {
+                    WriteOutcome.Written(beforeTask, afterTask)
+                }
+            },
+            onFailure = { error ->
+                // A task that disappeared between the merge and the write is the same
+                // "nothing left to write to" case as a deleted task seen up front — the
+                // engine will notice on the next pass, and counting it as a failed write
+                // would make a normal deletion look like a sync error.
+                if (error is AppError.NotFound) {
+                    WriteOutcome.NotFound
+                } else {
+                    WriteOutcome.Failed(error)
+                }
+            },
+        )
     }
 
     /**
@@ -374,9 +377,8 @@ class GoogleTaskApplier(
         /** The task was not there any more — there was nothing left to write to. */
         data object NotFound : WriteOutcome
 
-        /** The write was refused. The cause is nullable because a failed
-         * `Result` may carry no cause at all. */
-        data class Failed(val error: Throwable?) : WriteOutcome
+        /** The write was refused, and [error] is the cause it failed with. */
+        data class Failed(val error: Throwable) : WriteOutcome
 
         /** The merge did not change the row, so nothing was written. */
         data object Unchanged : WriteOutcome
