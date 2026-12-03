@@ -91,24 +91,28 @@ def executed_by_class(results_dir: pathlib.Path) -> dict[str, int]:
     for report in iter_result_files(results_dir):
         try:
             cases = parse_junit_file_strict(report)
-        except (ET.ParseError, OSError, LookupError):
-            # An unreadable report is missing evidence, not an empty result: it
-            # contributes nothing, so the class it would have proved stays absent
-            # and the gate reports it.
-            #
-            # Three error kinds and no more, each one measured rather than guessed:
-            #
+        except (ET.ParseError, OSError):
             # * `ET.ParseError` — malformed XML;
             # * `OSError` — the file itself. `glob("*.xml")` also yields a
             #   *directory* whose name ends that way, and `ET.parse` raises
             #   `IsADirectoryError` on it, as it does on a permission error or a
-            #   file that vanished between discovery and parsing;
-            # * `LookupError` — an XML declaration naming an encoding Python does
-            #   not have (`encoding="bogus-encoding"`). It is neither of the
-            #   above, and it escapes `ET.parse` just the same.
+            #   file that vanished between discovery and parsing.
             #
-            # A programming error is none of the three, and `except Exception` would
-            # have read it as "no evidence" and passed quietly.
+            # An unreadable report is missing evidence, not an empty result: it
+            # contributes nothing, so the class it would have proved stays absent
+            # and the gate reports it.
+            unreadable.append(report)
+            continue
+        except LookupError as error:
+            # An XML declaration naming an encoding Python does not have
+            # (`encoding="bogus-encoding"`) escapes `ET.parse` as `LookupError`.
+            # That *specific* failure is a report nobody can read; the rest of the
+            # hierarchy is not. `IndexError` and `KeyError` inherit from
+            # `LookupError`, and those are programming errors a report cannot
+            # produce — reading one as "no evidence" is the failure this handler
+            # exists to prevent, so they propagate.
+            if isinstance(error, (KeyError, IndexError)):
+                raise
             unreadable.append(report)
             continue
         for case in cases:

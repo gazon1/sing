@@ -157,6 +157,22 @@ class ExecutedByClassTest(unittest.TestCase):
                 "and a class the reader did not report is not proved",
             )
 
+    def test_a_programming_error_inside_the_parser_is_not_swallowed(self):
+        # `IndexError` and `KeyError` inherit from `LookupError`, which an unknown
+        # encoding legitimately raises. Catching the whole hierarchy would read a
+        # programming error as "no evidence" — the failure the handler exists to
+        # prevent.
+        real = gate.parse_junit_file_strict
+
+        with _results() as d:
+            _write(d, 'TEST-A.xml', '<testcase name="x()" classname="A"/>')
+            gate.parse_junit_file_strict = lambda path: (_ for _ in ()).throw(KeyError('boom'))
+            try:
+                with self.assertRaises(KeyError):
+                    gate.executed_by_class(d)
+            finally:
+                gate.parse_junit_file_strict = real
+
     def test_a_nested_report_is_not_discovered(self):
         # The canonical reader discovers direct children of the results directory.
         # A gate that globbed recursively would be green on a report the
