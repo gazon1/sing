@@ -334,32 +334,72 @@ class TextFieldStateBridgeTest {
     }
 
     @Test
-    fun pushLedgerStaysBoundedOverALongTypingSession() {
+    fun acknowledgedPushesArePrunedAndTheLedgerFreesItsMemory() {
+        // The upstream echoes every push back. An echoed push has been applied, so it
+        // cannot be mistaken for an external rewrite any more, and the ledger has no
+        // reason to keep it: this is the case the budget exists for.
         val history = BridgeHistory(initialText = "", initialRevision = null)
-        var text = ""
-        repeat(4_000) { i ->
-            text += ('a' + (i % 26))
+        repeat(200) { i ->
+            val text = "v$i-" + "x".repeat(100)
             history.recordPush(text)
+            history.recordObservedExternal(text)
         }
         val chars = history.pushedGenerationByValue.keys.sumOf { it.length }
         assertTrue(
-            chars <= PUSH_LEDGER_CHARACTER_BUDGET + text.length,
-            "push ledger held $chars chars after 4000 pushes; expected it to stay bounded",
+            chars <= PUSH_LEDGER_CHARACTER_BUDGET,
+            "an acknowledged push must not stay in the ledger; the ledger held $chars chars",
         )
-        // The newest push must survive: a lagging upstream may still echo it back.
-        assertTrue(text in history.pushedGenerationByValue, "the newest push must be retained")
     }
-}
 
+    @Test
+    fun unacknowledgedPushesAreKeptEvenOverTheBudget() {
+        // The upstream never echoes anything back. The pushes are still in flight, and
+        // an in-flight push that is forgotten would have its late echo read as an
+        // external rewrite — the rewrite would then overwrite what the user is typing.
+        // So the budget does not touch them.
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        val texts = (1..200).map { "v$it-" + "x".repeat(100) }
+        texts.forEach { history.recordPush(it) }
+        val chars = history.pushedGenerationByValue.keys.sumOf { it.length }
+        assertTrue(
+            chars > PUSH_LEDGER_CHARACTER_BUDGET,
+            "the pushes have to pass the budget for this test to say anything; they held $chars chars",
+        )
+        assertEquals(
+            texts.size,
+            history.pushedGenerationByValue.size,
+            "an unacknowledged push must survive the budget",
+        )
+    }
+
+    @Test
+    fun theLedgerStaysUnderTheHardLimitAndKeepsTheNewestPush() {
+        // A stretch in which nothing is ever acknowledged would let the ledger grow
+        // without bound. The hard limit closes that: the oldest pushes go, the newest
+        // stays — it is the one a lagging upstream is most likely to echo back.
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        var newest = ""
+        repeat(1_000) { i ->
+            newest = "v$i-" + "x".repeat(100)
+            history.recordPush(newest)
+        }
+        val chars = history.pushedGenerationByValue.keys.sumOf { it.length }
+        assertTrue(
+            chars <= PUSH_LEDGER_HARD_CHARACTER_LIMIT,
+            "the ledger held $chars chars; the hard limit is $PUSH_LEDGER_HARD_CHARACTER_LIMIT",
+        )
+        assertTrue(newest in history.pushedGenerationByValue, "the newest push must be retained")
+    }
 
     @Test
     fun disposalFlushDoesNotResendOldValueWhenOwnedRewriteIsPending() {
         val history = BridgeHistory(initialText = "A", initialRevision = 0L)
         history.recordPush("A")
-        history.lastObservedPushedGeneration = 0L
         // User typed B, bridge pushed it.
         history.recordPush("B")
-        history.lastObservedPushedGeneration = 1L
+        // No echo is observed: the upstream rewrote the value instead of acknowledging
+        // the push, so both pushed values are still in the ledger and the content-only
+        // guard can see that the upstream holds "A".
         history.lastEmitted = "B"
         // Upstream intentionally rewrites to A (previously pushed) with a new revision.
         history.lastRevision = 0L
@@ -380,6 +420,15 @@ class TextFieldStateBridgeTest {
             ),
             "content-only disposal guard would resend B, so disposal path must also check rewrite pending",
         )
+        assertFalse(
+            shouldFlushOnDisposal(
+                fieldText = "B",
+                externalText = "A",
+                isRewritePending = true,
+                pushedGenerationByValue = history.pushedGenerationByValue,
+            ),
+            "the disposal path must not resend B while the owned rewrite is pending",
+        )
     }
 
     @Test
@@ -398,5 +447,10 @@ class TextFieldStateBridgeTest {
         history.lastExternalText = "B"
         // User re-types A and flushes immediately.
         deliver("A")
-        assertEquals(listOf("A", "A"), delivered, "re-typing a previously pushed value after external rewrite must be delivered")
+        assertEquals(
+            listOf("A", "A"),
+            delivered,
+            "re-typing a previously pushed value after external rewrite must be delivered",
+        )
     }
+}

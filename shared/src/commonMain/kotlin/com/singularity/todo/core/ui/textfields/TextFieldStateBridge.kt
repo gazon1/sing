@@ -107,6 +107,29 @@ internal fun shouldFlushOnDispose(
 ): Boolean = shouldPushFieldText(fieldText, externalText) && externalText in pushedGenerationByValue
 
 /**
+ * Decides whether the field's text must be pushed when the field leaves the composition.
+ *
+ * The content-only guard of [shouldFlushOnDispose] cannot see a pending owned rewrite:
+ * the upstream holds a value the field pushed, so the guard alone would resend the text
+ * the upstream just replaced. The rewrite check comes first — a field that is behind must
+ * not push what it holds.
+ *
+ * @param fieldText the text the field currently holds.
+ * @param externalText the upstream value.
+ * @param isRewritePending `true` when the upstream replaced the value and the field has not taken it yet.
+ * @param pushedGenerationByValue the latest push generation for each text the field pushed.
+ * @return `true` when the field's text must be pushed on the way out.
+ */
+internal fun shouldFlushOnDisposal(
+    fieldText: String,
+    externalText: String,
+    isRewritePending: Boolean,
+    pushedGenerationByValue: Map<String, Long>,
+): Boolean =
+    !isRewritePending &&
+        shouldFlushOnDispose(fieldText, externalText, pushedGenerationByValue)
+
+/**
  * Decides whether a static upstream replaced the value and the field has not taken it yet.
  *
  * A static source carries no count of the replacements, so the replacement is recognised
@@ -212,6 +235,24 @@ class TextFieldFlush {
 internal const val PUSH_LEDGER_CHARACTER_BUDGET: Int = 8 * 1024
 
 /**
+ * The hard ceiling on the push ledger's memory.
+ *
+ * The budget above is a soft one: it prunes the pushes the upstream has already
+ * acknowledged, and it cannot prune anything else without risking a late echo.
+ * A stretch in which the upstream never acknowledges anything — it holds a value
+ * the field never pushed, or it is simply slow — would therefore let the ledger
+ * grow without bound, and a field held open for hours would keep every prefix
+ * the user ever typed.
+ *
+ * This limit closes that contract: over it, the oldest entries go and the newest
+ * stays. Forgetting an in-flight push means its late echo is read as an external
+ * rewrite — the shortcut the ledger's budget already documents — but a ledger
+ * that grows forever is a leak, and a leak in a field the user cannot close is
+ * worse than the shortcut.
+ */
+internal const val PUSH_LEDGER_HARD_CHARACTER_LIMIT: Int = 64 * 1024
+
+/**
  * What the bridge remembers between emissions.
  *
  * Plain fields, not snapshot state: nothing composes from these values, they are only
@@ -310,10 +351,33 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
      * evicting an in-flight push lets its late echo be misread as an external rewrite and
      * overwrite newer text. So the budget only prunes acknowledged entries; in-flight
      * entries are kept even when they exceed the budget.
+     *
+     * The hard limit is what closes the memory contract for a stretch in which nothing
+     * is ever acknowledged: over it, the oldest entries go — the ones the user typed
+     * first — and the newest stays, because a lagging upstream may still echo it back.
      */
     private fun trimLedger() {
         if (pushedCharacters <= PUSH_LEDGER_CHARACTER_BUDGET) return
         pruneAcknowledgedPushes()
+        if (pushedCharacters <= PUSH_LEDGER_HARD_CHARACTER_LIMIT) return
+        evictOldestPushes()
+    }
+
+    /**
+     * Forgets the oldest pushes until the ledger is under its hard limit.
+     *
+     * Insertion order is generation order, so the oldest entry is the first one. The
+     * newest is never evicted: it is the push a lagging upstream is most likely to echo
+     * back, and the whole point of the ledger is to recognise that echo.
+     */
+    private fun evictOldestPushes() {
+        val entries = pushedGenerationByValue.entries.iterator()
+        while (entries.hasNext() && pushedCharacters > PUSH_LEDGER_HARD_CHARACTER_LIMIT) {
+            if (pushedGenerationByValue.size == 1) return
+            val entry = entries.next()
+            entries.remove()
+            pushedCharacters -= entry.key.length
+        }
     }
 
     /**
@@ -680,7 +744,7 @@ private fun rememberBridgedTextFieldState(
             val text = state.text.toString()
             history.lastEmitted = text
             val rewritePending = history.isRewritePending(text, currentExternal, currentRevision)
-            if (!rewritePending && shouldFlushOnDispose(text, currentExternal, history.pushedGenerationByValue)) {
+            if (shouldFlushOnDisposal(text, currentExternal, rewritePending, history.pushedGenerationByValue)) {
                 deliverOnce(text, history, currentOnTextChanged)
             }
             flush?.unbind(pushNow)

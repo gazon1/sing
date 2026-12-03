@@ -18,10 +18,10 @@ import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -46,6 +46,7 @@ class ProjectsUseCaseTest {
     private fun createProjectUseCase() = CreateProjectUseCase(fakeProjectRepo, Clock.System, fakeCurrentUser)
 
     private val coordinator = ProjectWriteCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+
     private fun updateProjectUseCase() = UpdateProjectUseCase(fakeProjectRepo, Clock.System, coordinator)
 
     private fun deleteProjectUseCase() = DeleteProjectUseCase(fakeProjectRepo, fakeTaskRepo)

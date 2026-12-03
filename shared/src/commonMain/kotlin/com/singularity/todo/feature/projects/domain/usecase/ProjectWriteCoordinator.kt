@@ -17,10 +17,13 @@ import kotlinx.coroutines.Job
  *
  * The coordinator is app-scoped and process-local. It protects writes that go through it;
  * callers that bypass it (direct repository writes, sync) are not coordinated here.
+ *
+ * Boundary: the queue orders local writes only. It does not order a write against a
+ * concurrent sync apply, and it is not a conflict-resolution mechanism. Conflicts between a
+ * local write and a remote change are resolved per field by the server, which applies the
+ * newer HLC clock (see ADR `2026-12-03-the-sync-conflict-policy-is-per-field-and-the-server-arbitrates`).
  */
-class ProjectWriteCoordinator(
-    scope: CoroutineScope,
-) {
+class ProjectWriteCoordinator(scope: CoroutineScope) {
     private val queue = KeyedWriteQueue(scope)
 
     private fun target(projectId: ProjectId): String = "project:${projectId.value}"

@@ -37,6 +37,7 @@ class CloseProjectUseCaseTest {
     private val tasks = FakeTaskRepository()
 
     private val coordinator = ProjectWriteCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+
     private fun useCase() =
         CloseProjectUseCase(
             projectRepo = projects,

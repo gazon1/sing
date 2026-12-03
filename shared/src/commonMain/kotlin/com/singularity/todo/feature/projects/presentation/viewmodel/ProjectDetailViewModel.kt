@@ -58,8 +58,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -74,7 +72,12 @@ import kotlin.time.Instant
  *
  * [_lastEditedAt] is a continuous state exposed as [lastEditedAt] for the screen
  * to render "Saved X ago" via [formatSavedRelative].
+ *
+ * LargeClass is suppressed for now: the draft-flush path added the disposal
+ * write and the queue it takes its place in, and splitting the class is a change
+ * of its own.
  */
+@Suppress("LargeClass")
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectDetailViewModel(
     private val projectId: ProjectId,
@@ -115,7 +118,20 @@ class ProjectDetailViewModel(
      * that would have told the user is closed. The report is what is left.
      */
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
-    /** Serializes project writes across ViewModels and owns the outliving draft-write scope. */
+    /**
+     * Serializes project writes across ViewModels and owns the outliving draft-write scope.
+     *
+     * Every write persists via [UpdateProjectUseCase] — a read-modify-write — so two
+     * writes in flight would otherwise read the same row and let the second overwrite the
+     * first's edit. The draft's write ([writeCurrentDraft]), the debounced inline edits and
+     * any other intent-driven update all pass through here.
+     *
+     * The draft write and the intent-driven updates (colour, icon, parent, ...) share
+     * this per-project queue. One reservation per write, taken at request time, so a
+     * late-arriving flush cannot overtake a newer edit and the draft write cannot
+     * interleave with a row rewrite. No in-VM mutex: holding a mutex while waiting for
+     * the queue would deadlock with a queue-held write that needs the mutex.
+     */
     private val writeCoordinator: ProjectWriteCoordinator,
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<ProjectDetailUiState, ProjectDetailIntent.Domain, ProjectDetailUiEvent>(
@@ -449,23 +465,6 @@ class ProjectDetailViewModel(
     /** Debouncer for silent inline edits (name, description). */
     private val debouncer = Debouncer(scope, 300.milliseconds)
 
-    /**
-     * Serialises project mutations.
-     *
-     * Every write persists via [UpdateProjectUseCase] — a read-modify-write — so two
-     * writes in flight would otherwise read the same row and let the second overwrite the
-     * first's edit. The draft's write ([writeCurrentDraft]), the debounced inline edits and
-     * any other intent-driven update all pass through here.
-     */
-    /**
-     * The draft write and the intent-driven updates (colour, icon, parent, ...) share
-     * the same per-project queue in [writeCoordinator]. One reservation per write,
-     * taken at request time, so a late-arriving flush cannot overtake a newer edit and
-     * the draft write cannot interleave with a row rewrite. No in-VM mutex: holding a
-     * mutex while waiting for the queue would deadlock with a queue-held write that
-     * needs the mutex.
-     */
-
     /** The pending debounced write for the draft, cancelled by a flush. */
     private var draftDebounceJob: Job? = null
 
@@ -572,8 +571,6 @@ class ProjectDetailViewModel(
         result.onFailure { failure -> reportDraftWriteFailure(failure) }
         return DraftWrite(values, result)
     }
-
-    /** The queue target for this project's draft writes. */
 
     /**
      * The values a write of the draft carries.
@@ -701,7 +698,12 @@ class ProjectDetailViewModel(
      * A draft that the awaited flush already wrote is not written again: the flush and
      * the disposal are one ask, not two. A draft whose write was *refused* is written
      * again: the disposal is the last chance the edit has.
+     *
+     * The disposal path is one branch per state of the draft write — in flight,
+     * finished, refused. Splitting it would spread one decision over three functions
+     * and hide the order the branches run in.
      */
+    @Suppress("CyclomaticComplexMethod", "ComplexCondition")
     fun flushDraftOnDispose() {
         val draft = draftState.current
         if (!draft.isDirty) return
@@ -726,7 +728,7 @@ class ProjectDetailViewModel(
                         latest = writerScope.draftWrite
                     }
                     val current = writerScope.draftState.current
-                    if (!current.isDirty) return@write
+                    if (!current.isDirty) return@launch
                     val currentValues = writerScope.draftValues(current)
                     if (
                         latest != null &&
@@ -734,13 +736,14 @@ class ProjectDetailViewModel(
                         !latest.isCancelled &&
                         latest.getCompleted().let { it.result.isSuccess && it.values == currentValues }
                     ) {
-                        return@write
+                        return@launch
                     }
                     // Already inside this project's reserved queue position: run the
                     // write directly. Starting another queued write here would wait for
                     // this queue position to release - deadlock.
                     val written = writerScope.writeCurrentDraft()
-                    writerScope.draftWrite = kotlinx.coroutines.CompletableDeferred<DraftWrite>().apply { complete(written) }
+                    writerScope.draftWrite =
+                        kotlinx.coroutines.CompletableDeferred<DraftWrite>().apply { complete(written) }
                 } finally {
                     writerScope.disposeFollowUpScheduled = false
                 }

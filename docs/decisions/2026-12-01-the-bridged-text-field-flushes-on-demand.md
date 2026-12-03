@@ -58,6 +58,11 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   oldest acknowledged pushes are forgotten first; the newest push is never
   evicted. `shortcut: an echo older than the budget is read as a rewrite, upgrade
   when a source can report acknowledgement of a specific push.`
+  The budget is soft: an unacknowledged push is never forgotten, because its late
+  echo would be read as an external rewrite. A hard limit therefore sits above it —
+  past it the oldest unacknowledged pushes are evicted, so the ledger's memory is
+  bounded even when the upstream never acknowledges. The newest push is never
+  evicted.
 - **A flush asked for on the way out is asked for by the component that owns the
   field.** The bridge unbinds a handle when the field leaves the composition, and
   Compose disposes in the reverse order of registration — a parent's `onDispose` runs

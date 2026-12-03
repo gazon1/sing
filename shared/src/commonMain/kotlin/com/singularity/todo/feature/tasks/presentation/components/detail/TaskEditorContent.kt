@@ -59,6 +59,7 @@ import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.localizedDueDateWithTime
 import com.singularity.todo.core.ui.components.rememberDialogState
 import com.singularity.todo.core.ui.preview.PreviewThemed
+import com.singularity.todo.core.ui.textfields.FlushFieldsOnDispose
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.core.ui.touchTarget
@@ -663,10 +664,19 @@ fun TaskEditorContent(
     /** Whether the title takes the focus when the editor opens. See [TaskTitleRow]. */
     autoFocusTitle: Boolean = false,
 ) {
+    // The handles the fields' push is asked through.
+    //
+    // The editor owns the fields, so the editor owns the ask: the bridge unbinds a
+    // handle when the field leaves, and Compose disposes the children before the
+    // parent — a screen that asked in its own disposal would be asking a handle that
+    // is already unbound, and the flush would do nothing.
+    val titleFlush = remember { TextFieldFlush() }
+    val descriptionFlush = remember { TextFieldFlush() }
+
     TaskEditorScaffold(
         model = model,
         callbacks = callbacks,
-        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange),
+        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange, titleFlush),
         descriptionField = {
             TaskDescriptionField(
                 taskId = model.taskId?.value ?: "",
@@ -674,6 +684,7 @@ fun TaskEditorContent(
                 onDescriptionChange = onDescriptionChange,
                 alwaysEditable = false,
                 onSearchInternalLinks = callbacks.searchInternalLinks,
+                flush = descriptionFlush,
             )
         },
         isCompleted = isCompleted,
@@ -688,6 +699,12 @@ fun TaskEditorContent(
         heroExtra = heroExtra,
         autoFocusTitle = autoFocusTitle,
     )
+
+    // The title's flush is asked here: this effect is registered after the field's,
+    // so it is disposed before it and the handle is still bound. The description asks
+    // for its own flush — it is a child of this composable, and a child is disposed
+    // before its parent.
+    FlushFieldsOnDispose(titleFlush)
 }
 
 /**

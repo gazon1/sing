@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -161,7 +160,15 @@ private fun TaskDescriptionField(
     val pushNow = remember(session) { { session.dispatchHtml() } }
     DisposableEffect(flush, pushNow) {
         flush?.bind(pushNow)
-        onDispose { flush?.unbind(pushNow) }
+        onDispose {
+            // The last keystroke has to leave with the field: the dispatch is
+            // observed, so it lands a beat after the edit, and a screen that writes
+            // in the same frame would write the text from before it. The ask happens
+            // here, while the handle is still bound — the bridge unbinds it when the
+            // field leaves, and a parent that asks afterwards asks nothing.
+            flush?.flush()
+            flush?.unbind(pushNow)
+        }
     }
 
     // A static source has no revision to say the value changed: a draft is

@@ -15,17 +15,20 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.nav.ProjectsRoute
+import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.nav.LocalProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
-import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
+import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskUseCase
 import com.singularity.todo.test.fakes.FakeClock
@@ -91,29 +94,15 @@ class ProjectDetailContentFlushTest {
             val vmScope = AutoCloseableCoroutineScope(SupervisorJob(vmJob) + dispatcher)
             val coordinator = ProjectWriteCoordinator(writerScope)
             val vm =
-                ProjectDetailViewModel(
-                    projectId = PROJECT_ID,
+                newViewModel(
                     projectRepo = projectsRepo,
+                    baseRepo = projectsRepo,
                     taskRepo = taskRepo,
-                    tagGroupRepo = FakeTagGroupRepository(currentUser),
-                    deleteProject = DeleteProjectUseCase(projectsRepo, taskRepo),
-                    closeProject =
-                        CloseProjectUseCase(
-                            projectRepo = projectsRepo,
-                            taskRepo = taskRepo,
-                            clock = clock,
-                            unitOfWork = FakeUnitOfWork(),
-                            coordinator = coordinator,
-                        ),
-                    updateProject = UpdateProjectUseCase(projectsRepo, clock, coordinator),
-                    updateTask = UpdateTaskUseCase(taskRepo, clock),
-                    createTaskUseCase = CreateTaskUseCase(taskRepo, clock, currentUser),
-                    projectReminders = FakeProjectRemindersRepository(),
-                    notificationsSettings = FakeNotificationsSettingsRepository(),
-                    recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
+                    coordinator = coordinator,
                     clock = clock,
-                    scope = vmScope,
-                    writeCoordinator = coordinator,
+                    currentUser = currentUser,
+                    writerScope = writerScope,
+                    vmScope = vmScope,
                 )
 
             var visible by mutableStateOf(true)
@@ -174,7 +163,7 @@ class ProjectDetailContentFlushTest {
                     )
                 }
             val failingRepo =
-                object : com.singularity.todo.feature.projects.domain.port.ProjectsRepository by baseRepo {
+                object : ProjectsRepository by baseRepo {
                     override suspend fun updateNameAndDescription(
                         id: ProjectId,
                         name: String,
@@ -189,29 +178,15 @@ class ProjectDetailContentFlushTest {
             val vmScope = AutoCloseableCoroutineScope(SupervisorJob(vmJob) + dispatcher)
             val coordinator = ProjectWriteCoordinator(writerScope)
             val vm =
-                ProjectDetailViewModel(
-                    projectId = PROJECT_ID,
+                newViewModel(
                     projectRepo = failingRepo,
+                    baseRepo = baseRepo,
                     taskRepo = taskRepo,
-                    tagGroupRepo = FakeTagGroupRepository(currentUser),
-                    deleteProject = DeleteProjectUseCase(baseRepo, taskRepo),
-                    closeProject =
-                        CloseProjectUseCase(
-                            projectRepo = baseRepo,
-                            taskRepo = taskRepo,
-                            clock = clock,
-                            unitOfWork = FakeUnitOfWork(),
-                            coordinator = coordinator,
-                        ),
-                    updateProject = UpdateProjectUseCase(failingRepo, clock, coordinator),
-                    updateTask = UpdateTaskUseCase(taskRepo, clock),
-                    createTaskUseCase = CreateTaskUseCase(taskRepo, clock, currentUser),
-                    projectReminders = FakeProjectRemindersRepository(),
-                    notificationsSettings = FakeNotificationsSettingsRepository(),
-                    recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
+                    coordinator = coordinator,
                     clock = clock,
-                    scope = vmScope,
-                    writeCoordinator = coordinator,
+                    currentUser = currentUser,
+                    writerScope = writerScope,
+                    vmScope = vmScope,
                 )
             var backCalls = 0
             val nav =
@@ -247,6 +222,47 @@ class ProjectDetailContentFlushTest {
                     .name,
             )
         }
+
+    /**
+     * The ViewModel under test.
+     *
+     * [projectRepo] is the repository the screen writes through — the refusing one in the
+     * second test. [baseRepo] is the seeded one the delete and close paths use.
+     */
+    private fun newViewModel(
+        projectRepo: ProjectsRepository,
+        baseRepo: ProjectsRepository,
+        taskRepo: TaskRepository,
+        coordinator: ProjectWriteCoordinator,
+        clock: FakeClock,
+        currentUser: ProfileAwareCurrentUser,
+        writerScope: CoroutineScope,
+        vmScope: AutoCloseableCoroutineScope,
+    ): ProjectDetailViewModel =
+        ProjectDetailViewModel(
+            projectId = PROJECT_ID,
+            projectRepo = projectRepo,
+            taskRepo = taskRepo,
+            tagGroupRepo = FakeTagGroupRepository(currentUser),
+            deleteProject = DeleteProjectUseCase(baseRepo, taskRepo),
+            closeProject =
+                CloseProjectUseCase(
+                    projectRepo = baseRepo,
+                    taskRepo = taskRepo,
+                    clock = clock,
+                    unitOfWork = FakeUnitOfWork(),
+                    coordinator = coordinator,
+                ),
+            updateProject = UpdateProjectUseCase(projectRepo, clock, coordinator),
+            updateTask = UpdateTaskUseCase(taskRepo, clock),
+            createTaskUseCase = CreateTaskUseCase(taskRepo, clock, currentUser),
+            projectReminders = FakeProjectRemindersRepository(),
+            notificationsSettings = FakeNotificationsSettingsRepository(),
+            recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
+            clock = clock,
+            scope = vmScope,
+            writeCoordinator = coordinator,
+        )
 
     private companion object {
         val PROJECT_ID = ProjectId("p1")

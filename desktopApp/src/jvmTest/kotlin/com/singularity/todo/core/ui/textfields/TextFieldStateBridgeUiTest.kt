@@ -573,8 +573,6 @@ class TextFieldStateBridgeUiTest {
         )
     }
 
-
-
     /**
      * A rewrite to a previously pushed value must not be undone by disposal.
      *
