@@ -12,7 +12,9 @@ import kotlinx.coroutines.flow.Flow
 // TaskDao has been one Room DAO by design for longer than this branch, and
 // :core-database:detekt already fails on it on main (it is not in the
 // baseline, and the baseline may only shrink). Splitting the DAO into several
-// interfaces is a change of its own.
+// interfaces is a change of its own — see
+// docs/reviews/3195-blocking-tasks-read-review.md, which recorded the same
+// inherited failure.
 @Suppress("LargeClass")
 @Dao
 interface TaskDao {
