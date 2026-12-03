@@ -21,13 +21,13 @@ import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeProposalRepository
+import com.singularity.todo.test.helpers.VmScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -38,6 +38,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import com.singularity.todo.test.helpers.testVm as harnessTestVm
 
 /**
  * The note editor's closing write against a write that is already in flight.
@@ -127,6 +128,30 @@ class NoteEditorClosingWriteTest {
     }
 
     /**
+     * The editor in the shape the closing write needs.
+     *
+     * The harness builds the scope ([VmScope.Background]): the editor's own `Job`
+     * hangs off the background scope, so the pop cancels the editor's work and
+     * nothing else — the test itself keeps running.
+     */
+    private fun TestScope.closingEditor(notesRepo: FakeNotesRepository): Pair<NoteEditor, AutoCloseableCoroutineScope> {
+        var editorScope: AutoCloseableCoroutineScope? = null
+        val editor =
+            harnessTestVm(
+                stateAccessor = { it.stateFlow },
+                vmScope = VmScope.Background,
+            ) { harnessScope ->
+                editorScope = harnessScope
+                createVm(
+                    notesRepo = notesRepo,
+                    scope = harnessScope,
+                    editorScope = harnessScope,
+                )
+            }.vm
+        return editor to requireNotNull(editorScope)
+    }
+
+    /**
      * Closing the editor is a write, not a discard (#2724).
      *
      * The body typed inside the autosave's debounce window used to be dropped: the
@@ -144,16 +169,9 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
-            // The editor's own scope, a child of the test's: the pop cancels it, and
+            // The editor's own scope comes from the harness: the pop cancels it, and
             // cancelling it must not cancel the test itself.
-            val editorJob = SupervisorJob(backgroundScope.coroutineContext[Job])
-            val editorScope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext + editorJob)
-            val vm =
-                createVm(
-                    notesRepo = notesRepo,
-                    scope = backgroundScope,
-                    editorScope = editorScope,
-                )
+            val (vm, editorScope) = closingEditor(notesRepo)
 
             val left = mutableListOf<NotesUiEvent>()
             val job =

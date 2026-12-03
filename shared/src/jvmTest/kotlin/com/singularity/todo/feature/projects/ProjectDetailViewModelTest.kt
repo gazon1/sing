@@ -42,12 +42,12 @@ import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import com.singularity.todo.test.helpers.VmScope
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -61,6 +61,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import com.singularity.todo.test.helpers.testVm as harnessTestVm
 
 /**
  * Counts how many times the task stream for this project is subscribed.
@@ -188,6 +189,29 @@ class ProjectDetailViewModelTest {
             )
         return vm
     }
+
+    /**
+     * The ViewModel in the shape the closing-write test needs.
+     *
+     * The harness builds the scope ([VmScope.Background]): the ViewModel's own `Job`
+     * hangs off the background scope, so clearing the ViewModel cancels the
+     * ViewModel's work and nothing else.
+     */
+    private fun TestScope.projectDetailVm(
+        projectRepo: ProjectsRepository,
+        writerScope: CoroutineScope,
+    ): ProjectDetailViewModel =
+        harnessTestVm(
+            stateAccessor = { it.stateFlow },
+            vmScope = VmScope.Background,
+        ) { harnessScope ->
+            createVm(
+                scope = harnessScope,
+                projectRepo = projectRepo,
+                vmScope = harnessScope,
+                writerScope = writerScope,
+            )
+        }.vm
 
     private fun seedProject(id: ProjectId = ProjectId("p1")): Project {
         val project =
@@ -338,20 +362,10 @@ class ProjectDetailViewModelTest {
         runTest {
             seedProject()
             val countingRepo = CountingProjectsRepository(fakeProjectsRepo)
-            // The ViewModel's own scope carries its own `Job`: clearing the ViewModel
-            // cancels that `Job` and nothing else, so the write is not cancelled by the
-            // very teardown that asked for it.
-            val vmJob = SupervisorJob(requireNotNull(backgroundScope.coroutineContext[Job]))
-            val vm =
-                createVm(
-                    backgroundScope,
-                    projectRepo = countingRepo,
-                    vmScope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext + vmJob),
-                    // The writer's scope is the test's own scope — the shape of the
-                    // application scope in production: the ViewModel's teardown cannot
-                    // reach it, so the write it started lands.
-                    writerScope = this,
-                )
+            // The ViewModel runs in the harness's background scope, whose `Job` is the
+            // ViewModel's own: clearing the ViewModel cancels that `Job` and nothing
+            // else, so the write is not cancelled by the very teardown that asked for it.
+            val vm = projectDetailVm(projectRepo = countingRepo, writerScope = this)
             advanceTimeBy(1_000)
             runCurrent()
             assertTrue(vm.stateFlow.value is ProjectDetailUiState.Content)
