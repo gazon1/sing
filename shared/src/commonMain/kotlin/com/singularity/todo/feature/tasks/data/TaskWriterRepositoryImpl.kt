@@ -165,10 +165,13 @@ internal class TaskWriterRepositoryImpl(
      *   not the work's fields. `mergeSeries` is that caller: it chose the
      *   destination's source from the destination series alone, and a joined row
      *   that happens to be the newest row in the batch must not become the work.
-     *   The parameter is bound: the batch must be one series and [workSource] must
-     *   belong to that series — not necessarily to the batch, because an
-     *   occurrence-only edit answers with one row and is still aligned to the
-     *   series' canonical work. A source for a batch of tasks that stand alone is
+     *   The parameter is bound, and the rule is two-sided on purpose: the batch must
+     *   be one series, and [workSource] must be either a row the database already
+     *   holds in that series — an occurrence-only edit answers with one row and is
+     *   still aligned to a canonical member it did not name — or a row of the batch
+     *   itself. Neither half alone is right: requiring batch membership breaks the
+     *   occurrence-only edit, and requiring stored membership alone removes the row
+     *   this very call is writing. A source for a batch of tasks that stand alone is
      *   refused, because it would align unrelated tasks to one of them.
      */
     suspend fun writeSeriesBatch(

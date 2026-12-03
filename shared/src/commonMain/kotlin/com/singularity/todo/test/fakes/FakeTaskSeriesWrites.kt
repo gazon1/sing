@@ -72,7 +72,10 @@ internal class FakeTaskSeriesWrites(
                 // Membership is established against the store, not against the
                 // `seriesId` a caller put on the object: a caller can copy any row and
                 // give it this series' id, and the fake must refuse what production
-                // refuses.
+                // refuses. Two answers are accepted, as production accepts them: a row
+                // the store already holds in this series — an occurrence-only edit
+                // answers with one row and is aligned to a member it did not name — and
+                // a row of the batch itself.
                 require(
                     holdsInSeries(seriesId, workSource) ||
                         tasks.any { it.id == workSource.id },
