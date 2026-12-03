@@ -30,11 +30,15 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
  * would be the opposite of helpful. The rows that join take its shared fields
  * — that is what makes the merged series say one thing about the work.
  *
- * Which *row* of that series says what the work is is not the caller's choice:
- * the members of the destination may already disagree about it, and the write
- * path resolves a batch to [TaskSeriesShape.sourceOf] regardless of what this
- * use case answers. So the answer is built from that same row, and the merged
- * series says what the destination's own source row said.
+ * Which *row* of that series says what the work is is not the caller's choice,
+ * but it is this use case's: the members of the destination may already disagree
+ * about it, and [TaskSeriesShape.sourceOf] resolves them to one row. That row is
+ * chosen from the destination *before* the merge and handed to the write
+ * (`writeSeriesBatch(tasks, workSource)`) rather than re-discovered from the
+ * merged batch — a joined occurrence can carry the latest `updatedAt`, and that
+ * is occurrence metadata, not the work. So the answer is built from the same row
+ * the write is told to use, and the merged series says what the destination's own
+ * source row said.
  */
 class MergeTaskSeriesUseCase(private val repo: TaskRepository) {
     /**

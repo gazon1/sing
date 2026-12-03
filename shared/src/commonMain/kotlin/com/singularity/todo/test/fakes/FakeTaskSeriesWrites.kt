@@ -1,6 +1,7 @@
 package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.tasks.data.normalizedDescription
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesInvariants
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -89,8 +90,12 @@ internal class FakeTaskSeriesWrites(
                 TaskSeriesShape.requireRuleLivesInSeries(item)
                 // The row is stamped with the current user, the way production
                 // stamps it: an anonymous row that is written becomes the current
-                // user's row.
-                val stamped = item.copy(userId = uid)
+                // user's row. The description pair is made consistent as well —
+                // `writeSeriesBatch` answers `toUpdate.normalizedDescription()`,
+                // and a writer that only knows the plain text leaves a stale HTML
+                // behind, so a caller reading the answer would get a pair the
+                // database does not hold.
+                val stamped = item.copy(userId = uid).normalizedDescription()
                 store.upsert(stamped)
                 stamped
             }

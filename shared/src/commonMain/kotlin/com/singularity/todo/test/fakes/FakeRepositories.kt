@@ -1241,16 +1241,24 @@ open class FakeTaskRepository(
      * `create`: both store the row, and only production knows that one of them also
      * sends a patch. The count is what lets a test tell the two apart.
      */
-    override suspend fun writeFixtures(tasks: List<Task>): List<Task> {
-        fixtureBatches++
-        val uid = currentUserId()
-        return tasks.map { task ->
-            requireOwnedByCurrentUser(task, uid)
-            val written = task.copy(userId = uid)
-            store.upsert(written)
-            written
-        }
-    }
+    override suspend fun writeFixtures(tasks: List<Task>): List<Task> =
+        runCatchingCancellable {
+            // The batch is one write, because `SeedTaskDaoWriter` runs it inside one
+            // `UnitOfWork.write`: a row owned by somebody else refuses the *batch*,
+            // and the rows before it in the list are not left behind. A fake that
+            // wrote them one by one would seed half a fixture and fail, which is a
+            // state production cannot produce.
+            writeBoundary.write {
+                fixtureBatches++
+                val uid = currentUserId()
+                tasks.map { task ->
+                    requireOwnedByCurrentUser(task, uid)
+                    val written = task.copy(userId = uid)
+                    store.upsert(written)
+                    written
+                }
+            }
+        }.getOrThrow()
 
     /** How many times [writeFixtures] was called — the marker of the fixture path. */
     var fixtureBatches: Int = 0

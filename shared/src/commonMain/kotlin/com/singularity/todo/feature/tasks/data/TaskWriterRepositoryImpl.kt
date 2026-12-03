@@ -588,7 +588,17 @@ internal class TaskWriterRepositoryImpl(
                 // it, and the refusal above has said so. There is no "write
                 // nothing" answer here — a caller that has nothing to write
                 // does not call this operation.
-                val written = writeSeriesBatch(rows)
+                //
+                // The batch may be a subset of the series — an occurrence-only edit
+                // answers with the addressed row alone. The canonical source of the
+                // shared fields must still be chosen from the full series as it stands
+                // after this write, not from that subset: a subset source can be a row
+                // whose shared fields lost the race, and realigning the rest of the
+                // series to it would overwrite the canonical work.
+                val postWriteSeries = members.map { m -> rows.find { it.id == m.id } ?: m }
+                val workSource =
+                    if (postWriteSeries.isNotEmpty()) TaskSeriesShape.sourceOf(postWriteSeries) else null
+                val written = writeSeriesBatch(rows, workSource = workSource)
                 // The patches are enqueued in the transaction that wrote the rows:
                 // the rows and the patches that describe them commit together.
                 written.forEach { enqueueFresh(it.id) }

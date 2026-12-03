@@ -184,12 +184,18 @@ object TaskSeriesDecisions {
         val sources = (members + others).associateBy { it.id }
         rows.forEach { row ->
             val source = sources.getValue(row.id)
+            val rowShared = TaskSeriesInvariants.sharedFieldsOf(row)
+            val sourceShared = TaskSeriesInvariants.sharedFieldsOf(source)
             // The merged series says one thing about the work — the thing the
-            // destination's source row says. The rows that join take it, and so do
-            // the rows that stay: the write path realigns the batch to this row, and
-            // a decision that kept a divergent destination row would be a decision
-            // the write silently overrides.
-            require(TaskSeriesInvariants.sharedFieldsOf(row) == expectedShared) {
+            // destination's source row says. A row that joined takes it. A
+            // destination row that already disagreed with the destination's own
+            // source may be kept as it stood: the divergence predates the merge,
+            // the caller cannot repair it through the merge decision, and the
+            // write path realigns the merged batch to the destination source.
+            // A destination row that the decision *changed* is still refused.
+            val preExistingDestinationDivergence =
+                source.seriesId == seriesId && rowShared == sourceShared && rowShared != expectedShared
+            require(rowShared == expectedShared || preExistingDestinationDivergence) {
                 "The decision changes the work of the series: ${row.id}"
             }
             // What belongs to the occurrence survives the merge. The comparison

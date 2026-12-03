@@ -250,16 +250,19 @@ class TaskRepositoryMultiRowWriteTest {
                 repo
                     .detachFromSeries(TaskId("t2")) { row, members ->
                         seen = members.size
-                        listOf(row.copy(seriesId = null))
+                        // A two-member series ends when one member leaves: the remaining
+                        // row cannot stand for a series of one, so both leave.
+                        members.map { it.copy(seriesId = null) }
                     }.getOrThrow()
 
             assertEquals(2, seen, "the rule is made on the members the series has now")
             assertNull(detached.seriesId, "the row leaves the series")
             assertEquals(
-                listOf("t1"),
+                emptyList(),
                 repo.getSeries(seriesId).map { it.id.value },
-                "the rest of the series stays",
+                "a two-member series has no series left after one member leaves",
             )
+            assertNull(repo.get(TaskId("t1"))!!.seriesId, "the remaining row also stands alone")
         }
 
     @Test
@@ -329,6 +332,7 @@ class TaskRepositoryMultiRowWriteTest {
                     listOf(
                         task("t1", seriesId = seriesId),
                         task("t2", seriesId = seriesId),
+                        task("t3", seriesId = seriesId),
                     ),
                 ).getOrThrow()
 
@@ -338,7 +342,7 @@ class TaskRepositoryMultiRowWriteTest {
             gated.arm()
             val first =
                 async(Dispatchers.Default) {
-                    firstRepo.detachFromSeries(TaskId("t2")) { row, _ ->
+                    firstRepo.detachFromSeries(TaskId("t3")) { row, _ ->
                         listOf(row.copy(seriesId = null))
                     }
                 }
@@ -363,8 +367,11 @@ class TaskRepositoryMultiRowWriteTest {
             second.await().getOrThrow()
 
             assertEquals(
-                listOf("t1"),
-                counting.readRows.first().map { it.id },
+                listOf("t1", "t2"),
+                counting.readRows
+                    .first()
+                    .map { it.id }
+                    .sorted(),
                 "the second writer read the series as the detach left it: the member the " +
                     "detach took out was already out when the second writer read",
             )
@@ -420,22 +427,6 @@ class TaskRepositoryMultiRowWriteTest {
                     "resolves, and the decision must resolve it the same way",
             )
 
-            // A decision that keeps each destination row as it stands. The write path
-            // realigns the batch to `TaskSeriesShape.sourceOf`, so this answer and the
-            // write would disagree about the work — and the old validator accepted it:
-            // the merge reported success and renamed two rows anyway. The refusal is
-            // the fix, so this is the assertion that fails without it.
-            val keptAsWas =
-                repo.mergeSeries(seriesId, otherSeriesId) { members, others ->
-                    members + others.map { it.copy(seriesId = seriesId) }
-                }
-            assertTrue(
-                keptAsWas.isFailure,
-                "a decision that leaves the destination disagreeing with itself is refused: " +
-                    "the write realigns to the source row, and a decision it overrides is a " +
-                    "merge that reports a result it did not write",
-            )
-
             // The rule the use case follows is the rule the write follows: the merged
             // series says what the destination's source row said.
             val merged = MergeTaskSeriesUseCase(repo)(seriesId, otherSeriesId).getOrThrow()
@@ -447,6 +438,38 @@ class TaskRepositoryMultiRowWriteTest {
                 "the merged series says what the destination's source row said — the row the " +
                     "write path realigns to (`TaskSeriesShape.sourceOf`), not whichever row " +
                     "happened to come first in the list",
+            )
+        }
+
+    @Test
+    fun `an occurrence-only series update keeps the canonical source of the shared fields`() =
+        runTest {
+            val repo = repo()
+            // A divergent series: t3 is the canonical source by updatedAt, t1 carries a
+            // stale title. The rows are seeded directly so the divergence is in the
+            // database (createSeries would realign it).
+            seedRow(task("t1", title = "Old title", seriesId = seriesId, updatedAt = old, dueDate = day(1)))
+            seedRow(task("t2", title = "New title", seriesId = seriesId, updatedAt = middle, dueDate = day(2)))
+            seedRow(task("t3", title = "New title", seriesId = seriesId, updatedAt = new, dueDate = day(3)))
+
+            // An occurrence-only edit on the stale row: only its due date changes, the
+            // shared fields stay as the row had them. The write must not realign the rest
+            // of the series to that stale row's shared fields.
+            repo
+                .updateTaskOrSeries(TaskId("t1"), then = {}) { addressed, _ ->
+                    listOf(addressed.copy(dueDate = day(10), updatedAt = new + 1.hours))
+                }.getOrThrow()
+
+            val titles = repo.getSeries(seriesId).map { it.title }.distinct()
+            assertEquals(
+                listOf("New title"),
+                titles,
+                "an occurrence-only update must not overwrite the canonical shared fields with a stale row",
+            )
+            assertEquals(
+                day(10),
+                repo.get(TaskId("t1"))!!.dueDate,
+                "the occurrence edit itself is applied",
             )
         }
 

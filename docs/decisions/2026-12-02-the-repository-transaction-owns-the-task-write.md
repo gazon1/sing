@@ -606,22 +606,26 @@ anonymous id would answer `success` and then hide the row from every current-use
 
 Every fake write path that stores a caller-supplied row therefore stamps it **and answers
 with the stamped row** — two properties, not one, and the second is the one that is easy to
-miss. The list is the whole set with no exception left: `create`, `update`, `updateWith`,
-`createSeries`, `FakeTaskSeriesMutations.detachFromSeries` and
-`FakeTaskSeriesWrites.writeBatch`. A path that stamped the row it stored and then returned
+miss. The list is the whole set with no exception left, and it spans both interfaces the fake
+implements: `create`, `update`, `updateWith` and `createSeries` of `TaskRepository`,
+`writeFixtures` of `SeedTaskWriter`, and `FakeTaskSeriesMutations.detachFromSeries` and
+`FakeTaskSeriesWrites.writeBatch` for the series decisions. A path that stamped the row it stored and then returned
 the row it was handed answers a different result from the same write production answers, and
 a caller reads it as the truth about the task. `FakeRepositoryFidelityTest` pins both
 properties on every path the reviews found short of them (`update`, `updateWith`,
 `createSeries` and `writeBatch` in one round, `create` in the next), so reopening the hole
 fails a test rather than a review.
 
-That includes `writeFixtures` — **which this ADR first called an exception with no
-production counterpart, and that was wrong.** `SeedTaskDaoWriter` is the counterpart: it
-runs the batch inside one unit of work, refuses a row owned by somebody else
-(`assertCanWrite`) and stamps an accepted one. The fake stored the rows exactly as handed
-over, so a fixture of another profile looked seeded while nothing in the current profile
-could read it. It now validates and stamps too, and the interface it implements is the
-contract, not the fixture path's exemption.
+`writeFixtures` belongs to `SeedTaskWriter`, not to `TaskRepository`, and **this ADR first
+called it an exception with no production counterpart — which was wrong.**
+`SeedTaskDaoWriter` is the counterpart, and it is strict on three counts the fake did not
+hold: it runs the batch inside one `UnitOfWork.write`, so a refused row rolls the whole batch
+back rather than leaving the rows before it stored; it refuses a row owned by somebody else
+(`assertCanWrite`); and it stamps an accepted one. The fake stored the rows exactly as handed
+over, one at a time — a fixture of another profile looked seeded while nothing in the current
+profile could read it, and a rejected batch left half a fixture behind. It now stamps, and it
+runs the batch inside its own write boundary so a refusal leaves nothing, which is what the
+fake has instead of a transaction.
 
 One path does not fit the sentence above, and the difference is a rule rather than an
 omission. The detach's decision **may not move the owner**: `requireDetachDecision` compares
@@ -634,9 +638,7 @@ and the fake now answer with the rows the write returned — because a value tha
 by a rule enforced elsewhere is not a value to take a copy of. `FakeRepositoryFidelityTest`
 pins that the detach's answer *is* the stored row; it cannot fail against the older code,
 because the older code answered the same row, and saying so is more honest than a test that
-claims a falsifiability it does not have. The fixture-seeding path (`writeFixtures`) is not one of
-them: it stores rows for a test rather than for a caller, and production has no counterpart
-to be faithful to.
+claims a falsifiability it does not have.
 
 ### The audit of the other task writers
 
