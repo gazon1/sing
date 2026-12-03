@@ -6,7 +6,6 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -200,13 +199,6 @@ class TextFieldFlush {
 }
 
 /**
- * What the bridge remembers between emissions.
- *
- * Plain fields, not snapshot state: nothing composes from these values, they are only
- * read by the bridge's own coroutines, and a snapshot write per keystroke is work the
- * frame does not need.
- */
-/**
  * How many characters the bridge's push ledger may hold before the oldest pushes are
  * forgotten.
  *
@@ -218,6 +210,13 @@ class TextFieldFlush {
  */
 internal const val PUSH_LEDGER_CHARACTER_BUDGET: Int = 8 * 1024
 
+/**
+ * What the bridge remembers between emissions.
+ *
+ * Plain fields, not snapshot state: nothing composes from these values, they are only
+ * read by the bridge's own coroutines, and a snapshot write per keystroke is work the
+ * frame does not need.
+ */
 internal class BridgeHistory(initialText: String, initialRevision: Long?) {
     /** The last text the field held, seed included. */
     var lastEmitted: String = initialText

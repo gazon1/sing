@@ -21,7 +21,6 @@ import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetai
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectEditorViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeViewModel
-import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 

@@ -14,13 +14,13 @@ import androidx.lifecycle.ViewModelStore
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.nav.ProjectsRoute
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
-import com.singularity.todo.feature.nav.ProjectsRoute
 import com.singularity.todo.feature.projects.presentation.nav.LocalProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
@@ -117,10 +117,13 @@ class ProjectDetailContentFlushTest {
             var visible by mutableStateOf(true)
             setContent {
                 if (visible) {
-                    CompositionLocalProvider(LocalProjectsNavigator provides ProjectsNavigator(
-                        backStack = androidx.navigation3.runtime.NavBackStack(ProjectsRoute.List),
-                        onExitGraph = {},
-                    )) {
+                    CompositionLocalProvider(
+                        LocalProjectsNavigator provides
+                            ProjectsNavigator(
+                                backStack = androidx.navigation3.runtime.NavBackStack(ProjectsRoute.List),
+                                onExitGraph = {},
+                            ),
+                    ) {
                         ScreenWithOwners {
                             ProjectDetailContent(viewModel = vm)
                         }
@@ -203,12 +206,15 @@ class ProjectDetailContentFlushTest {
                     draftWriter = ProjectDetailDraftWriter(writerScope),
                 )
             var backCalls = 0
-            val nav = object : ProjectsNavigator(
-                backStack = androidx.navigation3.runtime.NavBackStack(ProjectsRoute.List),
-                onExitGraph = {},
-            ) {
-                override fun back() { backCalls++ }
-            }
+            val nav =
+                object : ProjectsNavigator(
+                    backStack = androidx.navigation3.runtime.NavBackStack(ProjectsRoute.List),
+                    onExitGraph = {},
+                ) {
+                    override fun back() {
+                        backCalls++
+                    }
+                }
 
             setContent {
                 CompositionLocalProvider(LocalProjectsNavigator provides nav) {
@@ -224,7 +230,14 @@ class ProjectDetailContentFlushTest {
             waitForIdle()
 
             assertEquals(0, backCalls)
-            assertEquals("Original", baseRepo.observe(PROJECT_ID).filterNotNull().first().name)
+            assertEquals(
+                "Original",
+                baseRepo
+                    .observe(PROJECT_ID)
+                    .filterNotNull()
+                    .first()
+                    .name,
+            )
         }
 
     private companion object {
