@@ -89,7 +89,7 @@ class CloseProjectUseCase(
     private val taskRepo: TaskRepository,
     private val clock: Clock,
     private val unitOfWork: UnitOfWork,
-    private val coordinator: ProjectWriteCoordinator? = null,
+    private val coordinator: ProjectWriteCoordinator,
 ) {
     /**
      * Closes [projectId] and the tasks that are still open in it.
@@ -133,7 +133,6 @@ class CloseProjectUseCase(
                     ProjectCloseOutcome.Closed(projectId, openTasks.size)
                 }
             }
-            val c = coordinator
-            if (c != null) c.write(projectId) { write() } else write()
+            coordinator.write(projectId) { write() }
         }
 }

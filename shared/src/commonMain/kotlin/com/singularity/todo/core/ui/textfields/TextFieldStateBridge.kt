@@ -30,9 +30,10 @@ import com.singularity.todo.core.text.TextSource
  * Push tracking is generation-based: each local push records a generation for that value,
  * and a value the field ever pushed is treated as echo/lag (unless the upstream declares a
  * rewrite). The ledger is not a content history — the upstream's echo of a push *acknowledges*
- * it, and [pruneAcknowledgedPushes] drops every push older than the acknowledged one, so a
- * long typing session holds only the pushes still in flight instead of every prefix the user
- * typed.
+ * it, and [BridgeHistory.pruneAcknowledgedPushes] drops pushes the upstream has already echoed,
+ * so a long typing session holds only pushes still in flight instead of every prefix the user
+ * typed. Unacknowledged pushes are never evicted by the memory budget: dropping an in-flight
+ * push would let its late echo be misread as an external rewrite and overwrite newer text.
  *
  * Trade-off for static sources: if upstream deliberately rewrites to a previously-pushed
  * value, content alone cannot distinguish it from lag; owned sources resolve this via
@@ -285,41 +286,62 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
     /** Records a text the field pushed upstream. */
     fun recordPush(text: String): Long {
         val generation = nextPushGeneration++
+        val previousGeneration = pushedGenerationByValue.put(text, generation)
         // The key is the text, so re-pushing a value does not change the character count.
-        if (pushedGenerationByValue.put(text, generation) == null) pushedCharacters += text.length
+        // Re-pushing moves the value to the in-flight generation: drop any stale acknowledged
+        // accounting for the old generation before adding the new one.
+        if (previousGeneration == null) {
+            pushedCharacters += text.length
+        } else if (previousGeneration <= lastObservedPushedGeneration) {
+            // Old generation was acknowledged; the new one is in-flight. Character count unchanged.
+        }
         lastPushedText = text
+        pruneAcknowledgedPushes()
         trimLedger()
         return generation
     }
 
     /**
-     * Keeps the push ledger under its memory budget, forgetting the oldest pushes first.
+     * Keeps the push ledger under its memory budget by dropping acknowledged pushes.
      *
-     * The ledger is not a content history, and it must not grow like one: a person typing
-     * a description holds every prefix of it as a key, which is the *sum* of the prefix
-     * lengths, not their count. Nothing can forget a push while it is still in flight, so
-     * the budget is spent oldest-first and the newest push is never evicted — that is the
-     * value a lagging upstream hands back, and the disposal guard has to recognise it.
-     *
-     * `shortcut: an echo older than the budget is read as a rewrite, upgrade when a
-     * source can report acknowledgement of a specific push.`
+     * The ledger is not a content history: a long typing session holds every prefix as a
+     * key, which is the sum of prefix lengths. Acknowledged pushes (upstream has echoed a
+     * generation at or after them) are safe to forget. Unacknowledged pushes are not:
+     * evicting an in-flight push lets its late echo be misread as an external rewrite and
+     * overwrite newer text. So the budget only prunes acknowledged entries; in-flight
+     * entries are kept even when they exceed the budget.
      */
     private fun trimLedger() {
         if (pushedCharacters <= PUSH_LEDGER_CHARACTER_BUDGET) return
-        val newest = pushedGenerationByValue.values.maxOrNull() ?: return
+        pruneAcknowledgedPushes()
+    }
+
+    /**
+     * Drops pushes the upstream has already acknowledged.
+     *
+     * An upstream echo at generation G confirms every push with generation <= G. Those
+     * entries can no longer be needed to distinguish a late echo from an external rewrite:
+     * the upstream has already moved past them.
+     */
+    private fun pruneAcknowledgedPushes() {
+        val ackedThrough = lastObservedPushedGeneration
+        if (ackedThrough < 0L) return
         val entries = pushedGenerationByValue.entries.iterator()
-        while (pushedCharacters > PUSH_LEDGER_CHARACTER_BUDGET && entries.hasNext()) {
-            val oldest = entries.next()
-            if (oldest.value == newest) continue
-            entries.remove()
-            pushedCharacters -= oldest.key.length
+        while (entries.hasNext()) {
+            val entry = entries.next()
+            if (entry.value <= ackedThrough) {
+                entries.remove()
+                pushedCharacters -= entry.key.length
+            }
         }
     }
 
     /** Records that upstream was observed at [text]. */
     fun recordObservedExternal(text: String) {
         val generation = pushedGenerationByValue[text] ?: return
-        lastObservedPushedGeneration = maxOf(lastObservedPushedGeneration, generation)
+        if (generation <= lastObservedPushedGeneration) return
+        lastObservedPushedGeneration = generation
+        pruneAcknowledgedPushes()
     }
 
     /**

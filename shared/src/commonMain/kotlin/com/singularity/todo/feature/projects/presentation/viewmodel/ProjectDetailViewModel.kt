@@ -42,6 +42,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -114,21 +115,8 @@ class ProjectDetailViewModel(
      * that would have told the user is closed. The report is what is left.
      */
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
-    /**
-     * The writer that owns the write the disposal asks for.
-     *
-     * The draft is flushed by the disposal that destroys this screen, so the write it
-     * starts cannot belong to the ViewModel's scope: the ViewModel is cleared by that
-     * same disposal, and the write would be cancelled by the very ask that wanted it
-     * (#3298). The writer's own scope owns it instead.
-     *
-     * Required, and not defaulted: a default would build a writer here that nothing
-     * owns and nobody cancels, and the ownership of that scope would be invisible at
-     * every other place that constructs the ViewModel.
-     */
-    private val draftWriter: ProjectDetailDraftWriter,
-    /** Serializes project writes across ViewModels; null disables coordination. */
-    private val writeCoordinator: ProjectWriteCoordinator? = null,
+    /** Serializes project writes across ViewModels and owns the outliving draft-write scope. */
+    private val writeCoordinator: ProjectWriteCoordinator,
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<ProjectDetailUiState, ProjectDetailIntent.Domain, ProjectDetailUiEvent>(
         initialState = ProjectDetailUiState.Loading,
@@ -469,7 +457,14 @@ class ProjectDetailViewModel(
      * first's edit. The draft's write ([writeCurrentDraft]), the debounced inline edits and
      * any other intent-driven update all pass through here.
      */
-    private val mutationMutex = Mutex()
+    /**
+     * The draft write and the intent-driven updates (colour, icon, parent, ...) share
+     * the same per-project queue in [writeCoordinator]. One reservation per write,
+     * taken at request time, so a late-arriving flush cannot overtake a newer edit and
+     * the draft write cannot interleave with a row rewrite. No in-VM mutex: holding a
+     * mutex while waiting for the queue would deadlock with a queue-held write that
+     * needs the mutex.
+     */
 
     /** The pending debounced write for the draft, cancelled by a flush. */
     private var draftDebounceJob: Job? = null
@@ -536,7 +531,7 @@ class ProjectDetailViewModel(
         // The write belongs to the writer, not to this ViewModel: the disposal that asks
         // for the flush is the same disposal that clears the ViewModel, and a write on the
         // ViewModel's scope would be cancelled by its own ask.
-        val write = draftWriter.start(projectId) { writeCurrentDraft() }
+        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
         draftWrite = write
         vmScope.launch {
             val written = write.await()
@@ -549,48 +544,33 @@ class ProjectDetailViewModel(
     /**
      * Writes the draft as it is right now.
      *
-     * The values are read *inside* the lock, not before it: a write that carried a
-     * snapshot taken before the lock could land after a newer write and undo it. The
-     * writer's scope runs on a background dispatcher, so the order in which two writes
-     * reach the lock is not the order in which they were started.
+     * The caller must already hold this project's [writeCoordinator] queue position.
+     * Reserving the queue again from inside a reserved write deadlocks: the inner
+     * reservation waits for the outer write to release the queue, and the outer write
+     * waits for the inner reservation. Every public entry point that reaches this
+     * method goes through [writeCoordinator.start]/[launch] exactly once.
      *
      * The write is a narrow update of the two fields the draft owns. A full row rewrite
      * would carry every other field with it and write them back as the draft read them —
      * a close, a colour, or a parent change that landed in the meantime would be lost.
      * The narrow update leaves every field the draft does not own exactly as it is.
      */
-    private suspend fun writeCurrentDraft(): DraftWrite =
-        mutationMutex.withLock {
-            val draft = draftState.current
-            val values = draftValues(draft)
-            if (!draft.isDirty) {
-                return@withLock DraftWrite(values, Result.success(Unit))
-            }
-            val result =
-                coordinatedProjectWrite {
-                    projectRepo
-                        .updateNameAndDescription(
-                            id = projectId,
-                            name = values.name,
-                            description = values.description,
-                            updatedAt = clock.now().toEpochMilliseconds(),
-                        )
-                }
-            if (result.isSuccess) _lastEditedAt.value = clock.now()
-            result.onFailure { failure -> reportDraftWriteFailure(failure) }
-            DraftWrite(values, result)
+    private suspend fun writeCurrentDraft(): DraftWrite {
+        val draft = draftState.current
+        val values = draftValues(draft)
+        if (!draft.isDirty) {
+            return DraftWrite(values, Result.success(Unit))
         }
-
-    /**
-     * Runs [block] under the per-project coordinator lock when one is present.
-     *
-     * The lock serializes read-modify-write project mutations across ViewModels; a
-     * write that does not go through it can interleave with one that does. The draft
-     * write is narrow, not a stale snapshot, so the lock is the coordination it needs.
-     */
-    private suspend fun <T> coordinatedProjectWrite(block: suspend () -> T): T {
-        val coordinator = writeCoordinator ?: return block()
-        return coordinator.write(projectId, block)
+        val result =
+            projectRepo.updateNameAndDescription(
+                id = projectId,
+                name = values.name,
+                description = values.description,
+                updatedAt = clock.now().toEpochMilliseconds(),
+            )
+        if (result.isSuccess) _lastEditedAt.value = clock.now()
+        result.onFailure { failure -> reportDraftWriteFailure(failure) }
+        return DraftWrite(values, result)
     }
 
     /** The queue target for this project's draft writes. */
@@ -701,7 +681,7 @@ class ProjectDetailViewModel(
      *   draft as it is now, so the draft has to be written again.
      */
     private suspend fun writeNewDraft(): Result<Unit>? {
-        val write = draftWriter.start(projectId) { writeCurrentDraft() }
+        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
         draftWrite = write
         val written = write.await()
         if (written.result.isFailure) {
@@ -737,7 +717,7 @@ class ProjectDetailViewModel(
             if (disposeFollowUpScheduled) return
             disposeFollowUpScheduled = true
             val writerScope = this
-            draftWriter.write(projectId) {
+            writeCoordinator.launch(projectId) {
                 try {
                     last.await()
                     var latest = writerScope.draftWrite
@@ -756,9 +736,11 @@ class ProjectDetailViewModel(
                     ) {
                         return@write
                     }
-                    val followUp = writerScope.draftWriter.start(writerScope.projectId) { writerScope.writeCurrentDraft() }
-                    writerScope.draftWrite = followUp
-                    followUp.await()
+                    // Already inside this project's reserved queue position: run the
+                    // write directly. Starting another queued write here would wait for
+                    // this queue position to release - deadlock.
+                    val written = writerScope.writeCurrentDraft()
+                    writerScope.draftWrite = kotlinx.coroutines.CompletableDeferred<DraftWrite>().apply { complete(written) }
                 } finally {
                     writerScope.disposeFollowUpScheduled = false
                 }
@@ -767,7 +749,7 @@ class ProjectDetailViewModel(
         }
         draftDebounceJob?.cancel()
         draftDebounceJob = null
-        val write = draftWriter.start(projectId) { writeCurrentDraft() }
+        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
         draftWrite = write
     }
 
@@ -1026,6 +1008,8 @@ class ProjectDetailViewModel(
      *
      * [UpdateProjectUseCase] re-reads the entity inside its own call, so the transform
      * always runs against the current row — there is no cached snapshot to go stale here.
+     * The use case serializes through [writeCoordinator], so the draft write and any
+     * intent-driven update land one at a time instead of racing on the row.
      *
      * This is the path of the *intent-driven* updates — the colour, the icon, the parent.
      * The two editable fields have their own path, [writeCurrentDraft], because they are
@@ -1034,15 +1018,10 @@ class ProjectDetailViewModel(
      */
     private fun mutate(transform: Project.() -> Project) {
         emitError("Update project failed", ProjectDetailUiEvent::ShowError) {
-            // Serialised read-modify-write: the draft's write and any intent-driven
-            // update land one at a time instead of racing on the row. The draft's write
-            // takes the same lock, on the writer's own scope.
-            mutationMutex.withLock {
-                // User-intent mutations are serialized but not stale-dropped: dropping an
-                // explicit intent because another write won a race would lose user input.
-                updateProject(projectId, transform = transform).also {
-                    if (it.isSuccess) _lastEditedAt.value = clock.now()
-                }
+            // User-intent mutations are serialized but not stale-dropped: dropping an
+            // explicit intent because another write won a race would lose user input.
+            updateProject(projectId, transform = transform).also {
+                if (it.isSuccess) _lastEditedAt.value = clock.now()
             }
         }
     }

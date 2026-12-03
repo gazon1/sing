@@ -9,6 +9,7 @@ import com.singularity.todo.feature.projects.domain.model.CreateProjectInput
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.usecase.CreateProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -18,6 +19,9 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -41,7 +45,8 @@ class ProjectsUseCaseTest {
 
     private fun createProjectUseCase() = CreateProjectUseCase(fakeProjectRepo, Clock.System, fakeCurrentUser)
 
-    private fun updateProjectUseCase() = UpdateProjectUseCase(fakeProjectRepo, Clock.System)
+    private val coordinator = ProjectWriteCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+    private fun updateProjectUseCase() = UpdateProjectUseCase(fakeProjectRepo, Clock.System, coordinator)
 
     private fun deleteProjectUseCase() = DeleteProjectUseCase(fakeProjectRepo, fakeTaskRepo)
 

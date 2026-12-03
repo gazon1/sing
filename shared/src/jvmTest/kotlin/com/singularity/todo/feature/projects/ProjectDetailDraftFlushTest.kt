@@ -15,7 +15,6 @@ import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordina
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.FakePreferencesDataStore
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
-import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskUseCase
@@ -158,9 +157,9 @@ class ProjectDetailDraftFlushTest {
     private fun createVm(
         fixture: Fixture,
         scope: CoroutineScope,
-        writerScope: CoroutineScope,
+        writerScope: CoroutineScope = scope,
         vmScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
-        writeCoordinator: ProjectWriteCoordinator? = null,
+        writeCoordinator: ProjectWriteCoordinator = ProjectWriteCoordinator(writerScope),
     ): ProjectDetailViewModel {
         val vm =
             ProjectDetailViewModel(
@@ -175,6 +174,7 @@ class ProjectDetailDraftFlushTest {
                         taskRepo = fixture.fakeTaskRepo,
                         clock = FakeClock(FLUSH_TEST_NOW),
                         unitOfWork = FakeUnitOfWork(),
+                        coordinator = writeCoordinator,
                     ),
                 updateProject = UpdateProjectUseCase(fixture.countingRepo, FakeClock(FLUSH_TEST_NOW), writeCoordinator),
                 updateTask = UpdateTaskUseCase(fixture.fakeTaskRepo, FakeClock(FLUSH_TEST_NOW)),
@@ -190,7 +190,6 @@ class ProjectDetailDraftFlushTest {
                 clock = FakeClock(FLUSH_TEST_NOW),
                 crashReporter = crashReporter,
                 scope = vmScope,
-                draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                 writeCoordinator = writeCoordinator,
             )
         // The baseline the draft is compared against. Seeded here rather than waited for
@@ -306,6 +305,7 @@ class ProjectDetailDraftFlushTest {
                             taskRepo = FakeTaskRepository(),
                             clock = FakeClock(FLUSH_TEST_NOW),
                             unitOfWork = FakeUnitOfWork(),
+                            coordinator = coordinator,
                         ),
                     updateProject = UpdateProjectUseCase(baseRepo, FakeClock(FLUSH_TEST_NOW), coordinator),
                     updateTask = UpdateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW)),
@@ -317,7 +317,6 @@ class ProjectDetailDraftFlushTest {
                     clock = FakeClock(FLUSH_TEST_NOW),
                     crashReporter = crashReporter,
                     scope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext),
-                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                     writeCoordinator = coordinator,
                 )
 
@@ -396,6 +395,7 @@ class ProjectDetailDraftFlushTest {
                             taskRepo = FakeTaskRepository(),
                             clock = FakeClock(FLUSH_TEST_NOW),
                             unitOfWork = FakeUnitOfWork(),
+                            coordinator = coordinator,
                         ),
                     updateProject = UpdateProjectUseCase(baseRepo, FakeClock(FLUSH_TEST_NOW), coordinator),
                     updateTask = UpdateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW)),
@@ -407,7 +407,6 @@ class ProjectDetailDraftFlushTest {
                     clock = FakeClock(FLUSH_TEST_NOW),
                     crashReporter = crashReporter,
                     scope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext),
-                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                     writeCoordinator = coordinator,
                 )
 

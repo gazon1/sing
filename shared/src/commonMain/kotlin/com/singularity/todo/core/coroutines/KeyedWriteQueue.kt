@@ -36,6 +36,10 @@ class KeyedWriteQueue(
 ) {
     private val queues = MutableStateFlow<Map<String, CompletableDeferred<Unit>>>(emptyMap())
 
+    /** The targets that currently have a reserved or running write. For tests/diagnostics. */
+    internal val activeTargets: Set<String>
+        get() = queues.value.keys
+
     /**
      * Starts [block] for [target] on the writer's own scope.
      *

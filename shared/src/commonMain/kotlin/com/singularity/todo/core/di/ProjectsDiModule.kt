@@ -17,7 +17,6 @@ import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordina
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
-import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectEditorViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeViewModel
@@ -97,17 +96,9 @@ fun projectsModule(): org.koin.core.module.Module =
                 // project detail screen down with it.
                 projectReview = getOptionalOrNull<ProjectReviewUseCase> { reportBrokenAi(it) },
                 crashReporter = get(),
-                draftWriter = get(),
                 writeCoordinator = get(),
             )
         }
-
-        // The writer that owns the write the project detail's disposal asks for.
-        //
-        // The scope is the writer's own and lives as long as the writer, so the write
-        // survives the screen that asked for it — and the ViewModel that would otherwise
-        // have owned it.
-        single { ProjectDetailDraftWriter(get()) }
 
         // ─── The menu's project tree ─────────────────────────────────────────────
 

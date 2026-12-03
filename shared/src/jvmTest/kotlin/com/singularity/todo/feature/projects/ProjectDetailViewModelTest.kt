@@ -23,7 +23,6 @@ import com.singularity.todo.feature.projects.presentation.FakePreferencesDataSto
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.state.ProjectBriefUiState
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
-import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -151,29 +150,16 @@ class ProjectDetailViewModelTest {
         taskRepo: TaskRepository = fakeTaskRepo,
         projectRepo: com.singularity.todo.feature.projects.domain.port.ProjectsRepository = fakeProjectsRepo,
         writeCoordinator: ProjectWriteCoordinator? = null,
-        updateProject: UpdateProjectUseCase =
-            UpdateProjectUseCase(projectRepo, FakeClock(TEST_NOW), writeCoordinator),
+        updateProject: UpdateProjectUseCase? = null,
         fakeProjectReminders: FakeProjectRemindersRepository = this.fakeProjectReminders,
         notificationsSettings: FakeNotificationsSettingsRepository = this.fakeNotificationSettings,
         recentEmojiStore: RecentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = scope),
         projectReview: ProjectReviewUseCase? = null,
-        /**
-         * The scope the ViewModel's own coroutines run on.
-         *
-         * Defaults to the test scope. The lifecycle test overrides it with a scope that
-         * carries its own `Job`, so destroying the ViewModel cancels that `Job` and not
-         * the test's scope.
-         */
         vmScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
-        /**
-         * The scope the draft writer owns.
-         *
-         * The writer's write must outlive the ViewModel, so its scope is not the
-         * ViewModel's — the lifecycle test hands it the test's scope, which the
-         * ViewModel's teardown cannot cancel.
-         */
         writerScope: CoroutineScope = scope,
     ): ProjectDetailViewModel {
+        val coord = writeCoordinator ?: ProjectWriteCoordinator(writerScope)
+        val upd = updateProject ?: UpdateProjectUseCase(projectRepo, FakeClock(TEST_NOW), coord)
         val vm =
             ProjectDetailViewModel(
                 projectId = ProjectId("p1"),
@@ -187,8 +173,9 @@ class ProjectDetailViewModelTest {
                         taskRepo = taskRepo,
                         clock = FakeClock(TEST_NOW),
                         unitOfWork = FakeUnitOfWork(),
+                        coordinator = coord,
                     ),
-                updateProject = updateProject,
+                updateProject = upd,
                 updateTask = UpdateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW)),
                 createTaskUseCase = CreateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW), fakeCurrentUser),
                 projectReminders = fakeProjectReminders,
@@ -197,8 +184,7 @@ class ProjectDetailViewModelTest {
                 clock = FakeClock(TEST_NOW),
                 projectReview = projectReview,
                 scope = vmScope,
-                draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
-                writeCoordinator = writeCoordinator,
+                writeCoordinator = coord,
             )
         return vm
     }
@@ -308,7 +294,6 @@ class ProjectDetailViewModelTest {
                 createVm(
                     backgroundScope,
                     projectRepo = countingRepo,
-                    updateProject = UpdateProjectUseCase(countingRepo, FakeClock(TEST_NOW)),
                     // The writer's scope is the test's own scope — the shape of the
                     // application scope in production: the ViewModel's teardown cannot
                     // reach it, so the write it started lands.
@@ -361,7 +346,6 @@ class ProjectDetailViewModelTest {
                 createVm(
                     backgroundScope,
                     projectRepo = countingRepo,
-                    updateProject = UpdateProjectUseCase(countingRepo, FakeClock(TEST_NOW)),
                     vmScope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext + vmJob),
                     // The writer's scope is the test's own scope — the shape of the
                     // application scope in production: the ViewModel's teardown cannot

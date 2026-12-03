@@ -11,33 +11,33 @@ import kotlin.time.Clock
 class UpdateProjectUseCase(
     private val repo: ProjectsRepository,
     private val clock: Clock,
-    private val coordinator: ProjectWriteCoordinator? = null,
+    private val coordinator: ProjectWriteCoordinator,
 ) {
     /** Full-entity update. */
     suspend operator fun invoke(project: Project): Result<Unit> =
         runCatchingResult {
-            repo.update(project.copy(updatedAt = clock.now())).getOrThrow()
+            coordinator.write(project.id) {
+                repo.update(project.copy(updatedAt = clock.now())).getOrThrow()
+            }
         }
 
     /**
      * Read-modify-write update.
      * Enables atomic partial updates without a prior read in the caller.
      *
-     * The write is serialized per project when a [ProjectWriteCoordinator] is configured.
+     * The write is serialized per project through [ProjectWriteCoordinator].
      */
     suspend operator fun invoke(
         id: ProjectId,
         transform: (Project) -> Project,
     ): Result<Unit> =
         runCatchingResult {
-            val write: suspend () -> Unit = {
+            coordinator.write(id) {
                 val current =
                     repo.get(id)
                         ?: throw AppError.NotFound("Project $id not found", code = "project.not_found")
                 val updated = transform(current).copy(updatedAt = clock.now())
                 repo.update(updated).getOrThrow()
             }
-            val c = coordinator
-            if (c != null) c.write(id) { write() } else write()
         }
 }

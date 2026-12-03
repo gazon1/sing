@@ -25,7 +25,6 @@ import com.singularity.todo.feature.projects.presentation.nav.LocalProjectsNavig
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
 import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
-import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskUseCase
@@ -90,6 +89,7 @@ class ProjectDetailContentFlushTest {
             val vmJob = SupervisorJob()
             val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
             val vmScope = AutoCloseableCoroutineScope(SupervisorJob(vmJob) + dispatcher)
+            val coordinator = ProjectWriteCoordinator(writerScope)
             val vm =
                 ProjectDetailViewModel(
                     projectId = PROJECT_ID,
@@ -103,8 +103,9 @@ class ProjectDetailContentFlushTest {
                             taskRepo = taskRepo,
                             clock = clock,
                             unitOfWork = FakeUnitOfWork(),
+                            coordinator = coordinator,
                         ),
-                    updateProject = UpdateProjectUseCase(projectsRepo, clock),
+                    updateProject = UpdateProjectUseCase(projectsRepo, clock, coordinator),
                     updateTask = UpdateTaskUseCase(taskRepo, clock),
                     createTaskUseCase = CreateTaskUseCase(taskRepo, clock, currentUser),
                     projectReminders = FakeProjectRemindersRepository(),
@@ -112,7 +113,7 @@ class ProjectDetailContentFlushTest {
                     recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
                     clock = clock,
                     scope = vmScope,
-                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
+                    writeCoordinator = coordinator,
                 )
 
             var visible by mutableStateOf(true)
@@ -186,6 +187,7 @@ class ProjectDetailContentFlushTest {
             val vmJob = SupervisorJob()
             val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
             val vmScope = AutoCloseableCoroutineScope(SupervisorJob(vmJob) + dispatcher)
+            val coordinator = ProjectWriteCoordinator(writerScope)
             val vm =
                 ProjectDetailViewModel(
                     projectId = PROJECT_ID,
@@ -199,8 +201,9 @@ class ProjectDetailContentFlushTest {
                             taskRepo = taskRepo,
                             clock = clock,
                             unitOfWork = FakeUnitOfWork(),
+                            coordinator = coordinator,
                         ),
-                    updateProject = UpdateProjectUseCase(failingRepo, clock),
+                    updateProject = UpdateProjectUseCase(failingRepo, clock, coordinator),
                     updateTask = UpdateTaskUseCase(taskRepo, clock),
                     createTaskUseCase = CreateTaskUseCase(taskRepo, clock, currentUser),
                     projectReminders = FakeProjectRemindersRepository(),
@@ -208,7 +211,7 @@ class ProjectDetailContentFlushTest {
                     recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
                     clock = clock,
                     scope = vmScope,
-                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
+                    writeCoordinator = coordinator,
                 )
             var backCalls = 0
             val nav =

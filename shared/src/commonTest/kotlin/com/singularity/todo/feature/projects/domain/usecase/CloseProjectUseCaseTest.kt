@@ -10,6 +10,9 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -33,12 +36,14 @@ class CloseProjectUseCaseTest {
     private val projects = FakeProjectsRepository()
     private val tasks = FakeTaskRepository()
 
+    private val coordinator = ProjectWriteCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
     private fun useCase() =
         CloseProjectUseCase(
             projectRepo = projects,
             taskRepo = tasks,
             clock = FakeClock(now),
             unitOfWork = FakeUnitOfWork(),
+            coordinator = coordinator,
         )
 
     private fun project(
