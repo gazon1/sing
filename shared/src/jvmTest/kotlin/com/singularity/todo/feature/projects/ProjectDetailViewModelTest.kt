@@ -81,20 +81,24 @@ private class CountingTaskRepository(private val delegate: TaskRepository) : Tas
 }
 
 /**
- * Counts how many times the project row is written.
+ * Counts how many times the draft fields are written.
  *
- * The flush-under-review writes both edited fields as one update; two writes of one flush
- * would each be their own read-modify-write and can interleave, dropping one of the edits.
- * The count is what makes the "one write" contract observable against an in-memory store,
- * whose upsert semantics would otherwise keep the lost update invisible.
+ * The flush writes both edited fields as one narrow update; two writes of one flush
+ * would each land on their own and can interleave. The count is what makes the "one
+ * write" contract observable.
  */
 private class CountingProjectsRepository(private val delegate: ProjectsRepository) : ProjectsRepository by delegate {
     var updateCalls: Int = 0
         private set
 
-    override suspend fun update(item: Project): Result<Project> {
+    override suspend fun updateNameAndDescription(
+        id: ProjectId,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Result<Unit> {
         updateCalls++
-        return delegate.update(item)
+        return delegate.updateNameAndDescription(id, name, description, updatedAt)
     }
 }
 

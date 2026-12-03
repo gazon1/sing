@@ -23,9 +23,10 @@ class UpdateProjectUseCase(
      * Read-modify-write update.
      * Enables atomic partial updates without a prior read in the caller.
      *
-     * When [generation] is provided and a [ProjectWriteCoordinator] is configured, the
-     * write is serialized per project and stale generations are dropped. A dropped stale
-     * write returns success because a newer intent already owns the project state.
+     * The write is serialized per project when a [ProjectWriteCoordinator] is configured.
+     * [generation] is accepted for compatibility with older call sites; serialization is
+     * the guarantee, not stale-drop — dropping a full-row write can discard an independent
+     * field change that landed in the meantime.
      */
     suspend operator fun invoke(
         id: ProjectId,
@@ -43,7 +44,6 @@ class UpdateProjectUseCase(
             val c = coordinator
             if (c != null) {
                 c.write(id, generation) { write() }
-                Unit
             } else {
                 write()
             }

@@ -42,11 +42,22 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   field has not taken it yet, and pushing what the field holds would undo the
   replacement — a cleared draft comes back. An **owned** source declares the
   replacement with its revision; a **static** source has no revision, so the bridge
-  recognises replacement from the upstream's own movement and from a generation-based
-  push map (not a bounded content window). The static-source check is still
-  content/generation-based: if upstream deliberately rewrites to a previously-pushed
-  value, static sources cannot distinguish that from lag; such mutable
+  recognises replacement from the upstream's own movement and from a bounded
+  generation ledger of pushes still in flight. The static-source check is still
+  content-based: if upstream deliberately rewrites to a previously-pushed value,
+  static sources cannot distinguish that from lag; such mutable
   externally-rewritten sources should use [OwnedText]/revision.
+- **A value is delivered once.** The observed push, the on-demand flush and the
+  disposal flush can all see the same field text; the bridge remembers the last
+  text it handed to the upstream and does not hand it out again. An owner that
+  flushes on the way out therefore cannot produce a second write through the
+  bridge's own disposal.
+- **The push ledger is bounded.** A push is acknowledged when the upstream echoes
+  it back, so the ledger keeps the pushes still in flight, not every prefix a
+  long typing session produced. When the ledger exceeds its character budget the
+  oldest acknowledged pushes are forgotten first; the newest push is never
+  evicted. `shortcut: an echo older than the budget is read as a rewrite, upgrade
+  when a source can report acknowledgement of a specific push.`
 - **A flush asked for on the way out is asked for by the component that owns the
   field.** The bridge unbinds a handle when the field leaves the composition, and
   Compose disposes in the reverse order of registration — a parent's `onDispose` runs
@@ -71,15 +82,20 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   does not make the caller its owner, and a caller that is cancelled while it waits
   does not cancel the write.
 - **One write mechanism.** The debounced edit and the explicit flush write through the
-  same path: one read-modify-write under one lock. A flush is one write — it waits
-  for the write that is already running instead of writing the same draft a second
-  time, and the debounce that wakes up after a flush does not write the draft the
-  flush has already written. Disposal keeps at most one follow-up write when an
-  in-flight write completes and a newer dirty revision remains. The values a write
-  carries are read *inside* the lock: the writer's scope runs on a background
-  dispatcher, so two writes can reach the lock in an order that is not the order they
-  were started in, and a snapshot taken before the lock could land after a newer
-  write and undo it.
+  same path. A flush is one write — it waits for the write that is already running
+  instead of writing the same draft a second time, and the debounce that wakes up
+  after a flush does not write the draft the flush has already written. Disposal
+  keeps at most one follow-up write when an in-flight write completes and a newer
+  dirty revision remains. The values a write carries are read *inside* the lock:
+  the writer's scope runs on a background dispatcher, so two writes can reach the
+  lock in an order that is not the order they were started in, and a snapshot taken
+  before the lock could land after a newer write and undo it.
+- **The draft write is narrow.** A project draft flush updates the name and
+  description it owns, not the whole project row. A full-row read-modify-write can
+  carry a stale close, colour, or parent back over a change that landed in the
+  meantime; the narrow update leaves every field the draft does not own exactly as
+  it is. Writes of the same project are serialized by the app-scoped
+  `ProjectWriteCoordinator`; serialization is the guarantee, not stale-drop.
 - **A write that was refused is not repeated behind the user's back.** The debounce
   writes what changed; a value it already tried is not tried again, because the user
   was told and a second attempt would only tell them twice. The explicit save
@@ -154,11 +170,12 @@ between the field, the draft and the repository.
 - A refused write is reported once and is not reported as a saved draft. The debounce
   does not try the same value again; the explicit save and the disposal do.
 - Project writes going through `UpdateProjectUseCase` can be coordinated by an
-  app-scoped `ProjectWriteCoordinator` (per-project lock + generation). Snapshot/draft
-  writes pass a generation and are stale-dropped; explicit user-intent mutations are
-  serialized with `generation = null` so intent is not dropped. This covers coordinated
-  project-detail/editor/update paths, but it is not a repository-wide optimistic
-  version check for every possible project write path.
+  app-scoped `ProjectWriteCoordinator` (per-project lock). The coordinator
+  serializes writes; it does not stale-drop a write on a generation barrier,
+  because dropping a full-row snapshot write can discard an independent field
+  change. This covers coordinated project-detail/editor/update paths, but it is
+  not a repository-wide optimistic version check for every possible project write
+  path.
 
 ## Links
 

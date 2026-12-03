@@ -330,4 +330,21 @@ class TextFieldStateBridgeTest {
             ),
         )
     }
+
+    @Test
+    fun pushLedgerStaysBoundedOverALongTypingSession() {
+        val history = BridgeHistory(initialText = "", initialRevision = null)
+        var text = ""
+        repeat(4_000) { i ->
+            text += ('a' + (i % 26))
+            history.recordPush(text)
+        }
+        val chars = history.pushedGenerationByValue.keys.sumOf { it.length }
+        assertTrue(
+            chars <= PUSH_LEDGER_CHARACTER_BUDGET + text.length,
+            "push ledger held $chars chars after 4000 pushes; expected it to stay bounded",
+        )
+        // The newest push must survive: a lagging upstream may still echo it back.
+        assertTrue(text in history.pushedGenerationByValue, "the newest push must be retained")
+    }
 }

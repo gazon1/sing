@@ -1707,6 +1707,18 @@ interface ProjectDao {
         userId: String,
     ): Int
 
+    @Query(
+        "UPDATE projects SET name = :name, description = :description, updated_at = :ts " +
+            "WHERE id = :id AND user_id = :userId",
+    )
+    suspend fun updateNameAndDescriptionForUser(
+        id: String,
+        name: String,
+        description: String?,
+        ts: Long,
+        userId: String,
+    ): Int
+
     @Query("UPDATE projects SET parent_id = :parentId, updated_at = :ts WHERE id = :id AND user_id = :userId")
     suspend fun setParentForUser(
         id: String,

@@ -106,6 +106,22 @@ interface ProjectsRepository :
         updatedAt: Long,
     )
 
+    /**
+     * Writes the name and the description the draft owns, and nothing else.
+     *
+     * A full row rewrite is the wrong tool for a draft flush: it carries the other
+     * fields of the project with it, so a close, a reparent, or a colour change that
+     * landed between the draft's read and its write is written back as it was. This
+     * update touches only the two fields the draft owns, stamps [updatedAt], and
+     * enqueues the fresh project state for sync.
+     */
+    suspend fun updateNameAndDescription(
+        id: ProjectId,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Result<Unit>
+
     suspend fun findByIdempotencyKey(key: String): Project?
 
     /**

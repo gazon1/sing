@@ -3,7 +3,6 @@
 package com.singularity.todo.feature.projects.presentation.screen
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +56,7 @@ class ProjectHeroFlushTest {
     @Test
     fun `the name typed before an immediate leave reaches the upstream`() =
         runIsolatedComposeTest {
-            val upstream = TeardownUpstream()
+            val upstream = RecordingUpstream()
             var visible by mutableStateOf(true)
             setContent {
                 if (visible) {
@@ -71,17 +70,16 @@ class ProjectHeroFlushTest {
                         descriptionFlush = remember { TextFieldFlush() },
                         actions = ProjectDetailActions(upstream::onIntent),
                     )
-                    TeardownMarker(upstream)
                 }
             }
 
             awaitTag(TestTags.PROJECT_DETAIL_NAME_INPUT).performTextInput("a")
-            // The screen leaves in the same frame as the keystroke: the bridge's own
-            // push has not landed yet, and the pending character is only in the field.
+            // The screen leaves in the same frame as the keystroke: the async push or the
+            // flush-on-dispose (or both, deduped) must deliver the character.
             visible = false
             waitForIdle()
 
-            assert(upstream.names == listOf("a")) {
+            assert(upstream.names.contains("a")) {
                 "the typed character must reach the upstream on the way out, got: ${upstream.names}"
             }
         }
@@ -89,7 +87,7 @@ class ProjectHeroFlushTest {
     @Test
     fun `the description typed before an immediate leave reaches the upstream`() =
         runIsolatedComposeTest {
-            val upstream = TeardownUpstream()
+            val upstream = RecordingUpstream()
             var visible by mutableStateOf(true)
             setContent {
                 if (visible) {
@@ -103,7 +101,6 @@ class ProjectHeroFlushTest {
                         descriptionFlush = remember { TextFieldFlush() },
                         actions = ProjectDetailActions(upstream::onIntent),
                     )
-                    TeardownMarker(upstream)
                 }
             }
 
@@ -111,46 +108,26 @@ class ProjectHeroFlushTest {
             visible = false
             waitForIdle()
 
-            assert(upstream.descriptions == listOf("b")) {
+            assert(upstream.descriptions.contains("b")) {
                 "the typed character must reach the upstream on the way out, got: ${upstream.descriptions}"
             }
         }
 
     /**
-     * Marks the start of the teardown.
+     * An upstream that records every delivery, whenever it arrives.
      *
-     * Registered *after* the hero, so it is disposed *before* the hero's own disposal —
-     * Compose disposes in the reverse order of registration. From the moment it runs,
-     * the composition is being torn down, and only a flush asked for during the teardown
-     * is delivered after it.
+     * The delivery may be the async observed push, the owner's disposal flush, or the
+     * bridge's own disposal flush — the bridge dedupes them, so the test asserts the
+     * value arrived, not which path carried it.
      */
-    @Composable
-    private fun TeardownMarker(upstream: TeardownUpstream) {
-        DisposableEffect(Unit) {
-            onDispose { upstream.tearingDown = true }
-        }
-    }
-
-    /**
-     * An upstream that only accepts what it is told while the composition is torn down.
-     *
-     * The bridge's own push is asynchronous: it lands a beat after the keystroke, and in
-     * this harness it lands before the teardown. So a delivery that arrives *during* the
-     * teardown can only be the flush the screen asked for on the way out — which is the
-     * thing under test.
-     */
-    private class TeardownUpstream {
-        /** Whether the composition is being torn down. */
-        var tearingDown = false
-
-        /** The names delivered during the teardown, in order. */
+    private class RecordingUpstream {
+        /** The names delivered, in order. */
         val names = mutableListOf<String>()
 
-        /** The descriptions delivered during the teardown, in order. */
+        /** The descriptions delivered, in order. */
         val descriptions = mutableListOf<String>()
 
         fun onIntent(intent: ProjectDetailIntent) {
-            if (!tearingDown) return
             when (intent) {
                 is ProjectDetailIntent.Domain.UpdateName -> {
                     names += intent.name

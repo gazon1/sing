@@ -56,25 +56,31 @@ import kotlin.time.Instant
 private val FLUSH_TEST_NOW: Instant = Instant.parse("2026-01-15T12:00:00Z")
 
 /**
- * Counts the writes of the project row and can refuse them.
+ * Counts the writes of the draft fields and can refuse them.
  *
- * The count is what makes "one flush is one write" observable. An in-memory store keeps
- * the last write, so a second write of the same values is invisible in the stored row —
- * only the count shows that the draft was written twice.
+ * The count is what makes "one flush is one write" observable. A narrow draft write
+ * updates only name/description, so counting `updateNameAndDescription` is the same
+ * contract as counting the row rewrite used to be — one flush is one write, regardless
+ * of which repository method carries it.
  */
 private class CountingDraftRepository(private val delegate: FakeProjectsRepository) :
     ProjectsRepository by delegate {
-    /** How many times the row was written. */
+    /** How many times the draft fields were written. */
     var updateCalls: Int = 0
         private set
 
     /** The failure the next write fails with, or `null` for a write that lands. */
     var failWith: Throwable? = null
 
-    override suspend fun update(item: Project): Result<Project> {
+    override suspend fun updateNameAndDescription(
+        id: ProjectId,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Result<Unit> {
         updateCalls++
         failWith?.let { return Result.failure(it) }
-        return delegate.update(item)
+        return delegate.updateNameAndDescription(id, name, description, updatedAt)
     }
 }
 
@@ -243,7 +249,7 @@ class ProjectDetailDraftFlushTest {
         }
 
     @Test
-    fun `a stale old-VM draft write does not overwrite a newer write when coordinated`() =
+    fun `a narrow draft write does not overwrite a close that landed in the meantime`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val currentUser = FakeProfileAwareCurrentUser(dispatcher = dispatcher)
@@ -271,21 +277,26 @@ class ProjectDetailDraftFlushTest {
             val gate = CompletableDeferred<Unit>()
             val gatedRepo =
                 object : ProjectsRepository by baseRepo {
-                    var updates = 0
+                    var draftWrites = 0
 
-                    override suspend fun update(item: Project): Result<Project> {
-                        updates++
-                        if (updates == 1) gate.await()
-                        return baseRepo.update(item)
+                    override suspend fun updateNameAndDescription(
+                        id: ProjectId,
+                        name: String,
+                        description: String?,
+                        updatedAt: Long,
+                    ): Result<Unit> {
+                        draftWrites++
+                        if (draftWrites == 1) gate.await()
+                        return baseRepo.updateNameAndDescription(id, name, description, updatedAt)
                     }
                 }
             val coordinator = ProjectWriteCoordinator()
             val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
 
-            fun vmFor(repo: ProjectsRepository): ProjectDetailViewModel =
+            val vm =
                 ProjectDetailViewModel(
                     projectId = PROJECT_ID,
-                    projectRepo = repo,
+                    projectRepo = gatedRepo,
                     taskRepo = FakeTaskRepository(),
                     tagGroupRepo = FakeTagGroupRepository(currentUser),
                     deleteProject = DeleteProjectUseCase(baseRepo, FakeTaskRepository()),
@@ -296,7 +307,7 @@ class ProjectDetailDraftFlushTest {
                             clock = FakeClock(FLUSH_TEST_NOW),
                             unitOfWork = FakeUnitOfWork(),
                         ),
-                    updateProject = UpdateProjectUseCase(repo, FakeClock(FLUSH_TEST_NOW), coordinator),
+                    updateProject = UpdateProjectUseCase(baseRepo, FakeClock(FLUSH_TEST_NOW), coordinator),
                     updateTask = UpdateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW)),
                     createTaskUseCase =
                         CreateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW), currentUser),
@@ -310,26 +321,112 @@ class ProjectDetailDraftFlushTest {
                     writeCoordinator = coordinator,
                 )
 
-            val oldVm = vmFor(gatedRepo)
-            val newVm = vmFor(baseRepo)
-            oldVm.draftState.seed(PROJECT_NAME, "")
-            newVm.draftState.seed(PROJECT_NAME, "")
+            vm.draftState.seed(PROJECT_NAME, "")
             advanceUntilIdle()
 
-            oldVm.onIntent(ProjectDetailIntent.Domain.UpdateName("Old"))
-            val oldFlush = async { oldVm.flushDraft() }
-            advanceUntilIdle() // old write holds coordinator lock and waits on gate
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
+            val flush = async { vm.flushDraft() }
+            advanceUntilIdle() // draft write is in flight, waiting on the gate
 
-            newVm.onIntent(ProjectDetailIntent.Domain.UpdateName("New"))
-            val newFlush = async { newVm.flushDraft() }
-            advanceUntilIdle() // new write is blocked on coordinator lock
-
+            baseRepo.close(PROJECT_ID, FLUSH_TEST_NOW.toEpochMilliseconds())
             gate.complete(Unit)
             advanceUntilIdle()
 
-            assertTrue(oldFlush.await().isSuccess)
-            assertTrue(newFlush.await().isSuccess)
-            assertEquals("New", baseRepo.get(PROJECT_ID)?.name)
+            assertTrue(flush.await().isSuccess)
+            val stored = baseRepo.get(PROJECT_ID)
+            assertEquals("Renamed Project", stored?.name)
+            assertEquals(FLUSH_TEST_NOW, stored?.closedAt, "the draft write must not reopen the project")
+        }
+
+    @Test
+    fun `a narrow draft write does not overwrite an independent colour change`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val currentUser = FakeProfileAwareCurrentUser(dispatcher = dispatcher)
+            val baseRepo =
+                FakeProjectsRepository(
+                    currentUser = currentUser,
+                    clock = FakeClock(FLUSH_TEST_NOW),
+                ).also {
+                    it.seed(
+                        Project(
+                            id = PROJECT_ID,
+                            name = PROJECT_NAME,
+                            color = 0xFF2196F3.toInt(),
+                            description = null,
+                            icon = null,
+                            parentId = null,
+                            isDeleted = false,
+                            createdAt = FLUSH_TEST_NOW,
+                            updatedAt = FLUSH_TEST_NOW,
+                            userId = UserId("test-user"),
+                        ),
+                    )
+                }
+
+            val gate = CompletableDeferred<Unit>()
+            val gatedRepo =
+                object : ProjectsRepository by baseRepo {
+                    var draftWrites = 0
+
+                    override suspend fun updateNameAndDescription(
+                        id: ProjectId,
+                        name: String,
+                        description: String?,
+                        updatedAt: Long,
+                    ): Result<Unit> {
+                        draftWrites++
+                        if (draftWrites == 1) gate.await()
+                        return baseRepo.updateNameAndDescription(id, name, description, updatedAt)
+                    }
+                }
+            val coordinator = ProjectWriteCoordinator()
+            val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
+
+            val vm =
+                ProjectDetailViewModel(
+                    projectId = PROJECT_ID,
+                    projectRepo = gatedRepo,
+                    taskRepo = FakeTaskRepository(),
+                    tagGroupRepo = FakeTagGroupRepository(currentUser),
+                    deleteProject = DeleteProjectUseCase(baseRepo, FakeTaskRepository()),
+                    closeProject =
+                        CloseProjectUseCase(
+                            projectRepo = baseRepo,
+                            taskRepo = FakeTaskRepository(),
+                            clock = FakeClock(FLUSH_TEST_NOW),
+                            unitOfWork = FakeUnitOfWork(),
+                        ),
+                    updateProject = UpdateProjectUseCase(baseRepo, FakeClock(FLUSH_TEST_NOW), coordinator),
+                    updateTask = UpdateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW)),
+                    createTaskUseCase =
+                        CreateTaskUseCase(FakeTaskRepository(), FakeClock(FLUSH_TEST_NOW), currentUser),
+                    projectReminders = FakeProjectRemindersRepository(),
+                    notificationsSettings = FakeNotificationsSettingsRepository(),
+                    recentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = backgroundScope),
+                    clock = FakeClock(FLUSH_TEST_NOW),
+                    crashReporter = crashReporter,
+                    scope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext),
+                    draftWriter = ProjectDetailDraftWriter(writerScope),
+                    writeCoordinator = coordinator,
+                )
+
+            vm.draftState.seed(PROJECT_NAME, "")
+            advanceUntilIdle()
+
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
+            val flush = async { vm.flushDraft() }
+            advanceUntilIdle()
+
+            val recoloured = baseRepo.get(PROJECT_ID)!!.copy(color = 0xFFFF0000.toInt())
+            baseRepo.update(recoloured)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue(flush.await().isSuccess)
+            val stored = baseRepo.get(PROJECT_ID)
+            assertEquals("Renamed Project", stored?.name)
+            assertEquals(0xFFFF0000.toInt(), stored?.color, "the draft write must not undo the colour change")
         }
 
     /**

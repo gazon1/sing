@@ -484,13 +484,6 @@ class ProjectDetailViewModel(
      */
     private var draftWrite: Deferred<DraftWrite>? = null
 
-    /**
-     * Generation token for the last draft write intent started by this ViewModel.
-     * A newer generation invalidates older in-flight/stale writes for the same project
-     * when a [ProjectWriteCoordinator] is configured.
-     */
-    private var draftWriteGeneration: Long = 0L
-
     /** At most one dispose follow-up waiting for an in-flight write. */
     private var disposeFollowUpScheduled: Boolean = false
 
@@ -543,7 +536,6 @@ class ProjectDetailViewModel(
         // The write belongs to the writer, not to this ViewModel: the disposal that asks
         // for the flush is the same disposal that clears the ViewModel, and a write on the
         // ViewModel's scope would be cancelled by its own ask.
-        draftWriteGeneration = writeCoordinator?.nextGeneration() ?: (draftWriteGeneration + 1)
         val write = draftWriter.start { writeCurrentDraft() }
         draftWrite = write
         vmScope.launch {
@@ -562,8 +554,10 @@ class ProjectDetailViewModel(
      * writer's scope runs on a background dispatcher, so the order in which two writes
      * reach the lock is not the order in which they were started.
      *
-     * A draft that is not dirty is not written: the repository already holds what the
-     * draft holds, and a write would only bump the row's timestamp.
+     * The write is a narrow update of the two fields the draft owns. A full row rewrite
+     * would carry every other field with it and write them back as the draft read them —
+     * a close, a colour, or a parent change that landed in the meantime would be lost.
+     * The narrow update leaves every field the draft does not own exactly as it is.
      */
     private suspend fun writeCurrentDraft(): DraftWrite =
         mutationMutex.withLock {
@@ -572,13 +566,15 @@ class ProjectDetailViewModel(
             if (!draft.isDirty) {
                 return@withLock DraftWrite(values, Result.success(Unit))
             }
-            val generation = draftWriteGeneration
             val result =
-                updateProject(projectId, generation = generation) { project ->
-                    project.copy(
-                        name = values.name,
-                        description = values.description ?: project.description,
-                    )
+                coordinatedProjectWrite {
+                    projectRepo
+                        .updateNameAndDescription(
+                            id = projectId,
+                            name = values.name,
+                            description = values.description,
+                            updatedAt = clock.now().toEpochMilliseconds(),
+                        )
                 }
             if (result.isSuccess) _lastEditedAt.value = clock.now()
             result.onFailure { failure -> reportDraftWriteFailure(failure) }
@@ -586,23 +582,28 @@ class ProjectDetailViewModel(
         }
 
     /**
+     * Runs [block] under the per-project coordinator lock when one is present.
+     *
+     * The lock serializes read-modify-write project mutations across ViewModels; a
+     * write that does not go through it can interleave with one that does. The draft
+     * write is narrow, not a stale snapshot, so the lock is the coordination it needs.
+     */
+    private suspend fun <T> coordinatedProjectWrite(block: suspend () -> T): T {
+        val coordinator = writeCoordinator ?: return block()
+        return coordinator.write(projectId) { block() }
+    }
+
+    /**
      * The values a write of the draft carries.
      *
-     * The description is `null` when the draft says it was not edited: a project that has
-     * no description holds an empty string in the draft, and writing that would turn
-     * "no description" into "an empty description".
-     *
-     * @param draft the draft as it is now.
+     * The description is written as the draft holds it: an empty description is an empty
+     * description, and the draft owns the field. The narrow update writes only these two
+     * fields, so it cannot accidentally put an old colour or a cleared close back.
      */
     private fun draftValues(draft: ProjectDetailDraft): DraftValues =
         DraftValues(
             name = draft.name.value,
-            description =
-                if (draft.description.value != draft.originalDescription) {
-                    draft.description.value
-                } else {
-                    null
-                },
+            description = draft.description.value,
         )
 
     /**
@@ -698,7 +699,6 @@ class ProjectDetailViewModel(
      *   draft as it is now, so the draft has to be written again.
      */
     private suspend fun writeNewDraft(): Result<Unit>? {
-        draftWriteGeneration = writeCoordinator?.nextGeneration() ?: (draftWriteGeneration + 1)
         val write = draftWriter.start { writeCurrentDraft() }
         draftWrite = write
         val written = write.await()
@@ -754,9 +754,6 @@ class ProjectDetailViewModel(
                 ) {
                     return@write
                 }
-                writerScope.draftWriteGeneration =
-                    writerScope.writeCoordinator?.nextGeneration()
-                        ?: (writerScope.draftWriteGeneration + 1)
                 val followUp = writerScope.draftWriter.start { writerScope.writeCurrentDraft() }
                 writerScope.draftWrite = followUp
                 followUp.await()
@@ -768,7 +765,6 @@ class ProjectDetailViewModel(
         }
         draftDebounceJob?.cancel()
         draftDebounceJob = null
-        draftWriteGeneration = writeCoordinator?.nextGeneration() ?: (draftWriteGeneration + 1)
         val write = draftWriter.start { writeCurrentDraft() }
         draftWrite = write
     }
@@ -1105,7 +1101,7 @@ private class DraftWrite(val values: DraftValues, val result: Result<Unit>)
  * The values one write of the draft carries.
  *
  * @property name the name to write.
- * @property description the description to write, or `null` when the draft says the
- *   description was not edited and the row's own description has to stay.
+ * @property description the description to write. The narrow update owns this field, so
+ *   the value is written as the draft holds it.
  */
-private data class DraftValues(val name: String, val description: String?)
+private data class DraftValues(val name: String, val description: String)

@@ -28,10 +28,12 @@ import com.singularity.todo.core.text.TextSource
  * on the values the field handed out is what keeps the field's text and the upstream's
  * copy in agreement without fighting the user.
  *
- * Push tracking is generation-based and unbounded within a field session: each local
- * push records a generation for that value. A value the field ever pushed is treated as
- * echo/lag (unless the upstream declares a rewrite) — this keeps the old safety tradeoff
- * while avoiding the bounded content-history failure mode (>16 local changes).
+ * Push tracking is generation-based: each local push records a generation for that value,
+ * and a value the field ever pushed is treated as echo/lag (unless the upstream declares a
+ * rewrite). The ledger is not a content history — the upstream's echo of a push *acknowledges*
+ * it, and [pruneAcknowledgedPushes] drops every push older than the acknowledged one, so a
+ * long typing session holds only the pushes still in flight instead of every prefix the user
+ * typed.
  *
  * Trade-off for static sources: if upstream deliberately rewrites to a previously-pushed
  * value, content alone cannot distinguish it from lag; owned sources resolve this via
@@ -204,7 +206,19 @@ class TextFieldFlush {
  * read by the bridge's own coroutines, and a snapshot write per keystroke is work the
  * frame does not need.
  */
-private class BridgeHistory(initialText: String, initialRevision: Long?) {
+/**
+ * How many characters the bridge's push ledger may hold before the oldest pushes are
+ * forgotten.
+ *
+ * The ledger answers "did the field push this value", and the pushes it has to answer
+ * for are the ones the upstream has not echoed back yet — a handful of keystrokes at
+ * most. The budget is generous against that and still bounded: a description typed and
+ * re-typed for an hour costs a few kilobytes, not the sum of every prefix the user
+ * produced.
+ */
+internal const val PUSH_LEDGER_CHARACTER_BUDGET: Int = 8 * 1024
+
+internal class BridgeHistory(initialText: String, initialRevision: Long?) {
     /** The last text the field held, seed included. */
     var lastEmitted: String = initialText
 
@@ -217,8 +231,28 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
      */
     var lastExternalText: String = initialText
 
-    /** Latest local push generation by text value. */
-    val pushedGenerationByValue: MutableMap<String, Long> = mutableMapOf()
+    /**
+     * Latest local push generation by text value.
+     *
+     * Insertion order is generation order, so the oldest entries are the ones at the
+     * front: that is what lets [recordPush] keep the ledger under its memory budget
+     * without forgetting the pushes that are still in flight.
+     */
+    val pushedGenerationByValue: LinkedHashMap<String, Long> = LinkedHashMap()
+
+    /** How many characters the push ledger holds, so the budget check is O(1). */
+    private var pushedCharacters: Int = 0
+
+    /**
+     * The text of the last push the field handed to the upstream, or `null` when it
+     * has pushed nothing yet.
+     *
+     * One value is delivered once. The disposal push and the on-demand flush both
+     * deliver the same field text, and an owner that flushes on the way out runs
+     * before the bridge's own disposal — without this, the value would go out twice
+     * and the upstream would see the same keystroke as two edits.
+     */
+    var lastPushedText: String? = null
 
     /** Monotonic local push generation; used to order push/echo observations. */
     var nextPushGeneration: Long = 0L
@@ -252,8 +286,35 @@ private class BridgeHistory(initialText: String, initialRevision: Long?) {
     /** Records a text the field pushed upstream. */
     fun recordPush(text: String): Long {
         val generation = nextPushGeneration++
-        pushedGenerationByValue[text] = generation
+        // The key is the text, so re-pushing a value does not change the character count.
+        if (pushedGenerationByValue.put(text, generation) == null) pushedCharacters += text.length
+        lastPushedText = text
+        trimLedger()
         return generation
+    }
+
+    /**
+     * Keeps the push ledger under its memory budget, forgetting the oldest pushes first.
+     *
+     * The ledger is not a content history, and it must not grow like one: a person typing
+     * a description holds every prefix of it as a key, which is the *sum* of the prefix
+     * lengths, not their count. Nothing can forget a push while it is still in flight, so
+     * the budget is spent oldest-first and the newest push is never evicted — that is the
+     * value a lagging upstream hands back, and the disposal guard has to recognise it.
+     *
+     * `shortcut: an echo older than the budget is read as a rewrite, upgrade when a
+     * source can report acknowledgement of a specific push.`
+     */
+    private fun trimLedger() {
+        if (pushedCharacters <= PUSH_LEDGER_CHARACTER_BUDGET) return
+        val newest = pushedGenerationByValue.values.maxOrNull() ?: return
+        val entries = pushedGenerationByValue.entries.iterator()
+        while (pushedCharacters > PUSH_LEDGER_CHARACTER_BUDGET && entries.hasNext()) {
+            val oldest = entries.next()
+            if (oldest.value == newest) continue
+            entries.remove()
+            pushedCharacters -= oldest.key.length
+        }
     }
 
     /** Records that upstream was observed at [text]. */
@@ -338,11 +399,32 @@ private fun pushFieldTextNow(
         history.lastEmitted = text
         history.lastObservedPushedGeneration =
             maxOf(history.lastObservedPushedGeneration, pushedGeneration)
-        onTextChanged(text)
+        // The upstream already holds the value. The delivery is the edit, and a delivery
+        // that already happened (the owner flushed on the way out before the bridge's own
+        // disposal) must not go out again.
+        deliverOnce(text, history, onTextChanged)
         return
     }
 
     history.lastEmitted = text
+    deliverOnce(text, history, onTextChanged)
+}
+
+/**
+ * Delivers [text] to the upstream, exactly once.
+ *
+ * The bridge has three ways to deliver the same field text — the observed push, the
+ * on-demand flush, and the disposal flush — and an owner that flushes on the way out
+ * runs its disposal *before* the bridge's own, so two of them routinely see the same
+ * text. The gate is the last text handed out, not the upstream's value: a delivery is
+ * one edit, and an editor that sees the same keystroke twice writes it twice.
+ */
+private fun deliverOnce(
+    text: String,
+    history: BridgeHistory,
+    onTextChanged: (String) -> Unit,
+) {
+    if (history.lastPushedText == text) return
     history.recordPush(text)
     onTextChanged(text)
 }
@@ -491,6 +573,7 @@ private fun rememberBridgedTextFieldState(
                 if (!shouldPushFieldText(text, currentExternal)) return@collect
                 val generation = history.recordPush(text)
                 currentOnTextChanged(text)
+                history.lastPushedText = text
                 // If upstream is already at this value, record the observation so a
                 // later on-demand flush can still detect a newer pending local edit.
                 if (currentExternal == text) {
@@ -567,8 +650,7 @@ private fun rememberBridgedTextFieldState(
             val text = state.text.toString()
             history.lastEmitted = text
             if (shouldFlushOnDispose(text, currentExternal, history.pushedGenerationByValue)) {
-                history.recordPush(text)
-                currentOnTextChanged(text)
+                deliverOnce(text, history, currentOnTextChanged)
             }
             flush?.unbind(pushNow)
         }

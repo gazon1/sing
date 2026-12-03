@@ -8,14 +8,15 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 
 /**
- * Serializes read-modify-write project mutations by [ProjectId] and drops stale writes.
+ * Serializes project mutations per [ProjectId].
  *
  * A project can be edited from more than one ViewModel at a time: the detail screen may
  * flush a draft after the user left it while a newly opened editor already wrote a newer
- * value. Serialization alone keeps two writes from interleaving, but arrival order at the
- * lock is not the same as write intent — a stale flush that arrives later would overwrite
- * a newer edit. Each writer takes a monotonic generation from [nextGeneration]; a write
- * whose generation is older than the last applied generation for that project is skipped.
+ * value. The lock is the coordination — one write of the same project at a time, so a
+ * read-modify-write cannot interleave with another one. Which write wins is not a
+ * question the coordinator answers by dropping a write: field-safe partial updates make
+ * a global stale-drop lose an independent edit. The lock, not a generation barrier, is
+ * the guarantee.
  *
  * The coordinator is app-scoped and process-local. It protects writes that go through it;
  * callers that bypass it (direct repository writes, sync) are not coordinated here.
@@ -23,9 +24,10 @@ import kotlin.concurrent.atomics.incrementAndFetch
 @OptIn(ExperimentalAtomicApi::class)
 class ProjectWriteCoordinator {
     private val mapMutex = Mutex()
-    private val locks = mutableMapOf<String, Mutex>()
-    private val lastApplied = mutableMapOf<String, Long>()
+    private val states = mutableMapOf<String, ProjectWriteState>()
     private val counter = AtomicLong(0L)
+
+    private class ProjectWriteState(val mutex: Mutex = Mutex())
 
     /** Returns a generation token for a write intent. Newer intents get larger values. */
     fun nextGeneration(): Long = counter.incrementAndFetch()
@@ -33,31 +35,18 @@ class ProjectWriteCoordinator {
     /**
      * Runs [block] while holding the per-project lock.
      *
-     * When [generation] is non-null, it is a stale-drop guard: if a newer generation has
-     * already been applied for the project, the write is skipped and `null` is returned.
-     * Use it for snapshot writes that can outlive their screen (draft flush/dispose), not
-     * for immediate user-intent mutations that must not be dropped.
-     *
-     * When [generation] is null, the write is serialized and never stale-dropped, but it
-     * still advances the project's write barrier so older snapshot generations cannot
-     * overwrite it afterwards.
+     * The lock is the coordination: one write per project at a time. When [generation]
+     * is present it is accepted for compatibility with older call sites and is ignored —
+     * writes are ordered by the lock, and field-safe partial updates make a global
+     * stale-drop the wrong tool. When [generation] is null the write is serialized the
+     * same way.
      */
     suspend fun <T> write(
         projectId: ProjectId,
-        generation: Long? = null,
+        @Suppress("UNUSED_PARAMETER") generation: Long? = null,
         block: suspend () -> T,
-    ): T? {
-        val lock = mapMutex.withLock { locks.getOrPut(projectId.value) { Mutex() } }
-        return lock.withLock {
-            val writeGeneration = generation ?: nextGeneration()
-            if (generation != null) {
-                val applied = lastApplied[projectId.value] ?: Long.MIN_VALUE
-                if (generation < applied) return@withLock null
-            }
-            val result = block()
-            lastApplied[projectId.value] =
-                maxOf(lastApplied[projectId.value] ?: Long.MIN_VALUE, writeGeneration)
-            result
-        }
+    ): T {
+        val state = mapMutex.withLock { states.getOrPut(projectId.value) { ProjectWriteState() } }
+        return state.mutex.withLock { block() }
     }
 }

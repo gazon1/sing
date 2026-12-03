@@ -3,6 +3,7 @@ package com.singularity.todo.core.ui.textfields
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -314,6 +315,38 @@ class TextFieldStateBridgeUiTest {
 
             assert(upstream.value == "Buy milk") {
                 "the flush must push what the field holds on a static source, got: ${upstream.value}"
+            }
+        }
+
+    @Test
+    fun a_flush_on_the_way_out_delivers_the_value_once() =
+        runIsolatedComposeTest {
+            val upstream = OwnedUpstream()
+            val flush = TextFieldFlush()
+            var visible by mutableStateOf(true)
+            setContent {
+                if (visible) {
+                    OwnedBridgeField(upstream, flush = flush)
+                    // The owner flushes in its own disposal, registered after the field
+                    // — the same ordering the hero uses. The bridge also flushes on the
+                    // field's disposal. The value must reach the upstream once.
+                    DisposableEffect(Unit) {
+                        onDispose { flush.flush() }
+                    }
+                }
+            }
+
+            awaitTag(FIELD).performTextInput("a")
+            waitForIdle()
+            awaitTag(FIELD).performTextInput("b")
+            visible = false
+            waitForIdle()
+
+            assert(upstream.value == "ab") {
+                "the last value must reach the upstream, got: ${upstream.value}"
+            }
+            assert(upstream.pushes == 2) {
+                "each edit is delivered once; the double disposal must not add a third, pushes: ${upstream.pushes}"
             }
         }
 
