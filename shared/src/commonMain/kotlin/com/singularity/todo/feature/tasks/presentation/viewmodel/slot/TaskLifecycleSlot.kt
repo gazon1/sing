@@ -118,7 +118,7 @@ class TaskLifecycleSlot(
         scope.launch {
             val task = taskFlow.value ?: return@launch
             val seriesId = task.seriesId ?: return@launch
-            core.updateSeries
+            core.taskRepo
                 .archiveSeries(seriesId)
                 .onSuccess { ids ->
                     onUndoDeleteSeries(ids)

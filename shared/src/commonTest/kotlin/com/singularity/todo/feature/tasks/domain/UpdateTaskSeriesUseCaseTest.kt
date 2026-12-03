@@ -22,7 +22,6 @@ import kotlinx.datetime.LocalDate
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -151,69 +150,6 @@ class UpdateTaskSeriesUseCaseTest {
             val result = useCase.updateTaskOrSeries(TaskId("missing"), spreadToSeries = true) { it }
 
             assertTrue(result.isFailure, "a series that is gone cannot be changed")
-        }
-
-    @Test
-    fun `archiving a series archives every member`() =
-        runTest {
-            val repo = repoFor(alice)
-            repo.seed(member("s1"), member("s2"))
-            val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
-
-            val archived = useCase.archiveSeries(seriesId)
-            advanceUntilIdle()
-
-            assertEquals(2, archived.getOrNull()?.size, "both members are archived")
-            assertEquals(
-                setOf("s1", "s2"),
-                archived.getOrNull()?.map { it.value }?.toSet(),
-                "the undo has to know exactly which occurrences went away",
-            )
-            assertTrue(
-                repo.tasks.value.values
-                    .all { it.archivedAt != null },
-                "archiving one member and leaving the other live would split the series",
-            )
-        }
-
-    @Test
-    fun `archiving a series reads its members inside the write, so a member added first is archived`() =
-        runTest {
-            // The member set is read at the repository boundary, inside the write, not
-            // by this use case beforehand: a snapshot taken here would miss a member
-            // another writer adds between the read and the loop, and the archive would
-            // report success with that member still live (#3280).
-            val repo = repoFor(alice)
-            repo.seed(member("s1"))
-            // A member arrives on another connection before the archive runs.
-            repo.seed(member("s2"))
-            val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
-
-            val archived = useCase.archiveSeries(seriesId)
-            advanceUntilIdle()
-
-            assertEquals(
-                setOf("s1", "s2"),
-                archived.getOrNull()?.map { it.value }?.toSet(),
-                "every member the database held at the write is archived",
-            )
-            assertTrue(
-                repo.tasks.value.values
-                    .all { it.archivedAt != null },
-                "no live member is left behind by an archive that reported success",
-            )
-        }
-
-    @Test
-    fun `archiving a series that is not there is a failure`() =
-        runTest {
-            val repo = repoFor(alice)
-            val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
-
-            val result = useCase.archiveSeries(TaskSeriesId("missing"))
-
-            assertTrue(result.isFailure)
-            assertNotNull(result.exceptionOrNull(), "the failure says what happened")
         }
 
     // ─── Only a changed rule re-plans a recurring series ──────────────────────

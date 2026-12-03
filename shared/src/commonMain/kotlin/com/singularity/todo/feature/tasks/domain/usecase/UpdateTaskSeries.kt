@@ -3,7 +3,6 @@ package com.singularity.todo.feature.tasks.domain.usecase
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
-import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -181,23 +180,4 @@ class UpdateTaskSeriesUseCase(
             ?: fallback.dueDate
             ?: clock.now().toLocalDateTime(TimeZone.UTC).date
     }
-
-    /**
-     * Archives every member of [seriesId] and returns the ids it archived.
-     *
-     * Archiving, not deleting: the trash is the same trash a single task goes
-     * to, so the user can undo the whole series from one place. The ids come
-     * back because the undo has to put back exactly what went away — a series
-     * that was rebuilt from "the members of that id" would restore a series
-     * that had meanwhile changed.
-     *
-     * The member set and the writes are one transaction, at the repository boundary:
-     * `TaskRepository.archiveSeries` reads the members inside the write, so a member
-     * another writer adds between the read and the loop is archived with the rest,
-     * and a member whose own write is refused fails the whole archive instead of
-     * being dropped from the answer. The ids that come back are the ids that were
-     * written. This was the last snapshot-membership gap (#3280); it is closed here
-     * rather than documented.
-     */
-    suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> = repo.archiveSeries(seriesId)
 }
