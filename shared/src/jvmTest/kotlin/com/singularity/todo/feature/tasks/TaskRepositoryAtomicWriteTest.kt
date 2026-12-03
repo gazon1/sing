@@ -424,6 +424,12 @@ class TaskRepositoryAtomicWriteTest {
      * assertion it feeds is a fact about the stack, not about the timing. A loaded
      * machine makes the window longer, not the result different — and
      * `NATIVE_WINDOW` is the window, not a sleep.
+     *
+     * It can still expire: the writer reports its execution and may be descheduled
+     * before `step()` reaches the driver, so a loaded runner can keep it away longer
+     * than the window and fail a writer whose transaction is sound. That is a false
+     * negative, and it is not removable from here — the only place that could signal
+     * the frame is inside the bundled driver. The window is sized for the CI runner.
      */
     private suspend fun assertWaitingForTheLock() {
         assertEquals(

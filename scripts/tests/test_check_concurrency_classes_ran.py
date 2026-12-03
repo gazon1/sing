@@ -114,6 +114,22 @@ class ExecutedByClassTest(unittest.TestCase):
             self.assertEqual({'A': 1}, executed)
             self.assertIn('TEST-bad.xml', err.getvalue())
 
+    def test_a_report_with_an_unknown_encoding_is_announced_but_does_not_abort(self):
+        # An XML declaration naming an encoding Python does not have raises
+        # `LookupError` out of `ET.parse` — neither a parse error nor an OSError.
+        with _results() as d:
+            (d / 'TEST-enc.xml').write_text(
+                '<?xml version="1.0" encoding="bogus-encoding"?>'
+                '<testsuite><testcase name="x()" classname="X"/></testsuite>',
+                encoding='utf-8',
+            )
+            _write(d, 'TEST-A.xml', '<testcase name="x()" classname="A"/>')
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                executed = gate.executed_by_class(d)
+            self.assertEqual({'A': 1}, executed)
+            self.assertIn('TEST-enc.xml', err.getvalue())
+
     def test_a_nested_report_is_not_discovered(self):
         # The canonical reader discovers direct children of the results directory.
         # A gate that globbed recursively would be green on a report the
@@ -227,6 +243,21 @@ class CliTest(unittest.TestCase):
             code, out, _ = self._run(['--class', 'A', '--quiet'], d)
             self.assertEqual(0, code)
             self.assertEqual('', out)
+
+    def test_a_directory_that_cannot_be_enumerated_is_an_io_error(self):
+        # `pathlib` swallows the filesystem error and yields an empty list, so the
+        # gate would otherwise answer "the class did not run" where its contract
+        # promises exit code 2.
+        with _results() as d:
+            locked = d / 'results'
+            locked.mkdir()
+            locked.chmod(0o000)
+            try:
+                code, _, err = self._run(['--class', 'A'], locked)
+            finally:
+                locked.chmod(0o700)
+            self.assertEqual(2, code)
+            self.assertIn('cannot be read', err)
 
     def test_a_missing_directory_is_an_io_error(self):
         with _results() as d:

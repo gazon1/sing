@@ -1226,7 +1226,15 @@ open class FakeTaskRepository(
 
     /**
      * The seed's batch write. The fake has no transaction and no outbox, so the only
-     * thing left to be honest about is the rows: every one of them lands.
+     * thing left to be honest about is the rows: every one of them lands — and it
+     * lands owned by the current user, the way `SeedTaskDaoWriter` writes it.
+     *
+     * This path once stored the rows exactly as handed over, and the ADR called it a
+     * fixture path with no production counterpart. That was wrong twice over:
+     * `SeedTaskDaoWriter.writeFixtures` is the counterpart, and it refuses a row
+     * owned by somebody else and stamps an accepted one. A fake that kept the
+     * caller's id made a fixture of another profile look seeded while nothing in
+     * the current profile could read it.
      *
      * [fixtureBatches] counts the calls, because a caller that is supposed to route
      * through this path has no other observable difference from one that routes through
@@ -1235,9 +1243,12 @@ open class FakeTaskRepository(
      */
     override suspend fun writeFixtures(tasks: List<Task>): List<Task> {
         fixtureBatches++
+        val uid = currentUserId()
         return tasks.map { task ->
-            store.upsert(task)
-            task
+            requireOwnedByCurrentUser(task, uid)
+            val written = task.copy(userId = uid)
+            store.upsert(written)
+            written
         }
     }
 

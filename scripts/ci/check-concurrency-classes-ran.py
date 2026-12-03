@@ -35,7 +35,9 @@ Usage:
 Exit codes:
     0 — every named class ran at least one test
     1 — a class is absent, has no test case, or had every test skipped
-    2 — the results directory could not be read
+    2 — the results directory could not be read: missing, not a directory, or not
+        enumerable (a directory nobody can read yields an empty listing through
+        `pathlib`, so it is asked about separately rather than read as "empty")
 """
 
 from __future__ import annotations
@@ -84,18 +86,24 @@ def executed_by_class(results_dir: pathlib.Path) -> dict[str, int]:
     for report in iter_result_files(results_dir):
         try:
             cases = parse_junit_file_strict(report)
-        except (ET.ParseError, OSError):
+        except (ET.ParseError, OSError, LookupError):
             # An unreadable report is missing evidence, not an empty result: it
             # contributes nothing, so the class it would have proved stays absent
             # and the gate reports it.
             #
-            # Two error kinds and no more. A parse failure is malformed XML; an
-            # `OSError` is the file itself — `glob("*.xml")` also yields a
-            # *directory* whose name ends that way, and `ET.parse` raises
-            # `IsADirectoryError` on it, as it does on a permission error or a file
-            # that vanished between discovery and parsing. A programming error is
-            # neither, and `except Exception` would have read it as "no evidence"
-            # and passed quietly.
+            # Three error kinds and no more, each one measured rather than guessed:
+            #
+            # * `ET.ParseError` — malformed XML;
+            # * `OSError` — the file itself. `glob("*.xml")` also yields a
+            #   *directory* whose name ends that way, and `ET.parse` raises
+            #   `IsADirectoryError` on it, as it does on a permission error or a
+            #   file that vanished between discovery and parsing;
+            # * `LookupError` — an XML declaration naming an encoding Python does
+            #   not have (`encoding="bogus-encoding"`). It is neither of the
+            #   above, and it escapes `ET.parse` just the same.
+            #
+            # A programming error is none of the three, and `except Exception` would
+            # have read it as "no evidence" and passed quietly.
             unreadable.append(report)
             continue
         for case in cases:
@@ -131,12 +139,31 @@ def find_problems(results_dir: pathlib.Path, expected: list[str]) -> list[str]:
     return problems
 
 
+def unreadable_directory(results_dir: pathlib.Path) -> str | None:
+    """Why the results directory cannot be enumerated, or `None` when it can.
+
+    `pathlib` swallows a filesystem error while globbing — a directory without read
+    permission yields an empty list rather than raising — so asking `is_dir()` is
+    not the same question as asking whether the enumeration worked. Without this,
+    a directory nobody can read reads as an empty directory, and the gate answers
+    "the class did not run" where its own contract promises exit code 2.
+    """
+    try:
+        next(iter(results_dir.iterdir()), None)
+    except OSError as error:
+        return f"{results_dir} cannot be read: {error}"
+    return None
+
+
 def check(results_dir: pathlib.Path, expected: list[str]) -> tuple[bool, list[str]]:
     """Whether the run proved every named class, and what it did not prove."""
     if not results_dir.exists():
         return False, find_problems(results_dir, expected)
     if not results_dir.is_dir():
         return False, [f"{results_dir} is not a directory"]
+    unreadable = unreadable_directory(results_dir)
+    if unreadable is not None:
+        return False, [unreadable]
     problems = find_problems(results_dir, expected)
     return not problems, problems
 
@@ -155,6 +182,12 @@ def cli(quiet: bool, results_dir: str, classes: tuple[str, ...]) -> None:
     expected = list(classes)
     if not directory.is_dir():
         click.echo(f"check-concurrency-classes-ran: {directory} is not a directory", err=True)
+        raise SystemExit(2)
+    unreadable = unreadable_directory(directory)
+    if unreadable is not None:
+        # The documented contract: a directory the gate cannot read is the tool
+        # failing, not the run failing to prove something.
+        click.echo(f"check-concurrency-classes-ran: {unreadable}", err=True)
         raise SystemExit(2)
 
     ok, problems = check(directory, expected)

@@ -371,8 +371,17 @@ work, because that report is made *before* `step()`, so the frame is not yet in 
 and five tests timed out waiting for a signal that could never arrive. The only source that
 could raise it is inside the bundled driver, which this repository does not own. What the
 poll establishes is an observation of a thread that is already blocked, bounded by
-`NATIVE_WINDOW`; the assertion it feeds is a fact about the stack. A loaded machine makes
-the window longer, not the result different — and that window is a bound, not a sleep.
+`NATIVE_WINDOW`.
+
+The bound is a real limitation, and the honest statement of it is this: the observation can
+expire. The writer reports its execution, and can then be descheduled *before* `step()`
+reaches the driver; if a loaded runner keeps it away for longer than the window, the frame is
+never seen and the test fails although the guarantee holds. That is a false negative produced
+by scheduling, not by a broken boundary — and it is not removable from here, because the only
+place that could signal the frame is inside the bundled driver. The window is therefore sized
+for the CI runner rather than for a quiet machine, and it is a bound on an observation, not a
+sleep that coordinates the writers: a shorter one would report a correct writer as broken, and
+a longer one costs nothing when the writer arrives.
 
 That native path is the same on both platforms. The JVM driver
 (`core-database/src/jvmMain/.../SqlDriverFactory.jvm.kt`) and the Android driver
@@ -606,6 +615,14 @@ properties on every path the reviews found short of them (`update`, `updateWith`
 `createSeries` and `writeBatch` in one round, `create` in the next), so reopening the hole
 fails a test rather than a review.
 
+That includes `writeFixtures` — **which this ADR first called an exception with no
+production counterpart, and that was wrong.** `SeedTaskDaoWriter` is the counterpart: it
+runs the batch inside one unit of work, refuses a row owned by somebody else
+(`assertCanWrite`) and stamps an accepted one. The fake stored the rows exactly as handed
+over, so a fixture of another profile looked seeded while nothing in the current profile
+could read it. It now validates and stamps too, and the interface it implements is the
+contract, not the fixture path's exemption.
+
 One path does not fit the sentence above, and the difference is a rule rather than an
 omission. The detach's decision **may not move the owner**: `requireDetachDecision` compares
 the row against the row the database holds with the shared fields masked, so a decision that
@@ -638,7 +655,7 @@ has no read to go stale, so it is not in the class at all.
 | `togglePinned` | reads the row inside the transaction, writes the flipped flag | **at the boundary** (it reads through the DAO inside `UnitOfWork.write`) |
 | `softDelete`, `restore`, `complete`, `completeOccurrence`, `reopen`, `moveDueDate` | point `UPDATE` with the guard in SQL | **safe** — nothing is written back from a read |
 | `archiveCompletedTasks` (archive) | point `UPDATE` over the completed rows; the before/after diff is read inside the same transaction | **safe** |
-| `archiveSeries` (`UpdateTaskSeriesUseCase`) | one point `UPDATE` per member | **safe** — no row is written back from a snapshot; the *set* of members is a snapshot, and the undo restores exactly the ids that were archived |
+| `archiveSeries` (`UpdateTaskSeriesUseCase`) | one point `UPDATE` per member | **not covered — #3280 owns it** — no row is written back from a snapshot, but the *set* of members is read outside any transaction, so a member another writer adds between that read and the loop stays active while the call reports success; and a member whose `softDelete` fails is dropped from the result rather than failing the whole archive |
 | `CompleteRecurringTaskUseCase` | a point `UPDATE` for the closed occurrence, a new row for the next one | **safe** — no existing row is written back from a snapshot; the rule, the anchor and the missed copies are derived from the occurrence the transaction re-read |
 | `MaterializeRecurringSeriesUseCase` | reads the members, plans the window and writes it | **at the boundary** — the plan is made inside the transaction that writes it, from the series as it stands at that moment |
 | `MaterializeRecurringSeriesUseCase.startSeries` | writes the row that becomes the template | **at the boundary** — the row is read inside the transaction that stamps the series id on it, and a row that already carries a series id is refused |
@@ -646,6 +663,19 @@ has no read to go stale, so it is not in the class at all.
 | `GoogleTaskApplier` | writes the row a remote document carries | **by design** — a remote change is the authority for the row it carries; it is not a local read-modify-write |
 | `DetachTaskFromSeriesUseCase` | reads the task and the members **outside** the transaction, writes up to two whole rows | **at the boundary** — `detachFromSeries` reads the task and its members inside the transaction and writes the rows the decision names |
 | `MergeTaskSeriesUseCase` | reads two series **outside** the transaction, writes the merged batch whole | **at the boundary** — `mergeSeries` reads both series inside the transaction and writes the batch the decision names |
+
+#### What the table does **not** say
+
+Two rows above are not claims of safety, and reading the table as a completed audit would be
+reading more than it says.
+
+`archiveSeries` is the remaining gap, tracked under #3280: its *member set* is a snapshot
+taken outside a transaction, so a member added between that read and the loop is not
+archived although the call returns success, and a member whose own `softDelete` fails is
+dropped from the returned ids rather than failing the archive. That is the same snapshot
+class this decision closed for the detach, the merge and the series write, and it is not
+closed here — the issue's acceptance criteria name the archive explicitly, and this ADR
+records it as outstanding rather than as covered.
 
 #### The ones that were not covered, and now are
 
