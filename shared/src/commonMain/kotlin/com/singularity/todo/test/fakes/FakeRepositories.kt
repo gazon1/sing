@@ -1446,9 +1446,12 @@ open class FakeTaskRepository(
                 // edit answers with one row, and taking that row as the source would
                 // realign the rest of the series to an occurrence whose shared fields
                 // lost the race. Production computes the same thing and passes it.
+                //
+                // The rule itself lives in [TaskSeriesShape.workSourceOf], the same
+                // function the production writer calls: a fake that decided the
+                // source on its own would answer differently from the real thing.
                 val postWriteSeries = members.map { member -> rows.find { it.id == member.id } ?: member }
-                val workSource =
-                    if (postWriteSeries.isNotEmpty()) TaskSeriesShape.sourceOf(postWriteSeries) else null
+                val workSource = TaskSeriesShape.workSourceOf(before = members, after = postWriteSeries)
                 val written =
                     if (rows.isEmpty()) {
                         emptyList()

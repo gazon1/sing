@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 
 /**
  * Tests for [TaskSeriesInvariants] — the rules a series keeps.
@@ -328,5 +329,77 @@ class TaskSeriesInvariantsTest {
         val reversed = TaskSeriesShape.alignedIfOneSeries(listOf(b, a))
 
         assertEquals(forward.map { it.title }, reversed.map { it.title })
+    }
+
+    // ─── The work source of a write ───────────────────────────────────────
+
+    @Test
+    fun `a write that changed a shared field takes the changed row as the source`() {
+        // The changed row is the older one: the row that says what the work is now
+        // is the row that changed it, not the newest row of the series.
+        val before =
+            listOf(
+                member("s1", title = "Old title").copy(updatedAt = fixedInstant - 1.hours),
+                member("s2", title = "New title").copy(updatedAt = fixedInstant),
+            )
+        val after =
+            listOf(
+                before[0].copy(title = "Renamed", updatedAt = fixedInstant + 1.hours),
+                before[1],
+            )
+
+        val source = TaskSeriesShape.workSourceOf(before = before, after = after)
+
+        assertEquals(
+            TaskId("s1"),
+            source?.id,
+            "the row that changed the work is the row the write realigns the series to",
+        )
+    }
+
+    @Test
+    fun `an occurrence-only write keeps the row that said the work before the write`() {
+        // The edited row is the newest one after the write, but it changed no shared
+        // field: an occurrence-only edit must not make its row the work.
+        val before =
+            listOf(
+                member("s1", title = "Stale title").copy(updatedAt = fixedInstant - 1.hours),
+                member("s2", title = "New title").copy(updatedAt = fixedInstant),
+            )
+        val after =
+            listOf(
+                before[0].copy(dueDate = kotlinx.datetime.LocalDate(2026, 10, 12), updatedAt = fixedInstant + 1.hours),
+                before[1],
+            )
+
+        val source = TaskSeriesShape.workSourceOf(before = before, after = after)
+
+        assertEquals(
+            TaskId("s2"),
+            source?.id,
+            "the work did not change, so the row that said it before the write still says it",
+        )
+    }
+
+    @Test
+    fun `a write that changed nothing keeps the source the series had`() {
+        val before =
+            listOf(
+                member("s1", title = "Stale title").copy(updatedAt = fixedInstant - 1.hours),
+                member("s2", title = "New title").copy(updatedAt = fixedInstant),
+            )
+
+        val source = TaskSeriesShape.workSourceOf(before = before, after = before)
+
+        assertEquals(TaskId("s2"), source?.id, "nothing changed, so nothing decides")
+    }
+
+    @Test
+    fun `a series that stands alone has no source`() {
+        // A task that belongs to no series is not a series: there is no row to
+        // name, and the write aligns nothing.
+        val source = TaskSeriesShape.workSourceOf(before = emptyList(), after = emptyList())
+
+        assertEquals(null, source, "a batch that stands alone has no source to name")
     }
 }

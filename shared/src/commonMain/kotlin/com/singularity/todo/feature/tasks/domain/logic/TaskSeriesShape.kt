@@ -93,6 +93,50 @@ object TaskSeriesShape {
     }
 
     /**
+     * The row that carries the work's shared fields through a series write.
+     *
+     * A write may answer with a subset of the series — an occurrence-only edit
+     * answers with the addressed row alone — so the row that says what the work
+     * is has to be chosen from the series as a whole, not from the batch. Two
+     * rules decide it, and they are stated once, here, because two callers
+     * decide on them: the production writer and the fake that has to answer
+     * like it.
+     *
+     * - A row whose shared fields changed in this write is the row that says
+     *   what the work is now; the write realigns the rest of the series to it.
+     * - A write that changed no shared field — an occurrence-only edit, whose
+     *   updatedAt moved but whose title did not — leaves the work as it was, so
+     *   the source is the row that said it before the write. A row that was only
+     *   touched in its occurrence must not become the work's source just because
+     *   the edit made it the newest row of the series.
+     *
+     * [before] is the series as the database held it when the write began, and
+     * [after] the series as the write leaves it. The caller reads both inside
+     * the transaction that writes. A series with no members has no source: a
+     * batch that stands alone is not a series, and there is nothing to align.
+     */
+    fun workSourceOf(
+        before: List<Task>,
+        after: List<Task>,
+    ): Task? {
+        // A batch that stands alone has no series work source: aligning it to a
+        // source would give unrelated tasks one task's work.
+        if (seriesIdOf(after) == null && seriesIdOf(before) == null) return null
+        val changed =
+            after.filter { row ->
+                val previous = before.firstOrNull { it.id == row.id }
+                previous != null &&
+                    TaskSeriesInvariants.sharedFieldsOf(previous) !=
+                    TaskSeriesInvariants.sharedFieldsOf(row)
+            }
+        if (changed.isNotEmpty()) return sourceOf(changed)
+        // The write touched no shared field, so the work is the work it was: the
+        // row that said it before the write, as the write leaves it.
+        val previous = sourceOf(before) ?: return null
+        return after.firstOrNull { it.id == previous.id } ?: previous
+    }
+
+    /**
      * The members with the shared fields of [sourceOf] written onto them, when the
      * batch is one series.
      *

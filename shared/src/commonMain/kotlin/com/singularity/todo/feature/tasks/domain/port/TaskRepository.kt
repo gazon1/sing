@@ -389,6 +389,28 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      * another writer has already replaced, and writes the occurrences of a rule
      * the series no longer carries.
      *
+     * ## Which row the write realigns the series to
+     *
+     * The rows of a series have to say the same thing about the work, so a write
+     * has to name the row that says it — the work source — and align the batch to
+     * it. The repository names it, not the decision: the decision may answer with
+     * a subset of the series, and a subset cannot say which row the work is. The
+     * rule is
+     * [com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape.workSourceOf],
+     * and it is two-sided:
+     *
+     * * a row whose shared fields changed in this write is the row that says what
+     *   the work is now — the write realigns the rest of the series to it;
+     * * a write that changed no shared field — an occurrence-only edit, whose
+     *   timestamp moved but whose title did not — leaves the work as it was, so
+     *   the source is the row that said it before the write. A row that was only
+     *   touched in its occurrence must not become the work's source because the
+     *   edit made it the newest row of the series.
+     *
+     * A write that realigned the series to the row of an occurrence-only edit
+     * would overwrite the canonical work with a stale one: the series would say
+     * what the edited row said, and the edit was about a date.
+     *
      * @param taskId the row the caller means.
      * @param decide the rule: the rows to write.
      * @param then what the caller adds to the write, in the same transaction.

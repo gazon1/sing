@@ -548,6 +548,46 @@ decision was allowed to give it — because the occurrence comparison masks them
 what lets the date move be seen, and masking is also what let a merge rename the work
 through the same hole.
 
+### Which row the write realigns the series to
+
+The write of `updateTaskOrSeries` has to name the row that says what the work is — the
+work source — and align the batch to it. Two writers answer that question, so it is stated
+once, in `TaskSeriesShape.workSourceOf` (`domain/logic`), and both of them call it: the
+production repository and the fake. A second implementation would let the fake and the
+production code drift apart on the one rule a divergence test depends on.
+
+The other two series writes are not this question. A merge names the destination's source
+row, chosen from the destination series alone, because the merge keeps the work rather than
+changing it. A detach names the source of the members as they stand, because a detach
+keeps the work as well: every row it writes keeps what it said about the work. Only
+`updateTaskOrSeries` writes a row that may say something new about the work, and only it
+has to ask which row said it last.
+
+The rule is two-sided, and the second half is the one that was missing:
+
+- a row whose **shared fields changed** in this write is the row that says what the work is
+  now — the write realigns the rest of the series to it;
+- a write that changed **no shared field** leaves the work as it was, so the source is the
+  row that said it *before* the write.
+
+The second half is what an occurrence-only edit needs. Such an edit answers with the
+addressed row alone, and it bumps that row's `updatedAt` — `updatedAt` is not a shared
+field, so the work did not change, but the row that was edited is now the newest row of the
+series. Choosing the source by recency over the batch would therefore let an occurrence-only
+edit on a *stale* row make that row the work: the series would be realigned to the stale
+row's shared fields, and the canonical title of the series would be overwritten by an edit
+that was about a date.
+
+The choice is made over the whole series, not over the batch the decision answered with. The
+decision may answer with a subset — that is the normal shape of an occurrence-only edit — and
+a subset cannot say which row the work is: a subset source can be a row whose shared fields
+lost the race, and realigning the rest of the series to it overwrites the canonical work.
+
+The consequence for a reader of the code: `sourceOf` answers "which row of this batch is
+the latest", and that is the right question for a merge, whose destination source is chosen
+from the destination series alone. It is the wrong question for a write, because a write
+makes a row newer without making it the work. `workSourceOf` is the write's question.
+
 ### The lane that runs the concurrency tests
 
 The guarantee this decision makes is not ordinary CRUD correctness. It is that two
@@ -640,6 +680,11 @@ by a rule enforced elsewhere is not a value to take a copy of. `FakeRepositoryFi
 pins that the detach's answer *is* the stored row; it cannot fail against the older code,
 because the older code answered the same row, and saying so is more honest than a test that
 claims a falsifiability it does not have.
+
+The rule that names the work source is held the same way: the fake and the production
+writer both call `TaskSeriesShape.workSourceOf`, so the fake cannot answer a series write
+differently from the real thing. Before that, each of them decided it in its own lines, and
+the two copies were the two places a rule about a series could drift.
 
 ### The audit of the other task writers
 

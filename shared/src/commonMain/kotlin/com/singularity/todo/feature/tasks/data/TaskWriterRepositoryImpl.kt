@@ -609,9 +609,11 @@ internal class TaskWriterRepositoryImpl(
                 // after this write, not from that subset: a subset source can be a row
                 // whose shared fields lost the race, and realigning the rest of the
                 // series to it would overwrite the canonical work.
+                //
+                // The rule itself lives in [TaskSeriesShape.workSourceOf], so the
+                // fake and the production writer cannot drift apart on it.
                 val postWriteSeries = members.map { m -> rows.find { it.id == m.id } ?: m }
-                val workSource =
-                    if (postWriteSeries.isNotEmpty()) TaskSeriesShape.sourceOf(postWriteSeries) else null
+                val workSource = TaskSeriesShape.workSourceOf(before = members, after = postWriteSeries)
                 val written = writeSeriesBatch(rows, workSource = workSource)
                 // The patches are enqueued in the transaction that wrote the rows:
                 // the rows and the patches that describe them commit together.
