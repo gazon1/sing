@@ -75,16 +75,26 @@ object TaskSeriesShape {
     }
 
     /**
-     * The row that says what the work is, or `null` when the batch is empty.
+     * The canonical row of a collection, or `null` when the collection is empty.
      *
-     * The source is chosen by a canonical rule rather than by list position, so
-     * the same batch in any order resolves to the same member: the one with the
+     * The row is chosen by a canonical rule rather than by list position, so the
+     * same collection in any order resolves to the same member: the one with the
      * latest `updatedAt`, and, when two members share that time, the one with the
-     * smallest id. The rule is stated once, here, because two callers decide on
-     * it: the write path realigns the batch to this row, and a merge decision is
-     * bound to the same one. A second implementation would let the validator
-     * approve a decision the write then contradicts — the decision keeps one row
-     * as the work and the write names another.
+     * smallest id.
+     *
+     * This function answers one question — *which row of this collection is the
+     * canonical one* — and it does not answer the question of what a write
+     * realigns a series to. That question has its own function,
+     * [workSourceOf], which decides between the rows of the series before the
+     * write and the rows after it; the write path uses that one, and a merge
+     * decision is bound to this one, because a merge keeps the destination's
+     * work rather than changing it.
+     *
+     * The two are separate because they answer different questions. A caller
+     * that reused this function to name the source of a write would pick the
+     * newest row of the series — the row an occurrence-only edit made the
+     * newest — and realign the series to a row that says something stale about
+     * the work.
      */
     fun sourceOf(members: List<Task>): Task? {
         if (members.isEmpty()) return null
@@ -109,6 +119,15 @@ object TaskSeriesShape {
      *   the source is the row that said it before the write. A row that was only
      *   touched in its occurrence must not become the work's source just because
      *   the edit made it the newest row of the series.
+     *
+     * When several rows changed a shared field in the same write, they say
+     * different things about the work, and the series may only say one of them.
+     * The canonical order of [sourceOf] settles it: the latest `updatedAt`
+     * among the changed rows wins, and the smallest id when two share it. The
+     * rule is deterministic and independent of the order of the lists, which is
+     * what the series needs — but it is a tie-break, not a merger of two
+     * intentions: the write that names two conflicting titles writes the one
+     * the canonical order picks.
      *
      * [before] is the series as the database held it when the write began, and
      * [after] the series as the write leaves it. The caller reads both inside

@@ -558,8 +558,10 @@ production code drift apart on the one rule a divergence test depends on.
 
 The other two series writes are not this question. A merge names the destination's source
 row, chosen from the destination series alone, because the merge keeps the work rather than
-changing it. A detach names the source of the members as they stand, because a detach
-keeps the work as well: every row it writes keeps what it said about the work. Only
+changing it. A detach names no source at all: it writes each row with the shared fields
+that row already had, and the rule that keeps it honest is
+`requireDetachDecision`, which refuses a decision that changes the work of a row it
+writes. A detach keeps the work as well, and it keeps it by not touching it. Only
 `updateTaskOrSeries` writes a row that may say something new about the work, and only it
 has to ask which row said it last.
 
@@ -583,10 +585,19 @@ decision may answer with a subset — that is the normal shape of an occurrence-
 a subset cannot say which row the work is: a subset source can be a row whose shared fields
 lost the race, and realigning the rest of the series to it overwrites the canonical work.
 
-The consequence for a reader of the code: `sourceOf` answers "which row of this batch is
-the latest", and that is the right question for a merge, whose destination source is chosen
-from the destination series alone. It is the wrong question for a write, because a write
-makes a row newer without making it the work. `workSourceOf` is the write's question.
+When several rows changed a shared field in the same write, they say different things
+about the work, and a series may only say one of them. The canonical order settles it: the
+latest `updatedAt` among the changed rows wins, and the smallest id when two share it. That
+is a tie-break, not a merger of two intentions — the write that names two conflicting
+titles writes the one the canonical order picks, and the series ends up saying one thing.
+The rule is deterministic and independent of the order of the lists, which is what the
+series needs.
+
+The consequence for a reader of the code: `sourceOf` answers "which row of this collection
+is the canonical one", and that is the right question for a merge, whose destination source
+is chosen from the destination series alone. It is the wrong question for a write, because a
+write makes a row newer without making it the work. `workSourceOf` is the write's question,
+and it is the only one the write path asks.
 
 ### The lane that runs the concurrency tests
 
