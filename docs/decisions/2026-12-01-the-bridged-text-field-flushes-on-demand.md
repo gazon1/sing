@@ -74,6 +74,15 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   that kept its old slot could be evicted as one of the oldest while a newer
   value was still in flight — its late echo would then be read as an external
   rewrite and would overwrite the newer text.
+- **The push on the way out belongs to a screen that writes on the way out.** A
+  screen that writes the draft as it is left asks for the push there. A screen
+  that writes at a moment of its own choosing — a save, a submit — does not: the
+  push on the way out would hand the upstream the text of a draft the person
+  threw away, and the draft the discard cleared would come back. The create
+  editor is that screen: it saves or discards, and never writes on the way out.
+  The editor closes the draft against a late edit as well: an edit that arrives
+  after the discard is a delivery that was already on its way, and it must not
+  be written back into the store.
 - **A flush asked for on the way out is asked for by the component that owns the
   field.** The bridge unbinds a handle when the field leaves the composition, and
   Compose disposes in the reverse order of registration — a parent's `onDispose` runs
@@ -153,6 +162,9 @@ between the field, the draft and the repository.
   the write, and the write carries what is on screen.
 - Editors that do not write what the field holds never ask and never hold a
   handle.
+- The create editor's fields do not push on the way out, and the create editor
+  ignores an edit that arrives after the discard: the thrown-away text stays
+  thrown away, and the next editor starts empty.
 - `TextFieldStateBridgeUiTest` pins that the flush pushes what the field holds —
   on an owned source and on a static one.
 - A static upstream that is replaced from the outside is recognised by its own

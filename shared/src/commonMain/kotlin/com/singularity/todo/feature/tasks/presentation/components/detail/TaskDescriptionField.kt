@@ -83,6 +83,10 @@ import singularity_todo.shared.generated.resources.task_description_placeholder
  *   saves the task asks for it before the write: the dispatch lands a beat after
  *   the change, and a save in the same frame as the last edit would write the
  *   text from before it.
+ * @param flushOnDispose whether the field dispatches its text when it leaves the
+ *   composition. A screen that writes the draft on the way out wants it; the
+ *   create editor does not — it saves or discards, and a dispatch on the way out
+ *   would hand the upstream the text of a draft the person threw away.
  */
 @Composable
 fun TaskDescriptionField(
@@ -93,6 +97,7 @@ fun TaskDescriptionField(
     modifier: Modifier = Modifier,
     onSearchInternalLinks: (suspend (String) -> List<LinkResult>)? = null,
     flush: TextFieldFlush? = null,
+    flushOnDispose: Boolean = true,
 ) {
     TaskDescriptionField(
         taskId = taskId,
@@ -103,6 +108,7 @@ fun TaskDescriptionField(
         modifier = modifier,
         onSearchInternalLinks = onSearchInternalLinks,
         flush = flush,
+        flushOnDispose = flushOnDispose,
     )
 }
 
@@ -122,6 +128,7 @@ fun TaskDescriptionField(
     modifier: Modifier = Modifier,
     onSearchInternalLinks: (suspend (String) -> List<LinkResult>)? = null,
     flush: TextFieldFlush? = null,
+    flushOnDispose: Boolean = true,
 ) {
     TaskDescriptionField(
         taskId = taskId,
@@ -132,6 +139,7 @@ fun TaskDescriptionField(
         modifier = modifier,
         onSearchInternalLinks = onSearchInternalLinks,
         flush = flush,
+        flushOnDispose = flushOnDispose,
     )
 }
 
@@ -145,6 +153,7 @@ private fun TaskDescriptionField(
     modifier: Modifier,
     onSearchInternalLinks: (suspend (String) -> List<LinkResult>)?,
     flush: TextFieldFlush? = null,
+    flushOnDispose: Boolean = true,
 ) {
     var hasUserEdited by remember(taskId) { mutableStateOf(false) }
     var seededText by remember(taskId) { mutableStateOf(text) }
@@ -158,7 +167,7 @@ private fun TaskDescriptionField(
     // field dispatches through the session: the flush asks for that dispatch now,
     // instead of waiting for the debounce to land it.
     val pushNow = remember(session) { { session.dispatchHtml() } }
-    DisposableEffect(flush, pushNow) {
+    DisposableEffect(flush, pushNow, flushOnDispose) {
         flush?.bind(pushNow)
         onDispose {
             // The last keystroke has to leave with the field: the dispatch is
@@ -166,7 +175,11 @@ private fun TaskDescriptionField(
             // in the same frame would write the text from before it. The ask happens
             // here, while the handle is still bound — the bridge unbinds it when the
             // field leaves, and a parent that asks afterwards asks nothing.
-            flush?.flush()
+            //
+            // A screen that writes at a moment of its own choosing does not want the
+            // ask: the create editor saves or discards, and a dispatch here would
+            // hand the upstream the text of a draft the person threw away.
+            if (flushOnDispose) flush?.flush()
             flush?.unbind(pushNow)
         }
     }

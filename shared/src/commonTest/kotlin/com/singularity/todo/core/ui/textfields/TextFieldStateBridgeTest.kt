@@ -540,6 +540,37 @@ class TextFieldStateBridgeTest {
         assertTrue(second in history.pushedGenerationByValue, "the second push is held")
     }
 
+    /**
+     * A screen that writes the field's text on the way out pushes it there; a screen
+     * that writes at a moment of its own choosing — the save — does not. The push on
+     * the way out would hand the upstream the text of a draft the person threw away.
+     */
+    @Test
+    fun onlyAScreenThatWritesOnTheWayOutPushesOnTheWayOut() {
+        val ledger = PushLedger.of("ab" to 1L)
+
+        assertTrue(
+            shouldFlushOnDisposal(
+                fieldText = "abc",
+                externalText = "ab",
+                isRewritePending = false,
+                pushedGenerationByValue = ledger,
+                flushOnDispose = true,
+            ),
+            "a screen that writes the draft on the way out sends the pending edit",
+        )
+        assertFalse(
+            shouldFlushOnDisposal(
+                fieldText = "abc",
+                externalText = "ab",
+                isRewritePending = false,
+                pushedGenerationByValue = ledger,
+                flushOnDispose = false,
+            ),
+            "a screen that writes on its own schedule does not push on the way out",
+        )
+    }
+
     @Test
     fun retypingPreviouslyPushedValueAfterExternalRewriteIsANewEdit() {
         val history = BridgeHistory(initialText = "A", initialRevision = 0L)

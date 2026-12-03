@@ -118,6 +118,9 @@ internal fun shouldFlushOnDispose(
  * @param externalText the upstream value.
  * @param isRewritePending `true` when the upstream replaced the value and the field has not taken it yet.
  * @param pushedGenerationByValue the latest push generation for each text the field pushed.
+ * @param flushOnDispose whether the screen writes the field's text on the way out at all.
+ *   A screen that writes at a moment of its own choosing — a save, a submit — does
+ *   not: the push would hand the upstream the text of a draft the person threw away.
  * @return `true` when the field's text must be pushed on the way out.
  */
 internal fun shouldFlushOnDisposal(
@@ -125,8 +128,10 @@ internal fun shouldFlushOnDisposal(
     externalText: String,
     isRewritePending: Boolean,
     pushedGenerationByValue: PushLedger,
+    flushOnDispose: Boolean = true,
 ): Boolean =
-    !isRewritePending &&
+    flushOnDispose &&
+        !isRewritePending &&
         shouldFlushOnDispose(fieldText, externalText, pushedGenerationByValue)
 
 /**
@@ -540,6 +545,12 @@ private fun deliverOnce(
  * draft — cannot say which kind of upstream it holds, so it is split: each half knows its
  * kind, and the kind is a compile-time property of the parameter it is given.
  *
+ * This is the overload for a screen that does not write the field's text at a
+ * moment of its own choosing: it has no handle to ask for a push, so the bridge
+ * pushes the text as it is observed — and on the way out, which is the only chance
+ * such a screen has. A screen that writes — a save, a send, a close that writes —
+ * uses the overload that takes the handle.
+ *
  * @param source the upstream's value and the authority over it. Built by the owner.
  * @param onTextChanged invoked with the field text whenever the user edits it.
  * @return the [TextFieldState] to hand to the text field.
@@ -597,6 +608,11 @@ fun rememberBridgedTextFieldState(
  *   that writes — passes its handle here and flushes before the write; the bridge pushes
  *   what the field holds, unless the upstream replaced the value and the field has not
  *   taken it yet.
+ * @param flushOnDispose whether the field pushes its text when it leaves the composition.
+ *   A screen that writes on the way out wants it; a screen that writes at a moment of its
+ *   own choosing — a save, a submit — does not: a push on the way out would deliver the
+ *   text of a draft the person threw away. The create editor is that screen: it saves
+ *   or discards, and never writes on the way out.
  * @return the [TextFieldState] to hand to the text field.
  * @see TextSource for the two shapes and why the question is a type.
  */
@@ -605,7 +621,8 @@ fun rememberBridgedTextFieldState(
     source: StaticText,
     onTextChanged: (String) -> Unit,
     flush: TextFieldFlush? = null,
-): TextFieldState = rememberBridgedTextFieldState(source.text, onTextChanged, null, flush)
+    flushOnDispose: Boolean = true,
+): TextFieldState = rememberBridgedTextFieldState(source.text, onTextChanged, null, flush, flushOnDispose)
 
 /**
  * The bridge itself.
@@ -616,6 +633,7 @@ fun rememberBridgedTextFieldState(
  *   declares a rewrite.
  * @param flush the handle the screen asks for an on-demand push through, or `null` when
  *   the screen does not write what the field holds.
+ * @param flushOnDispose whether the field pushes its text when it leaves the composition.
  */
 @Composable
 private fun rememberBridgedTextFieldState(
@@ -623,6 +641,7 @@ private fun rememberBridgedTextFieldState(
     onTextChanged: (String) -> Unit,
     revision: Long?,
     flush: TextFieldFlush? = null,
+    flushOnDispose: Boolean = true,
 ): TextFieldState {
     // Seeded from the upstream: a field that starts empty while the upstream holds a loaded value
     // would push that empty value back on its first emission and wipe what was loaded.
@@ -720,13 +739,25 @@ private fun rememberBridgedTextFieldState(
     // runs after the owner's, so the handle must still be bound when the owner asks.
     // A separate DisposableEffect(state) would have the same key lifetime, but keeping
     // bind/push/unbind in one effect makes the ordering explicit.
-    DisposableEffect(state, flush) {
+    DisposableEffect(state, flush, flushOnDispose) {
         flush?.bind(pushNow)
         onDispose {
             val text = state.text.toString()
             history.lastEmitted = text
+            // The push on the way out belongs to a screen that writes on the way out.
+            // A screen that writes at a moment of its own choosing — the create editor,
+            // which saves or discards — does not want it: the delivery would hand the
+            // upstream the text of a draft the person threw away.
             val rewritePending = history.isRewritePending(text, currentExternal, currentRevision)
-            if (shouldFlushOnDisposal(text, currentExternal, rewritePending, history.pushedGenerationByValue)) {
+            if (
+                shouldFlushOnDisposal(
+                    text,
+                    currentExternal,
+                    rewritePending,
+                    history.pushedGenerationByValue,
+                    flushOnDispose,
+                )
+            ) {
                 deliverOnce(text, history, currentOnTextChanged)
             }
             flush?.unbind(pushNow)

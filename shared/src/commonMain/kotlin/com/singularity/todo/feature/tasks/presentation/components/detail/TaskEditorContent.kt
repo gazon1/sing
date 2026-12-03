@@ -763,7 +763,18 @@ fun TaskCreateEditorContent(
     TaskEditorScaffold(
         model = model,
         callbacks = callbacks,
-        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange, titleFlush),
+        // The create editor writes at a moment of its own choosing — the save — and
+        // never writes on the way out. The fields therefore do not push their text
+        // when they leave the composition: the push would hand the upstream the text
+        // of a draft the person threw away, and the draft the discard cleared would
+        // come back.
+        titleState =
+            rememberBridgedTextFieldState(
+                source = titleSource,
+                onTextChanged = onTitleChange,
+                flush = titleFlush,
+                flushOnDispose = false,
+            ),
         descriptionField = {
             TaskDescriptionField(
                 taskId = model.taskId?.value ?: "",
@@ -772,6 +783,7 @@ fun TaskCreateEditorContent(
                 alwaysEditable = true,
                 onSearchInternalLinks = callbacks.searchInternalLinks,
                 flush = descriptionFlush,
+                flushOnDispose = false,
             )
         },
         isCompleted = false,
