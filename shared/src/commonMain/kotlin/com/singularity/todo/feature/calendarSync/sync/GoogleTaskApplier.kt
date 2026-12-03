@@ -262,67 +262,62 @@ class GoogleTaskApplier(
      * Reports zero when nothing was written: a merge that decided nothing for the task, a
      * task that has since been deleted, and an event that is no longer live all land here,
      * because in each case there is nothing left to write to.
+     *
+     * The row is read and written in one repository transaction: the edit is made on the
+     * task as the database holds it now, not on a snapshot that another writer has already
+     * replaced. A stale whole-row [com.singularity.todo.feature.tasks.domain.port.TaskRepository.update]
+     * would silently drop the other writer's fields and then move the reminders by the
+     * delta of a write that never should have happened.
      */
     suspend fun applyRemoteChange(
         taskId: TaskId,
         merge: MergeResult,
         remote: GoogleEvent,
     ): ApplyResult {
-        val target = remoteWriteTarget(taskId, merge, remote) ?: return ApplyResult()
-        if (!writeUpdatedTask(taskId, target.updated)) return ApplyResult(failed = 1)
-
-        // Only a move drags the reminders. Rescheduling on a rename would shift a
-        // notification by however many characters the new title happens to have.
-        val moved = if (target.edits.movesTime) moveReminders(target.existing, target.updated) else 0
-        return ApplyResult(updated = 1, remindersMoved = moved)
-    }
-
-    /**
-     * The task to write for a remote change, or null when there is nothing to write.
-     *
-     * Null covers all three of the merge's "nothing happened" cases at once — a dead event,
-     * a task that has since been deleted, and an edit that would be a no-op — because in
-     * each of them there is no second task to write.
-     */
-    private suspend fun remoteWriteTarget(
-        taskId: TaskId,
-        merge: MergeResult,
-        remote: GoogleEvent,
-    ): RemoteWriteTarget? {
-        if (!remote.isLive) return null
+        if (!remote.isLive) return ApplyResult()
         val edits = GoogleEventTaskMapper.editsFor(merge, remote, timeZone())
-        val existing = taskRepository.get(taskId) ?: return null
-        val updated = rewrittenTask(existing, edits) ?: return null
-        return RemoteWriteTarget(existing = existing, updated = updated, edits = edits)
-    }
+        if (edits.isEmpty) return ApplyResult()
 
-    /**
-     * Writes [updated], reporting whether both layers of the call agreed that it landed.
-     */
-    private suspend fun writeUpdatedTask(
-        taskId: TaskId,
-        updated: Task,
-    ): Boolean {
-        // `update` returns a `Result` of its own, so the wrapper only reports whether the
-        // call *threw*. Checking the outer layer alone would read every business rejection
-        // — a validator, a constraint — as a successful write, and then move the reminders
-        // for a task that was never updated. Both layers are inspected for that reason.
-        val written = runCatchingResult { taskRepository.update(updated) }
-        val failed = written.isFailure || written.getOrNull()?.isFailure == true
-        if (failed) {
-            logger.w(written.exceptionOrNull() ?: written.getOrNull()?.exceptionOrNull()) {
+        // The transform runs inside the repository's write transaction, so it sees the
+        // row the database holds at the moment of the write. The before/after pair is the
+        // one that was actually written — and it is captured here, not read again, because
+        // a second read could observe a later writer and move the reminders by the wrong
+        // delta.
+        var before: Task? = null
+        var after: Task? = null
+        val written =
+            taskRepository.updateWith(taskId) { current ->
+                val updated = rewrittenTask(current, edits)
+                if (updated == null) {
+                    current
+                } else {
+                    before = current
+                    after = updated
+                    updated
+                }
+            }
+        if (written.isFailure) {
+            val error = written.exceptionOrNull()
+            // A task that disappeared between the merge and the write is the same
+            // "nothing left to write to" case as a deleted task seen up front — the
+            // engine will notice on the next pass, and counting it as a failed write
+            // would make a normal deletion look like a sync error.
+            if (error is com.singularity.todo.core.error.AppError.NotFound) {
+                return ApplyResult()
+            }
+            logger.w(error) {
                 "Could not apply Google change to task $taskId"
             }
+            return ApplyResult(failed = 1)
         }
-        return !failed
-    }
 
-    /** The pair of task versions one remote change rewrites, plus the edits that did it. */
-    private data class RemoteWriteTarget(
-        val existing: Task,
-        val updated: Task,
-        val edits: GoogleEventTaskMapper.TaskEdits,
-    )
+        val beforeTask = before ?: return ApplyResult()
+        val afterTask = after ?: return ApplyResult()
+        // Only a move drags the reminders. Rescheduling on a rename would shift a
+        // notification by however many characters the new title happens to have.
+        val moved = if (edits.movesTime) moveReminders(beforeTask, afterTask) else 0
+        return ApplyResult(updated = 1, remindersMoved = moved)
+    }
 
     /**
      * Moves a task's one-shot reminders to follow its new due time.

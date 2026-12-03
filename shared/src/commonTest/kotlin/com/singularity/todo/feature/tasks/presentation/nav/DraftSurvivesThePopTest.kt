@@ -5,6 +5,7 @@ package com.singularity.todo.feature.tasks.presentation.nav
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.Task
+import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
@@ -450,6 +451,15 @@ private class RecordingTaskRepository(currentUser: ProfileAwareCurrentUser) :
         titles += item.title
         return super.update(item)
     }
+
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> {
+        val result = super.updateWith(id, transform)
+        result.getOrNull()?.let { titles += it.title }
+        return result
+    }
 }
 
 /**
@@ -476,5 +486,14 @@ private class GatedTaskRepository(currentUser: ProfileAwareCurrentUser) :
         writes++
         gate.await()
         return super.update(item)
+    }
+
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> {
+        writes++
+        gate.await()
+        return super.updateWith(id, transform)
     }
 }

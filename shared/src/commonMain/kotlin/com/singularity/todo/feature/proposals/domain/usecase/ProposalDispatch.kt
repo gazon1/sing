@@ -22,8 +22,6 @@ import com.singularity.todo.feature.timetracking.domain.TimeEntrySource
 import com.singularity.todo.feature.timetracking.domain.port.TimeTrackingRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
@@ -94,34 +92,6 @@ class ProposalDispatch(
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
 ) {
     /**
-     * Serialises every plan that writes the task's tag set.
-     *
-     * [ProposalPlan.AddTags] and [ProposalPlan.RemoveTags] are read-modify-write: they ask
-     * the repository what the task carries, then write the whole set back. Two of them —
-     * the same change confirmed twice, or a confirm racing the bulk confirm — both read the
-     * set that existed before either wrote, and the second write drops the first one's tags
-     * while reporting success.
-     *
-     * [ProposalPlan.SetTaskTags] takes the same lock, and it is not redundant. A replacement
-     * stating the whole set is not immune to a delta straddling it: the delta writes the
-     * result of a read taken *before* the replacement, so it erases it.
-     *
-     * ```
-     * 1. the task carries {A}
-     * 2. AddTags({B}) reads {A}
-     * 3. SetTaskTags({C}) writes {C}
-     * 4. AddTags({B}) writes {A, B} — from the read in step 2, and C is gone
-     * ```
-     *
-     * One lock over all three gives replacement and modification an explicit order.
-     *
-     * The lock is this dispatch instance's. DI binds the class as a `factory`, so a second
-     * ViewModel — or the task detail's own tag writes — holds a different lock and is not
-     * ordered against this one. A shared owner across ViewModels is tracked in #3280.
-     */
-    private val tagWriteLock = Mutex()
-
-    /**
      * Applies [plan].
      *
      * This is the only `when` over [ProposalPlan] in the codebase; adding a new
@@ -141,6 +111,13 @@ class ProposalDispatch(
      * every row it writes carries the id the row will have. A plan that writes
      * three rows says so here, and the take-back of those three rows is the same
      * code for all of them.
+     *
+     * The tag plans write the task's tag set, and the repository orders those writes.
+     * [ProposalPlan.AddTags] and [ProposalPlan.RemoveTags] are deltas: the set is read
+     * inside the transaction that writes it, so two of them cannot both write the set
+     * they read before either wrote — the second one reads what the first one wrote.
+     * [ProposalPlan.SetTaskTags] states the whole set, and is ordered against the
+     * deltas by the same boundary, so a delta that straddles it cannot erase it.
      */
     private suspend fun rowsOf(
         plan: ProposalPlan,
@@ -149,19 +126,13 @@ class ProposalDispatch(
         when (plan) {
             is ProposalPlan.AddTags -> {
                 tagRow(plan.taskId) { taskId ->
-                    tagWriteLock.withLock {
-                        val current = tasks.getTagIds(taskId).first().toSet()
-                        tasks.setTags(taskId, (current + plan.tagIds).toList(), TagEditActor.AiProposal).getOrThrow()
-                    }
+                    tasks.addTags(taskId, plan.tagIds, TagEditActor.AiProposal).getOrThrow()
                 }
             }
 
             is ProposalPlan.RemoveTags -> {
                 tagRow(plan.taskId) { taskId ->
-                    tagWriteLock.withLock {
-                        val current = tasks.getTagIds(taskId).first().toSet()
-                        tasks.setTags(taskId, (current - plan.tagIds).toList(), TagEditActor.AiProposal).getOrThrow()
-                    }
+                    tasks.removeTags(taskId, plan.tagIds, TagEditActor.AiProposal).getOrThrow()
                 }
             }
 
@@ -169,9 +140,7 @@ class ProposalDispatch(
                 tagRow(plan.taskId) { taskId ->
                     // A set, not an addition: the proposal says the task carries these tags
                     // and no others, so the current set is replaced rather than merged.
-                    tagWriteLock.withLock {
-                        tasks.setTags(taskId, plan.tagIds.toList(), TagEditActor.AiProposal).getOrThrow()
-                    }
+                    tasks.setTags(taskId, plan.tagIds.toList(), TagEditActor.AiProposal).getOrThrow()
                 }
             }
 
@@ -321,11 +290,15 @@ class ProposalDispatch(
         }
 
     /**
-     * The task row of an update, re-read at the moment of the write.
+     * The task row of an update, read at the moment of the write.
      *
-     * The one branch of [rowsOf] that decides something: it re-reads the task in the
-     * dispatch and applies only the changed field, so a concurrent edit — another
+     * The one branch of [rowsOf] that decides something: it applies only the changed
+     * field to the task as the database holds it, so a concurrent edit — another
      * device, or the user — is not reverted by writing a stale snapshot back.
+     *
+     * The read is inside the write transaction, so the task it applies the change to
+     * is the one the previous writer left, not the one this dispatch happened to see
+     * a moment ago.
      *
      * It is a helper of its own so that [rowsOf]'s `when` can stay exhaustive. A plan
      * type added later has to be handled there, and the compiler has to say so — an
@@ -333,14 +306,10 @@ class ProposalDispatch(
      */
     private suspend fun writeTaskRow(plan: ProposalPlan.WriteTask): List<ProposedRow> =
         writeRow(plan.task.id) {
-            val current = tasks.get(plan.task.id)
-            val toWrite =
-                if (current != null) {
+            tasks
+                .updateWith(plan.task.id) { current ->
                     ProposalPlanner.withTaskValue(current, plan.value, clock)
-                } else {
-                    plan.task
-                }
-            tasks.update(toWrite).getOrThrow()
+                }.getOrThrow()
         }
 
     /**

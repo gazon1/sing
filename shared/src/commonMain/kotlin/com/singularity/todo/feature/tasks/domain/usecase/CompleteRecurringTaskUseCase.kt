@@ -80,50 +80,80 @@ open class CompleteRecurringTaskUseCase(
         force: Boolean = false,
     ): Result<Task> {
         val task = repo.get(taskId) ?: return Result.failure(IllegalArgumentException("Task not found: $taskId"))
-        val spec =
-            task.recurrence
-                ?: return Result.failure(IllegalArgumentException("Task has no recurrence: $taskId"))
-        return invoke(task, spec, force)
+        if (task.recurrence == null) {
+            return Result.failure(IllegalArgumentException("Task has no recurrence: $taskId"))
+        }
+        return invoke(task, force)
     }
 
+    /**
+     * The close, in one transaction.
+     *
+     * The rule and the date the window is measured from are read **inside** the
+     * transaction that closes the occurrence: they were read before it, and another
+     * writer may have changed the rule or the date since. A window measured from a
+     * stale rule writes the occurrences of a rule the series no longer carries.
+     */
     private suspend fun invoke(
         task: Task,
-        spec: RecurrenceSpec,
         force: Boolean,
     ): Result<Task> {
         val now = clock.now()
         val zone = timeZoneProvider.current()
         val today = now.toLocalDateTime(zone).date
+        val nowMillis = now.toEpochMilliseconds()
 
-        return when (spec.base) {
-            RecurrenceSpec.RecurrenceBase.FROM_DUE -> {
-                closeAndMaterialize(task, spec, anchor = task.dueDate ?: today, now = now, force = force)
-            }
+        return runCatchingCancellable {
+            unitOfWork.write {
+                val (current, spec) = readCurrent(task.id)
+                val anchor: LocalDate =
+                    when (spec.base) {
+                        RecurrenceSpec.RecurrenceBase.FROM_DUE,
+                        RecurrenceSpec.RecurrenceBase.CATCH_UP,
+                        -> current.dueDate ?: today
 
-            RecurrenceSpec.RecurrenceBase.FROM_COMPLETION -> {
-                closeAndMaterialize(task, spec, anchor = today, now = now, force = force)
-            }
-
-            RecurrenceSpec.RecurrenceBase.CATCH_UP -> {
-                // Catch-up fills the gaps between *scheduled* occurrences, so its
-                // anchor is the due date. The missed occurrences become closed
-                // rows dated in the past, in the same transaction as the close.
-                val anchor = task.dueDate ?: today
-                val missed =
-                    calculator
-                        .missedCount(spec, anchor, today)
-                        .coerceIn(0, RecurrenceSpec.MAX_MISSED)
-                val missedAnchors = generateMissedAnchors(spec, anchor, missed)
-                closeAndMaterialize(
-                    task = task,
-                    spec = spec,
-                    anchor = anchor,
-                    now = now,
-                    force = force,
-                    missedAnchors = missedAnchors,
-                )
+                        RecurrenceSpec.RecurrenceBase.FROM_COMPLETION -> today
+                    }
+                val missedAnchors =
+                    if (spec.base == RecurrenceSpec.RecurrenceBase.CATCH_UP) {
+                        // Catch-up fills the gaps between *scheduled* occurrences, so
+                        // its anchor is the due date. The missed occurrences become
+                        // closed rows dated in the past, in the same transaction as
+                        // the close.
+                        val missed =
+                            calculator
+                                .missedCount(spec, anchor, today)
+                                .coerceIn(0, RecurrenceSpec.MAX_MISSED)
+                        generateMissedAnchors(spec, anchor, missed)
+                    } else {
+                        emptyList()
+                    }
+                // The guarded statement: it refuses while a prerequisite is open,
+                // and the refusal is the write.
+                val done = repo.completeOccurrence(current.id, nowMillis, nowMillis, force).getOrThrow()
+                if (!done) throw BlockedTasksException(setOf(current.id))
+                writeMissedCopies(current, missedAnchors, now)
+                val closed = current.copy(completedAt = now, updatedAt = now)
+                // The window is filled from the anchor the base decides, in the same
+                // transaction: the materialisation nests into this one, so either
+                // the whole close-and-fill lands or none of it does.
+                materialize(template = closed, rule = spec, anchor = anchor).getOrThrow()
+                closed
             }
         }
+    }
+
+    /**
+     * The row as it stands **inside** the transaction, with the rule it carries.
+     *
+     * The row is read again here, not at the call site: the call site read it
+     * before the transaction opened, and another writer may have changed it since.
+     * The rule that decides the window is the one the row carries *now*.
+     */
+    private suspend fun readCurrent(taskId: TaskId): Pair<Task, RecurrenceSpec> {
+        val current = repo.get(taskId) ?: throw IllegalArgumentException("Task not found: $taskId")
+        val spec = current.recurrence ?: throw IllegalArgumentException("Task has no recurrence: $taskId")
+        return current to spec
     }
 
     /**
@@ -145,37 +175,6 @@ open class CompleteRecurringTaskUseCase(
             current = calculator.nextOccurrence(spec, current)
         }
         return dates
-    }
-
-    /**
-     * The close: close the occurrence where it is, write the missed copies, and
-     * materialise the series' window from [anchor] — all in one transaction, so a
-     * failure anywhere leaves nothing behind and a refusal writes nothing at all.
-     */
-    private suspend fun closeAndMaterialize(
-        task: Task,
-        spec: RecurrenceSpec,
-        anchor: LocalDate,
-        now: Instant,
-        force: Boolean,
-        missedAnchors: List<LocalDate> = emptyList(),
-    ): Result<Task> {
-        val nowMillis = now.toEpochMilliseconds()
-        return runCatchingCancellable {
-            unitOfWork.write {
-                // The guarded statement: it refuses while a prerequisite is open,
-                // and the refusal is the write.
-                val done = repo.completeOccurrence(task.id, nowMillis, nowMillis, force).getOrThrow()
-                if (!done) throw BlockedTasksException(setOf(task.id))
-                writeMissedCopies(task, missedAnchors, now)
-                val closed = task.copy(completedAt = now, updatedAt = now)
-                // The window is filled from the anchor the base decides, in the same
-                // transaction: the materialisation nests into this one, so either
-                // the whole close-and-fill lands or none of it does.
-                materialize(template = closed, rule = spec, anchor = anchor).getOrThrow()
-                closed
-            }
-        }
     }
 
     /**

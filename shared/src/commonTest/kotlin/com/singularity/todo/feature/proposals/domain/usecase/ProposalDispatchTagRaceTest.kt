@@ -6,6 +6,7 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.tags.TagId
+import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeChecklistRepository
@@ -32,16 +33,26 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
- * Covers the lock around [ProposalDispatch]'s additive tag plans.
+ * Covers the ordering of [ProposalDispatch]'s tag plans.
  *
- * [ProposalPlan.AddTags] and [ProposalPlan.RemoveTags] read the task's tags and write the
- * whole set back. Two of them at once — a confirm racing the bulk confirm — both read the
- * set that existed before either wrote, and the second write drops the first one's tags
- * while reporting success. The dispatch serialises them, and these tests hold one write
- * open to prove the second waits.
+ * [ProposalPlan.AddTags] and [ProposalPlan.RemoveTags] are deltas: they read the
+ * task's tags and write the result back. The repository reads the set inside the
+ * write, so two plans at once — a confirm racing the bulk confirm — cannot both
+ * write the set they read before either wrote: the second one reads what the first
+ * one wrote.
  *
- * They fail if the lock is removed, and they use no sleeps: the order is set by a
- * [CompletableDeferred] gate.
+ * These tests hold one write open to prove the second waits. They fail if the
+ * dispatch goes back to reading the tags itself, and they use no sleeps: the order
+ * is set by a [CompletableDeferred] gate.
+
+ * ## What this test is, and is not
+ *
+ * This is a **caller-level** test: it shows that the caller hands over a *delta* and
+ * never reads the set itself to decide what to write, and that the write it asks for
+ * does not overlap another write. It runs against [FakeTaskRepository], so what it
+ * proves about the ordering is a property of the fake. The production property — the
+ * read is inside the transaction that writes it — is proved against a real database in
+ * `TaskRepositoryAtomicWriteTest` and `TaskRepositoryTagWriteTest`.
  */
 @Tag("fast")
 @Epic("Proposals")
@@ -82,24 +93,68 @@ class ProposalDispatchTagRaceTest {
         )
     }
 
-    /** A repository whose first tag write is held open, so a second can start behind it. */
+    /**
+     * A repository that holds the first tag write open inside the write.
+     *
+     * The gate is the fake's write hook, which runs inside the critical section the
+     * production transaction is: a second writer waits for it exactly as it waits for
+     * the database's one write connection.
+     */
     private class GatedTagRepository : FakeTaskRepository() {
         val writeStarted = CompletableDeferred<Unit>()
         val releaseWrite = CompletableDeferred<Unit>()
-        var setTagsCalls = 0
+
+        /** Tag writes that have been asked for. */
+        var startedWrites = 0
             private set
+
+        /** Tag writes that have landed. */
+        var landedWrites = 0
+            private set
+
+        private var gated = true
+
+        init {
+            writeHook = {
+                if (gated) {
+                    gated = false
+                    writeStarted.complete(Unit)
+                    releaseWrite.await()
+                }
+            }
+        }
 
         override suspend fun setTags(
             taskId: TaskId,
             tagIds: List<TagId>,
-            actor: com.singularity.todo.feature.tags.domain.model.TagEditActor,
+            actor: TagEditActor,
         ): Result<Unit> {
-            val call = setTagsCalls++
-            if (call == 0) {
-                writeStarted.complete(Unit)
-                releaseWrite.await()
-            }
-            return super.setTags(taskId, tagIds, actor)
+            startedWrites++
+            val result = super.setTags(taskId, tagIds, actor)
+            landedWrites++
+            return result
+        }
+
+        override suspend fun addTags(
+            taskId: TaskId,
+            tagIds: Collection<TagId>,
+            actor: TagEditActor,
+        ): Result<Unit> {
+            startedWrites++
+            val result = super.addTags(taskId, tagIds, actor)
+            landedWrites++
+            return result
+        }
+
+        override suspend fun removeTags(
+            taskId: TaskId,
+            tagIds: Collection<TagId>,
+            actor: TagEditActor,
+        ): Result<Boolean> {
+            startedWrites++
+            val result = super.removeTags(taskId, tagIds, actor)
+            landedWrites++
+            return result
         }
     }
 
@@ -127,8 +182,13 @@ class ProposalDispatchTagRaceTest {
             runCurrent()
 
             assertEquals(
-                1,
-                tasks.setTagsCalls,
+                2,
+                tasks.startedWrites,
+                "the second plan must reach the repository",
+            )
+            assertEquals(
+                0,
+                tasks.landedWrites,
                 "the second plan must wait for the first, not read the set it is about to replace",
             )
 
@@ -168,7 +228,8 @@ class ProposalDispatchTagRaceTest {
             val addingB = launch { dispatch.dispatch(ProposalPlan.AddTags(taskId, setOf(tagB)), user) }
             runCurrent()
 
-            assertEquals(1, tasks.setTagsCalls, "the add must wait for the remove")
+            assertEquals(2, tasks.startedWrites, "the add must reach the repository")
+            assertEquals(0, tasks.landedWrites, "the add must wait for the remove")
 
             tasks.releaseWrite.complete(Unit)
             runCurrent()
@@ -185,14 +246,15 @@ class ProposalDispatchTagRaceTest {
         }
 
     /**
-     * The rollback contract is untouched by the lock.
+     * The rollback contract is untouched by the boundary.
      *
-     * A tag write has nothing to take back — it sets a whole set, so a retry sets the same
-     * one — and the dispatch reports the failure rather than swallowing it. The failure has
-     * to leave the lock free, or every later plan on this instance would wait forever.
+     * A tag write has nothing to take back — it sets a whole set, so a retry sets the
+     * same one — and the dispatch reports the failure rather than swallowing it. The
+     * failure has to leave the write free, or every later plan on this instance would
+     * wait forever.
      */
     @Test
-    fun `a refused tag plan reports the failure and does not hold the lock`() =
+    fun `a refused tag plan reports the failure and does not hold the write`() =
         runTest {
             val tasks = FakeTaskRepository()
             tasks.seed(
@@ -205,7 +267,7 @@ class ProposalDispatchTagRaceTest {
                     updatedAt = now,
                 ),
             )
-            tasks.setTagsOverride = Result.failure(IllegalStateException("refused"))
+            tasks.addTagsOverride = Result.failure(IllegalStateException("refused"))
             val dispatch = dispatch(tasks)
 
             val failure =
@@ -222,8 +284,8 @@ class ProposalDispatchTagRaceTest {
                 "the refused write changed nothing",
             )
 
-            // The lock is free: a later plan on the same instance still runs.
-            tasks.setTagsOverride = null
+            // The write is free: a later plan on the same instance still runs.
+            tasks.addTagsOverride = null
             dispatch.dispatch(ProposalPlan.AddTags(taskId, setOf(tagB)), user)
             assertTrue(
                 tasks.tasks.value["t1"]
@@ -235,9 +297,9 @@ class ProposalDispatchTagRaceTest {
 
     // ── A replacement and a delta share one boundary ────────────────────────────
     //
-    // SetTaskTags states the whole set, which does not make it immune: a delta writes the
-    // result of a read taken *before* the replacement, so it erases it. These hold one side
-    // open to prove the two are ordered.
+    // SetTaskTags states the whole set, which does not make it immune: a delta writes
+    // the result of a read taken *before* the replacement, so it erases it. These hold
+    // one side open to prove the two are ordered.
 
     @Test
     fun `a replacement that starts during an add is not erased by it`() =
@@ -254,9 +316,10 @@ class ProposalDispatchTagRaceTest {
             val replacing = launch { dispatch.dispatch(ProposalPlan.SetTaskTags(taskId, setOf(tagA)), user) }
             runCurrent()
 
+            assertEquals(2, tasks.startedWrites, "the replacement must reach the repository")
             assertEquals(
-                1,
-                tasks.setTagsCalls,
+                0,
+                tasks.landedWrites,
                 "the replacement must wait for the add, not be overwritten by its stale read",
             )
 
@@ -290,11 +353,8 @@ class ProposalDispatchTagRaceTest {
             val addingC = launch { dispatch.dispatch(ProposalPlan.AddTags(taskId, setOf(tagC)), user) }
             runCurrent()
 
-            assertEquals(
-                1,
-                tasks.setTagsCalls,
-                "the add must wait for the replacement to land",
-            )
+            assertEquals(2, tasks.startedWrites, "the add must reach the repository")
+            assertEquals(0, tasks.landedWrites, "the add must wait for the replacement to land")
 
             tasks.releaseWrite.complete(Unit)
             runCurrent()
@@ -324,7 +384,8 @@ class ProposalDispatchTagRaceTest {
             val replacing = launch { dispatch.dispatch(ProposalPlan.SetTaskTags(taskId, setOf(tagB)), user) }
             runCurrent()
 
-            assertEquals(1, tasks.setTagsCalls, "the replacement must wait for the remove")
+            assertEquals(2, tasks.startedWrites, "the replacement must reach the repository")
+            assertEquals(0, tasks.landedWrites, "the replacement must wait for the remove")
 
             tasks.releaseWrite.complete(Unit)
             runCurrent()
@@ -354,7 +415,8 @@ class ProposalDispatchTagRaceTest {
             val removingA = launch { dispatch.dispatch(ProposalPlan.RemoveTags(taskId, setOf(tagA)), user) }
             runCurrent()
 
-            assertEquals(1, tasks.setTagsCalls, "the remove must wait for the replacement")
+            assertEquals(2, tasks.startedWrites, "the remove must reach the repository")
+            assertEquals(0, tasks.landedWrites, "the remove must wait for the replacement")
 
             tasks.releaseWrite.complete(Unit)
             runCurrent()

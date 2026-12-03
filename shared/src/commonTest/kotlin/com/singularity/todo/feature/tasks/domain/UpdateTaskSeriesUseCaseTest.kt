@@ -80,7 +80,10 @@ class UpdateTaskSeriesUseCaseTest {
             )
             val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
 
-            val result = useCase.updateSeries(seriesId) { it.copy(title = "Pay the rent in full") }
+            val result =
+                useCase.updateTaskOrSeries(TaskId("s1"), spreadToSeries = true) {
+                    it.copy(title = "Pay the rent in full")
+                }
             advanceUntilIdle()
 
             assertTrue(result.isSuccess, "the write of a live series succeeds")
@@ -104,7 +107,7 @@ class UpdateTaskSeriesUseCaseTest {
             )
             val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
 
-            useCase.updateSeries(seriesId) { it.copy(title = "Changed") }
+            useCase.updateTaskOrSeries(TaskId("s1"), spreadToSeries = true) { it.copy(title = "Changed") }
             advanceUntilIdle()
 
             val dates =
@@ -127,7 +130,7 @@ class UpdateTaskSeriesUseCaseTest {
             )
             val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
 
-            useCase.updateSeries(seriesId) { it.copy(title = "Changed") }
+            useCase.updateTaskOrSeries(TaskId("s1"), spreadToSeries = true) { it.copy(title = "Changed") }
             advanceUntilIdle()
 
             assertEquals(
@@ -145,7 +148,7 @@ class UpdateTaskSeriesUseCaseTest {
             val repo = repoFor(alice)
             val useCase = UpdateTaskSeriesUseCase(repo, clock = FakeClock(fixedInstant))
 
-            val result = useCase.updateSeries(TaskSeriesId("missing")) { it }
+            val result = useCase.updateTaskOrSeries(TaskId("missing"), spreadToSeries = true) { it }
 
             assertTrue(result.isFailure, "a series that is gone cannot be changed")
         }
@@ -207,7 +210,7 @@ class UpdateTaskSeriesUseCaseTest {
             )
             val useCase = UpdateTaskSeriesUseCase(repo, materialize(repo), FakeClock(fixedInstant))
 
-            useCase.updateSeries(seriesId) { it.copy(title = "Pay the rent in full") }
+            useCase.updateTaskOrSeries(TaskId("s1"), spreadToSeries = true) { it.copy(title = "Pay the rent in full") }
             advanceUntilIdle()
 
             val dates =
@@ -236,7 +239,7 @@ class UpdateTaskSeriesUseCaseTest {
             )
             val useCase = UpdateTaskSeriesUseCase(repo, materialize(repo), FakeClock(fixedInstant))
 
-            useCase.updateSeries(seriesId) { it.copy(title = "Renamed") }
+            useCase.updateTaskOrSeries(TaskId("s1"), spreadToSeries = true) { it.copy(title = "Renamed") }
             advanceUntilIdle()
 
             val s2 =
@@ -266,7 +269,7 @@ class UpdateTaskSeriesUseCaseTest {
                 )
             val useCase = UpdateTaskSeriesUseCase(repo, materialize(repo), FakeClock(fixedInstant))
 
-            useCase.updateSeries(seriesId) { it.copy(recurrence = monthly) }
+            useCase.updateTaskOrSeries(TaskId("s1"), spreadToSeries = true) { it.copy(recurrence = monthly) }
             advanceUntilIdle()
 
             val stored =

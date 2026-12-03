@@ -248,4 +248,13 @@ private class TopologyRecordingRepository(currentUser: ProfileAwareCurrentUser) 
         written += item.id.value to item.title
         return super.update(item)
     }
+
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> {
+        val result = super.updateWith(id, transform)
+        result.getOrNull()?.let { written += it.id.value to it.title }
+        return result
+    }
 }

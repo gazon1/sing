@@ -150,7 +150,7 @@ class TaskDraftSlot(
         val seriesId = task.seriesId
         if (seriesId != null && sharedFieldOf(intent) != null) {
             core.updateSeries
-                .updateSeries(seriesId) { it.transform() }
+                .updateTaskOrSeries(task.id, spreadToSeries = true) { it.transform() }
                 .onFailure { reportError("Save failed") }
                 .onSuccess { reportSaved() }
         } else {

@@ -12,7 +12,6 @@ import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
@@ -238,11 +237,17 @@ internal suspend fun TaskDao.freshTask(
     uid: UserId,
 ): Task? {
     val row = getByIdForUser(id, uid.value) ?: return null
-    val tags = getTagIdsForUser(id, uid.value).first().map { TagId.fromString(it) }
-    val deps = blockingDependencyIdsForUser(id, uid.value).first().map { TaskId.fromString(it) }.toSet()
+    // The cross-refs are read once, not collected: a Flow is observed outside the
+    // transaction a writer is in, so it cannot see what that transaction has
+    // written. A writer that assembles the row it is about to write reads them
+    // here, where the read runs on the transaction's own connection.
+    val tags = getTagIdsForUserOnce(id, uid.value).map { TagId.fromString(it) }
+    val deps =
+        getBlockingEdgeIdsForUserOnce(id, uid.value, DependencyVerb.BLOCKS.name)
+            .map { TaskId.fromString(it) }
+            .toSet()
     val followUps =
-        getBlockingEdgeIdsForUser(id, uid.value, DependencyVerb.FOLLOWS_UP.name)
-            .first()
+        getBlockingEdgeIdsForUserOnce(id, uid.value, DependencyVerb.FOLLOWS_UP.name)
             .map { TaskId.fromString(it) }
             .toSet()
     return row.toTask(tags = tags, blockedBy = deps, followsUp = followUps)

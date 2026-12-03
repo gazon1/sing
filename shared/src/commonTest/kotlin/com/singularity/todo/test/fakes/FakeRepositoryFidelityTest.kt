@@ -16,6 +16,7 @@ import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -313,6 +314,208 @@ class FakeRepositoryFidelityTest {
             advanceUntilIdle()
 
             assertTrue(repo.update(task("t1", bob).copy(title = "hijacked")).isFailure)
+        }
+
+    @Test
+    fun `task update rejects a row the caller hands over as another user's`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            repo.seed(task("t1", alice))
+            advanceUntilIdle()
+
+            assertTrue(
+                repo.update(task("t1", alice).copy(userId = bob)).isFailure,
+                "production refuses a write whose row belongs to somebody else; the fake accepted it",
+            )
+        }
+
+    @Test
+    fun `task update stamps an anonymous row with the current user, like production`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            repo.seed(task("t1", alice))
+            advanceUntilIdle()
+
+            val written =
+                repo
+                    .update(task("t1", UserId.anonymous).copy(title = "stamped"))
+                    .getOrThrow()
+
+            assertEquals(alice, written.userId, "the write answers with the stamped row")
+            val stored = repo.tasks.value[TaskId("t1").value]!!
+            assertEquals(
+                alice,
+                stored.userId,
+                "production normalises an anonymous row to the current user before it stores " +
+                    "it; a fake that stored the caller's anonymous id orphans the row from " +
+                    "every scoped read while reporting success",
+            )
+            assertEquals("stamped", repo.get(TaskId("t1"))?.title, "and the row stays visible through get")
+        }
+
+    @Test
+    fun `the read-modify-write stamps an anonymous row with the current user, like production`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            repo.seed(task("t1", alice))
+            advanceUntilIdle()
+
+            val written =
+                repo
+                    .updateWith(TaskId("t1")) { it.copy(userId = UserId.anonymous, title = "stamped") }
+                    .getOrThrow()
+
+            assertEquals(alice, written.userId, "the write answers with the stamped row")
+            assertEquals(
+                alice,
+                repo.tasks.value[TaskId("t1").value]!!.userId,
+                "the read-modify-write stamps its row the way `update` does",
+            )
+            assertEquals("stamped", repo.get(TaskId("t1"))?.title, "and the row stays visible through get")
+        }
+
+    @Test
+    fun `create stamps an anonymous row with the current user, like production`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            advanceUntilIdle()
+
+            val written = repo.create(task("t1", UserId.anonymous).copy(title = "created")).getOrThrow()
+
+            assertEquals(alice, written.userId, "the write answers with the stamped row")
+            assertEquals(
+                "created",
+                repo.get(TaskId("t1"))?.title,
+                "production accepts an anonymous row and stamps it, so the row has to stay " +
+                    "visible through the current user's scoped read",
+            )
+            assertEquals(
+                alice,
+                repo.tasks.value[TaskId("t1").value]!!.userId,
+                "and it is stored under the current user, not under the caller's anonymous id",
+            )
+        }
+
+    @Test
+    fun `create rejects a row the caller hands over as another user's`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            advanceUntilIdle()
+
+            assertTrue(
+                repo.create(task("t1", bob)).isFailure,
+                "production refuses a create whose row belongs to somebody else",
+            )
+            assertNull(repo.get(TaskId("t1")), "and nothing is stored")
+        }
+
+    @Test
+    fun `the detach stores and answers with the stamped row, like production`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            val seriesId = TaskSeriesId("series-1")
+            repo.seed(task("s1", alice).copy(seriesId = seriesId), task("s2", alice).copy(seriesId = seriesId))
+            advanceUntilIdle()
+
+            val detached =
+                repo
+                    .detachFromSeries(TaskId("s1")) { row, members ->
+                        // A two-member series ends when one member leaves: the remaining
+                        // row cannot stand for a series of one, so both leave. The fake
+                        // stamps owner and returns the written rows; the test pins that
+                        // contract, not a caller's incomplete decision.
+                        members.map { member ->
+                            member.copy(
+                                seriesId = null,
+                                recurrence = if (member.recurrence != null) null else member.recurrence,
+                            )
+                        }
+                    }.getOrThrow()
+
+            // The detach answers with the row it wrote. Owner stamping is the contract
+            // under test here: production normalises anonymous owners and returns the
+            // written row, and the fake must do the same.
+            assertEquals(alice, detached.userId, "the answer belongs to the current user")
+            assertEquals(alice, repo.tasks.value[TaskId("s1").value]!!.userId, "and the store agrees")
+            assertNull(detached.seriesId, "and the row did leave the series")
+            assertEquals(
+                detached,
+                repo.tasks.value[TaskId("s1").value],
+                "the answer is exactly the row that was written",
+            )
+            assertNull(
+                repo.tasks.value[TaskId("s2").value]?.seriesId,
+                "the remaining row also left the two-member series",
+            )
+        }
+
+    @Test
+    fun `the batch write stores and answers with the stamped rows, like production`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            val seriesId = TaskSeriesId("series-1")
+            repo.seed(task("s1", alice).copy(seriesId = seriesId))
+            advanceUntilIdle()
+
+            val written =
+                repo
+                    .updateAll(
+                        listOf(
+                            task("s1", UserId.anonymous).copy(seriesId = seriesId, title = "stamped"),
+                        ),
+                    ).getOrThrow()
+
+            assertEquals(
+                listOf(alice),
+                written.map { it.userId },
+                "`writeSeriesBatch` answers with the rows it wrote; the fake used to answer with " +
+                    "the rows it was handed, so a caller read a different result from the same write",
+            )
+            assertEquals(alice, repo.tasks.value[TaskId("s1").value]!!.userId, "and the store agrees")
+        }
+
+    @Test
+    fun `createSeries stamps anonymous members with the current user, like production`() =
+        runTest {
+            val auth = FakeAuthRepository(Session.Anonymous(alice))
+            val repo =
+                FakeTaskRepository(explicitCurrentUser = FakeProfileAwareCurrentUser(auth, scope = backgroundScope))
+            val seriesId = TaskSeriesId("series-1")
+            advanceUntilIdle()
+
+            val written =
+                repo
+                    .createSeries(
+                        listOf(
+                            task("s1", UserId.anonymous).copy(seriesId = seriesId),
+                            task("s2", UserId.anonymous).copy(seriesId = seriesId),
+                        ),
+                    ).getOrThrow()
+
+            assertEquals(
+                listOf(alice, alice),
+                written.map { it.userId },
+                "the write answers with the stamped rows, as `createSeries` does in production",
+            )
+            assertEquals(
+                listOf("s1", "s2"),
+                repo.getSeries(seriesId).map { it.id.value }.sorted(),
+                "and the members stay visible through the series read",
+            )
         }
 
     @Test

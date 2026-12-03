@@ -75,20 +75,34 @@ object TaskSeriesShape {
     }
 
     /**
-     * The members with the shared fields of the chosen source written onto them,
-     * when the batch is one series.
+     * The row that says what the work is, or `null` when the batch is empty.
      *
      * The source is chosen by a canonical rule rather than by list position, so
      * the same batch in any order resolves to the same member: the one with the
      * latest `updatedAt`, and, when two members share that time, the one with the
-     * smallest id. A batch that stands alone keeps what each row says about
-     * itself — aligning it to a source would give every task in it that task's
-     * title, which is a different work entirely.
+     * smallest id. The rule is stated once, here, because two callers decide on
+     * it: the write path realigns the batch to this row, and a merge decision is
+     * bound to the same one. A second implementation would let the validator
+     * approve a decision the write then contradicts — the decision keeps one row
+     * as the work and the write names another.
+     */
+    fun sourceOf(members: List<Task>): Task? {
+        if (members.isEmpty()) return null
+        val latest = members.maxOf { it.updatedAt }
+        return members.filter { it.updatedAt == latest }.minBy { it.id.value }
+    }
+
+    /**
+     * The members with the shared fields of [sourceOf] written onto them, when the
+     * batch is one series.
+     *
+     * A batch that stands alone keeps what each row says about itself — aligning
+     * it to a source would give every task in it that task's title, which is a
+     * different work entirely.
      */
     fun alignedIfOneSeries(members: List<Task>): List<Task> {
         if (seriesIdOf(members) == null) return members
-        val latest = members.maxOf { it.updatedAt }
-        val source = members.filter { it.updatedAt == latest }.minBy { it.id.value }
+        val source = sourceOf(members) ?: return members
         return TaskSeriesInvariants.alignedTo(members, source)
     }
 

@@ -638,14 +638,56 @@ private class FakeFtsDao(
         )
 }
 
+/**
+ * The one-shot reads of the task DAO — the reads a writer makes inside the
+ * transaction that writes.
+ *
+ * They live here rather than in [FakeTaskDao] because that class is already at
+ * the size limit `LargeClass` allows, and the three reads are a concern of their
+ * own: a read that is observed on its own connection cannot see what the
+ * transaction that writes has written.
+ */
+private abstract class FakeTaskOneShotReads(
+    protected val store: MutableStateFlow<Map<String, TaskEntity>>,
+    protected val crossRefs: MutableStateFlow<List<TaskTagCrossRef>>,
+    protected val depRefs: MutableStateFlow<List<TaskDependencyCrossRef>>,
+) : TaskDao {
+    override suspend fun getTagIdsForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<String> {
+        if (store.value[taskId]?.userId != userId) return emptyList()
+        return crossRefs.value.filter { it.taskId == taskId }.map { it.tagId }
+    }
+
+    override suspend fun getBlockingEdgeIdsForUserOnce(
+        taskId: String,
+        userId: String,
+        verb: String,
+    ): List<String> {
+        if (store.value[taskId]?.userId != userId) return emptyList()
+        return depRefs.value
+            .filter { it.taskId == taskId && it.verb == verb }
+            .map { it.dependsOnTaskId }
+    }
+
+    override suspend fun getTypedDependenciesForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<TaskDependencyCrossRef> {
+        if (store.value[taskId]?.userId != userId) return emptyList()
+        return depRefs.value.filter { it.taskId == taskId }
+    }
+}
+
 private class FakeTaskDao(
-    private val store: MutableStateFlow<Map<String, TaskEntity>>,
-    private val crossRefs: MutableStateFlow<List<TaskTagCrossRef>>,
-    private val depRefs: MutableStateFlow<List<TaskDependencyCrossRef>>,
+    store: MutableStateFlow<Map<String, TaskEntity>>,
+    crossRefs: MutableStateFlow<List<TaskTagCrossRef>>,
+    depRefs: MutableStateFlow<List<TaskDependencyCrossRef>>,
     private val tags: MutableStateFlow<Map<String, TagEntity>>,
     private val projectTagGroups: MutableStateFlow<List<ProjectInheritedTagGroupCrossRef>>,
     private val checklist: MutableStateFlow<Map<String, ChecklistItemEntity>>,
-) : TaskDao {
+) : FakeTaskOneShotReads(store, crossRefs, depRefs) {
     override fun watchActive(userId: String): Flow<List<TaskEntity>> =
         store.map {
             it.values

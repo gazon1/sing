@@ -48,6 +48,7 @@ import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.database.TaskDependencyCrossRef
 import com.singularity.todo.core.database.TaskEntity
 import com.singularity.todo.core.database.TaskTagCrossRef
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileOpener
 import com.singularity.todo.core.files.FileRevealer
@@ -683,6 +684,24 @@ internal class InMemoryTaskDao(private val clock: Clock = FakeClock()) : TaskDao
     ): Flow<List<TaskDependencyCrossRef>> =
         depsByUser.map { byUser -> byUser[userId]?.filter { it.taskId == taskId } ?: emptyList() }
 
+    override suspend fun getBlockingEdgeIdsForUserOnce(
+        taskId: String,
+        userId: String,
+        verb: String,
+    ): List<String> =
+        depsByUser.value[userId]
+            ?.filter { it.taskId == taskId && it.verb == verb }
+            ?.map { it.dependsOnTaskId }
+            ?: emptyList()
+
+    override suspend fun getTypedDependenciesForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<TaskDependencyCrossRef> =
+        depsByUser.value[userId]
+            ?.filter { it.taskId == taskId }
+            ?: emptyList()
+
     // ── Tag methods (stubs so the interface is satisfied) ─────────────────────
 
     override fun getTagIdsForTask(taskId: String): Flow<List<String>> =
@@ -696,6 +715,11 @@ internal class InMemoryTaskDao(private val clock: Clock = FakeClock()) : TaskDao
         taskId: String,
         userId: String,
     ): Flow<List<String>> = error("not implemented")
+
+    override suspend fun getTagIdsForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<String> = _tags.value.filter { it.taskId == taskId }.map { it.tagId }
 
     override suspend fun upsertTagCrossRef(ref: TaskTagCrossRef) {
         _tags.update { current -> current.filter { !(it.taskId == ref.taskId && it.tagId == ref.tagId) } + ref }
@@ -976,6 +1000,27 @@ internal class InMemoryTaskDao(private val clock: Clock = FakeClock()) : TaskDao
     override suspend fun deleteChecklistItemsForUser(userId: String): Int = error("not implemented")
 }
 
+/**
+ * The rule every write of a row the caller hands over holds to.
+ *
+ * Production says it with `assertCanWrite`, and it looks at the row being
+ * written — not at the row that is stored. A fake that only checked the stored
+ * row would accept a cross-user write that production refuses, and a test
+ * asserting the refusal could never fail here.
+ *
+ * An anonymous row is allowed, because production allows it: the row is
+ * stamped with the current user on the way in.
+ */
+internal fun requireOwnedByCurrentUser(
+    item: Task,
+    uid: UserId,
+) {
+    require(item.userId == uid || item.userId == UserId.anonymous) {
+        "Cross-user write attempted for ${item.id.value}: " +
+            "row.userId=${item.userId}, current=$uid"
+    }
+}
+
 open class FakeTaskRepository(
     private val dao: TaskDao = InMemoryTaskDao(),
     private val explicitCurrentUser: ProfileAwareCurrentUser? = null,
@@ -984,6 +1029,27 @@ open class FakeTaskRepository(
 ) : TaskRepository,
     SeedTaskWriter {
     private val store = InMemoryStore<Task>(keyOf = { it.id.value })
+
+    /** The series decisions this repository makes inside its write. */
+    private val seriesWrites = FakeTaskSeriesWrites(store) { currentUserId() }
+
+    /** The multi-row mutations this repository makes inside its write. */
+    private val seriesMutations = FakeTaskSeriesMutations(store, seriesWrites) { currentUserId() }
+
+    private val tagWrites = FakeTaskTagWrites(store, seriesWrites) { currentUserId() }
+
+    /** The write boundary: one writer at a time, and a rollback that leaves nothing behind. */
+    private val writeBoundary = FakeWriteBoundary(store) { writeHook() }
+
+    /**
+     * A hook that runs inside every write, while the write lock is held.
+     *
+     * It is how a test holds a write open at the point where the row is read and
+     * the row is written: the hook runs inside the same critical section the
+     * production transaction is, so a second writer waits for it — the way a second
+     * writer waits for a database's one write connection.
+     */
+    var writeHook: suspend () -> Unit = {}
 
     /**
      * The effective current user — injected for tests, or a lazily-created default fake.
@@ -1025,6 +1091,15 @@ open class FakeTaskRepository(
     var openBlockersOverride: ((TaskId) -> List<Task>)? = null
     var togglePinnedOverride: Result<Unit>? = null
     var setTagsOverride: Result<Unit>? = null
+
+    /**
+     * Refuses the tag additions, the way [setTagsOverride] refuses a replacement.
+     *
+     * The AI proposals and the task detail write their tag changes through
+     * different operations, and a test that refuses one of them has to be able to
+     * say which.
+     */
+    var addTagsOverride: Result<Unit>? = null
     var setDependenciesOverride: Result<Unit>? = null
 
     /**
@@ -1122,14 +1197,30 @@ open class FakeTaskRepository(
                 .map { it[id.value]?.takeIf { t -> t.userId == uid } }
         }
 
+    /**
+     * Creates the row, stamped with the current user, the way production does.
+     *
+     * `TaskRepositoryImpl.create` refuses a row owned by another user
+     * (`assertCanWrite`) and re-stamps an accepted one with the current user id.
+     * The fake used to keep the caller's id, so a row written as
+     * `UserId.anonymous` — which production accepts and stamps — became a row no
+     * scoped read could find: the write reported success and the task was gone.
+     *
+     * This was the last write path of the fake that stored a caller-supplied row
+     * without stamping it, so the ownership rule is now the same everywhere in
+     * the fake: validated in, stamped, answered with the stamped row.
+     */
     override suspend fun create(item: Task): Result<Task> {
         createOverride?.let { return it }
         createCallOverride?.invoke(item.title)?.let { return it }
         return runCatchingCancellable {
             TaskSeriesShape.requireRuleLivesInSeries(item)
-            store.upsert(item)
-            afterCreate?.invoke(item)
-            item
+            val uid = currentUserId()
+            requireOwnedByCurrentUser(item, uid)
+            val written = item.copy(userId = uid)
+            store.upsert(written)
+            afterCreate?.invoke(written)
+            written
         }
     }
 
@@ -1163,41 +1254,225 @@ open class FakeTaskRepository(
      */
     var afterCreate: (suspend (Task) -> Unit)? = null
 
+    /**
+     * Runs before a whole-row [update] takes effect.
+     *
+     * A test that wants to land another write between this writer's read and its
+     * write arms the hook: the hook runs inside the write boundary, so the write
+     * it makes is a savepoint of the same transaction in production-shaped terms
+     * and a nested write in the fake. The hook is cleared by the caller; it is
+     * not a permanent listener.
+     */
+    var beforeUpdate: (suspend (Task) -> Unit)? = null
+
     override suspend fun update(item: Task): Result<Task> {
         updateOverride?.let { return it }
         return runCatchingCancellable {
-            // Production reads before writing and rejects updates to entities
-            // that do not exist. The fake accepted them, so a test asserting
-            // that behaviour could never fail here.
-            val uid = currentUserId()
-            store[item.id.value]?.takeIf { it.userId == uid }
-                ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
-            TaskSeriesShape.requireRuleLivesInSeries(item)
-            store.upsert(item)
-            item
+            writeBoundary.write {
+                // Production reads before writing and rejects updates to entities
+                // that do not exist. The fake accepted them, so a test asserting
+                // that behaviour could never fail here.
+                val uid = currentUserId()
+                store[item.id.value]?.takeIf { it.userId == uid }
+                    ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
+                requireOwnedByCurrentUser(item, uid)
+                TaskSeriesShape.requireRuleLivesInSeries(item)
+                beforeUpdate?.invoke(item)
+                // Production re-stamps the row it writes with the current user
+                // (`TaskWriterRepositoryImpl.writeTask`), and an anonymous row that
+                // is written becomes the current user's row there. An upsert of the
+                // caller's anonymous id verbatim would orphan the row instead: the
+                // write reports success and the scoped reads cannot find it.
+                val written = item.copy(userId = uid)
+                store.upsert(written)
+                seriesWrites.realign(written)
+                written
+            }
         }
     }
 
+    /**
+     * The read-modify-write, the way the production repository does it: the task
+     * is read and written in one critical section, so a second writer reads what
+     * the first one wrote.
+     */
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> =
+        runCatchingCancellable {
+            // A refused write is refused whichever way it is asked for: the
+            // read-modify-write is the same write as the whole-row one.
+            updateOverride?.exceptionOrNull()?.let { throw it }
+            writeBoundary.write {
+                val uid = currentUserId()
+                var current =
+                    store[id.value]?.takeIf { it.userId == uid }
+                        ?: throw AppError.NotFound("Task $id not found", code = "task.not_found")
+                // The hook stands for a concurrent writer that lands between the
+                // read and the transform. It runs inside the write boundary so a
+                // nested fake write is allowed; re-reading after it gives the
+                // transform the row as a later writer left it.
+                val hook = beforeUpdate
+                if (hook != null) {
+                    beforeUpdate = null
+                    hook(current)
+                    current =
+                        store[id.value]?.takeIf { it.userId == uid }
+                            ?: throw AppError.NotFound("Task $id not found", code = "task.not_found")
+                }
+                val updated = transform(current)
+                require(updated.id == id) {
+                    "A task update cannot change the addressed task ID: $id -> ${updated.id}"
+                }
+                requireOwnedByCurrentUser(updated, uid)
+                TaskSeriesShape.requireRuleLivesInSeries(updated)
+                if (updated == current) return@write current
+                // The same stamp `update` does, and for the same reason: production
+                // normalises an anonymous row to the current user before it stores
+                // it, so a row the caller handed over as anonymous stays visible to
+                // the current user's scoped reads.
+                val written = updated.copy(userId = uid)
+                store.upsert(written)
+                seriesWrites.realign(written)
+                written
+            }
+        }
+
     override suspend fun createSeries(tasks: List<Task>): Result<List<Task>> =
         runCatchingCancellable {
-            tasks.forEach {
-                TaskSeriesShape.requireRuleLivesInSeries(it)
-                store.upsert(it)
+            writeBoundary.write {
+                // The same refusals the production repository makes: a batch that
+                // claims to be one series and carries two ids is two stories in one
+                // write, and the members are aligned to the first id before they
+                // are written.
+                require(TaskSeriesShape.isOneSeriesOrStandalone(tasks)) {
+                    "A series is written with one series id, not several: ${tasks.map { it.seriesId }}"
+                }
+                val uid = currentUserId()
+                val aligned = TaskSeriesShape.alignedIfOneSeries(tasks)
+                aligned.map { item ->
+                    TaskSeriesShape.requireRuleLivesInSeries(item)
+                    requireOwnedByCurrentUser(item, uid)
+                    // `TaskRepositoryImpl.createSeries` stamps every member with the
+                    // current user and answers with the stamped rows; the fake kept
+                    // the caller's id, which turns an anonymous member into a row no
+                    // scoped read can find.
+                    val written = item.copy(userId = uid)
+                    store.upsert(written)
+                    written
+                }
             }
-            tasks
         }
 
     override suspend fun updateAll(tasks: List<Task>): Result<List<Task>> =
         runCatchingCancellable {
-            val uid = currentUserId()
-            tasks.forEach { item ->
-                store[item.id.value]?.takeIf { it.userId == uid }
-                    ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
-                TaskSeriesShape.requireRuleLivesInSeries(item)
-                store.upsert(item)
-            }
-            tasks
+            writeBoundary.write { seriesWrites.writeBatch(tasks) }
         }
+
+    /**
+     * The task-and-series read-modify-write: the row and the members of its series
+     * are read and written in one critical section, so the membership is decided
+     * on the row as the store holds it *now*.
+     *
+     * The caller's own work — the recurrence re-plan — happens in that section
+     * too, the way the production repository runs it in the same transaction.
+     */
+    override suspend fun updateTaskOrSeries(
+        taskId: TaskId,
+        then: suspend (List<Task>) -> Unit,
+        decide: (task: Task, members: List<Task>) -> List<Task>,
+    ): Result<List<Task>> =
+        runCatchingCancellable {
+            writeBoundary.write {
+                val uid = currentUserId()
+                val task =
+                    store[taskId.value]?.takeIf { it.userId == uid }
+                        ?: throw AppError.NotFound("Task $taskId not found", code = "task.not_found")
+                val members = task.seriesId?.let { seriesWrites.members(it) }.orEmpty()
+                val rows = decide(task, members)
+                // The same bound production puts on the decision: the answer has to
+                // include the addressed task and to stay inside its series. A fake
+                // that accepts what production refuses cannot fail the test that
+                // production would fail.
+                require(rows.any { it.id == task.id }) {
+                    "The decision does not include the task it is about: ${task.id}"
+                }
+                val ids = rows.map { it.id }
+                require(ids.distinct().size == ids.size) {
+                    "The decision writes a row twice: $ids"
+                }
+                val reachable = members.mapTo(mutableSetOf()) { it.id }.apply { add(task.id) }
+                require(rows.all { it.id in reachable }) {
+                    "The decision reaches rows outside the series of ${task.id}: ${rows.map { it.id }}"
+                }
+                // The membership of the addressed row is the repository's to decide:
+                // a decision that changes it is refused, the way production refuses
+                // it. A fake that accepts what production refuses cannot fail the
+                // test that production would fail.
+                val addressed = rows.first { it.id == task.id }
+                require(addressed.seriesId == task.seriesId) {
+                    "The decision changes the series of ${task.id}: " +
+                        "${task.seriesId} -> ${addressed.seriesId}"
+                }
+                val written = if (rows.isEmpty()) emptyList() else seriesWrites.writeBatch(rows)
+                // The callback runs inside the write, the way production runs it in
+                // the same transaction: a write it makes is a savepoint of this one.
+                insideTheWrite { then(written) }
+                written
+            }
+        }
+
+    /**
+     * The adoption of a legacy repeating row into a series.
+     *
+     * The same critical section the production repository runs it in: the row is
+     * read and written in one, and the work that follows the adoption — the
+     * materialisation of the window — runs in it too. A failure in that work
+     * leaves the row without a series id, the way the failed transaction leaves
+     * it in production.
+     */
+    override suspend fun adoptIntoSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        then: suspend (Task) -> Unit,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.adoptIntoSeries(taskId, seriesId, then) }
+        }
+
+    /**
+     * The detach: the row and the members of its series are read and written in one
+     * critical section, so the rule is made on the series as it stands now.
+     */
+    override suspend fun detachFromSeries(
+        taskId: TaskId,
+        decide: (task: Task, members: List<Task>) -> List<Task>,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.detachFromSeries(taskId, decide) }
+        }
+
+    /**
+     * The merge: both series are read and written in one critical section, so the
+     * join is made on the series as they stand now.
+     */
+    override suspend fun mergeSeries(
+        seriesId: TaskSeriesId,
+        otherSeriesId: TaskSeriesId,
+        decide: (members: List<Task>, others: List<Task>) -> List<Task>,
+    ): Result<List<Task>> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.mergeSeries(seriesId, otherSeriesId, decide) }
+        }
+
+    /**
+     * The members of a series as the store holds them.
+     *
+     * A plain read, not a flow: this one can be made inside a write, and the
+     * production repository reads the members of a series the same way.
+     */
+    override suspend fun seriesMembers(seriesId: TaskSeriesId): List<Task> = seriesWrites.members(seriesId)
 
     override fun observeSeries(seriesId: TaskSeriesId): Flow<List<Task>> =
         currentUser.observeForCurrentUser { uid ->
@@ -1505,20 +1780,33 @@ open class FakeTaskRepository(
     ): Result<Unit> {
         setTagsOverride?.let { return it }
         return runCatchingCancellable {
-            store[taskId.value]?.let { task ->
-                val newTags = tagIds.toSet()
-                val removed = task.tags.toSet() - newTags
-                val added = newTags - task.tags.toSet()
-                val suppressed = task.aiSuppressedTagIds.toMutableSet()
-                if (actor == TagEditActor.User) {
-                    suppressed.addAll(removed)
-                    suppressed.removeAll(added)
-                }
-                val updated = task.copy(tags = tagIds, aiSuppressedTagIds = suppressed)
-                store.upsert(updated)
+            writeBoundary.write {
+                tagWrites.applyTagSet(taskId, actor) { tagIds.toSet() }
             }
         }
     }
+
+    override suspend fun addTags(
+        taskId: TaskId,
+        tagIds: Collection<TagId>,
+        actor: TagEditActor,
+    ): Result<Unit> {
+        addTagsOverride?.let { return it }
+        return runCatchingCancellable {
+            writeBoundary.write {
+                tagWrites.applyTagSet(taskId, actor) { current -> current + tagIds }
+            }
+        }
+    }
+
+    override suspend fun removeTags(
+        taskId: TaskId,
+        tagIds: Collection<TagId>,
+        actor: TagEditActor,
+    ): Result<Boolean> =
+        runCatchingCancellable {
+            writeBoundary.write { tagWrites.applyTagSet(taskId, actor) { current -> current - tagIds.toSet() } }
+        }
 
     override fun getTagIds(taskId: TaskId): Flow<List<TagId>> =
         currentUser.observeForCurrentUser { uid ->

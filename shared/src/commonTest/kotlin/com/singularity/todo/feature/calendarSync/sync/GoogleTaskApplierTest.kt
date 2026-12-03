@@ -217,6 +217,71 @@ class GoogleTaskApplierTest {
         }
 
     @Test
+    fun `a remote change applies on the row the database holds, not on a stale snapshot`() =
+        runTest {
+            // A local writer lands between the applier reading the row and the applier
+            // writing it back. With a stale whole-row update the local writer's field is
+            // silently overwritten by the snapshot; with an atomic read-modify-write the
+            // transform sees that field and the remote change lands on top of it.
+            taskRepo.seed(task(title = "Dentist", dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0)))
+            val remote =
+                event(
+                    title = "Dentist moved",
+                    startsAt = onePm,
+                    endsAt = LocalDateTime(2026, 3, 4, 14, 0).toInstant(utc),
+                )
+
+            taskRepo.beforeUpdate =
+                { _ ->
+                    taskRepo.beforeUpdate = null
+                    val current = taskRepo.get(TaskId("task-1")) ?: error("task missing")
+                    taskRepo.update(current.copy(description = "bring x-rays")).getOrThrow()
+                }
+
+            val result =
+                applier().applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(
+                        title = FieldOutcome.ApplyToTask("Dentist moved"),
+                        startsAt = FieldOutcome.ApplyToTask(onePm),
+                    ),
+                    remote,
+                )
+
+            assertEquals(1, result.updated)
+            val written = taskRepo.get(TaskId("task-1"))
+            assertEquals("Dentist moved", written?.title)
+            assertEquals("bring x-rays", written?.description, "local field survives the remote merge")
+            assertEquals(LocalTime(13, 0), written?.dueTime)
+        }
+
+    @Test
+    fun `a remote change that becomes a no-op on the current row writes nothing`() =
+        runTest {
+            // The row already carries the remote value by the time the write runs (another
+            // writer landed it). Writing the same row again would bump updatedAt and make a
+            // settled task look permanently edited.
+            taskRepo.seed(task(title = "Dentist moved", dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(13, 0)))
+            val remote =
+                event(
+                    title = "Dentist moved",
+                    startsAt = onePm,
+                    endsAt = LocalDateTime(2026, 3, 4, 14, 0).toInstant(utc),
+                )
+            val before = taskRepo.get(TaskId("task-1"))
+
+            val result =
+                applier().applyRemoteChange(
+                    TaskId("task-1"),
+                    mergeOf(title = FieldOutcome.ApplyToTask("Dentist moved")),
+                    remote,
+                )
+
+            assertEquals(0, result.updated)
+            assertEquals(before, taskRepo.get(TaskId("task-1")))
+        }
+
+    @Test
     fun `an event with no start still imports as an unscheduled task`() =
         runTest {
             // The user can still see it, rename it, and give it a date. Dropping it would lose

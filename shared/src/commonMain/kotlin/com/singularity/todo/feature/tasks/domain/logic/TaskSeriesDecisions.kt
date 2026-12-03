@@ -1,0 +1,237 @@
+package com.singularity.todo.feature.tasks.domain.logic
+
+import com.singularity.todo.feature.tasks.domain.model.Task
+import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
+import com.singularity.todo.feature.tasks.domain.model.TaskSharedField
+
+/**
+ * The rules a decision about a series may not break.
+ *
+ * ## Why this exists
+ *
+ * The repository owns the transaction; the caller owns the rule. The rule
+ * answers with the rows to write, and the repository writes them. That split
+ * is only safe as long as the answer is *bound* — a rule that answers with
+ * rows nobody asked about is a write that reports success and changed
+ * something else.
+ *
+ * The bound rules live here, in one place, because two writers answer these
+ * questions: the production repository and the fake the tests run against. A
+ * rule checked in one of them and not in the other is a rule the tests do not
+ * hold the production code to.
+ *
+ * The rules are deliberately *structural*: they say which rows may be written,
+ * how their membership may change, and what they may still say about the
+ * work. What the rows say about the work is the shared-field half of the
+ * rules ([TaskSeriesInvariants]) — and a decision that changes a title is a
+ * decision about the work, not about the membership, so both operations
+ * refuse it.
+ */
+object TaskSeriesDecisions {
+    /**
+     * The rules a detach decision may not break.
+     *
+     * A detach takes one occurrence out of its series. So the answer is about
+     * the addressed row and the members of its series, and nothing else:
+     *
+     * * every row in the answer is the addressed row or a member of its
+     *   series, and no row is written twice. A row from somewhere else is a
+     *   write the caller never looked at;
+     * * a row that stands alone already has nothing to leave, so the answer
+     *   for it is empty — the no-op stays a no-op;
+     * * the answer is complete: the addressed row leaves, and the one row
+     *   that would be left behind when only two members remain leaves with it.
+     *   A row that is missing is a row the detach silently drops, and a series
+     *   of one that keeps its series id is a series the database cannot
+     *   explain;
+     * * a row that is in a series is in the answer, and it leaves: the answer
+     *   says `seriesId = null` for every row it writes. A row that keeps the
+     *   series id is not a detach — it is an edit smuggled into an operation
+     *   whose name says the membership changes;
+     * * the rows keep what they say about the work — the title, the project,
+     *   the tags. A detach changes where a row belongs, not what the work is.
+     *   The only thing that goes with the series id is the repeat rule: a row
+     *   that keeps a rule it no longer has a series for promises a repeat
+     *   nothing materialises.
+     *
+     * @param task the row the caller addressed.
+     * @param members the members of its series, as the database holds them.
+     * @param rows the rows the decision writes.
+     */
+    fun requireDetachDecision(
+        task: Task,
+        members: List<Task>,
+        rows: List<Task>,
+    ) {
+        val ids = rows.map { it.id }
+        require(ids.distinct().size == ids.size) {
+            "The decision writes a row twice: $ids"
+        }
+        val reachable = members.mapTo(mutableSetOf()) { it.id }.apply { add(task.id) }
+        require(ids.all { it in reachable }) {
+            "The decision reaches rows outside the series of ${task.id}: $ids"
+        }
+        if (task.seriesId == null) {
+            // A row that stands alone has nothing to leave. The answer for it
+            // is empty, and an answer that is not empty writes rows the detach
+            // was never about.
+            require(rows.isEmpty()) {
+                "The decision writes rows for a task that stands alone: $ids"
+            }
+            return
+        }
+        val memberIds = members.mapTo(mutableSetOf()) { it.id }
+        require(task.id in memberIds) {
+            "The addressed task ${task.id} is not a member of its series"
+        }
+        // The answer is complete. A two-member series ends when one member leaves:
+        // the remaining row cannot stand for a series of one, so both leave. A
+        // larger series keeps going, so only the addressed row leaves.
+        val expectedIds = if (members.size == 2) memberIds else setOf(task.id)
+        require(ids.toSet() == expectedIds) {
+            "The detach decision does not contain exactly the rows required: " +
+                "$ids != $expectedIds"
+        }
+        require(rows.all { it.seriesId == null }) {
+            "The decision keeps a row in the series it is detaching from: " +
+                "${rows.filter { it.seriesId != null }.map { it.id }}"
+        }
+        // The membership changes; the work does not. Every row the decision
+        // writes is a row the database already holds, and the answer may only
+        // say where that row belongs now.
+        val sources = members.associateBy { it.id }
+        rows.forEach { row ->
+            val source = sources[row.id] ?: task
+            require(TaskSeriesInvariants.sharedFieldsOf(row) == expectedSharedOfDetach(source)) {
+                "The decision changes the work of the row it writes: ${row.id}"
+            }
+            require(sameOccurrence(row, source)) {
+                "The decision changes what belongs to the occurrence ${row.id}"
+            }
+        }
+    }
+
+    /**
+     * The rules a merge decision may not break.
+     *
+     * A merge makes two series one series. So the answer is the union of the
+     * two series, and nothing else:
+     *
+     * * the rows in the answer are the rows of the two series, each of them
+     *   once. A row that is missing is a row that is dropped by a merge that
+     *   reports success; a row that is there twice is a write of a row the
+     *   merge does not own;
+     * * every row in the answer belongs to the destination series. The series
+     *   that joined keeps its identity in the id of the destination, and a
+     *   row that keeps the other id is a row that stayed behind in a series
+     *   that is supposed to be gone;
+     * * the rows keep what belongs to the occurrence — the date, the time, the
+     *   completion state. A merge makes one work of two series; it does not
+     *   move an occurrence to another date;
+     * * the work of the destination is the work that is kept — every row the
+     *   answer writes carries the shared fields of the destination's own source
+     *   row, the one [TaskSeriesShape.sourceOf] names. A merge that renames the
+     *   work under the person who chose to keep it is not a merge — it is an
+     *   edit smuggled into an operation whose name says the membership changes.
+     *
+     * The source row is chosen by [TaskSeriesShape.sourceOf] and not by list
+     * position, because the write path realigns the batch to that same row: a
+     * validator that named another source could approve a decision the write then
+     * contradicts. A destination whose members already disagree about the work is
+     * therefore resolved, not rejected — the merge says what the destination's
+     * source row says, which is the rule the write path holds a series to anyway.
+     *
+     * That resolution covers the shared fields that *can* disagree. A destination
+     * whose members disagree about the **repeat rule** never reaches this
+     * validator: recurrence agreement is what makes the rows one series at all,
+     * and [TaskSeriesKinds.joinRefusal] refuses such a merge before it is called.
+     * The same holds for the kind — a recurring series and a series of picked
+     * dates are not one work, so there is no source row that could stand for
+     * both.
+     *
+     * @param seriesId the series that keeps its identity.
+     * @param members the members of that series, as the database holds them.
+     * @param others the members of the series that joins it.
+     * @param rows the rows the decision writes.
+     */
+    fun requireMergeDecision(
+        seriesId: TaskSeriesId,
+        members: List<Task>,
+        others: List<Task>,
+        rows: List<Task>,
+    ) {
+        val ids = rows.map { it.id }
+        require(ids.distinct().size == ids.size) {
+            "The decision writes a row twice: $ids"
+        }
+        val expected = (members + others).map { it.id }.toSet()
+        require(ids.toSet() == expected) {
+            "The decision is not the union of the two series: " +
+                "${ids.toSet()} != $expected"
+        }
+        require(rows.all { it.seriesId == seriesId }) {
+            "The decision leaves the merged series: " +
+                "${rows.filter { it.seriesId != seriesId }.map { it.id }}"
+        }
+        // The destination is the work that is kept, so it has to be there: a
+        // merge into a series with no members has no work to keep.
+        val reference =
+            TaskSeriesShape.sourceOf(members)
+                ?: throw IllegalArgumentException(
+                    "The decision merges into a series that has no members: $seriesId",
+                )
+        val expectedShared = TaskSeriesInvariants.sharedFieldsOf(reference)
+        val sources = (members + others).associateBy { it.id }
+        rows.forEach { row ->
+            val source = sources.getValue(row.id)
+            // The merged series says one thing about the work — the thing the
+            // destination's source row says. The rows that join take it, and so do
+            // the rows that stay: the write path realigns the batch to this row, and
+            // a decision that kept a divergent destination row would be a decision
+            // the write silently overrides.
+            require(TaskSeriesInvariants.sharedFieldsOf(row) == expectedShared) {
+                "The decision changes the work of the series: ${row.id}"
+            }
+            // What belongs to the occurrence survives the merge. The comparison
+            // takes the work's fields from the row the decision started from, so
+            // the shared fields are equal on both sides and the difference is
+            // exactly the fields that belong to the occurrence.
+            require(sameOccurrence(row, source)) {
+                "The decision changes what belongs to the occurrence ${row.id}"
+            }
+        }
+    }
+
+    /**
+     * The shared fields a row that leaves its series may still carry.
+     *
+     * The repeat rule goes with the series id — a rule on a row that stands
+     * alone promises a repeat nothing materialises, and the launch repair
+     * would adopt the row back into a series. Everything else about the work
+     * stays what it was.
+     */
+    private fun expectedSharedOfDetach(source: Task): Map<TaskSharedField, Any?> =
+        TaskSeriesInvariants.sharedFieldsOf(source).toMutableMap().apply {
+            put(TaskSharedField.Recurrence, null)
+        }
+
+    /**
+     * What belongs to the occurrence — everything that is not a shared field.
+     *
+     * The shared fields are masked on both sides, so the comparison says
+     * whether the date, the time or the completion state moved. The series id
+     * is masked as well: the membership is the operation's business, and it
+     * is checked by the rules above.
+     */
+    private fun sameOccurrence(
+        row: Task,
+        source: Task,
+    ): Boolean {
+        val aligned =
+            TaskSeriesInvariants
+                .alignedTo(listOf(row.copy(seriesId = null)), source.copy(seriesId = null))
+                .single()
+        val untouched = source.copy(seriesId = null)
+        return aligned == untouched
+    }
+}

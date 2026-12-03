@@ -603,6 +603,28 @@ interface TaskDao {
         userId: String,
     ): Flow<List<String>>
 
+    /**
+     * The tag ids of one task, read once — for a writer that is inside a
+     * transaction.
+     *
+     * [getTagIdsForUser] is a Flow: it is observed outside the transaction the
+     * writer is in, so it cannot see the cross-ref changes that transaction has
+     * made itself. A writer that decides what to write from the tags the row
+     * carries reads them here, where the read runs on the transaction's own
+     * connection.
+     */
+    @Query(
+        """
+        SELECT tt.tag_id FROM task_tags tt
+        JOIN tasks t ON t.id = tt.task_id
+        WHERE tt.task_id = :taskId AND t.user_id = :userId
+        """,
+    )
+    suspend fun getTagIdsForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<String>
+
     // ── Task dependencies ─────────────────────────────────────────────────────
     //
     // Two projections of the same graph, and they answer different questions.
@@ -670,6 +692,48 @@ interface TaskDao {
         userId: String,
         verb: String,
     ): Flow<List<String>>
+
+    /**
+     * The ids of the edges of [taskId] with the given verb — read once, for a
+     * writer that is inside a transaction.
+     *
+     * [getBlockingEdgeIdsForUser] is a Flow: it is observed outside the transaction
+     * the writer is in, so it cannot see what that transaction has written. A
+     * writer that assembles the row it is about to write reads the edges here,
+     * where the read runs on the transaction's own connection.
+     */
+    @Query(
+        """
+        SELECT d.depends_on_task_id FROM task_dependencies d
+        JOIN tasks t ON t.id = d.task_id
+        WHERE d.task_id = :taskId AND d.verb = :verb AND t.user_id = :userId
+        """,
+    )
+    suspend fun getBlockingEdgeIdsForUserOnce(
+        taskId: String,
+        userId: String,
+        verb: String,
+    ): List<String>
+
+    /**
+     * Every edge of [taskId] with its verb — read once, for a writer that is inside a
+     * transaction.
+     *
+     * The same reason as [getBlockingEdgeIdsForUserOnce]: a Flow is observed outside
+     * the transaction the writer is in, so it cannot see what that transaction has
+     * written. A writer that replaces the whole edge set reads them here.
+     */
+    @Query(
+        """
+        SELECT td.task_id, td.depends_on_task_id, td.verb FROM task_dependencies td
+        JOIN tasks t ON t.id = td.task_id
+        WHERE td.task_id = :taskId AND t.user_id = :userId
+        """,
+    )
+    suspend fun getTypedDependenciesForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<TaskDependencyCrossRef>
 
     /**
      * Inserts a dependency cross-ref only when the owning task belongs to [userId].
