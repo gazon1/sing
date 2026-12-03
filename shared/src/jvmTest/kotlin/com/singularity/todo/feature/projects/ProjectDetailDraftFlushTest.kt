@@ -190,7 +190,7 @@ class ProjectDetailDraftFlushTest {
                 clock = FakeClock(FLUSH_TEST_NOW),
                 crashReporter = crashReporter,
                 scope = vmScope,
-                draftWriter = ProjectDetailDraftWriter(writerScope),
+                draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                 writeCoordinator = writeCoordinator,
             )
         // The baseline the draft is compared against. Seeded here rather than waited for
@@ -290,7 +290,7 @@ class ProjectDetailDraftFlushTest {
                         return baseRepo.updateNameAndDescription(id, name, description, updatedAt)
                     }
                 }
-            val coordinator = ProjectWriteCoordinator()
+            val coordinator = ProjectWriteCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
             val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
 
             val vm =
@@ -317,7 +317,7 @@ class ProjectDetailDraftFlushTest {
                     clock = FakeClock(FLUSH_TEST_NOW),
                     crashReporter = crashReporter,
                     scope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext),
-                    draftWriter = ProjectDetailDraftWriter(writerScope),
+                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                     writeCoordinator = coordinator,
                 )
 
@@ -380,7 +380,7 @@ class ProjectDetailDraftFlushTest {
                         return baseRepo.updateNameAndDescription(id, name, description, updatedAt)
                     }
                 }
-            val coordinator = ProjectWriteCoordinator()
+            val coordinator = ProjectWriteCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
             val writerScope = CoroutineScope(SupervisorJob() + dispatcher)
 
             val vm =
@@ -407,7 +407,7 @@ class ProjectDetailDraftFlushTest {
                     clock = FakeClock(FLUSH_TEST_NOW),
                     crashReporter = crashReporter,
                     scope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext),
-                    draftWriter = ProjectDetailDraftWriter(writerScope),
+                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                     writeCoordinator = coordinator,
                 )
 

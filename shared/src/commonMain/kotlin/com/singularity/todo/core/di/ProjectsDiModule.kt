@@ -50,10 +50,14 @@ fun projectsModule(): org.koin.core.module.Module =
         // ─── Use Cases ─────────────────────────────────────────────────────
 
         factory { CreateProjectUseCase(get(), get(), get()) }
-        single { ProjectWriteCoordinator() }
+        single {
+            ProjectWriteCoordinator(
+                createBackgroundScope(crashReportingFailureHandler(get())),
+            )
+        }
         factory { UpdateProjectUseCase(repo = get(), clock = get(), coordinator = get()) }
         factory { DeleteProjectUseCase(get<ProjectsRepository>(), get()) }
-        factory { CloseProjectUseCase(get(), get(), get(), get()) }
+        factory { CloseProjectUseCase(get(), get(), get(), get(), get()) }
 
         // ─── ViewModels ─────────────────────────────────────────────────────
 
@@ -103,11 +107,7 @@ fun projectsModule(): org.koin.core.module.Module =
         // The scope is the writer's own and lives as long as the writer, so the write
         // survives the screen that asked for it — and the ViewModel that would otherwise
         // have owned it.
-        single {
-            ProjectDetailDraftWriter(
-                createBackgroundScope(crashReportingFailureHandler(get())),
-            )
-        }
+        single { ProjectDetailDraftWriter(get()) }
 
         // ─── The menu's project tree ─────────────────────────────────────────────
 

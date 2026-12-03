@@ -24,6 +24,7 @@ import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.nav.LocalProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsNavigator
 import com.singularity.todo.feature.projects.presentation.state.ProjectDetailUiState
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailDraftWriter
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskUseCase
@@ -111,7 +112,7 @@ class ProjectDetailContentFlushTest {
                     recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
                     clock = clock,
                     scope = vmScope,
-                    draftWriter = ProjectDetailDraftWriter(writerScope),
+                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                 )
 
             var visible by mutableStateOf(true)
@@ -173,8 +174,12 @@ class ProjectDetailContentFlushTest {
                 }
             val failingRepo =
                 object : com.singularity.todo.feature.projects.domain.port.ProjectsRepository by baseRepo {
-                    override suspend fun update(item: Project): Result<Project> =
-                        Result.failure(IllegalStateException("repo refusal"))
+                    override suspend fun updateNameAndDescription(
+                        id: ProjectId,
+                        name: String,
+                        description: String?,
+                        updatedAt: Long,
+                    ): Result<Unit> = Result.failure(IllegalStateException("repo refusal"))
                 }
             val taskRepo = FakeTaskRepository()
             val clock = FakeClock(now)
@@ -203,7 +208,7 @@ class ProjectDetailContentFlushTest {
                     recentEmojiStore = RecentEmojiStore(InMemoryPreferencesDataStore(), scope = writerScope),
                     clock = clock,
                     scope = vmScope,
-                    draftWriter = ProjectDetailDraftWriter(writerScope),
+                    draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                 )
             var backCalls = 0
             val nav =

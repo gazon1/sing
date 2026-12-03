@@ -197,7 +197,7 @@ class ProjectDetailViewModelTest {
                 clock = FakeClock(TEST_NOW),
                 projectReview = projectReview,
                 scope = vmScope,
-                draftWriter = ProjectDetailDraftWriter(writerScope),
+                draftWriter = ProjectDetailDraftWriter(ProjectWriteCoordinator(writerScope)),
                 writeCoordinator = writeCoordinator,
             )
         return vm

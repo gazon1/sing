@@ -2,6 +2,7 @@ package com.singularity.todo.core.ui.textfields
 
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -349,3 +350,53 @@ class TextFieldStateBridgeTest {
         assertTrue(text in history.pushedGenerationByValue, "the newest push must be retained")
     }
 }
+
+
+    @Test
+    fun disposalFlushDoesNotResendOldValueWhenOwnedRewriteIsPending() {
+        val history = BridgeHistory(initialText = "A", initialRevision = 0L)
+        history.recordPush("A")
+        history.lastObservedPushedGeneration = 0L
+        // User typed B, bridge pushed it.
+        history.recordPush("B")
+        history.lastObservedPushedGeneration = 1L
+        history.lastEmitted = "B"
+        // Upstream intentionally rewrites to A (previously pushed) with a new revision.
+        history.lastRevision = 0L
+        history.pendingRewriteText = "A"
+        assertTrue(
+            history.isRewritePending(fieldText = "B", externalText = "A", revision = 1L),
+            "owned rewrite to a previously pushed value must be treated as pending rewrite",
+        )
+        assertFalse(
+            shouldFlushOnDemand(fieldText = "B", externalText = "A", isRewritePending = true),
+            "on-demand flush must not undo a pending owned rewrite",
+        )
+        assertTrue(
+            shouldFlushOnDispose(
+                fieldText = "B",
+                externalText = "A",
+                pushedGenerationByValue = history.pushedGenerationByValue,
+            ),
+            "content-only disposal guard would resend B, so disposal path must also check rewrite pending",
+        )
+    }
+
+    @Test
+    fun retypingPreviouslyPushedValueAfterExternalRewriteIsANewEdit() {
+        val history = BridgeHistory(initialText = "A", initialRevision = 0L)
+        var delivered = mutableListOf<String>()
+        val deliver = { text: String ->
+            if (history.lastPushedText != text) {
+                history.recordPush(text)
+                delivered += text
+            }
+        }
+        deliver("A")
+        // External rewrite to B starts a new epoch.
+        history.lastPushedText = null
+        history.lastExternalText = "B"
+        // User re-types A and flushes immediately.
+        deliver("A")
+        assertEquals(listOf("A", "A"), delivered, "re-typing a previously pushed value after external rewrite must be delivered")
+    }

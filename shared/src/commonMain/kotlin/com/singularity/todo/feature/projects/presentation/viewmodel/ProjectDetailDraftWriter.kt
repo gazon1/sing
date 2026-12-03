@@ -1,63 +1,37 @@
 package com.singularity.todo.feature.projects.presentation.viewmodel
 
-import kotlinx.coroutines.CoroutineScope
+import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
 
 /**
- * The write the project detail's disposal asks for — it outlives the screen that asked for it.
+ * Project-detail draft writes, ordered per project and outliving the screen that asked for them.
  *
- * ## Why the write has an owner of its own
- *
- * The draft is flushed by the disposal that destroys the screen. The ViewModel that owns
- * the write is destroyed by that same disposal, and a write on the ViewModel's scope is a
- * child of it — so the write would be cancelled by the very disposal that asked for it
- * (#3298). The edit would be thrown away by the pop that was supposed to keep it.
- *
- * So the write belongs to the writer, and the writer's scope belongs to the application:
- * the write lands whether or not the screen is still there.
- *
- * ## Why this writer is a narrowly scoped singleton
- *
- * It is the only long-lived thing the project detail's draft knows about, bound in the
- * projects DI module next to the use case it drives. A default in the ViewModel's
- * constructor would build a writer here that nothing owns and nobody cancels, and the
- * ownership of that scope would be invisible at every other place that constructs the
- * ViewModel.
- *
- * ## What this writer does not do
- *
- * It does not order the writes. The task detail's writer does — a flush that is delayed
- * must not land after the newer edit of a detail that was opened in the meantime — and
- * the project detail does not have that queue. Its writes are serialised by the
- * ViewModel's own mutation mutex instead, which orders the writes of one ViewModel but
- * not the writes of a screen that was reopened while the flush was still in flight. See
- * the decision record for what that costs.
+ * Backed by [ProjectWriteCoordinator], so draft writes share request-order FIFO with other
+ * coordinated project mutations (close, full-row update, etc.) for the same project.
  */
 class ProjectDetailDraftWriter(
-    /** The scope the flush writes on. It belongs to the writer, and it is never cancelled. */
-    private val scope: CoroutineScope,
+    private val coordinator: ProjectWriteCoordinator,
 ) {
     /**
-     * Starts [block] on the writer's own scope.
+     * Starts [block] for [projectId] on the coordinator's own scope.
      *
-     * The write is *started* here and *lands* wherever the writer's scope takes it: the
-     * flush does not block, and the navigation does not wait for it.
+     * The write is started here and lands whether or not the caller is still there.
      */
-    fun write(block: suspend () -> Unit): Job = scope.launch { block() }
+    fun write(
+        projectId: ProjectId,
+        block: suspend () -> Unit,
+    ): Job = coordinator.launch(projectId, block)
 
     /**
-     * Starts [block] on the writer's own scope and hands back the running write.
+     * Starts [block] for [projectId] on the coordinator's own scope and returns its result.
      *
-     * The [Deferred] is how a caller waits for a write it did not start: the screen that
-     * asks for the flush on the way out waits for the write the debounced edit already
-     * started, instead of writing the same draft a second time.
-     *
-     * Awaiting it does not make the caller an owner of it. The write belongs to the
-     * writer, so a caller that is cancelled while it waits — the screen that is torn
-     * down — does not cancel the write: the edit still lands.
+     * Awaiting the returned [Deferred] does not make the caller an owner of the write:
+     * cancelling the awaiter does not cancel the write.
      */
-    fun <T> start(block: suspend () -> T): Deferred<T> = scope.async { block() }
+    fun <T> start(
+        projectId: ProjectId,
+        block: suspend () -> T,
+    ): Deferred<T> = coordinator.start(projectId, block)
 }

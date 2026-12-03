@@ -354,8 +354,11 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
         if (pending != null) {
             if (pending == fieldText || pending != externalText) {
                 // The field took the replacement, or the upstream moved on: the
-                // replacement is not waiting any more.
+                // replacement is not waiting any more. A new epoch starts: the
+                // user may type a value that was pushed before the rewrite, and
+                // that is a new edit, not a duplicate delivery.
                 pendingRewriteText = null
+                lastPushedText = null
             } else {
                 return true
             }
@@ -410,13 +413,14 @@ private fun pushFieldTextNow(
 }
 
 /**
- * Delivers [text] to the upstream, exactly once.
+ * Delivers [text] to the upstream, exactly once per edit epoch.
  *
  * The bridge has three ways to deliver the same field text — the observed push, the
  * on-demand flush, and the disposal flush — and an owner that flushes on the way out
  * runs its disposal *before* the bridge's own, so two of them routinely see the same
- * text. The gate is the last text handed out, not the upstream's value: a delivery is
- * one edit, and an editor that sees the same keystroke twice writes it twice.
+ * text. The gate is the last text handed out in the current epoch, not across the
+ * field's whole lifetime: an external rewrite starts a new epoch, so re-typing a
+ * previously pushed value is a new edit that must be delivered.
  */
 private fun deliverOnce(
     text: String,
@@ -604,6 +608,11 @@ private fun rememberBridgedTextFieldState(
         if (shouldPull) {
             state.setTextAndPlaceCursorAtEnd(externalText)
         }
+        if (isRewrite || shouldPull) {
+            // A new epoch: an external rewrite means re-typing a previously pushed
+            // value is a new edit, not a duplicate of the old delivery.
+            history.lastPushedText = null
+        }
         history.recordObservedExternal(externalText)
         if (isRewrite) {
             history.pendingRewriteText = null
@@ -648,7 +657,8 @@ private fun rememberBridgedTextFieldState(
         onDispose {
             val text = state.text.toString()
             history.lastEmitted = text
-            if (shouldFlushOnDispose(text, currentExternal, history.pushedGenerationByValue)) {
+            val rewritePending = history.isRewritePending(text, currentExternal, currentRevision)
+            if (!rewritePending && shouldFlushOnDispose(text, currentExternal, history.pushedGenerationByValue)) {
                 deliverOnce(text, history, currentOnTextChanged)
             }
             flush?.unbind(pushNow)

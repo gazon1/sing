@@ -22,6 +22,8 @@ import com.singularity.todo.test.fakes.FakeProjectsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -54,7 +56,7 @@ class ProjectEditorViewModelTest {
     ) = ProjectEditorViewModel(
         projectId = projectId,
         createProject = CreateProjectUseCase(fakeProjectsRepo, Clock.System, fakeCurrentUser),
-        updateProject = UpdateProjectUseCase(fakeProjectsRepo, Clock.System, ProjectWriteCoordinator()),
+        updateProject = UpdateProjectUseCase(fakeProjectsRepo, Clock.System, ProjectWriteCoordinator(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))),
         projectsRepo = fakeProjectsRepo,
         recentEmojiStore = recentEmojiStore,
         scope = testScope(scope),

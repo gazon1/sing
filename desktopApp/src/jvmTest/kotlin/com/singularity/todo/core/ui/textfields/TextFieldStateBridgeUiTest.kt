@@ -22,6 +22,7 @@ import com.singularity.todo.test.helpers.clearTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * The state-based text field and the string a ViewModel keeps, side by side.
@@ -571,6 +572,73 @@ class TextFieldStateBridgeUiTest {
             modifier = Modifier.testTag(FIELD),
         )
     }
+
+
+
+    /**
+     * A rewrite to a previously pushed value must not be undone by disposal.
+     *
+     * The field pushed A, then B; the upstream intentionally rewrites to A (a value
+     * the field once pushed). If the field leaves composition before taking the
+     * rewrite, disposal must not push B back.
+     */
+    @Test
+    fun disposal_does_not_undo_owned_rewrite_to_previously_pushed_value() =
+        runIsolatedComposeTest {
+            val upstream = OwnedUpstream("A")
+            var visible by mutableStateOf(true)
+            setContent {
+                if (visible) {
+                    OwnedBridgeField(upstream)
+                }
+            }
+
+            awaitTag(FIELD).performTextReplacement("B")
+            waitForIdle()
+            assertEquals("B", upstream.value)
+
+            upstream.rewrite("A")
+            visible = false
+            waitForIdle()
+
+            assertEquals(
+                "A",
+                upstream.value,
+                "disposal must not resend the old edit over an owned rewrite to a previously pushed value, got pushes=${upstream.pushes}",
+            )
+        }
+
+    /**
+     * Re-typing a previously pushed value after an external rewrite is a new edit.
+     *
+     * The field pushed A; upstream rewrote to B; user typed A again and flushed
+     * immediately. The new A must reach upstream, not be deduped as the old A.
+     */
+    @Test
+    fun retyping_previously_pushed_value_after_external_rewrite_is_delivered_on_flush() =
+        runIsolatedComposeTest {
+            val upstream = Upstream("A")
+            val flush = TextFieldFlush()
+            setContent { BridgeField(upstream, flush = flush) }
+
+            awaitTag(FIELD).performTextReplacement("A2")
+            waitForIdle()
+            assertEquals("A2", upstream.value)
+
+            upstream.rewrite("B")
+            waitForIdle()
+            assertTagTextEquals(FIELD, "B")
+
+            awaitTag(FIELD).performTextReplacement("A")
+            flush.flush()
+            waitForIdle()
+
+            assertEquals(
+                "A",
+                upstream.value,
+                "re-typing a previously pushed value after external rewrite must be delivered, got pushes=${upstream.writes.toList()}",
+            )
+        }
 
     private companion object {
         const val FIELD = "bridge_field"

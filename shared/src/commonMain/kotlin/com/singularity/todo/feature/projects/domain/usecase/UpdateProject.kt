@@ -24,13 +24,9 @@ class UpdateProjectUseCase(
      * Enables atomic partial updates without a prior read in the caller.
      *
      * The write is serialized per project when a [ProjectWriteCoordinator] is configured.
-     * [generation] is accepted for compatibility with older call sites; serialization is
-     * the guarantee, not stale-drop — dropping a full-row write can discard an independent
-     * field change that landed in the meantime.
      */
     suspend operator fun invoke(
         id: ProjectId,
-        generation: Long? = null,
         transform: (Project) -> Project,
     ): Result<Unit> =
         runCatchingResult {
@@ -42,10 +38,6 @@ class UpdateProjectUseCase(
                 repo.update(updated).getOrThrow()
             }
             val c = coordinator
-            if (c != null) {
-                c.write(id, generation) { write() }
-            } else {
-                write()
-            }
+            if (c != null) c.write(id) { write() } else write()
         }
 }

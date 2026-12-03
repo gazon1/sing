@@ -127,7 +127,7 @@ class ProjectDetailViewModel(
      * every other place that constructs the ViewModel.
      */
     private val draftWriter: ProjectDetailDraftWriter,
-    /** Serializes project writes across ViewModels; null disables stale-write dropping. */
+    /** Serializes project writes across ViewModels; null disables coordination. */
     private val writeCoordinator: ProjectWriteCoordinator? = null,
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<ProjectDetailUiState, ProjectDetailIntent.Domain, ProjectDetailUiEvent>(
@@ -536,7 +536,7 @@ class ProjectDetailViewModel(
         // The write belongs to the writer, not to this ViewModel: the disposal that asks
         // for the flush is the same disposal that clears the ViewModel, and a write on the
         // ViewModel's scope would be cancelled by its own ask.
-        val write = draftWriter.start { writeCurrentDraft() }
+        val write = draftWriter.start(projectId) { writeCurrentDraft() }
         draftWrite = write
         vmScope.launch {
             val written = write.await()
@@ -590,8 +590,10 @@ class ProjectDetailViewModel(
      */
     private suspend fun <T> coordinatedProjectWrite(block: suspend () -> T): T {
         val coordinator = writeCoordinator ?: return block()
-        return coordinator.write(projectId) { block() }
+        return coordinator.write(projectId, block)
     }
+
+    /** The queue target for this project's draft writes. */
 
     /**
      * The values a write of the draft carries.
@@ -699,7 +701,7 @@ class ProjectDetailViewModel(
      *   draft as it is now, so the draft has to be written again.
      */
     private suspend fun writeNewDraft(): Result<Unit>? {
-        val write = draftWriter.start { writeCurrentDraft() }
+        val write = draftWriter.start(projectId) { writeCurrentDraft() }
         draftWrite = write
         val written = write.await()
         if (written.result.isFailure) {
@@ -735,7 +737,7 @@ class ProjectDetailViewModel(
             if (disposeFollowUpScheduled) return
             disposeFollowUpScheduled = true
             val writerScope = this
-            draftWriter.write {
+            draftWriter.write(projectId) {
                 try {
                     last.await()
                     var latest = writerScope.draftWrite
@@ -754,7 +756,7 @@ class ProjectDetailViewModel(
                     ) {
                         return@write
                     }
-                    val followUp = writerScope.draftWriter.start { writerScope.writeCurrentDraft() }
+                    val followUp = writerScope.draftWriter.start(writerScope.projectId) { writerScope.writeCurrentDraft() }
                     writerScope.draftWrite = followUp
                     followUp.await()
                 } finally {
@@ -765,7 +767,7 @@ class ProjectDetailViewModel(
         }
         draftDebounceJob?.cancel()
         draftDebounceJob = null
-        val write = draftWriter.start { writeCurrentDraft() }
+        val write = draftWriter.start(projectId) { writeCurrentDraft() }
         draftWrite = write
     }
 
@@ -1038,7 +1040,7 @@ class ProjectDetailViewModel(
             mutationMutex.withLock {
                 // User-intent mutations are serialized but not stale-dropped: dropping an
                 // explicit intent because another write won a race would lose user input.
-                updateProject(projectId, generation = null, transform = transform).also {
+                updateProject(projectId, transform = transform).also {
                     if (it.isSuccess) _lastEditedAt.value = clock.now()
                 }
             }
