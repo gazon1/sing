@@ -194,12 +194,25 @@ guarantee (atomic commit) into the one the writers need (atomic read-modify-writ
    the set the task carries now, the suppression bookkeeping that follows the actor — live in
    `FakeTaskTagWrites` beside that: the fake repository has no room left to grow, and
    those decisions are about a series or about tags rather than about the repository as a whole.
+   The row-level writes — the create, the whole-row update, the read-modify-write, the
+   soft delete, the restore — live in `FakeTaskWrites` beside that, and the reads the
+   repository answers from the store live in `FakeTaskReads` beside that: a write is a
+   thing of its own and a read is a thing of its own, and the repository keeps only what
+   belongs to the repository — the seam the callers see.
 
    A write that fails leaves nothing behind: the fake snapshots the task store when the
    outermost write begins and restores it when that write does not commit — a throw, or a
    cancellation — so a failed write in a test rolls back like the transaction it stands
    for. A fake that kept the rows of a failed write would let a test pass that production
    rolls back.
+
+   The hook that stands for a **lost** write runs after that write committed, not inside
+   it. The screen that went away is not a failed write — the row was written and the
+   answer never came back — so the row has to be there when the take-back that follows
+   looks for it. A hook inside the write would roll the row back with the write, and the
+   take-back would find nothing to take back: the fake would answer "the row stayed"
+   about a row that was never there. The hook that stands for a *failed* write is a
+   different thing, and the write boundary itself is where a test provokes it.
 
    The nested write is a **savepoint**, not a second write: it snapshots the store when it
    starts and restores that snapshot if it fails, so a failed inner write leaves the outer
@@ -736,7 +749,9 @@ Both are the same snapshot class this decision closed for the detach, the merge 
 series write, so it is closed the same way — `TaskRepository.archiveSeries` reads the
 members inside the write and archives them there. The archive now reports success only when
 no live member is left behind, and the ids it returns are the ids it wrote. The use case
-keeps its signature and delegates.
+that used to delegate to it is gone: it read the members and archived them one by one
+outside any transaction, and a method that only forwards to the repository is not a
+decision — it is a second name for one operation. The caller asks the repository.
 
 #### The ones that were not covered, and now are
 
@@ -788,8 +803,9 @@ series as they were.
   `TaskWriterRepositoryImpl`, `UpdateTaskUseCase`, `UpdateTaskSeriesUseCase`,
   `MaterializeRecurringSeriesUseCase`,
   `RepairRecurringSeriesUseCase`, `DetachTaskFromSeriesUseCase`, `MergeTaskSeriesUseCase`,
-  `TaskEntitySlot`, `ProposalDispatch`, `FakeTaskRepository`, `FakeTaskSeriesWrites`,
-  `FakeTaskSeriesMutations`, `FakeTaskTagWrites`.
+  `TaskEntitySlot`, `ProposalDispatch`, `FakeTaskRepository`, `FakeTaskReads`,
+  `FakeTaskWrites`, `FakeTaskSeriesWrites`, `FakeTaskSeriesMutations`,
+  `FakeTaskTagWrites`.
 - Tests: `TaskRepositoryAtomicWriteTest` — the boundary against a real database;
   `TaskRepositoryMultiRowWriteTest` — the adoption, the detach and the merge against a real
   database: the rollback of a failed adoption, the refusal of a detach and of a merge, and
