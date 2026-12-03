@@ -1219,15 +1219,21 @@ open class FakeTaskRepository(
             // when a write fails. A create that wrote around it would be a write the
             // other boundaries cannot see — and a rollback would then take it away
             // with the rows it was never part of.
-            writeBoundary.write {
-                TaskSeriesShape.requireRuleLivesInSeries(item)
-                val uid = currentUserId()
-                requireOwnedByCurrentUser(item, uid)
-                val written = item.copy(userId = uid)
-                store.upsert(written)
-                afterCreate?.invoke(written)
-                written
-            }
+            val written =
+                writeBoundary.write {
+                    TaskSeriesShape.requireRuleLivesInSeries(item)
+                    val uid = currentUserId()
+                    requireOwnedByCurrentUser(item, uid)
+                    val stamped = item.copy(userId = uid)
+                    store.upsert(stamped)
+                    stamped
+                }
+            // Outside the write, because the hook stands for what happens after the
+            // write committed: the row is there, and the call never came back. A
+            // hook inside the write would be a write that failed, and the row would
+            // be rolled back with it.
+            afterCreate?.invoke(written)
+            written
         }
     }
 
@@ -1277,6 +1283,12 @@ open class FakeTaskRepository(
      * The hook is where a test stands for the screen that went away in the middle
      * of a write: the row is there, and the write never came back. Null by
      * default, so an existing test changes nothing.
+     *
+     * It runs **after** the write committed, not inside it: it stands for the
+     * screen that went away after the row was written — the row is there, and
+     * the answer never came back. A hook that ran inside the write would be
+     * rolled back with it, and the take-back that follows a lost write would
+     * have nothing to take back.
      */
     var afterCreate: (suspend (Task) -> Unit)? = null
 
