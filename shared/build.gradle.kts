@@ -1391,6 +1391,23 @@ afterEvaluate {
     tasks.named<Test>("testAndroidHostTest") {
         jvmArgs("-Djava.library.path=${sqliteNativesDir.get().asFile.absolutePath}")
         dependsOn(extractSqliteNatives)
+        // Robolectric fetches its Android SDK jars at *runtime*, with its own
+        // resolver, not with Gradle: the default repository is
+        // `https://repo1.maven.org/maven2` and the jars are large — the CI
+        // runner got HTTP 429 (rate limit) on them, and six tests failed with
+        // `initializationError` while nothing was wrong with the tests
+        // themselves. A rate limit on the upstream is not a failure of this
+        // branch, but it keeps the lane red.
+        //
+        // The Google mirror of Maven Central serves the same artifacts and
+        // answers with 200/206, so the resolver is pointed at it. The property
+        // is Robolectric's own (`robolectric.dependency.repo.url`, read in
+        // `MavenRoboSettings`), and the local cache is checked first, so this
+        // changes where a missing jar is fetched from and nothing else.
+        systemProperty(
+            "robolectric.dependency.repo.url",
+            "https://maven-central.storage-download.googleapis.com/maven2",
+        )
         // Allure results belong in the same directory as the other tasks' —
         // `shared/build/allure-results/`.
         //
