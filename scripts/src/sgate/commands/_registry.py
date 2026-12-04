@@ -101,18 +101,18 @@ from sgate.gatekit.pre_push import (  # noqa: F401
 
 #: The file the declaration lives in.
 #:
-#: The hook runs it by path, so the path is part of the declaration: the gate
-#: that compares the hook with the registry has to know which script the hook
-#: is allowed to name — the declaration is not a gate, and a hook that names
-#: anything else is a gate the registry does not know about.
+#: The hook runs it by path, so the path is part of the declaration: the tree
+#: being pushed carries the file, and a tree that carries it does not carry
+#: the rest of the gate package. The hook reads the table of the steps from
+#: here and runs the steps the table names.
 PRE_PUSH_DECLARATION = "scripts/src/sgate/gatekit/pre_push.py"
 
 #: The file that drops the git environment a hook exports.
 #:
 #: It is not a gate either: it is where the list of the names is read from,
 #: and the hook calls it instead of writing the names down a fifth time. The
-#: gate that compares the hook with the registry allows this path for the same
-#: reason it allows the declaration's.
+#: hook may name it for the same reason it may name the declaration: both are
+#: read by path from the tree being pushed.
 PRE_PUSH_ENVIRONMENT = "scripts/git-env.sh"
 
 #: The canon the environment helper reads the list of the names from.

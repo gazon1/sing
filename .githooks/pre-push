@@ -613,8 +613,8 @@ for i in "${!PUSH_REFS[@]}"; do
     #
     # The declaration is read by path, not imported: the tree being pushed
     # carries the file, and a tree that carries it does not carry the rest of
-    # the gate package. The path is part of the declaration, and the gate
-    # that compares the hook with the registry checks that the two agree.
+    # the gate package. The path is part of the declaration, and the hook
+    # runs the steps the table names and nothing else.
     PRE_PUSH_STEPS_TABLE="$(cd "$REPO_ROOT" && \
         python3 "$REPO_ROOT/scripts/src/sgate/gatekit/pre_push.py" --table 2>/dev/null || echo '')"
     if [ -z "$PRE_PUSH_STEPS_TABLE" ]; then

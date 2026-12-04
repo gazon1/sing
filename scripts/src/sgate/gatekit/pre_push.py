@@ -32,8 +32,8 @@ class PrePushStep:
     reads), and the two drifted.
 
     The step is the declaration. The hook reads it and runs it; the test
-    reads it and stubs it; the gate that compares the hook with the registry
-    reads it and knows what the hook must run.
+    reads it and stubs it. The hook names no gate of its own, so the list of
+    what the hook runs is the declaration's and only the declaration's.
 
     The fields say what the block used to say:
 
