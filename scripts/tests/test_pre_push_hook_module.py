@@ -14,7 +14,9 @@ not which rule was wrong.
 import importlib.util
 import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -176,6 +178,76 @@ class CoverageGapTest(unittest.TestCase):
         hook.collect_judged_modules('modules judged: :shared:detekt')
         self.assertEqual(['shared'], hook.judged_modules)
 
+
+
+class _HookWithoutGit(HOOK_MODULE.Hook):
+    """The hook, with git replaced — cleanup() only asks git about worktrees."""
+
+    def git(self, args, cwd=None, check=False, env=None):
+        return subprocess.CompletedProcess(args=['git', *args], returncode=0,
+                                           stdout='', stderr='')
+
+
+class TempFileTest(unittest.TestCase):
+    """The throwaway files the hook makes, and who removes them."""
+
+    def setUp(self):
+        self.hook = _HookWithoutGit([])
+
+    def test_the_file_is_created_and_registered_for_removal(self):
+        path = self.hook.temp_file('pre-push-test-', suffix='.log')
+        self.assertTrue(os.path.exists(path))
+        self.assertIn(path, self.hook.temp_files)
+
+    def test_the_descriptor_is_closed_at_once(self):
+        if not os.path.isdir('/proc/self/fd'):
+            self.skipTest('no /proc to count the open descriptors')
+        before = len(os.listdir('/proc/self/fd'))
+        paths = [self.hook.temp_file('pre-push-fd-') for _ in range(50)]
+        after = len(os.listdir('/proc/self/fd'))
+        self.assertLessEqual(after - before, 1, 'the descriptors of the temporary files stayed open')
+        for path in paths:
+            self.hook.remove(path)
+
+    def test_cleanup_removes_every_registered_file(self):
+        paths = [self.hook.temp_file('pre-push-clean-') for _ in range(3)]
+        self.hook.cleanup()
+        for path in paths:
+            self.assertFalse(os.path.exists(path), path + ' survived the cleanup')
+
+    def test_the_promise_file_is_removed_although_its_path_was_used_earlier(self):
+        self.hook.promise_out = self.hook.temp_file('pre-push-promise-')
+        path = self.hook.promise_out
+        self.hook.promise_out = ''
+        self.hook.cleanup()
+        self.assertFalse(os.path.exists(path))
+
+
+class SuiteLogLifecycleTest(unittest.TestCase):
+    """The gate suite's log, on the paths where the suite does not run."""
+
+    def setUp(self):
+        self.hook = _HookWithoutGit([])
+        self.hook.repo_root = str(REPO_ROOT)
+        self.ref = HOOK_MODULE.PushRef('refs/heads/main', 'a' * 40,
+                                       'refs/heads/main', 'b' * 40)
+
+    def test_a_tree_without_the_suite_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as tree:
+            self.hook.run_gate_suite_tests(0, self.ref, tree, '', [])
+        self.assertEqual(1, len(self.hook.temp_files))
+        log = self.hook.temp_files[0]
+        self.assertTrue(log.endswith('.log'))
+        self.hook.cleanup()
+        self.assertFalse(os.path.exists(log), 'the suite log of a skipped run survived')
+
+    def test_a_push_that_touches_no_test_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as tree:
+            os.makedirs(os.path.join(tree, 'scripts', 'tests'))
+            self.hook.run_gate_suite_tests(0, self.ref, tree, '', ['README.md'])
+        log = self.hook.temp_files[0]
+        self.hook.cleanup()
+        self.assertFalse(os.path.exists(log), 'the suite log of a skipped run survived')
 
 if __name__ == '__main__':
     unittest.main()

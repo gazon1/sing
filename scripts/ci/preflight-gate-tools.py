@@ -34,6 +34,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 # ROOT nor the checkout's path is defined.
 VENV_NAME = f'singularity-todo-{ROOT.name}'
 
+#: A version: digits and dots, with an optional leading "v".
+VERSION = re.compile(r"^v?\d+(?:\.\d+)*$")
+
 #: The tools the gate suite shells out to, and what each one is for.
 BINARY_TOOLS = (
     ('lychee', "the 'documentation links resolve' gate"),
@@ -182,6 +185,34 @@ def hk_versions() -> tuple[str, str]:
     return mise, pkl
 
 
+def hk_lockstep(mise: str, pkl: str) -> tuple[bool, str]:
+    """Whether the hk versions can be in lockstep, and what to say about it.
+
+    The preflight has to be able to answer one thing: is the hk that mise
+    installs the hk that hk.pkl amends? Three things can be wrong, and each
+    of them says something different:
+
+    * the two versions differ — the tool and the configuration are two
+      different hk versions;
+    * one of the files states no version at all — a lockstep that cannot be
+      checked is not a lockstep that holds;
+    * a version is not a version — a pin that cannot be installed, or a
+      configuration that cannot be read.
+    """
+    if not mise and not pkl:
+        return False, 'hk version lockstep: neither mise.toml nor hk.pkl states a version'
+    if not mise:
+        return False, f'hk version lockstep: mise.toml states no hk version, hk.pkl states {pkl}'
+    if not pkl:
+        return False, f'hk version lockstep: hk.pkl states no hk version, mise.toml states {mise}'
+    if mise != pkl:
+        return False, f'hk version mismatch: mise.toml={mise} hk.pkl={pkl}'
+    for value, source in ((mise, 'mise.toml'), (pkl, 'hk.pkl')):
+        if not VERSION.match(value):
+            return False, f'hk version in {source} is not a version: {value!r}'
+    return True, f'hk version lockstep: mise.toml={mise} hk.pkl={pkl}'
+
+
 def main() -> int:
     report = Report()
     print('Gate tooling:')
@@ -193,10 +224,12 @@ def main() -> int:
 
     # hk version lockstep: mise.toml and hk.pkl must agree.
     mise, pkl = hk_versions()
-    if mise and pkl and mise != pkl:
-        print(f'  hk version mismatch: mise.toml={mise} hk.pkl={pkl}', file=sys.stderr)
+    ok, message = hk_lockstep(mise, pkl)
+    if not ok:
+        print(f'  {message}', file=sys.stderr)
         return 1
 
+    print(f'  {message}')
     print('  all present.')
     return 0
 

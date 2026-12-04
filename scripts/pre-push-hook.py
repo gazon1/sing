@@ -415,8 +415,23 @@ class Hook:
                 return base
         return ''
 
+    def temp_file(self, prefix: str, suffix: str = '') -> str:
+        """A throwaway file, and the promise that cleanup() removes it.
+
+        `mkstemp` hands back an open descriptor and a path. The hook writes
+        the file by path, so the descriptor is closed at once instead of
+        being leaked, and the path joins the list `cleanup()` empties — which
+        is what gives every exit path, success, skip or failure, the same
+        lifecycle.
+        """
+        fd, path = tempfile.mkstemp(
+            prefix=prefix, suffix=suffix, dir=os.environ.get('TMPDIR') or '/tmp')
+        os.close(fd)
+        self.temp_files.append(path)
+        return path
+
     def cleanup(self) -> None:
-        """Remove every throwaway worktree, on every exit path."""
+        """Remove every throwaway worktree and file, on every exit path."""
         for tree in self.temp_worktrees:
             result = self.git(['worktree', 'remove', '--force', tree])
             if result.returncode != 0:
@@ -424,12 +439,8 @@ class Hook:
         self.git(['worktree', 'prune'])
         if self.tmp_root:
             shutil.rmtree(self.tmp_root, ignore_errors=True)
-        for path in [self.promise_out, self.touched_md_file, *self.temp_files]:
-            if path:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+        for path in self.temp_files:
+            self.remove(path)
 
     # ── the structural gates ────────────────────────────────────────────
 
@@ -489,13 +500,9 @@ class Hook:
         touched_md = [path for path in touched if path.endswith('.md')]
         touched_kt = [path for path in touched if path.endswith(('.kt', '.kts'))]
 
-        self.promise_out = tempfile.mkstemp(
-            prefix='pre-push-promise-', dir=os.environ.get('TMPDIR') or '/tmp')[1]
-        try:
-            self.run_declared_gates(index, ref, tree, base_tree, base_commit,
-                                    remote_sha, touched, touched_md, touched_kt)
-        finally:
-            self.promise_out = ''
+        self.promise_out = self.temp_file('pre-push-promise-')
+        self.run_declared_gates(index, ref, tree, base_tree, base_commit,
+                                remote_sha, touched, touched_md, touched_kt)
 
         self.run_gate_suite_tests(index, ref, tree, base_tree, touched)
         self.run_easement(tree, local_ref)
@@ -635,8 +642,7 @@ class Hook:
                 continue
 
             if '@TOUCHED_MD@' in args and not self.touched_md_file:
-                self.touched_md_file = tempfile.mkstemp(
-                    prefix='pre-push-touched-md-', dir=os.environ.get('TMPDIR') or '/tmp')[1]
+                self.touched_md_file = self.temp_file('pre-push-touched-md-')
                 with open(self.touched_md_file, 'w', encoding='utf-8') as handle:
                     handle.write(''.join(f'{path}\n' for path in touched_md))
 
@@ -816,9 +822,7 @@ class Hook:
             return 1, ''
         base_result = self.run(['python3', base_step_path, *base_argv], cwd=base_tree,
                                 env=self.tree_env(base_env))
-        base_file = tempfile.mkstemp(prefix='pre-push-base-step-',
-                                     dir=os.environ.get('TMPDIR') or '/tmp')[1]
-        self.temp_files.append(base_file)
+        base_file = self.temp_file('pre-push-base-step-')
         with open(base_file, 'w', encoding='utf-8') as handle:
             handle.write(base_result.stdout + base_result.stderr)
         ratchet = self.run([
@@ -866,9 +870,7 @@ class Hook:
         happened on 2026-10-23: a fixture committed a 12124-file deletion into
         the working repository, and the same tree reached the remote main.
         """
-        suite_log = tempfile.mkstemp(
-            prefix='pre-push-gate-suite-', suffix='.log',
-            dir=os.environ.get('TMPDIR') or '/tmp')[1]
+        suite_log = self.temp_file('pre-push-gate-suite-', suffix='.log')
         kept = os.path.join(
             self.repo_root, 'build', 'diagnostics',
             f'pre-push-gate-suite-{datetime.datetime.now().strftime("%Y%m%d-%H%M%S")}-{index}.log',
@@ -906,55 +908,48 @@ class Hook:
         argv = ['python3', runner]
         for module in modules:
             argv.extend(['--module', module])
-        xml_path = tempfile.mkstemp(
-            prefix='pre-push-gate-suite-', suffix='.xml',
-            dir=os.environ.get('TMPDIR') or '/tmp')[1]
-        try:
-            if '--junit-xml' in open(runner, encoding='utf-8', errors='replace').read():
-                argv.extend(['--junit-xml', xml_path])
-            result = self.run(argv, cwd=tree, env=env)
-            self.write_log(suite_log, result)
-            if result.returncode == 0:
-                self.say(f'   gate suite tests: OK ({module_names})')
-                self.remove(suite_log)
-                return
-            if result.returncode == NO_TESTS_RAN:
-                # No test ran: the modules the push touches hold no test cases.
-                # That is the absence of a measurement, not a failure of the
-                # tree — a module without tests cannot fail.
-                self.say('   gate suite tests: SKIPPED (the modules the push touches hold no test cases)')
-                self.remove(suite_log)
-                return
-            # The failing tests, and the question the ratchet answers: are they
-            # this push's own, or did the base tree fail them as well?
-            ratchet_rc, ratchet_out = 1, ''
-            if base_tree and os.path.getsize(xml_path) > 0:
-                ratchet = self.run([
-                    'python3', os.path.join(self.repo_root, RATCHET_TOOL), 'tests',
-                    '--report', xml_path, '--base-tree', base_tree,
-                ])
-                ratchet_rc = ratchet.returncode
-                ratchet_out = ratchet.stdout + ratchet.stderr
-            if ratchet_rc == 0:
-                self.say('   gate suite tests: PRE-EXISTING (the same tests fail on the base tree — '
-                         'this push adds none)')
-                return
-            self.say(f'   gate suite tests: FAILED ({module_names})')
-            self.gates_failed = True
-            self.report_failed_tests(result.stdout + result.stderr)
-            if ratchet_out:
-                if ratchet_rc == 2:
-                    self.say('   the comparison could not be made:')
-                else:
-                    self.say('   the failing tests this push adds:')
-                for line in ratchet_out.splitlines():
-                    self.say(f'     {line}')
-            self.say('')
-            self.say(f'pre-push FAILED — the gate suite’s own tests do not pass in the tree of '
-                     f'{ref.local_ref}.')
-            self.keep_suite_log(suite_log, kept)
-        finally:
-            self.remove(xml_path)
+        xml_path = self.temp_file('pre-push-gate-suite-', suffix='.xml')
+        if '--junit-xml' in open(runner, encoding='utf-8', errors='replace').read():
+            argv.extend(['--junit-xml', xml_path])
+        result = self.run(argv, cwd=tree, env=env)
+        self.write_log(suite_log, result)
+        if result.returncode == 0:
+            self.say(f'   gate suite tests: OK ({module_names})')
+            return
+        if result.returncode == NO_TESTS_RAN:
+            # No test ran: the modules the push touches hold no test cases.
+            # That is the absence of a measurement, not a failure of the
+            # tree — a module without tests cannot fail.
+            self.say('   gate suite tests: SKIPPED (the modules the push touches hold no test cases)')
+            return
+        # The failing tests, and the question the ratchet answers: are they
+        # this push's own, or did the base tree fail them as well?
+        ratchet_rc, ratchet_out = 1, ''
+        if base_tree and os.path.getsize(xml_path) > 0:
+            ratchet = self.run([
+                'python3', os.path.join(self.repo_root, RATCHET_TOOL), 'tests',
+                '--report', xml_path, '--base-tree', base_tree,
+            ])
+            ratchet_rc = ratchet.returncode
+            ratchet_out = ratchet.stdout + ratchet.stderr
+        if ratchet_rc == 0:
+            self.say('   gate suite tests: PRE-EXISTING (the same tests fail on the base tree — '
+                     'this push adds none)')
+            return
+        self.say(f'   gate suite tests: FAILED ({module_names})')
+        self.gates_failed = True
+        self.report_failed_tests(result.stdout + result.stderr)
+        if ratchet_out:
+            if ratchet_rc == 2:
+                self.say('   the comparison could not be made:')
+            else:
+                self.say('   the failing tests this push adds:')
+            for line in ratchet_out.splitlines():
+                self.say(f'     {line}')
+        self.say('')
+        self.say(f'pre-push FAILED — the gate suite’s own tests do not pass in the tree of '
+                 f'{ref.local_ref}.')
+        self.keep_suite_log(suite_log, kept)
 
     def suite_modules(self, tree: str, touched: list[str]) -> list[str]:
         """The modules of the gate suite this push touches.
@@ -1025,10 +1020,8 @@ class Hook:
                             kept: str, module_names: str, note: str) -> None:
         if result.returncode == 0:
             self.say(f'   gate suite tests: OK ({module_names}) — {note}')
-            self.remove(suite_log)
         elif result.returncode == NO_TESTS_RAN:
             self.say('   gate suite tests: SKIPPED (the modules the push touches hold no test cases)')
-            self.remove(suite_log)
         else:
             self.say(f'   gate suite tests: FAILED ({module_names})')
             self.gates_failed = True
@@ -1076,7 +1069,6 @@ class Hook:
             shutil.copyfile(source, kept)
         except OSError:
             return
-        self.remove(source)
         self.say(f'   the whole log is at {kept}')
 
     @staticmethod
