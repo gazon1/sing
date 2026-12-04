@@ -57,6 +57,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
+| `scripts/gw-progress.sh` | 36 lines of Bash | MIGRATE | local loop | `scripts/gw-progress.py`: it shows the running task and an elapsed-time counter while Gradle is quiet, and replays the build log on stdout. The teardown that removes the temporary log file is now in Python, where an interrupt cannot leave it behind. |
 | `wait-for` | 151 lines of Bash | MIGRATE | tooling | `wait-for` is a Python entrypoint now: it waits for the pattern, prints the tail once and reports the verdict. The default timeout is the measured cost of the longest run in this repository, not a round number. |
 | `rm` | 92 lines of Bash | MIGRATE | tooling | `rm` is a Python entrypoint now: it binds the checkout, refuses a package that resolves elsewhere and hands over to the Maestro, emulator or traceability entry point. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`. |
 | `sg` | 55 lines of Bash | MIGRATE | tooling | `sg` is a Python entrypoint now: it binds the checkout and hands over to the gate CLI. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`, which the entrypoint loads by path. |
@@ -84,7 +85,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/gradle-slot.sh` | 246 | MIGRATE (deferred) | local loop | A slot machine: locking, waiting, reporting. |
 | `scripts/gradle-stop-all.sh` | 153 | MIGRATE (deferred) | local loop | Finds and stops daemons across worktrees. |
 | `scripts/gradle-daemons.sh` | 62 | MIGRATE (deferred) | local loop | Reports running daemons. |
-| `scripts/gw-progress.sh` | 36 | MIGRATE (deferred) | local loop | Parses Gradle output for a progress line. |
 | `scripts/generate-hk-pkl.sh` | 40 | MIGRATE (deferred) | tooling | Parses `mise.toml` and rewrites `hk.pkl`; the generator and the file are compared by a test. |
 | `scripts/probe-packaged-tool-server.sh` | 314 | MIGRATE (deferred) | tooling | Probes how a packaged build launches the MCP server. |
 | `scripts/acp-bridge-probe.sh` | 91 | MIGRATE (deferred) | tooling | Starts a bridge and runs the client against it. |
