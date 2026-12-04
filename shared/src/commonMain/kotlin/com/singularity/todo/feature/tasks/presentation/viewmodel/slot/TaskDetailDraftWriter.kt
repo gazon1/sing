@@ -2,6 +2,7 @@ package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
 import com.singularity.todo.core.coroutines.KeyedWriteQueue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 
 /**
@@ -27,6 +28,18 @@ class TaskDetailDraftWriter(
         target: String,
         block: suspend () -> Unit,
     ): Job = queue.launch(target, block)
+
+    /**
+     * Starts [block] for [target] on the writer's own scope and returns its result.
+     *
+     * This is the write the navigation asks for: it outlives the entry that asked for
+     * it, and the caller that waits for the outcome waits for the write and not for
+     * the screen.
+     */
+    fun <T> async(
+        target: String,
+        block: suspend () -> T,
+    ): Deferred<T> = queue.async(target, block)
 
     /**
      * Starts [block] for [target] on [owner]'s scope.
