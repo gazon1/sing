@@ -424,12 +424,17 @@ class TaskDraftSlotFlushTest {
      * The debounce does not try a refused value again — the user was told. But the
      * person who types the same words again has made a new edit, and that edit belongs
      * in the repository.
+     *
+     * The write that follows the refusal lands, so the test sees the edit in the
+     * store and not only in a counter: a counter says that a write was asked for, and
+     * the store says that the text is there.
      */
     @Test
     fun `a value the person types again after a refusal is written`() =
         runTest {
             val harness = harness(backgroundScope, testScheduler)
-            harness.fakes.taskRepo.updateOverride = Result.failure(IllegalStateException("store is down"))
+            // The first attempt is refused; the write that follows it lands.
+            harness.counting.failNextWrite = IllegalStateException("store is down")
             harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
             harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
             runCurrent()
@@ -437,15 +442,19 @@ class TaskDraftSlotFlushTest {
             runCurrent()
 
             assertEquals(1, harness.counting.updateCalls, "the debounced write was refused")
+            assertEquals(1, harness.reporter.reports.size, "one refused write is one report")
 
-            // The person types the same words again.
+            // The person types the same words again. The text is the one that was
+            // refused, but the edit is a new one, and it lands.
             harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
             runCurrent()
             testScheduler.advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
             runCurrent()
 
             assertEquals(2, harness.counting.updateCalls, "the new edit is written")
-            assertEquals(2, harness.reporter.reports.size, "one report per attempt")
+            assertEquals("Edited", harness.stored()?.title, "the new edit did not reach the store")
+            assertEquals(1, harness.saves.size, "one write landed")
+            assertEquals(1, harness.reporter.reports.size, "the landed write is not a report")
         }
 }
 
@@ -467,9 +476,22 @@ private class CountingTaskRepository(currentUser: ProfileAwareCurrentUser) :
      */
     var gate: CompletableDeferred<Unit>? = null
 
+    /**
+     * The failure the next write fails with, if any.
+     *
+     * The write after it lands. A test that needs a refusal *and* the write that
+     * follows it cannot say that with the repository's own override, which refuses
+     * every write.
+     */
+    var failNextWrite: Throwable? = null
+
     override suspend fun update(item: Task): Result<Task> {
         updateCalls++
         gate?.await()
+        failNextWrite?.let { failure ->
+            failNextWrite = null
+            return Result.failure(failure)
+        }
         return super.update(item)
     }
 }
