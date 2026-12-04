@@ -131,7 +131,9 @@ rule of its own:
   account already holds now keeps a series as a whole: a series the account
   already holds a member of is left untouched, and the members of that series
   that the snapshot holds but the account does not are neither restored nor
-  counted as kept.
+  counted as kept. That decision is taken once, before the restore writes
+  anything, and every payload of the chain obeys it — see
+  `docs/decisions/2026-12-04-a-restore-keeps-a-series-through-the-whole-chain.md`.
 
 ## What this decision does not cover
 
@@ -216,5 +218,9 @@ rows without them, and they are separate contracts on purpose:
   the contract both implementations are held to.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/feature/tasks/TaskSeriesMembershipContractTest.kt` —
   the membership contract, run against both implementations.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupKeepExistingChainTest.kt` —
+  the restore that keeps a series, through the whole chain of the archive.
+- `docs/decisions/2026-12-04-a-restore-keeps-a-series-through-the-whole-chain.md` —
+  the restore that keeps a series keeps it through the whole chain.
 - `docs/decisions/2026-12-02-the-repository-transaction-owns-the-task-write.md` —
   the transaction the read and the write share.

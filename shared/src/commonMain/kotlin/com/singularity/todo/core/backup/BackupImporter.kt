@@ -144,7 +144,15 @@ class BackupImporter(
                         (migrated.tasks + decodedChanges.flatMap { it.tasks })
                             .mapTo(HashSet()) { it.id }
                     val existing =
-                        if (options.keepExistingRows) existingRowKeys(options.targetUserId, ownerId) else null
+                        if (options.keepExistingRows) {
+                            existingRows(
+                                taskDao = taskDao,
+                                ids = existingRowKeys(options.targetUserId, ownerId),
+                                userId = options.targetUserId,
+                            )
+                        } else {
+                            null
+                        }
                     val outcome =
                         applyPayload(
                             migrated,
@@ -237,7 +245,7 @@ class BackupImporter(
         now: Long,
         attachmentBytes: Map<String, ByteArray>,
         knownTaskIds: Set<String>,
-        existing: Map<BackupEntityKind, Set<String>>?,
+        existing: BackupExistingRows?,
         kept: BackupKeptRows,
     ): AttachmentOutcome {
         // A restore that keeps existing rows narrows the payload before it is
@@ -774,3 +782,28 @@ class BackupImporter(
     /** What the attachment files did: how many landed, and which did not. */
     private class AttachmentOutcome(val restored: Int, val missing: List<String>)
 }
+
+/**
+ * The rows the account already holds, with the series of its task rows.
+ *
+ * The ids are what the filter matches on. The series of the task rows are what
+ * the group rule needs: a series is kept as a group, and the account holds a
+ * series even when the archive carries none of its members — the member the
+ * account has is the whole evidence there is.
+ *
+ * The snapshot is read once, before the restore writes anything, so every
+ * payload of the chain is filtered against the same answer.
+ */
+private suspend fun existingRows(
+    taskDao: TaskDao,
+    ids: Map<BackupEntityKind, Set<String>>,
+    userId: UserId,
+): BackupExistingRows =
+    BackupExistingRows(
+        ids = ids,
+        taskSeries =
+            taskDao
+                .listAllForUser(userId.value)
+                .mapNotNull { row -> row.seriesId?.let { row.id to it } }
+                .toMap(),
+    )

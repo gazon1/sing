@@ -9,6 +9,25 @@ package com.singularity.todo.core.backup
  */
 
 /**
+ * The rows the account already holds.
+ *
+ * The ids are what the filter matches on. The series of the task rows are what
+ * the group rule needs: a series is kept as a group, and the account holds a
+ * series even when the archive carries none of its members. The member the
+ * account has is the whole evidence there is, so the snapshot has to carry it.
+ *
+ * The snapshot is read once, before anything is written, and every payload of
+ * the chain is filtered against it. A decision that one payload of the chain
+ * made is therefore a decision every payload of the chain obeys.
+ */
+internal class BackupExistingRows(
+    /** The ids the account holds, by kind. */
+    val ids: Map<BackupEntityKind, Set<String>>,
+    /** The series of the task rows the account holds: the task id to the series id. */
+    val taskSeries: Map<String, String>,
+)
+
+/**
  * [payload], less the rows the account already holds.
  *
  * A row whose key is in [existing] is left out and counted as kept; the rest
@@ -20,11 +39,15 @@ package com.singularity.todo.core.backup
  */
 internal fun withoutExistingRows(
     payload: BackupPayload,
-    existing: Map<BackupEntityKind, Set<String>>,
+    existing: BackupExistingRows,
     kept: BackupKeptRows,
-): BackupPayload =
-    payload.copy(
-        tasks = keepTaskRows(payload.tasks, existing, kept),
+): BackupPayload {
+    // The task rows come first: the rows that hang off a task are filtered
+    // against the tasks this payload left out, and the task filter is what
+    // says which tasks those are.
+    val tasks = keepTaskRows(payload.tasks, existing, kept)
+    return payload.copy(
+        tasks = tasks,
         notes = keepNewRows(payload.notes, BackupEntityKind.NOTES, existing, kept) { it.id },
         projects = keepNewRows(payload.projects, BackupEntityKind.PROJECTS, existing, kept) { it.id },
         tags = keepNewRows(payload.tags, BackupEntityKind.TAGS, existing, kept) { it.id },
@@ -37,31 +60,74 @@ internal fun withoutExistingRows(
                 kept,
             ) { it.id },
         taskTags =
-            keepNewRows(payload.taskTags, BackupEntityKind.TASK_TAGS, existing, kept) {
-                it.taskId.link(it.tagId)
-            },
+            keepNewRows(
+                payload.taskTags,
+                BackupEntityKind.TASK_TAGS,
+                existing,
+                kept,
+                key = { it.taskId.link(it.tagId) },
+                // A row that hangs off a task this restore left out hangs off
+                // nothing: the link tables carry no foreign key, so a link
+                // written for a row that is not there is a link to nothing. The
+                // link travels with the task it belongs to.
+                skip = { it.taskId in kept.excludedTasks() },
+            ),
         taskDependencies =
-            keepNewRows(payload.taskDependencies, BackupEntityKind.TASK_DEPENDENCIES, existing, kept) {
-                it.taskId.link(it.dependsOnTaskId)
-            },
+            keepNewRows(
+                payload.taskDependencies,
+                BackupEntityKind.TASK_DEPENDENCIES,
+                existing,
+                kept,
+                key = { it.taskId.link(it.dependsOnTaskId) },
+                // Both ends of the edge are checked: an edge that names a task
+                // the restore left out names a task that is not there.
+                skip = { it.taskId in kept.excludedTasks() || it.dependsOnTaskId in kept.excludedTasks() },
+            ),
         agendaViews = keepNewRows(payload.agendaViews, BackupEntityKind.AGENDA_VIEWS, existing, kept) { it.id },
         taskReminders =
-            keepNewRows(payload.taskReminders, BackupEntityKind.TASK_REMINDERS, existing, kept) { it.id },
+            keepNewRows(
+                payload.taskReminders,
+                BackupEntityKind.TASK_REMINDERS,
+                existing,
+                kept,
+                key = { it.id },
+                // A reminder of a task this restore left out is a reminder of
+                // nothing: it names a task that is not there.
+                skip = { it.taskId in kept.excludedTasks() },
+            ),
         projectReminders =
             keepNewRows(payload.projectReminders, BackupEntityKind.PROJECT_REMINDERS, existing, kept) { it.id },
         checklistItems =
-            keepNewRows(payload.checklistItems, BackupEntityKind.CHECKLIST_ITEMS, existing, kept) { it.id },
+            keepNewRows(
+                payload.checklistItems,
+                BackupEntityKind.CHECKLIST_ITEMS,
+                existing,
+                kept,
+                key = { it.id },
+                // The item of a task this restore left out is the item of
+                // nothing: the checklist table carries no foreign key.
+                skip = { it.taskId in kept.excludedTasks() },
+            ),
         tagGroups = keepNewRows(payload.tagGroups, BackupEntityKind.TAG_GROUPS, existing, kept) { it.id },
         projectTagGroups =
             keepNewRows(payload.projectTagGroups, BackupEntityKind.PROJECT_TAG_GROUPS, existing, kept) {
                 it.projectId.link(it.tagGroupId)
             },
-        savedSearches =
-            keepNewRows(payload.savedSearches, BackupEntityKind.SAVED_SEARCHES, existing, kept) { it.id },
-        timeEntries = keepNewRows(payload.timeEntries, BackupEntityKind.TIME_ENTRIES, existing, kept) { it.id },
+        savedSearches = keepNewRows(payload.savedSearches, BackupEntityKind.SAVED_SEARCHES, existing, kept) { it.id },
+        timeEntries =
+            keepNewRows(
+                payload.timeEntries,
+                BackupEntityKind.TIME_ENTRIES,
+                existing,
+                kept,
+                key = { it.id },
+                // The same as a reminder: the entry hangs off a task.
+                skip = { it.taskId in kept.excludedTasks() },
+            ),
         profiles = keepNewRows(payload.profiles, BackupEntityKind.PROFILES, existing, kept) { it.id },
         removals = emptyMap(),
     )
+}
 
 /**
  * The task rows that travel, with a series kept or restored as a group.
@@ -70,31 +136,40 @@ internal fun withoutExistingRows(
  * a series that is restored from half of itself says two things: the member the
  * account already had says what the account has, and the member the archive
  * carries says what the archive had. So the series is the unit here: when the
- * account already holds one member of a series, the whole series is left alone —
+ * account already holds a member of a series, the whole series is left alone —
  * the members that are there keep the work they have, and the members that are
  * missing are not restored into a series that is not there.
+ *
+ * The account holds a series even when the archive carries none of its members:
+ * the member the account has is the whole evidence there is. The snapshot is
+ * read once, before the restore writes anything, so the answer is the same for
+ * the base and for every change behind it.
  *
  * A row that stands alone is kept on its own, the way every other kind is.
  */
 internal fun keepTaskRows(
     tasks: List<TaskDto>,
-    existing: Map<BackupEntityKind, Set<String>>,
+    existing: BackupExistingRows,
     kept: BackupKeptRows,
 ): List<TaskDto> {
     if (tasks.isEmpty()) return tasks
-    val present = existing[BackupEntityKind.TASKS].orEmpty()
-    // The series the account already holds a member of.
-    val keptSeries =
-        tasks
-            .mapNotNull { it.seriesId }
-            .filter { seriesId -> tasks.any { it.seriesId == seriesId && it.id in present } }
-            .toSet()
+    val present = existing.ids[BackupEntityKind.TASKS].orEmpty()
+    // The series the account holds a member of. The member may be missing from
+    // this payload, and this payload may be a change behind a base: the answer
+    // comes from the snapshot of the account, and the decision it produces is
+    // recorded in [kept], so every payload of the chain obeys it.
+    val heldByAccount = existing.taskSeries.values
     return tasks.filterNot { row ->
         val rowKey = row.id
+        val seriesId = row.seriesId
         when {
             // The account held it at restore start: leave it alone and count it once.
             rowKey in present -> {
                 kept.add(BackupEntityKind.TASKS, rowKey)
+                // The series the account holds this member in is the account's own
+                // series, not the one the archive names: the account's member is
+                // the evidence that the series is held.
+                existing.taskSeries[rowKey]?.let { kept.keepSeries(it) }
                 true
             }
 
@@ -105,8 +180,11 @@ internal fun keepTaskRows(
             }
 
             // The series is kept as a group: this member travels neither way. It
-            // is not counted as kept — the account never held it.
-            row.seriesId != null && row.seriesId in keptSeries -> {
+            // is not counted as kept — the account never held it — and the rows
+            // that hang off it travel with it.
+            seriesId != null && (seriesId in heldByAccount || seriesId in kept.seriesKept()) -> {
+                kept.keepSeries(seriesId)
+                kept.excludeTask(rowKey)
                 true
             }
 
@@ -118,16 +196,24 @@ internal fun keepTaskRows(
     }
 }
 
-/** The rows of [rows] the account does not have, with each kept row recorded once. */
+/**
+ * The rows of [rows] the account does not have, with each kept row recorded once.
+ *
+ * A row [skip] names does not travel at all: it is not written and it is not
+ * counted as kept. The rows that hang off a task the restore left out are such
+ * rows — the link tables carry no foreign key, so a link written for a task
+ * that is not there is a link to nothing.
+ */
 internal fun <T> keepNewRows(
     rows: List<T>,
     kind: BackupEntityKind,
-    existing: Map<BackupEntityKind, Set<String>>,
+    existing: BackupExistingRows,
     kept: BackupKeptRows,
+    skip: (T) -> Boolean = { false },
     key: (T) -> String,
 ): List<T> {
     if (rows.isEmpty()) return rows
-    val present = existing[kind].orEmpty()
+    val present = existing.ids[kind].orEmpty()
     return rows.filterNot { row ->
         val rowKey = key(row)
         when {
@@ -140,6 +226,11 @@ internal fun <T> keepNewRows(
             // An earlier payload in this same restore wrote it (e.g. the base): do
             // not re-insert — plain @Insert link rows would collide on their PK.
             kept.wasWritten(kind, rowKey) -> {
+                true
+            }
+
+            // The row it belongs to did not travel: the link travels with it.
+            skip(row) -> {
                 true
             }
 
@@ -161,6 +252,13 @@ internal fun <T> keepNewRows(
 internal class BackupKeptRows {
     private val keys = mutableMapOf<BackupEntityKind, MutableSet<String>>()
     private val written = mutableMapOf<BackupEntityKind, MutableSet<String>>()
+
+    // The task rows the restore left out because their series is kept as a
+    // group. They are recorded here and not in the payload, because the
+    // decision holds for the whole restore: a row that hangs off a task the
+    // restore left out hangs off nothing, in this payload and in every payload
+    // behind it.
+    private val excludedTasks = mutableSetOf<String>()
 
     // Compile canary: if a BackupEntityKind is added, update this exhaustive when,
     // existingRowKeys(), withoutExistingRows(), counts(), and the DAO/export reads.
@@ -205,6 +303,29 @@ internal class BackupKeptRows {
         kind: BackupEntityKind,
         key: String,
     ): Boolean = written[kind]?.contains(key) == true
+
+    /** Records that the row [taskId] was left out because its series is kept as a group. */
+    fun excludeTask(taskId: String) {
+        excludedTasks.add(taskId)
+    }
+
+    /** The task rows this restore left out because their series is kept as a group. */
+    fun excludedTasks(): Set<String> = excludedTasks
+
+    // The series this restore keeps as a group. The decision belongs to the
+    // restore, not to the payload: a series the account holds a member of is
+    // kept whole — in the base and in every change behind it — and the series
+    // ids are recorded here so that the payload behind obeys the decision the
+    // payload in front made.
+    private val keptSeries = mutableSetOf<String>()
+
+    /** Records that the series [seriesId] is kept as a group for the whole restore. */
+    fun keepSeries(seriesId: String) {
+        keptSeries.add(seriesId)
+    }
+
+    /** The series this restore keeps as a group. */
+    fun seriesKept(): Set<String> = keptSeries
 
     fun counts(): EntityCounts {
         val c = BackupEntityKind.entries.associateWith { size(it) }
