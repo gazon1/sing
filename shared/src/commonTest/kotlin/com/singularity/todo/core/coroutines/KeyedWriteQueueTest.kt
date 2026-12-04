@@ -3,9 +3,11 @@ package com.singularity.todo.core.coroutines
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -213,4 +215,141 @@ class KeyedWriteQueueTest {
             scope.cancel()
             advanceUntilIdle()
         }
+
+    /**
+     * The place in the queue is taken when the write is *asked for*, not when it starts.
+     *
+     * A write started on a background scope begins when the dispatcher gets to it, so a
+     * write asked for later can reach the repository first. These two schedulers are
+     * driven apart on purpose: the write asked for first runs last, and the write asked
+     * for second runs first.
+     */
+    @Test
+    fun `the write asked for first lands first even when it starts last`() =
+        runTest {
+            val writerScheduler = TestCoroutineScheduler()
+            val newerScheduler = TestCoroutineScheduler()
+            val writerScope = CoroutineScope(StandardTestDispatcher(writerScheduler) + Job())
+            val newerScope = CoroutineScope(StandardTestDispatcher(newerScheduler) + Job())
+            val queue = KeyedWriteQueue(writerScope)
+            val written = mutableListOf<String>()
+
+            // The write asked for first — and its scope is busy, so the coroutine that
+            // carries it does not start yet.
+            queue.launch(TARGET) { written += "older" }
+
+            // The newer write is asked for second, on a scope that runs right away.
+            queue.launchOn(TARGET, newerScope) { written += "newer" }
+
+            newerScheduler.runCurrent()
+            assertEquals(
+                emptyList(),
+                written,
+                "the newer write must wait for the older one, however late the older one starts",
+            )
+
+            // The older write finally starts; the newer one follows it.
+            writerScheduler.runCurrent()
+            newerScheduler.runCurrent()
+
+            assertEquals(
+                listOf("older", "newer"),
+                written,
+                "the writes must land in the order they were asked for, not the order they started in",
+            )
+
+            writerScope.cancel()
+            newerScope.cancel()
+        }
+
+    /**
+     * A write of an owner that dies before the write ran must not hold the queue.
+     */
+    @Test
+    fun `a write that dies before it runs does not hold the queue`() =
+        runTest {
+            val scope = writerScope()
+            val ownerScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+            val queue = KeyedWriteQueue(scope)
+            val written = mutableListOf<String>()
+
+            // A write of the owner's scope, queued but not started.
+            queue.launchOn(TARGET, ownerScope) { written += "cancelled" }
+            // The owner goes away before the write ran.
+            ownerScope.cancel()
+            advanceUntilIdle()
+
+            // The next write of the same target goes through.
+            queue.launch(TARGET) { written += "later" }
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("later"),
+                written,
+                "a write that died must not hold the queue: the next write has to go",
+            )
+
+            scope.cancel()
+            advanceUntilIdle()
+        }
+
+    /**
+     * A write that dies keeps its place until the write before it is done.
+     *
+     * Three details of one task, asked for in that order: the first one's write is held
+     * at the repository, the second one's write is cancelled with its owner, and the
+     * third one is asked for last.
+     *
+     * The second write writes nothing, so it is tempting to let the third one past it
+     * right away. But the first write is still running, and the third one would then
+     * land *before* it: the older value would arrive last and undo the newer edit.
+     */
+    @Test
+    fun `a write that dies does not let a newer one overtake a write that is still running`() =
+        runTest {
+            val scope = writerScope()
+            val ownerScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+            val queue = KeyedWriteQueue(scope)
+            val written = mutableListOf<String>()
+            val gate = CompletableDeferred<Unit>()
+
+            // The first write holds the row at the repository.
+            queue.launch(TARGET) {
+                gate.await()
+                written += "older"
+            }
+            advanceUntilIdle()
+
+            // The second write is queued behind it — and then its owner goes.
+            queue.launchOn(TARGET, ownerScope) { written += "cancelled" }
+            ownerScope.cancel()
+            advanceUntilIdle()
+
+            // The third write asks for its place.
+            queue.launch(TARGET) { written += "newer" }
+            advanceUntilIdle()
+
+            assertEquals(
+                emptyList(),
+                written,
+                "the newer write must not overtake the write that is still running",
+            )
+
+            // The held write is released, and the newer one follows it.
+            gate.complete(Unit)
+            advanceUntilIdle()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("older", "newer"),
+                written,
+                "the writes must land in the order they were asked for",
+            )
+
+            scope.cancel()
+            advanceUntilIdle()
+        }
 }
+
+/** The target the writes of one task share. */
+private const val TARGET = "task:t1"

@@ -16,68 +16,75 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
- * The writer orders the writes of one target by the moment they were *asked for*.
+ * The writer owns the writes of the task detail's draft.
  *
- * ## Why the order is not the order the writes start in
+ * Two properties matter: the write outlives the caller that asked for it — a write that
+ * rode the screen's scope would be cancelled by the very disposal that asks for it
+ * (#3292) — and the writes of one target land in the order they were asked for, so a
+ * delayed flush cannot land after a newer edit.
  *
- * A task's draft is written twice: by the debounce that follows a keystroke, and
- * by the flush that the entry's disposal asks for. The flush carries the value the
- * person typed; a detail opened again right afterwards carries a newer one.
- *
- * The flush rides the writer's own scope, and a scope's coroutine begins when the
- * dispatcher gets to it. So the flush can start *after* the newer edit has already
- * been written — and if it lands last, the older value wins and the newer edit is
- * gone. That is the defect the queue is there to prevent, and a queue that orders
- * by *acquisition* cannot prevent it: the acquisition order is the dispatcher's
- * choice, not the order the writes were asked for.
- *
- * So the place in the queue is taken synchronously, on the thread that asks for
- * the write. These tests drive the two schedulers separately to make the two
- * orders differ: the write asked for first runs last, and the write asked for
- * second runs first.
+ * The queue behind the writer has its own tests; these are the writer's own contract.
  */
 @Tag("fast")
 @Epic("Tasks")
 @Feature("Presentation")
 class TaskDetailDraftWriterTest {
     @Test
-    fun `the write asked for first lands first even when it starts last`() =
+    fun `the write outlives the caller that asked for it`() =
         runTest {
-            val writerScheduler = TestCoroutineScheduler()
-            val newerScheduler = TestCoroutineScheduler()
-            val writerScope = CoroutineScope(StandardTestDispatcher(writerScheduler) + Job())
-            val newerScope = CoroutineScope(StandardTestDispatcher(newerScheduler) + Job())
+            val scheduler = TestCoroutineScheduler()
+            val writerScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
+            val callerScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
             val writer = TaskDetailDraftWriter(writerScope)
             val written = mutableListOf<String>()
 
-            // The flush is asked for first — and its scope is busy, so the coroutine
-            // that carries it does not start yet.
-            writer.launch(TARGET) { written += "older" }
+            val write = writer.async(TARGET) { written += "written" }
 
-            // The newer edit is asked for second, on a scope that runs right away.
-            writer.launchOn(TARGET, newerScope) { written += "newer" }
+            // The entry is gone before the write could run: the write belongs to the
+            // writer, not to the screen that asked for it.
+            callerScope.cancel()
+            scheduler.runCurrent()
 
-            newerScheduler.runCurrent()
+            assertEquals(listOf("written"), written, "the write must land without the caller")
+            assertTrue(write.isCompleted)
+
+            writerScope.cancel()
+        }
+
+    @Test
+    fun `a write of one target waits for the write asked for before it`() =
+        runTest {
+            val scheduler = TestCoroutineScheduler()
+            val scope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
+            val writer = TaskDetailDraftWriter(scope)
+            val written = mutableListOf<String>()
+            val gate = CompletableDeferred<Unit>()
+
+            // The first write holds the queue of its target at the gate.
+            writer.async(TARGET) {
+                gate.await()
+                written += "older"
+            }
+            scheduler.runCurrent()
+
+            writer.async(TARGET) { written += "newer" }
+            scheduler.runCurrent()
+
             assertEquals(
                 emptyList(),
                 written,
-                "the newer edit must wait for the older one, however late the older one starts",
+                "the newer write must wait for the older one",
             )
 
-            // The older write finally starts; the newer one follows it.
-            writerScheduler.runCurrent()
-            newerScheduler.runCurrent()
+            gate.complete(Unit)
+            scheduler.runCurrent()
 
-            assertEquals(
-                listOf("older", "newer"),
-                written,
-                "the writes must land in the order they were asked for, not the order they started in",
-            )
+            assertEquals(listOf("older", "newer"), written)
 
-            writerScope.cancel()
-            newerScope.cancel()
+            scope.cancel()
         }
 
     @Test
@@ -89,15 +96,13 @@ class TaskDetailDraftWriterTest {
             val written = mutableListOf<String>()
             val gate = CompletableDeferred<Unit>()
 
-            // The first write holds the queue of its target at the gate.
-            writer.launch(TARGET) {
+            writer.async(TARGET) {
                 gate.await()
                 written += "t1"
             }
             scheduler.runCurrent()
 
-            // A write of another target is not behind it.
-            writer.launch(OTHER_TARGET) { written += "t2" }
+            writer.async(OTHER_TARGET) { written += "t2" }
             scheduler.runCurrent()
 
             assertEquals(
@@ -112,34 +117,6 @@ class TaskDetailDraftWriterTest {
             assertEquals(listOf("t2", "t1"), written)
 
             scope.cancel()
-        }
-
-    @Test
-    fun `a write that dies before it runs does not hold the queue`() =
-        runTest {
-            val scheduler = TestCoroutineScheduler()
-            val writerScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-            val screenScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-            val writer = TaskDetailDraftWriter(writerScope)
-            val written = mutableListOf<String>()
-
-            // A write of the screen's scope, queued but not started.
-            writer.launchOn(TARGET, screenScope) { written += "cancelled" }
-            // The screen goes away before the write ran.
-            screenScope.cancel()
-            scheduler.runCurrent()
-
-            // The next write of the same target goes through.
-            writer.launch(TARGET) { written += "later" }
-            scheduler.runCurrent()
-
-            assertEquals(
-                listOf("later"),
-                written,
-                "a write that died must not hold the queue: the next write has to go",
-            )
-
-            writerScope.cancel()
         }
 
     /**
@@ -163,11 +140,11 @@ class TaskDetailDraftWriterTest {
             val written = mutableListOf<String>()
 
             // The first write fails at the repository.
-            writer.launch(TARGET) { error("the repository refused the write") }
+            writer.async(TARGET) { error("the repository refused the write") }
             scheduler.runCurrent()
 
             // The next write of the same target goes through.
-            writer.launch(TARGET) { written += "later" }
+            writer.async(TARGET) { written += "later" }
             scheduler.runCurrent()
 
             assertEquals(
@@ -177,66 +154,6 @@ class TaskDetailDraftWriterTest {
             )
 
             scope.cancel()
-        }
-
-    /**
-     * A write that dies keeps its place until the write before it is done.
-     *
-     * Three details of one task, asked for in that order: the first one's flush is
-     * held at the repository, the second one's write is cancelled with its screen,
-     * and the third one is asked for last.
-     *
-     * The second write writes nothing, so it is tempting to let the third one past it
-     * right away. But the first write is still running, and the third one would then
-     * land *before* it: the older value would arrive last and undo the newer edit.
-     *
-     * So the dead write keeps its place until the write before it is done, and the
-     * third write waits for the first.
-     */
-    @Test
-    fun `a write that dies does not let a newer one overtake a write that is still running`() =
-        runTest {
-            val scheduler = TestCoroutineScheduler()
-            val writerScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-            val screenScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-            val writer = TaskDetailDraftWriter(writerScope)
-            val written = mutableListOf<String>()
-            val gate = CompletableDeferred<Unit>()
-
-            // The flush of the first detail holds the row at the repository.
-            writer.launch(TARGET) {
-                gate.await()
-                written += "older"
-            }
-            scheduler.runCurrent()
-
-            // The second detail's write is queued behind it — and then its screen goes.
-            writer.launchOn(TARGET, screenScope) { written += "cancelled" }
-            screenScope.cancel()
-            scheduler.runCurrent()
-
-            // The third detail asks for its write.
-            writer.launch(TARGET) { written += "newer" }
-            scheduler.runCurrent()
-
-            assertEquals(
-                emptyList(),
-                written,
-                "the newer write must not overtake the write that is still running",
-            )
-
-            // The held write is released, and the newer one follows it.
-            gate.complete(Unit)
-            scheduler.runCurrent()
-            scheduler.runCurrent()
-
-            assertEquals(
-                listOf("older", "newer"),
-                written,
-                "the writes must land in the order they were asked for",
-            )
-
-            writerScope.cancel()
         }
 }
 

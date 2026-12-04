@@ -40,9 +40,17 @@ private const val SAVE_FAILED_MESSAGE: String = "Save failed"
  * Inline editing of the task title and description.
  *
  * Keystrokes update the draft immediately so the text field stays responsive, while the
- * write to the repository is debounced. The two pipelines are separate on purpose:
- * [TaskDetailIntent.Domain.TitleChanged] pushes into the draft and into the edit flow,
- * the flow drives persistence, and the draft is what the screen renders.
+ * write to the repository is debounced. The draft is what the screen renders; the
+ * repository holds the copy that survives it.
+ *
+ * ## One write path, two triggers
+ *
+ * The debounced edit and the explicit flush write through the same path, and the path
+ * keeps one record of the write it started. A flush that meets a running write waits
+ * for that write instead of writing the same draft a second time, and a debounce that
+ * wakes up after a flush finds the draft already written and writes nothing. The record
+ * is what makes "one write, one signal" true of the whole pipeline and not only of a
+ * flush.
  *
  * ## Why the task comes from a collector, not from the transform
  *
@@ -62,12 +70,13 @@ private const val SAVE_FAILED_MESSAGE: String = "Save failed"
  * save changes nothing, an in-progress edit is never clobbered, and a rewrite from
  * outside is taken and counted in the draft's revision.
  *
- * ## One write, one signal
+ * ## What a write carries
  *
- * A write of this draft says one thing: it landed, or it did not. A flush that wrote the
- * title and the description as two writes would say it twice, and a failure would be
- * reported once per field. So the flush writes both fields as one update of the row, and
- * the failure of that update is the failure of the flush.
+ * A write carries the fields the person changed and that the row does not hold yet. The
+ * draft's baseline — the value the repository last accepted — says what the person
+ * changed; the row says what is already stored. A field that differs from the row alone
+ * may be a rewrite from another screen, and the person's edit of another field must not
+ * undo it.
  */
 class TaskDraftSlot(
     private val core: TaskCoreDeps,
@@ -75,21 +84,20 @@ class TaskDraftSlot(
     /**
      * The screen's own scope.
      *
-     * The debounce and the ordinary writes live here: a write that belongs to the
-     * screen is cancelled with the screen, and that is the truth about it — the
-     * screen is there while the write runs, and gone when it does not.
+     * Only the debounce *timers* live here: a timer belongs to the screen — it is
+     * cancelled with it — while the write the timer starts does not, because the write
+     * belongs to the [writer].
      */
     private val scope: CoroutineScope,
     /**
-     * The writer that owns the writes a navigation owes.
+     * The writer that owns the writes of this draft.
      *
-     * Only the flush that an entry's disposal asks for goes through it. That write is
-     * different: the disposal destroys the screen that typed it, so a write that
-     * belonged to that screen would be cancelled by the very disposal that asked for
-     * it (#3292). The writer's scope is the application's, and a write on it finishes
-     * whether or not the screen is still there.
+     * Every write of the draft rides the writer's scope — the one the debounce starts
+     * as well as the one a navigation asks for. A write that belonged to the screen
+     * would be cancelled by the very disposal that asks for it (#3292), and the
+     * disposal is one of the callers of the write.
      *
-     * The writer also orders the writes: a flush that is delayed must not land after
+     * The writer also orders the writes: a write that is delayed must not land after
      * the newer edit of a detail that was opened in the meantime.
      */
     private val writer: TaskDetailDraftWriter,
@@ -139,14 +147,18 @@ class TaskDraftSlot(
     private var descriptionDebounceJob: Job? = null
 
     /**
-     * The last flush this slot started, and whether it landed.
+     * The one record of this draft's persistence: the write that was started last.
      *
-     * A flush that navigates is followed by the disposal's flush: the same draft, asked
-     * for twice. The record is what makes the second ask the first write instead of a
-     * second one — and a write that was refused is asked for again, because the
-     * disposal is the last chance the edit has.
+     * Both callers of a write — the debounce that follows a keystroke and the flush
+     * that a navigation or a disposal asks for — go through it, so there is one
+     * answer to "what is being written right now" and one outcome per write. A write
+     * that is already running is taken over rather than repeated: the flush waits for
+     * it, and the debounce that wakes up afterwards writes nothing.
+     *
+     * The record is touched on the screen's own thread — the debounce runs there and
+     * the flush is asked for there — while the write itself runs on the writer's scope.
      */
-    private var lastFlush: FlushRecord? = null
+    private var activeWrite: WriteRecord? = null
 
     init {
         val debounceMs = context.debounceMs.milliseconds
@@ -161,43 +173,173 @@ class TaskDraftSlot(
                             draftState.revertTitle()
                             return@launch
                         }
-                        val task = taskFlow.value ?: return@launch
-                        write(task, edit) { copy(title = edit.title) }
+                        writeCurrentDraft()
                     }
             }
         }
 
         scope.launch {
-            descriptionEdits.collect { edit ->
+            descriptionEdits.collect {
                 descriptionDebounceJob?.cancel()
                 descriptionDebounceJob =
                     scope.launch {
                         delay(debounceMs)
-                        val task = taskFlow.value ?: return@launch
-                        write(task, edit) { withDescriptionHtml(edit.description) }
+                        writeCurrentDraft()
                     }
             }
         }
     }
 
     /**
-     * Writes the edit to the whole series when the field is shared, and to this
-     * occurrence alone when it is not.
+     * Writes the draft as it is now.
      *
-     * Title and description describe the *work*, so in a series they belong to
-     * every member: a series whose three rows carry three titles says three
-     * different things about the same job, and no rule says which is right.
-     *
-     * The write belongs to the screen: it is cancelled with it. The flush that an
-     * entry's disposal asks for does not come through here — it rides the writer's
-     * scope, because the disposal destroys the screen it belongs to.
+     * The debounce calls it when the person pauses, and it writes the whole draft —
+     * the title and the description together — so that the write that follows an edit
+     * is the same write the flush would make. The write rides the writer's scope, so
+     * it outlives the screen that asked for it.
      */
-    private fun write(
-        task: Task,
-        intent: TaskDetailIntent.Domain,
-        transform: Task.() -> Task,
-    ) = writer.launchOn(writeTarget(task, intent), scope) {
-        writeNow(task, intent, transform)
+    private fun writeCurrentDraft() {
+        writeOf(currentDraftValues())
+    }
+
+    /**
+     * Writes the current draft if it differs from the stored one, and hands back the
+     * write.
+     *
+     * The write goes to the [writer], so it does not wait for the screen: the disposal
+     * that flushes the draft destroys the screen it belonged to, and a write that was
+     * a child of that screen's scope would be cancelled by the disposal that asked
+     * for it. The write is *started* here and *lands* wherever the writer's scope
+     * takes it — the caller that wants to know may await the returned write, and the
+     * caller that cannot (the disposal) may ignore it.
+     *
+     * The two fields go out as one write under one queue: they are two fields of the
+     * same row, and two writes of the same row would let the one that lands last
+     * revert the other. One write is one signal — the user is told once that the edit
+     * landed, and a failure is reported once.
+     *
+     * The pending debounced write is taken over: the flush writes the draft, and a
+     * debounce that woke up afterwards would write the same text a second time. A write
+     * that is already running is taken over as well — the flush waits for it instead of
+     * writing the same draft twice.
+     */
+    fun flush(): Deferred<Result<Unit>> {
+        cancelPendingDebounces()
+        return writeOf(currentDraftValues()) ?: completedSuccess()
+    }
+
+    /**
+     * The write of these values: the one that is already running, or a new one.
+     *
+     * The record decides which of the two it is. A write of these values that is still
+     * on its way is the same write, not a second one, and a write that landed carries
+     * the draft already. A write that was refused does not, and this ask tries again —
+     * the disposal is the last chance the edit has.
+     */
+    private fun writeOf(values: DraftValues): Deferred<Result<Unit>>? {
+        val pending = pendingWriteOf(values)
+        if (pending != null) return pending
+        return startWrite(values)
+    }
+
+    /**
+     * The values the draft holds right now.
+     *
+     * The values are what makes two writes the same write: the one the navigation asked
+     * for and the one the disposal asked for carry the same text.
+     */
+    private fun currentDraftValues(): DraftValues {
+        val draft = draftState.state.value
+        return DraftValues(title = draft.title.value, description = draft.description.value)
+    }
+
+    /**
+     * The write that already carries these values, if there is one.
+     *
+     * A write of this draft that is still on its way is the same write, not a second
+     * one. A write that landed carries the draft already. A write that was refused
+     * does not, and this ask tries again — the disposal is the last chance the edit
+     * has.
+     */
+    private fun pendingWriteOf(values: DraftValues): Deferred<Result<Unit>>? {
+        val previous = activeWrite
+        return when {
+            previous == null || previous.values != values -> null
+            !previous.write.isCompleted -> previous.write
+            previous.landed.value -> completedSuccess()
+            else -> null
+        }
+    }
+
+    /**
+     * Starts the write of these values, if they differ from the stored ones.
+     *
+     * One write carries both fields: they are two fields of the same row, and two
+     * writes of the same row would let the one that lands last revert the other.
+     * One write is one signal — the user is told once that the edit landed, and a
+     * failure is reported once.
+     */
+    private fun startWrite(values: DraftValues): Deferred<Result<Unit>>? {
+        val task = taskFlow.value ?: return null
+        val draft = draftState.state.value
+        val title = values.title
+        val description = values.description
+        // A field is written when the person changed it and the row does not hold it
+        // yet. The baseline says what the person changed; the row says what is
+        // already stored. A field that differs from the row alone is a rewrite from
+        // somewhere else, and the person's edit of another field must not undo it.
+        val writeTitle = title.isNotBlank() && title != task.title && title != draft.originalTitle
+        val writeDescription =
+            description != task.descriptionRichHtml && description != draft.originalDescription
+        if (!writeTitle && !writeDescription) return null
+
+        val landed = MutableStateFlow(false)
+        val write =
+            writer.async(writeTarget(task)) {
+                val result =
+                    writeNow(task) { updated ->
+                        var next = updated
+                        if (writeTitle) next = next.copy(title = title)
+                        if (writeDescription) next = next.withDescriptionHtml(description)
+                        next
+                    }
+                landed.value = result.isSuccess
+                result
+            }
+        activeWrite = WriteRecord(values = values, write = write, landed = landed)
+        return write
+    }
+
+    /**
+     * Stops the debounced writes that have not started yet.
+     *
+     * The flush writes the draft as it is, so a debounce that wakes up afterwards
+     * would write the same text again — a second write of a row that is already
+     * written, and a second "saved" for one edit.
+     */
+    private fun cancelPendingDebounces() {
+        titleDebounceJob?.cancel()
+        titleDebounceJob = null
+        descriptionDebounceJob?.cancel()
+        descriptionDebounceJob = null
+    }
+
+    /**
+     * The queue a write of this draft belongs to.
+     *
+     * The title and the description describe the *work*, so in a series they belong to
+     * every member: a series whose three rows carry three titles says three different
+     * things about the same job, and no rule says which is right. A series write and an
+     * occurrence write are different rows, so they queue separately: a write of another
+     * task must not wait for this one, and this one must not wait for another task.
+     */
+    private fun writeTarget(task: Task): String {
+        val seriesId = task.seriesId
+        return if (seriesId != null) {
+            "series:$seriesId"
+        } else {
+            "task:" + task.id
+        }
     }
 
     /**
@@ -208,39 +350,19 @@ class TaskDraftSlot(
      */
     private suspend fun writeNow(
         task: Task,
-        intent: TaskDetailIntent.Domain,
-        transform: Task.() -> Task,
+        transform: (Task) -> Task,
     ): Result<Unit> {
         val seriesId = task.seriesId
         val result: Result<Unit> =
-            if (seriesId != null && sharedFieldOf(intent) != null) {
-                core.updateSeries.updateSeries(seriesId) { it.transform() }.map { }
+            if (seriesId != null) {
+                core.updateSeries.updateSeries(seriesId) { updated -> transform(updated) }.map { }
             } else {
-                core.updateTask(task.id) { it.transform() }.map { }
+                core.updateTask(task.id) { updated -> transform(updated) }.map { }
             }
         result
             .onFailure { failure -> reportWriteFailure(failure) }
             .onSuccess { reportSaved() }
         return result
-    }
-
-    /**
-     * The queue a write of this edit belongs to.
-     *
-     * A series write and an occurrence write are different rows, so they queue
-     * separately: a write of another task must not wait for this one, and this one
-     * must not wait for another task.
-     */
-    private fun writeTarget(
-        task: Task,
-        intent: TaskDetailIntent.Domain,
-    ): String {
-        val seriesId = task.seriesId
-        return if (seriesId != null && sharedFieldOf(intent) != null) {
-            "series:$seriesId"
-        } else {
-            "task:" + task.id
-        }
     }
 
     /**
@@ -292,109 +414,6 @@ class TaskDraftSlot(
         descriptionHtml: String,
     ) = draftState.seed(title, descriptionHtml)
 
-    /**
-     * Writes the current draft if it differs from the stored one, and hands back the
-     * write.
-     *
-     * The write goes to the [writer], so it does not wait for the screen: the disposal
-     * that flushes the draft destroys the screen it belonged to, and a write that was
-     * a child of that screen's scope would be cancelled by the disposal that asked
-     * for it. The write is *started* here and *lands* wherever the writer's scope
-     * takes it — the caller that wants to know may await the returned write, and the
-     * caller that cannot (the disposal) may ignore it.
-     *
-     * The two fields go out as one write under one queue: they are two fields of the
-     * same row, and two writes of the same row would let the one that lands last
-     * revert the other. One write is one signal — the user is told once that the edit
-     * landed, and a failure is reported once.
-     *
-     * The pending debounced write is taken over: the flush writes the draft, and a
-     * debounce that woke up afterwards would write the same text a second time.
-     */
-    fun flush(): Deferred<Result<Unit>> {
-        cancelPendingDebounces()
-        val values = currentDraftValues()
-        val pending = pendingWriteOf(values)
-        if (pending != null) return pending
-        return startWrite(values) ?: completedSuccess()
-    }
-
-    /**
-     * The values the draft holds right now.
-     *
-     * The values are what makes two flushes the same flush: the one the navigation
-     * asked for and the one the disposal asked for carry the same text.
-     */
-    private fun currentDraftValues(): DraftValues {
-        val draft = draftState.state.value
-        return DraftValues(title = draft.title.value, description = draft.description.value)
-    }
-
-    /**
-     * The write that already carries these values, if there is one.
-     *
-     * A write of this draft that is still on its way is the same write, not a second
-     * one. A write that landed carries the draft already. A write that was refused
-     * does not, and this ask tries again — the disposal is the last chance the edit
-     * has.
-     */
-    private fun pendingWriteOf(values: DraftValues): Deferred<Result<Unit>>? {
-        val previous = lastFlush
-        if (previous == null || previous.values != values) return null
-        if (!previous.write.isCompleted) return previous.write
-        if (previous.landed.value) return completedSuccess()
-        return null
-    }
-
-    /**
-     * Starts the write of these values, if they differ from the stored ones.
-     *
-     * One write carries both fields: they are two fields of the same row, and two
-     * writes of the same row would let the one that lands last revert the other.
-     * One write is one signal — the user is told once that the edit landed, and a
-     * failure is reported once.
-     */
-    private fun startWrite(values: DraftValues): Deferred<Result<Unit>>? {
-        val task = taskFlow.value ?: return null
-        val title = values.title
-        val description = values.description
-        val writeTitle = title.isNotBlank() && title != task.title
-        val writeDescription = description != task.descriptionRichHtml
-        if (!writeTitle && !writeDescription) return null
-
-        val landed = MutableStateFlow(false)
-        // Both fields are shared fields, so the write belongs to the same target as
-        // either of them alone.
-        val write =
-            writer.async(writeTarget(task, TaskDetailIntent.Domain.TitleChanged(title))) {
-                val result =
-                    writeNow(task, TaskDetailIntent.Domain.TitleChanged(title)) {
-                        var updated = this
-                        if (writeTitle) updated = updated.copy(title = title)
-                        if (writeDescription) updated = updated.withDescriptionHtml(description)
-                        updated
-                    }
-                landed.value = result.isSuccess
-                result
-            }
-        lastFlush = FlushRecord(values = values, write = write, landed = landed)
-        return write
-    }
-
-    /**
-     * Stops the debounced writes that have not started yet.
-     *
-     * The flush writes the draft as it is, so a debounce that wakes up afterwards
-     * would write the same text again — a second write of a row that is already
-     * written, and a second "saved" for one edit.
-     */
-    private fun cancelPendingDebounces() {
-        titleDebounceJob?.cancel()
-        titleDebounceJob = null
-        descriptionDebounceJob?.cancel()
-        descriptionDebounceJob = null
-    }
-
     /** A write that had nothing to write. */
     private fun completedSuccess(): Deferred<Result<Unit>> = CompletableDeferred(Result.success(Unit))
 
@@ -413,21 +432,21 @@ class TaskDraftSlot(
     }
 
     /**
-     * The values one flush carries.
+     * The values one write carries.
      *
-     * Two flushes of the same values are the same write: the one the navigation asked
+     * Two writes of the same values are the same write: the one the navigation asked
      * for and the one the disposal asked for.
      */
     private data class DraftValues(val title: String, val description: String)
 
     /**
-     * One flush: the values it carried, the write, and whether it landed.
+     * One write: the values it carried, the write, and whether it landed.
      *
      * [landed] is a flow rather than a flag because the write runs on the writer's
      * scope and the flush is asked for on the screen's — two different threads, and
      * the answer has to be visible across them.
      */
-    private class FlushRecord(
+    private class WriteRecord(
         val values: DraftValues,
         val write: Deferred<Result<Unit>>,
         val landed: StateFlow<Boolean>,

@@ -10,6 +10,7 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -189,6 +190,153 @@ class TaskDraftSlotFlushTest {
             assertEquals(1, harness.counting.updateCalls)
             assertEquals(1, harness.reporter.reports.size)
         }
+
+    /**
+     * The debounced write is already running when the flush arrives.
+     *
+     * The flush is not a second write of the same draft: it takes the running write
+     * over and waits for it. Two writes of one row would let the one that lands last
+     * revert the other, and two "saved" pulses would say one edit twice.
+     */
+    @Test
+    fun `a flush takes over the debounced write that is still running`() =
+        runTest {
+            val harness = harness(backgroundScope, testScheduler)
+            harness.holdWrites()
+            harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE)
+            runCurrent()
+
+            assertEquals(1, harness.counting.updateCalls, "the debounced write is running")
+
+            val flushed = harness.slot.flush()
+            runCurrent()
+
+            assertEquals(
+                1,
+                harness.counting.updateCalls,
+                "the flush must take the running write over, not start a second one",
+            )
+
+            harness.releaseWrites()
+            val result = flushed.await()
+
+            assertTrue(result.isSuccess)
+            assertEquals(1, harness.counting.updateCalls, "one draft, one write")
+            assertEquals(1, harness.saves.size, "one write is one success")
+            assertEquals("Edited", harness.stored()?.title)
+        }
+
+    /**
+     * The edit is emitted, but the collector has not handled it yet.
+     *
+     * The draft holds the text from the keystroke, so the flush writes it. The
+     * collector handles the emission afterwards and the debounce wakes up — and it
+     * finds the draft already written.
+     */
+    @Test
+    fun `a flush asked before the collector handled the edit writes the draft once`() =
+        runTest {
+            val harness = harness(backgroundScope, testScheduler)
+            harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
+
+            val result = harness.slot.flush().await()
+
+            assertTrue(result.isSuccess)
+            assertEquals(1, harness.counting.updateCalls, "the flush wrote the draft")
+
+            // The collector handles the emission now, and the debounce wakes up.
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(
+                1,
+                harness.counting.updateCalls,
+                "the debounce must not write the draft the flush has already written",
+            )
+            assertEquals(1, harness.saves.size, "one write is one success")
+            assertEquals("Edited", harness.stored()?.title)
+        }
+
+    /**
+     * The debounced write is still in the queue when the flush arrives.
+     *
+     * The queue holds one place per target, so the second write waits for the first.
+     * The flush finds the write that is on its way and waits for it — a third write
+     * of the same draft would land behind it and undo it.
+     */
+    @Test
+    fun `a flush takes over the debounced write that waits in the queue`() =
+        runTest {
+            val harness = harness(backgroundScope, testScheduler)
+            harness.holdWrites()
+            harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
+
+            // The first edit takes the queue and waits at the repository.
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("First"))
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE)
+            runCurrent()
+            assertEquals(1, harness.counting.updateCalls, "the first write is running")
+
+            // The second edit is queued behind it.
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Second"))
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE)
+            runCurrent()
+            assertEquals(1, harness.counting.updateCalls, "the second write waits in the queue")
+
+            val flushed = harness.slot.flush()
+            runCurrent()
+
+            assertEquals(
+                1,
+                harness.counting.updateCalls,
+                "the flush must not write the draft a third time",
+            )
+
+            harness.releaseWrites()
+            val result = flushed.await()
+
+            assertTrue(result.isSuccess)
+            assertEquals(
+                2,
+                harness.counting.updateCalls,
+                "the queued write lands, and no third write follows it",
+            )
+            assertEquals("Second", harness.stored()?.title)
+        }
+
+    /**
+     * A refused write is tried again by the flush.
+     *
+     * The flush is the last chance the edit has, so it tries again — and each attempt
+     * is one attempt: one report per refused write, not one per caller.
+     */
+    @Test
+    fun `a flush tries again the debounced write that was refused`() =
+        runTest {
+            val harness = harness(backgroundScope, testScheduler)
+            harness.fakes.taskRepo.updateOverride = Result.failure(IllegalStateException("store is down"))
+            harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(1, harness.counting.updateCalls, "the debounced write was refused")
+            assertEquals(1, harness.reporter.reports.size, "one refused write is one report")
+
+            val result = harness.slot.flush().await()
+
+            assertTrue(result.isFailure)
+            assertEquals(2, harness.counting.updateCalls, "the flush tries the draft again")
+            assertEquals(2, harness.reporter.reports.size, "one report per attempt")
+        }
 }
 
 /**
@@ -201,8 +349,17 @@ private class CountingTaskRepository(currentUser: ProfileAwareCurrentUser) :
     FakeTaskRepository(explicitCurrentUser = currentUser) {
     var updateCalls: Int = 0
 
+    /**
+     * The gate the writes wait at, while it is set.
+     *
+     * A write that waits at the repository is a write that is running: it has been
+     * asked for and it has not come back yet — the state a flush has to account for.
+     */
+    var gate: CompletableDeferred<Unit>? = null
+
     override suspend fun update(item: Task): Result<Task> {
         updateCalls++
+        gate?.await()
         return super.update(item)
     }
 }
@@ -256,6 +413,17 @@ private class Harness(
     /** The repository the writes go through. */
     val counting: CountingTaskRepository get() = checkNotNull(countingRepo)
 
+    /** Makes the writes wait at the repository until they are released. */
+    fun holdWrites() {
+        counting.gate = CompletableDeferred()
+    }
+
+    /** Lets the held writes through. */
+    fun releaseWrites() {
+        counting.gate?.complete(Unit)
+        counting.gate = null
+    }
+
     /** The row as the store holds it. */
     fun stored(): Task? = fakes.taskRepo.tasks.value["t1"]
 
@@ -273,11 +441,16 @@ private fun harness(
         AutoCloseableCoroutineScope(
             SupervisorJob() + StandardTestDispatcher(scheduler),
         )
-    return Harness(screenScope = screenScope, writerScope = writerScope)
+    val harness = Harness(screenScope = screenScope, writerScope = writerScope)
+    // The collectors of the edits have to be subscribed before the first keystroke:
+    // the edit flow carries no replay, so an edit nobody collects is dropped.
+    scheduler.runCurrent()
+    return harness
 }
 
 private const val ORIGINAL_TITLE = "Original"
 private const val BODY_HTML = "<p>Body</p>"
 private const val NEW_BODY_HTML = "<p>New body</p>"
+private const val DEBOUNCE = 300L
 private const val DEBOUNCE_PLUS_SETTLE = 400L
 private const val DRAFT_WRITE_FAILURE_ISSUE_KEY = "task.draft_write_failed"
