@@ -1,8 +1,9 @@
 ---
 title: "The autonomousapps dependency-analysis plugin cannot see a KMP module, so it is not adopted"
 date: 2026-10-19
-status: accepted
+status: superseded
 tags: ["tooling", "gradle", "kotlin-multiplatform", "dependencies", "gates"]
+superseded-by: 2026-12-04-the-dependency-analysis-plugin-is-measured-and-the-custom-scanner-stays
 ---
 
 ## Context

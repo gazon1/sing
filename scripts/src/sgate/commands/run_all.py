@@ -77,39 +77,11 @@ OUTPUT_TAIL_LINES = 40
 #: The budget for one gate, in seconds.
 #:
 #: Five minutes is enough for a gate that reads files and asks a question.
-#: It is not enough for a gate that resolves a build: see `GATE_TIMEOUTS`.
+#:
+#: The one gate that needed more — `declared dependencies are used`, which asks
+#: Gradle which files each configuration resolved — left this lane in #3350. It
+#: has its own CI job, with its own budget and its own Gradle cache.
 DEFAULT_GATE_TIMEOUT = 300
-
-#: Gates whose own work needs more than the default budget, and why.
-#:
-#: `declared dependencies are used` asks Gradle which files each configuration
-#: resolved and reads the jars to learn the package roots they contribute. On a
-#: runner with a cold Gradle home that is a download of the distribution plus a
-#: resolution of every configuration — minutes, not seconds, and how many
-#: minutes depends on the network.
-#:
-#: It failed on that budget rather than on a finding: the run that prompted
-#: this table measured 113 s on a good day and was killed at 300 s on a bad one,
-#: with the same tree and the same code. A gate that needs the build does not
-#: fit in a budget that was chosen for gates that do not.
-#:
-#: The budget stays under the static job's own cap, so a gate that hangs is
-#: killed by the runner rather than by the job. The static job now restores the
-#: Gradle cache, which is what actually makes this gate fast; this number is the
-#: floor under a cold cache, not the plan. The cap itself moved to 25 minutes
-#: when the job started running the gate suite's own tests as well; the budget
-#: cap are asserted against each other by the gate suite's own tests.
-#:
-#: The gate still fails if it finds anything. The budget buys the gate time to
-#: finish; it does not buy it a pass.
-GATE_TIMEOUTS = {
-    "declared dependencies are used": 540,
-}
-
-
-def _timeout_for(display_name: str) -> int:
-    """The budget for one gate, in seconds."""
-    return GATE_TIMEOUTS.get(display_name, DEFAULT_GATE_TIMEOUT)
 
 
 def _read_gate_payload(stdout: str, gate_name: str) -> GatePayload | None:
@@ -312,7 +284,7 @@ def _run_gate_subprocess(mode: str, display_name: str, command: str) -> GateResu
     repo_root = str(sgate.repo.ROOT)
     static_sh = str(sgate.repo.STATIC_GATES_SH)
 
-    timeout = _timeout_for(display_name)
+    timeout = DEFAULT_GATE_TIMEOUT
 
     try:
         tokens = shlex.split(command)

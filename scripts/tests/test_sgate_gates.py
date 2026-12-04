@@ -179,13 +179,13 @@ class TestGateRegistryHasExpectedGates(unittest.TestCase):
 
 
 class TestTheGateBudget(unittest.TestCase):
-    """A gate that needs the build gets a budget that fits the build.
+    """One budget for one gate: five minutes, and no exceptions.
 
-    `declared dependencies are used` resolves the build: it asks Gradle which
-    files each configuration resolved and reads the jars. On a cold Gradle home
-    that is minutes, and it was killed at the 300 s budget the other gates
-    share — with the same tree and the same code, on a day when the same gate
-    measured 113 s.
+    `declared dependencies are used` used to carry a 540 s budget of its own,
+    because it resolves the build and a cold Gradle home takes minutes. That
+    gate left this lane in #3350 and runs in its own CI job now, so the
+    exception it needed went with it. Every gate here reads files and asks a
+    question, and five minutes is enough for that.
     """
 
     def test_the_default_budget_is_five_minutes(self):
@@ -193,26 +193,20 @@ class TestTheGateBudget(unittest.TestCase):
 
         self.assertEqual(DEFAULT_GATE_TIMEOUT, 300)
 
-    def test_the_gate_that_resolves_the_build_gets_a_larger_budget(self):
-        from sgate.commands.run_all import _timeout_for
+    def test_no_gate_has_a_budget_of_its_own(self):
+        """A gate with a private budget is a gate with a private deadline.
 
-        self.assertGreater(
-            _timeout_for("declared dependencies are used"),
-            300,
-            "the gate that resolves the build must not share the budget of the "
-            "gates that only read files",
+        The exception existed for the one gate that resolved the build. It left
+        this lane, and the table that held it went with it: every gate now gets
+        the same budget, so a gate that starts resolving the build has to say so
+        here rather than quietly outlive the job.
+        """
+        from sgate.commands import run_all
+
+        self.assertFalse(
+            hasattr(run_all, "GATE_TIMEOUTS"),
+            "the per-gate budget table is gone: the gate that needed it left the lane",
         )
-
-    def test_every_other_gate_keeps_the_default(self):
-        from sgate.commands.run_all import DEFAULT_GATE_TIMEOUT, _timeout_for
-
-        for gate in sgate.gates.load_gates():
-            if gate.name == "declared dependencies are used":
-                continue
-            self.assertEqual(
-                _timeout_for(gate.name), DEFAULT_GATE_TIMEOUT,
-                f"{gate.name} has a budget of its own without a reason to have one",
-            )
 
     def test_the_budget_fits_inside_the_static_job(self):
         """The job's own cap is the real ceiling.
@@ -223,17 +217,16 @@ class TestTheGateBudget(unittest.TestCase):
         control phase and the two have to move together — a hard-coded number
         in the test is a number that goes stale the moment the job changes.
         """
-        from sgate.commands.run_all import GATE_TIMEOUTS
+        from sgate.commands.run_all import DEFAULT_GATE_TIMEOUT
 
         workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         text = workflow.read_text(encoding="utf-8")
         cap = self._static_job_timeout(text)
         self.assertIsNotNone(cap, "the static job declares no timeout-minutes")
-        for name, budget in GATE_TIMEOUTS.items():
-            self.assertLess(
-                budget, cap * 60,
-                f"the budget for {name!r} exceeds the static job's own cap",
-            )
+        self.assertLess(
+            DEFAULT_GATE_TIMEOUT, cap * 60,
+            "the budget for one gate exceeds the static job's own cap",
+        )
 
     @staticmethod
     def _static_job_timeout(text: str) -> int | None:
