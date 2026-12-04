@@ -133,9 +133,9 @@ section names the other 31.
 
 The cost of a decision in the index is now a record rather than a row. A record costs
 ~135 characters (measured on the prefix of 814 decisions); a row cost a line. The index
-section grew from 72 lines at 400 decisions to 152 at 814 — **0.193 lines per
+section grew from 72 lines at 400 decisions to 151 at 814 — **0.191 lines per
 decision**. The pre-fold file cost **2.75** lines per decision; the folded file costs
-0.290 over the whole measured prefix and 0.22 over the last 50 decisions.
+0.289 over the whole measured prefix and 0.200 over the last 50 decisions.
 
 ### The budget is a line above the whole history, not above one point
 
@@ -173,17 +173,30 @@ every other window either lies outside the moved decisions or absorbs them on bo
 ends. The gate found this again, and the record is amended again rather than the gate
 weakened.
 
+It moved a third time on 2026-12-04, by a mechanism the two moves above do not
+cover: nothing was added to the prefix, but two decisions *inside* it changed status.
+`2026-10-19-dependency-analysis-plugin-rejected` and
+`2026-10-19-dependency-usage-known-used-fixture` were marked superseded by
+`2026-12-04-the-dependency-usage-gate-is-removed`, so they left the index of the
+decisions in force and every window that contains them moved. The last-50 rate is
+therefore **0.200** and not 0.220, the last-100 rate **0.190** and not 0.200, the
+last-200 rate **0.220** and not 0.225, the whole-corpus rate **0.289** and not 0.290,
+and the index section's worst window of 50 **0.220** and not 0.240. The whole file's
+worst window is unchanged at 0.980, because it sits at N=80, before the two decisions.
+The gate found this again, and the record is amended again rather than the gate
+weakened.
+
 | what | measured |
 |---|---|
-| the last 50 decisions | 0.220 lines each |
-| the last 100 decisions | 0.200 lines each |
-| the last 200 decisions | 0.225 lines each |
-| the whole corpus | 0.290 lines each |
-| the index section alone, the worst window of 50 in the history | 0.240 lines each |
+| the last 50 decisions | 0.200 lines each |
+| the last 100 decisions | 0.190 lines each |
+| the last 200 decisions | 0.220 lines each |
+| the whole corpus | 0.289 lines each |
+| the index section alone, the worst window of 50 in the history | 0.220 lines each |
 | the whole file, the worst window of 50 in the history, at N=80 | 0.980 lines each |
 
 The last two rows are two different windows, and the difference is the point. The
-worst window of 50 in the **index section** is 0.240 lines each — under the ceiling.
+worst window of 50 in the **index section** is 0.220 lines each — under the ceiling.
 The worst window of 50 in the **whole file** is 0.980 lines each: the file grew
 faster than the ceiling in that part of its history, while the capped sections were
 still filling up, and the intercept is what covers that ramp. That is why the ceiling
