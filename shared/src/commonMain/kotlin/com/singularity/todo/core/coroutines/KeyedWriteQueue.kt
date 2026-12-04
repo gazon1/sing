@@ -29,6 +29,12 @@ import kotlinx.coroutines.launch
  * A write that dies before it runs, fails, or is cancelled does not hold the queue. It keeps
  * its place until the write before it finishes, so a newer write cannot overtake a still-running
  * older one.
+ *
+ * ## Every write belongs to the queue's own scope
+ *
+ * A write is not bound to the scope of the caller that asked for it: a screen that writes
+ * on the way out would otherwise cancel the write it asked for. The caller may cancel its
+ * own *await* of the write; the write itself belongs to the queue.
  */
 class KeyedWriteQueue(
     /** The scope writes launched by [launch]/[async] run on. It is never cancelled by callers. */
@@ -57,23 +63,6 @@ class KeyedWriteQueue(
     }
 
     /**
-     * Starts [block] for [target] on [owner]'s scope.
-     *
-     * The place in the queue is taken now, so a write that dies does not let a newer one
-     * overtake an older one. The write itself is cancelled with [owner].
-     */
-    fun launchOn(
-        target: String,
-        owner: CoroutineScope,
-        block: suspend () -> Unit,
-    ): Job {
-        val write = reserve(target)
-        val job = owner.launch { write.perform { block() } }
-        job.invokeOnCompletion { write.release() }
-        return job
-    }
-
-    /**
      * Starts [block] for [target] on the writer's own scope and returns its result.
      *
      * The write outlives the caller. Awaiting the returned [Deferred] does not make the caller
@@ -85,22 +74,6 @@ class KeyedWriteQueue(
     ): Deferred<T> {
         val write = reserve(target)
         val deferred = scope.async { write.perform { block() } }
-        deferred.invokeOnCompletion { write.release() }
-        return deferred
-    }
-
-    /**
-     * Starts [block] for [target] on [owner]'s scope and returns its result.
-     *
-     * The place in the queue is taken now. The write itself is cancelled with [owner].
-     */
-    fun <T> asyncOn(
-        target: String,
-        owner: CoroutineScope,
-        block: suspend () -> T,
-    ): Deferred<T> {
-        val write = reserve(target)
-        val deferred = owner.async { write.perform { block() } }
         deferred.invokeOnCompletion { write.release() }
         return deferred
     }
