@@ -1,6 +1,6 @@
 # Changes that predate the review-verdict rule.
 # This list only shrinks: a new entry is an edit a reviewer can see.
-# Prune it with: python3 scripts/check-review-verdicts.py --update-baseline
+# Prune it by hand: a line is removed when the change it names is re-reviewed.
 a-delete-that-was-never-issued-was-reported-as-deleted
 a-dropped-result-is-reported-where-it-happens
 a-profile-that-was-never-activated-was-reported-as-activated

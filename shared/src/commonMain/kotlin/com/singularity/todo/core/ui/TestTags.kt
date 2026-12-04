@@ -37,17 +37,16 @@ import kotlinx.datetime.DayOfWeek
  * the failure message points at the generated section rather than at the step
  * that fixes it.
  *
- * ### The fast check, before the JVM
+ * ### The check
  *
  * ```
- * python3 scripts/check-test-tags-catalog.py --check
+ * ./gw :shared:jvmTest --tests "*TestTagsCatalogJvmTest*"
  * ```
  *
- * The same comparison without the JVM: it parses this object and the generated
- * section of `Maestro/TAGS.md` and says in a second whether they still agree.
- * Run it right after adding a constant — it costs a second, and it is what
- * tells you *that* the catalogue is stale before you spend minutes finding out.
- * The pre-push hook runs it for you whenever the push touches this file.
+ * The JVM test is the check: it parses this object and the generated section of
+ * `Maestro/TAGS.md` and says whether they still agree. The script that made
+ * the same comparison without a JVM is gone (#3350) — the golden test owns the
+ * catalogue now, and it owns it in the lane that runs the tests.
  *
  * The object is one object on purpose: a tag is a name the whole app agrees
  * on — the UI, the tests and the Maestro flows. Splitting it would change

@@ -86,7 +86,6 @@ sgate render-registry               # rewrites docs/scripts/gate-registry.md
 
 sgate render-static-gates --check    # the shell registry is what the manifest renders
 sgate render-registry --check        # the gate catalogue is current
-python3 scripts/check-gate-registries.py --strict   # the two registries agree
 python3 scripts/check-gate-wiring.py                # controls, twins, reachability
 python3 -m unittest discover -s scripts/tests       # the gate's own test
 sgate my_gate_says_something                        # run the gate
@@ -102,12 +101,11 @@ is the other way round: it writes by default, `--check` verifies.
 | Skipped | The gate that says so | Its message |
 |---|---|---|
 | the placement | `scripts/tests/test_gate_manifest.py` | `registered gates with no placement` |
-| the render | `the shell registry is current` | the file is not what the manifest renders |
+| the render | `sgate render-static-gates --check` | the file is not what the manifest renders |
 | the control | Part J of `check-gate-wiring.py` | `registry gate '…' has no positive control` |
 | the twin, or a twin that disagrees | Part J of `check-gate-wiring.py` | `the control for '…' and the registry entry disagree about …` |
 | the registry entry (the script alone) | Part H of `check-gate-wiring.py` | `scripts/check-….py can fail and is named by no gate surface` |
-| the shell line | `scripts/check-gate-registries.py` | a gate line with no registry entry, or the other way round |
-| one invocation registered twice | `scripts/check-gate-registries.py` | two gates run one invocation — delete one, or record the pair in `DUPLICATE_INVOCATIONS` with the names and a reason |
+| the shell line | `sgate render-static-gates --check` | the rendered file names a line the manifest does not render |
 
 ## Traps
 

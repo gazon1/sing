@@ -3,8 +3,8 @@
 The repository is checked by more than forty gate scripts, and the surface
 around them — the registry, the controls, the sabotage harness — is larger
 than the gates themselves. This page says what the parts are and how to work
-with them. The full list of gate scripts is generated:
-[`catalog.md`](catalog.md).
+with them. The full list of gates is generated:
+[`../scripts/gate-registry.md`](../scripts/gate-registry.md).
 
 ## The three commands
 
@@ -21,7 +21,6 @@ its own command. The shell file is **generated** — the declarations live in
 ```bash
 python3 -m sgate render-static-gates --write    # the shell registry
 python3 -m sgate render-registry                # docs/scripts/gate-registry.md — the gates
-python3 scripts/check-tools-catalog.py --write  # docs/tools/catalog.md — the suite around them
 ```
 
 ## Whose code runs
@@ -107,5 +106,4 @@ Do not edit the tree while the phase runs.
 
 ```bash
 python3 scripts/detekt-summary.py    # detekt findings by rule and by place
-python3 scripts/check-tools-catalog.py --check   # is the catalogue current?
 ```

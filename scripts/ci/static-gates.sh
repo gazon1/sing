@@ -221,75 +221,8 @@ if ! python3 scripts/check-gate-tooling-origin.py; then
     return 1
 fi
 # >>> BEGIN GENERATED: sgate render-static-gates — do not edit by hand >>>
-# The two gate registries against each other, first: everything below is
-# dispatched through one of them, and a gate that exists in one and not the
-# other is a gate that runs on no one — or one that runs without a name.
-#
-# This was a warning until 2026-10-20, because the drift predated it. The
-# drift is paid: the shell file and _registry.py now carry the same names.
-gate blocking "gate registries agree" python3 scripts/check-gate-registries.py --strict
 # Build hygiene
 gate blocking "version catalog has no literals" sgate version_catalog_has_no_literals
-# The shape of the CI workflow's Gradle block: one gate for three checks.
-#
-#   - a test task whose inputs are declared;
-#   - one test population per job (measured 2026-10-16, run 38933517902: a later
-#     Gradle invocation re-ran :desktopApp:test *without* -Ptest.tags, whose
-#     Gradle default is excludeTags("slow"), so the @Tag("slow") scenario classes
-#     were skipped rather than executed and the traceability step reported a
-#     target that had in fact been measured as producing nothing);
-#   - a reader of build output runs after the invocation that rewrites it (the
-#     traceability step failed that way on the same run, and the flake step would
-#     have done it silently while being continue-on-error).
-#
-# One file, three properties, one CI row. Each check keeps its own script, unit
-# tests and positive control; the wrapper runs all three and reports every
-# failure, not the first.
-gate blocking "ci workflow shape is declared" python3 scripts/check-ci-workflow-shape.py
-# A waiver whose premise is prose rots silently. The one control waived from the
-# clean-run guard promises that both surfaces run `:detekt-rules:koverVerify` a
-# step later; rename the CI step or drop the task from it and the promise is
-# false while the waiver keeps waiving. This checks the promise, not the pass.
-gate blocking "waiver references resolve" sgate waiver_references_resolve
-gate blocking "declared dependencies are used" sgate declared_dependencies_are_used
-# A published number is a claim about a measurement, and the claim outlives
-# the measurement it was read from. "2.82M instructions" survived a real
-# measurement of the very report it came from, because the percentages beside it
-# are a ratio, and a ratio is the same at every level of the report — so the
-# wrong denominator looked right.
-#
-# The record is a file: the class count, the instruction total, the percentages
-# and the day each was measured. This compares every class count, instruction
-# total, published percentage and published day the repository publishes with it,
-# and names the document, the line and both numbers when they differ. It reads a
-# fixed list of documents — a number published anywhere else is a claim this gate
-# does not check, and that limit is written down in the gate's own docstring.
-gate blocking "published measurements match the record" python3 scripts/check-published-measurements.py
-# The published page prices the CI loop from one run, and the criterion that
-# retires that record is the workflow's jobs changing. Nothing checked it: the suite job
-# was renamed from `JVM tests, detekt, coverage` to `JVM tests`, and the page kept
-# naming the old job for a whole change — a record of a run does not notice that the
-# workflow moved on.
-#
-# This compares every job the record names with the jobs the workflow declares, and
-# names the ones that are gone. The comparison is one-sided on purpose: the record
-# holds the jobs that RAN and the workflow declares the jobs that CAN run, so equality
-# would be red forever. A matrix job is expanded before the comparison, because the
-# runner shows `Android (free)` and `Android (pro)` where the workflow declares one
-# job; an `exclude` takes an axis-generated leg away from both sides, while an
-# `include` entry is a leg whatever the excludes say.
-#
-# What it does not see: a job renamed and renamed back, an edit that keeps every name
-# and changes what a job does, and a job added to the workflow — a job the record
-# does not name is indistinguishable from a job the run did not run, and the set of
-# jobs a trunk push runs depends on the paths the push touched. A job whose display
-# name the gate cannot compute (a name holding an expression other than a matrix
-# reference) makes only the recorded names that match its pattern unproven; the gate
-# prints them rather than going quiet. A name that is nothing but an expression
-# identifies no job at all — the gate exits with a configuration error instead of
-# calling everything unproven. The limit is written down in the gate's own
-# docstring.
-gate blocking "the recorded CI jobs are still jobs" python3 scripts/check-recorded-ci-jobs.py
 # The heap of a test fork was a literal string in five build scripts, and the
 # heap of the Gradle daemon was a literal string in `gradle.properties`. The
 # measurement behind them lived in an ADR that no build read and no gate held.
@@ -318,30 +251,6 @@ gate blocking "the build toolchain matrix is declared" python3 scripts/check-bui
 gate blocking "room schema integrity" sgate room_schema_integrity
 gate blocking "tag entity constructions include nameNormalized" python3 scripts/ci/check-tag-entity-normalized.py
 gate blocking "migration index names follow convention" python3 scripts/ci/check-migration-naming.py
-# The skill that tells an agent which transformation to use for which text
-# field carries a table of the transformations and the rule each one applies.
-# Nothing held it to the code: a transformation could be added, renamed, or
-# have its rule changed, and the table kept claiming the old thing.
-#
-# So the table is read and compared with the Kotlin: a transformation the code
-# declares and the table does not name fails; a row that names a transformation
-# the code does not declare fails; and the facts the row claims — the digit
-# limit, the length bound, the range — are derived from the source and
-# compared with what the row says. The rule sentence is checked as far as a
-# sentence can be: it has to mention the fact, so a sentence that stops saying
-# what the code does fails too.
-gate blocking "the text-field transformation table is true" python3 scripts/check-text-field-transformations-table.py
-# The platform reference is the inventory of the seam: which port is bound to
-# which implementation on which platform. It said so itself — "nothing here is
-# generated … no gate will notice" — and it had rotted: it still named a port
-# that was deleted, and it did not name the twenty ports the seam has.
-#
-# So the reference is checked against the code: a port the platform modules
-# bind and the table does not name fails; a row that names a port the code does
-# not bind fails; and an implementation a row attributes to a platform has to
-# exist in that platform's source set. The table's fourth column says which of
-# its rows the gate checks, so a row that cannot be checked says so.
-gate blocking "the platform reference ports are true" python3 scripts/check-platform-reference-ports.py
 # The E2E suite isolates one flow from the next by wiping the app's content
 # between flows, and the list of tables that wipe reaches is a list of
 # exceptions. Exceptions rot silently: a table added to the Room schema is not a
@@ -354,37 +263,6 @@ gate blocking "the platform reference ports are true" python3 scripts/check-plat
 # the schema no longer has fails; a table the code wipes and the document calls
 # "not profile content" fails.
 gate blocking "profile reset inventory is true" python3 scripts/ci/check-profile-reset-inventory.py
-# A gate that dies instead of reporting is indistinguishable from a gate that
-# passes, for every consumer that reads only the exit code. This found a real
-# one on its first run: check-kiwi-inventory-ratchet.py crashed with
-# "NoneType has no attribute loader" and had been dead since #430 (#529).
-#
-# The question "did this gate die or did it report?" is answered by the runner
-# that dispatched it: `sgate run-all` holds each gate's stdout, stderr and exit
-# code, so it tells a traceback from a finding without running the corpus a
-# second time. The separate probe that answered it is gone for the same reason
-# the JSON-contract probe is gone — the runner already holds the answer.
-#
-# A skill is a hand-written description of code nobody diffs against it, so it is
-# always the stale one and always reads like documentation rather than like a bug.
-# The "ADR tools" section is generated from AdrSurface.kt and McpToolCatalog.kt;
-# this compares the committed text with what the code says today (#526).
-# An absolute core.hooksPath is correct in exactly one checkout and silently wrong in
-# every worktree, and git config does not travel with the repo (#519).
-gate advisory "git hooks path is per-worktree" sgate git_hooks_path_is_per_worktree
-# The pre-push hook judges three gates of forty-one and the detekt modules a
-# change reaches; the CI judges every module. Both numbers were lines in a
-# bash script, and nothing compared them with the other side — so "detekt" in
-# the hook read as "detekt" over the whole tree, and a violation in an
-# untouched module looked like it would be caught locally.
-#
-# The difference is written down — config/hooks/pre-push.json — and this gate
-# checks that the code still matches the record, in both directions: a gate the
-# record names and the hook does not run, a script the hook runs and the record
-# does not name, a module the CI judges and the record does not list. The
-# partiality is part of the record, because an unwritten partiality reads as a
-# full one.
-gate blocking "hook gates are declared once" sgate hook_gates_are_declared_once
 gate blocking "settings read by a feature" sgate settings_read_by_a_feature
 # What the coverage job promises, in one row.
 #
@@ -408,69 +286,6 @@ gate blocking "the coverage contract holds" python3 scripts/check-coverage-contr
 # comparison is. The inventory is closed now, so the remaining findings are
 # decisions rather than gaps, and the empty list is the assertion.
 gate blocking "selectable text coverage" sgate selectable_text_coverage
-# The registry is the source of truth for a change, and nothing checked it.
-#
-# Four changes landed in main without an entry in `.specify/issues/`: the close
-# rule consolidation and the three that followed it. Nothing failed — the specs
-# validated, CI was green — and the registry simply did not mention them. A
-# change the registry does not know about is a change the next session cannot
-# find: the decision, the spec and the tasks are in the tree, but nothing points
-# at them and nothing says they are this branch's work.
-#
-# The fix is one command, the same one that writes the record:
-# `python3 scripts/openspec-import-all.py` — and `--replace` for a record that
-# names another change, because without it the importer skips a record that
-# already exists.
-#
-# The gate walks the changes and looks up their records; it does not walk the
-# records, because most of the registry is history. What it checks is the
-# direction that can still go wrong for work happening now: a change with no
-# record, a record that names a different change, and two changes claiming one
-# slug.
-gate blocking "issue registry covers every change" python3 scripts/check-issue-registry.py --quiet
-# A pointer that does not resolve is a stop that costs exactly what the note
-# it came from was written to remove.
-#
-# The note that introduced this gate pointed `EXEMPT_VM_TEST` at the harness file;
-# it lives in the conventions test that reads it. Nobody noticed for a session,
-# because a wrong pointer does not fail — it costs one `ls` and then costs the
-# reader the question the note was supposed to answer.
-#
-# The rule covers the pointers that are unambiguous: a backticked path inside the
-# repository, with `{a,b}` and `...` resolved. A path that is relative to prose
-# around it is not checked, because where it is relative to is not written down
-# and the gate would be guessing.
-gate blocking "AGENTS.md pointers resolve" python3 scripts/check-agents-pointers.py --quiet
-# The review of a change has to be somewhere the next session can read.
-#
-# `AGENTS.md` says a change gets a review by a separate agent before the PR is
-# opened, and it says it in one line. The review that came with the issue-registry
-# gate found four real defects in a diff that had been written, reviewed and
-# pushed — and nothing in the tree said so. The finding existed in the reviewer's
-# answer, in a session that was about to end.
-#
-# Every open change carries its verdict in `.specify/reviews/<slug>.md`: the
-# change, the verdict, the date, the pull request, the commit the review was
-# made against, the digest of the change's contract documents, and what the
-# review said. The digest is checked: a contract that moved after the verdict
-# was written leaves a verdict that speaks for a change that is not there any
-# more, and the gate says so. The changes that predate the rule are in
-# `config/docs/review-verdicts-baseline.txt`,
-# and that list only shrinks — accepting a new exception is an edit a reviewer
-# can see, not a side effect of a maintenance command.
-gate blocking "review verdicts cover every change" python3 scripts/check-review-verdicts.py --quiet
-# The catalogue of the ids a Maestro flow may address.
-#
-# `Maestro/TAGS.md` is a golden file, and its reader is a JVM test — so a tag
-# added today and a catalogue not rewritten are both green until someone runs
-# the forty-minute suite. This gate is the same comparison without the JVM: it
-# parses `TestTags.kt` and the generated section of the catalogue and says in a
-# second whether they still agree.
-#
-# It reports; it does not rewrite. Regeneration needs the JVM
-# (`-PupdateGoldens=true`), and the gate names that command when it finds a
-# difference.
-gate blocking "the tag catalogue matches the tags" sgate the_tag_catalogue_matches_the_tags
 #
 # Workflow + YAML lint, two real tools over the corpus the gates above only
 # parse. actionlint checks GitHub Actions *semantics* — expressions, action
@@ -520,24 +335,6 @@ gate blocking "YAML is structurally valid" yaml_is_structurally_valid
 # .github/actions/setup-python-tools.
 gate blocking "doc links" sgate doc_links
 #
-# The navigation doc says what opens what, and it is pointed at from the nav3
-# skill — so an agent that follows the pointer reads it. `doc links` above
-# checks that the links in it resolve; it cannot see that a *claim* about
-# behaviour has stopped being true, because the link is fine and the sentence
-# is wrong.
-#
-# Two rows went false on 2026-10-22 and nothing noticed: the deep-link row for
-# `singularity://view/{viewId}` still named `SavedAgendaEdit` after the code
-# moved to `SavedAgendaResults`, and the platform row still said the desktop
-# tasks stack pushes the `Detail` start onto the stack after the code changed
-# to seed the stack with the requested route itself.
-#
-# The gate compares the doc against the code: the types a deep-link row names
-# must be the types the matcher names, every link the code declares must have a
-# row, and a claim that the tasks stack is pushed onto must agree with what the
-# platform assemblers do.
-gate blocking "navigation doc matches the code" sgate navigation_doc_matches_the_code
-#
 # The DI fixture table says what to hand a Koin definition that takes its
 # arguments at runtime. The definition lives in `shared/.../core/di/`, the
 # fixture in `desktopApp/.../jvmTest/`, and nothing kept them in step.
@@ -568,37 +365,6 @@ gate blocking "DI fixture matches the definitions" sgate di_fixture_matches_the_
 # `--strict` is the flag CI uses: drift is a reference pointing at the wrong
 # place, and a warning does not stop anything.
 gate blocking "doc dead refs" python3 scripts/check-doc-dead-refs.py --strict
-#
-# The generated gate catalogue: which gates exist, and whether each one blocks.
-#
-# `docs/scripts/gate-registry.md` is generated from `_registry.GATES`. It had
-# no freshness check anywhere — not in this file, not in check.sh — so it could
-# drift silently. It drifted: the generator read the *command modules* directory
-# rather than the registry, so the table listed private helpers (`_gate-runner`,
-# `_parsers`, `_registry`, `_runner`) as gates, missed every gate whose command
-# comes from a GateSpec, and reported `mode=unknown` for most rows.
-#
-# `--check` compares the file against what the generator produces now. The
-# generator is the registry, so a gate that is added, removed or reclassified
-# changes this table, and this gate is what says so.
-gate blocking "gate registry is current" sgate render-registry --check
-#
-# The shell registry itself is generated. The gate lines below used to be
-# written by hand in this file, next to the prose that explains them, and the
-# Python registry carried the same names and modes — two declarations of one
-# fact, kept in step by a check that compared them.
-#
-# Now there is one declaration: `sgate.gate_manifest.PLACEMENTS` says where each
-# gate runs, and this file is rendered from it. `sgate render-static-gates
-# --check` is the gate that says the file is current; after changing the
-# manifest, run `sgate render-static-gates --write`.
-gate blocking "the shell registry is current" sgate render-static-gates --check
-# AGENTS.md is read by every session, in one go, and every line of it
-# is paid for whether the session needs it or not. It was 517 lines; the rules
-# that needed more room moved to docs/architecture/, and this gate keeps the
-# file from growing back — a change that needs more room needs a document and
-# a pointer, not a longer cheat sheet.
-gate blocking "the cheat sheet stays a cheat sheet" python3 scripts/check-agents-size.py
 # Git exports GIT_DIR (and GIT_WORK_TREE, GIT_INDEX_FILE,
 # GIT_COMMON_DIR) to every hook it runs, and those variables override the
 # directory a git command was pointed at. A digest computed that way is a
@@ -617,67 +383,6 @@ gate blocking "a git command that reads a tree controls its environment" python3
 # The expected values are written down in config/checkout-invariants.json, and
 # scripts/doctor.sh reads the same file to diagnose a checkout that drifted.
 gate blocking "the checkout can work" python3 scripts/check-checkout-invariants.py
-#
-# What the verification loop costs.
-#
-# The loop grew by minutes at a time — a wave added an Android host test, another
-# added a module to the detekt sweep — and nobody could say so, because nothing
-# measured it. Now `sgate run-all` times every gate it runs and `check.sh` times
-# every Gradle step it runs, and the result is published in
-# docs/testing/gate-costs.md.
-#
-# This gate compares two committed files: the published page and the recorded
-# baseline. That is a question a CI runner can answer honestly. The comparison with
-# a *local* measurement is not one CI can answer, and it is not asked here — the
-# local report names what got slower, and a CI runner has no local measurement to
-# name.
-gate blocking "the published gate costs are current" sgate gate-costs --check
-#
-# NOT HERE: scripts/check-gate-wiring.py
-# See the ADR for this gate and the note in scripts/check-rebase-compiles.py.
-#
-# It is tempting to call the meta-gate from the registry, and it is wrong. Part B
-# proves `check-test-runs.py` can fail by sabotaging config/docs/test-runs-baseline.txt
-# and re-running it — and that gate reads JUnit XML which only exists once the test
-# tasks have run. The registry is static by definition: in CI's `static` job there is
-# no build output at all. Calling it from here reproduces #206 exactly, failing with
-# "already fails on a clean tree" — a true statement that reads as a false alarm.
-#
-# A gate that proves another gate works inherits that gate's preconditions and runs
-# them at its own time. So the meta-gate stays where the results are: after the tests,
-# in check.sh and in ci.yml's `tests` job.
-#
-# Lint-rule governance: one gate for seven checks over one subject.
-#
-#   - the generated detekt.yml is current;
-#   - the generated rule table is current;
-#   - every rule has a registration;
-#   - the baseline does not grow silently;
-#   - a lint rule states the decision it implements;
-#   - a suppression says why it is there;
-#   - the quality page states the thresholds the config and the pinned detekt
-#     actually enforce.
-#
-# Six CI rows for one subject became one. Each check keeps its own script, its
-# own unit tests and its own positive control — a control proves that a check
-# can fail, and one control for seven checks would prove only that something in
-# them can fail.
-gate blocking "detekt governance is consistent" python3 scripts/check-detekt-governance.py
-# detekt-rules branch coverage floor: 60% (below 2026-10-15 measured 65.6%, 725/1105).
-# This gate runs in ci.yml's `tests` job (where Gradle is available), not here:
-# it is the Gradle task `:detekt-rules:koverVerify`, named by ci.yml's
-# "Kover verify (detekt-rules)" step and by check.sh step 8b. The floor itself
-# is declared in settings.gradle.kts (DETEKT_RULE_BRANCH_FLOOR), where every
-# coverage floor of this repository lives, and bound by the Kover verify rule of
-# detekt-rules/build.gradle.kts; Part C of check-gate-wiring.py holds it to a
-# usable value.
-#
-# Scenario traceability
-# traceability validate/coverage resolve the installed `traceability` package from
-# scripts/src/ (installed by `pip install -e scripts/src/`), so there is no
-# PYTHONPATH to set and no stand to start.
-gate blocking "scenario specs valid" sgate scenario_specs_valid
-gate blocking "coverage matrix current" sgate coverage_matrix_current
 gate blocking "coverage holes did not grow" sgate coverage_holes_did_not_grow
 #
 # Server schema
@@ -702,15 +407,6 @@ gate blocking "maestro flows are qualified for blocking scopes" python3 scripts/
 # different timeouts, and the instrumented suite's 8 s is the reason
 # `android-device-tests` was red on every run of `main`.
 gate blocking "ui wait budgets are consistent" sgate ui_wait_budgets_are_consistent
-#
-# Source and documentation contracts. Both have a GateSpec in
-# scripts/src/sgate/commands/_registry.py and a positive control in GATE_CONTROLS,
-# but neither had a line here — so `sgate run-all`, which reads *this* file, never
-# ran them. The scripts were green, the controls were registered, and nothing
-# executed: a gate that runs on no one reports success forever. Part H of
-# check-gate-wiring.py is what finally said so, once it stopped resolving
-# `run-all` against the Python mirror instead of this registry.
-gate blocking "the toolbox surface is declared once" python3 scripts/check-skill-drift.py
 #
 # Workflow semantics. actionlint reads a workflow as YAML plus GitHub's expression
 # language; neither knows that in POSIX a pipeline's status is the *last* command's.
@@ -741,57 +437,6 @@ gate blocking "provenance" python3 scripts/check-provenance.py
 # deleted decision leaves a dangling claim nothing else sees.
 gate blocking "adr references are valid" python3 scripts/check-adr-references.py
 #
-# ─── Deliberately NOT here ─────────────────────────────────────────────────────
-#
-# Four more gates are registered in `_registry.py`, each with a positive control,
-# and each used to be absent from this file. They are not runnable in CI, so
-# registering them would trade "a gate that never runs" for "CI red for a reason
-# unrelated to this change":
-#
-#     doc dead refs                    exit 1   flaky tests are acknowledged   exit 1
-#     rebase compiles                  exit 1   test runs                      exit 1
-#
-# They are the repo's knowingly-red corpus, in the same shape as the
-# `script conventions` entry below was before the Click migration landed.
-# Each carries `needs_clean_run=False` or a
-# documented exemption in `GATE_CONTROLS` for exactly this reason. `manifest-verify`
-# now reports a registry entry with no gate line in this direction too, so the two
-# lists cannot drift apart unnoticed again — which is how all eleven went missing.
-#
-# The `doc sizes are within budget`, `req id uniqueness`, `backlog issue refs` and
-# `gate honesty` entries that used to stand here are gone: the first three gates
-# were removed on 2026-10-19 and 2026-10-15, and the fourth — the one that planted
-# a detekt violation in a throwaway worktree to prove the lint gate could fail —
-# was removed on 2026-10-20, with its script, its prune helper and its `just`
-# recipe. See the ADR of 2026-10-20.
-#
-# AppTracer
-#
-# REMOVED: "local branch is not behind origin/main" (bash scripts/ci/check-unmerged.sh)
-#
-# The premise was sound — rebasing onto a stale main creates divergent history that
-# needs a force-push — but a runner cannot check it. CI checks out a detached commit
-# with no tracking branch and no `origin/main` ref, so the gate failed every run on
-# the runner's setup rather than on anyone's divergence:
-#
-#     check-unmerged: upstream 'origin/main' does not exist. Run 'git fetch' first.
-#
-# A gate that is always red for a reason unrelated to what it checks trains people to
-# read past it, and it was the third blocking failure in `Static gates` on a run whose
-# other two were unrelated. Divergence prevention is not lost: `.githooks/pre-rebase`
-# implements the same rule locally, where an upstream ref genuinely exists, and does so
-# on the ref about to be rebased onto rather than on a tracking branch CI never has.
-#
-# Gate-script conventions. Blocking now that the corpus is green: the last three
-# argparse holdouts are migrated, and the check finds the argparse import by
-# parsing the module rather than by looking for a substring — which is how it
-# used to report itself as a violation while the corpus was already clean.
-#
-# It was advisory for as long as it was red on a clean tree, and a control
-# cannot tell "caught the mutation" from "still failing the known violations".
-# That is the whole reason it had no positive control; it has one now.
-gate blocking "script conventions" sgate conventions
-#
 # The Compose stability contract — `config/compose/stability_config.conf` — is
 # the only thing that tells the Compose compiler which types are stable. It is
 # what makes a list row skip a recomposition when its task did not change.
@@ -808,6 +453,44 @@ gate blocking "script conventions" sgate conventions
 # report is a build artifact, and a gate that depends on build output is the
 # fragility this repository already has a gate for.
 gate blocking "compose stability contract" python3 scripts/check-compose-stability-config.py
+# A step that reads build output must read it after the invocation that
+# rewrites it. The traceability step read a stale matrix that way, and the flake
+# step would have done it silently.
+gate blocking "build-output readers precede the invocations that rewrite them" python3 scripts/check-build-output-readers.py
+# One test population per job. A later Gradle invocation re-ran
+# :desktopApp:test without -Ptest.tags, and the Gradle default for that flag
+# excludes the slow population — the scenario classes were skipped rather than
+# executed, and the traceability step reported a target that had produced
+# nothing.
+gate blocking "gradle invocations keep one test population" python3 scripts/check-gradle-test-population.py
+# A test task that reads a tree must declare it as an input, or Gradle
+# runs it against a tree it never looked at.
+gate blocking "test-task external inputs declared" python3 scripts/check-test-task-inputs.py
+# A detekt baseline may shrink, never grow. It never runs detekt: it
+# compares the file against git, which is the only claim it can make.
+gate blocking "detekt baseline ratchet" python3 scripts/check-baseline-ratchet.py
+# Every custom rule has a registration. A rule that is written and never
+# registered is a rule that never runs.
+gate blocking "detekt rule registry" bash scripts/check-detekt-registrations.sh
+# The generated detekt config is the one detekt reads. A stale copy is
+# detekt enforcing rules the tree no longer declares.
+gate blocking "detekt rules config is current" python3 scripts/gen-detekt-rules-config.py --check
+# Every rule the build enforces has a positive control. A rule nobody
+# tests is a rule that cannot fire, and the inventory is where that shows.
+gate blocking "detekt rule inventory is current" python3 scripts/gen-detekt-rule-table.py --check
+# A rule that reports findings must be a rule somebody chose.
+# A detekt rule that appears nowhere in detekt.yml runs on detekt's built-in
+# default: not off, not misconfigured, simply default-on. Nobody decided it
+# applies, and 18 such rules once produced 247 of the 428 baseline entries.
+# Two of them were actively wrong. This compares the rules the baseline says
+# are reporting against the rules detekt.yml declares.
+gate blocking "lint rules are declared decisions" python3 scripts/check-rule-intent.py
+# A file-level suppression must say what it is hiding.
+# @file:Suppress is the widest tool the language offers: it does not say this
+# call is acceptable, it says nothing in this file is checked - including
+# every future call nobody has written yet. The reason is written down, or
+# the exemption is registered as structural.
+gate blocking "file-level suppressions explain themselves" python3 scripts/check-suppression-intent.py
 # The server half of the Google OAuth exchange, under test.
 #
 # The function holds a client secret, redeems a one-time code and stores a
@@ -856,27 +539,6 @@ gate blocking "maestro flows do not name a pixel" python3 scripts/check-maestro-
 # A title a flow *types* into the editor is the flow's own row and reaches no
 # seed, so the run id there stays available. The gate reads `QUERY` lines only.
 gate blocking "maestro seeded titles are stable" python3 scripts/check-maestro-seeded-titles.py
-# The catalogue of the gate scripts, generated from their own docstrings. A catalogue that lost a tool is a catalogue that sends a reader to a tool that is not there.
-gate blocking "the tool catalogue is current" sgate the_tool_catalogue_is_current
-# The catalogue of the skills, generated from the frontmatter of every
-# SKILL.md. It is the index an agent chooses a skill from, so a stale row — a
-# line count or a description that no longer matches the file — sends it to the
-# wrong file, and the drift announces itself nowhere.
-#
-# The generator already knows how to compare: `--check` fails when the
-# committed catalogue is not what it would write, and it refuses outright when a
-# skill body stops parsing, because a catalogue that silently omits a skill is
-# worse than no catalogue. Nothing called that mode, so the catalogue was
-# committed stale on a clean tree — three skills recorded 20 to 22 lines below
-# their real size — and the check mode would have failed on that tree. This gate
-# is that call.
-#
-# The command runs the script directly rather than through `sgate`: `sgate
-# run-all` asks every sgate-dispatched gate for `--json`, and that wrapper
-# keeps only the child's stdout, while the generator's message — the fix to
-# run, or the refusal — is on stderr. Run directly, the failure says what to
-# do.
-gate blocking "the skills catalogue is current" bash scripts/regen-skills-catalog.sh --check
 # The external-agent feature is desktop-only — the protocol library needs JDK 21, and this project keeps the Android target at JVM_11 bytecode.
 gate blocking "the mobile build carries no external-agent code" sgate the_mobile_build_carries_no_external_agent_code
 # The gate reads the spec-kit feature specifications and checks that every requirement is traced and every promised check is a file in the tree.

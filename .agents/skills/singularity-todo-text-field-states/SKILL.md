@@ -117,8 +117,9 @@ The named transformations live in
 | `recurrenceIntervalTransformation()` | drops non-digits, keeps at most two digits, rewrites the field with them, and rejects the edit unless the result is a whole number of at least one | `drops=non-digit; limit=2; rewrite; rejects=edit; min=1` |
 | `dayOfMonthTransformation()` | drops non-digits, keeps at most two digits, rewrites the field with them, and rejects the edit unless the result is between 1 and 31 | `drops=non-digit; limit=2; rewrite; rejects=edit; range=1..31` |
 
-**This table is checked.** `scripts/check-text-field-transformations-table.py`
-reads it and compares it with `TextFieldTransformations.kt`: a transformation
+**This table is checked.** `TextFieldShapeConventionTest` and
+`TextFieldRewriteContractTest` read it through `SkillTables.kt` and compare it
+with `TextFieldTransformations.kt`: a transformation
 the code declares and the table does not name fails the gate, a row that names
 a transformation the code does not declare fails it, and the third column —
 the facts the code enforces — is derived from the source and compared with what

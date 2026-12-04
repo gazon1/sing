@@ -56,8 +56,7 @@ TOKEN_RE = re.compile(r'\b(\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)+)\b')
 #: (`openspec/changes/archive/2026-10-20-<slug>/`), so a path into the corpus
 #: looks like a dated ADR slug and is not one. A citation of a decision is a
 #: slug that stands on its own; a path into a directory of changes is a
-#: pointer to a change, and the gate that checks those is
-#: `check-review-verdicts.py`.
+#: pointer to a change, and nothing here resolves one.
 CHANGE_PATH_RE = re.compile(r'openspec/changes/\S*')
 
 # Files an agent actually reads. Kept explicit so adding a doc source is a decision.

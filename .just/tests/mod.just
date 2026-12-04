@@ -489,14 +489,13 @@ docs-audit:
     exit $status
 
 [group('docs')]
-[doc('Re-generate docs that are auto-derived from the tree (SKILLS-CATALOG, DIGEST)')]
+[doc('Re-generate docs that are auto-derived from the tree (DIGEST)')]
 [working-directory(justfile_directory())]
 docs-regen:
     #!/bin/bash
     set -euo pipefail
-    ./scripts/regen-skills-catalog.sh
     python3 scripts/refresh-decisions-digest.py
-    echo "docs-regen: regenerated SKILLS-CATALOG.md, DIGEST.md and DIGEST-full.md"
+    echo "docs-regen: regenerated DIGEST.md and DIGEST-full.md"
 
 [group('tests')]
 [doc('Run the agent workflow evals (agent behaviour regression)')]

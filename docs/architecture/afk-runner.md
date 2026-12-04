@@ -169,13 +169,12 @@ A change directory under `openspec/changes/` needs two more files in the pull re
 
 | File | What | Where |
 |---|---|---|
-| `.specify/issues/<slug>.yaml` | the registry entry, pointing back at the change **by slug** | `scripts/check-issue-registry.py:28-35` |
-| `.specify/reviews/<slug>.md` | the verdict file, with `pr:` naming **this** pull request and `documents:` carrying the digest | `scripts/check-review-verdicts.py:19-29` |
+| `.specify/issues/<slug>.yaml` | the registry entry, pointing back at the change **by slug** | review |
+| `.specify/reviews/<slug>.md` | the verdict file, with `pr:` naming **this** pull request and `documents:` carrying the digest | `scripts/ci/check-agent-review.py:313-354` |
 
-The `documents:` digest is computed by `scripts/check-review-verdicts.py --digest <slug>` — the same
-implementation the gate uses, so the recorded value and the checked value cannot disagree. The
-review gate checks the pointer too: a change whose contract the pull request moves must carry a
-verdict naming that pull request (`scripts/ci/check-agent-review.py:313-354`).
+The `documents:` digest names the contract the change moves. The review check reads the verdict's
+pointer too: a change whose contract the pull request moves must carry a verdict naming that
+pull request (`scripts/ci/check-agent-review.py:313-354`).
 
 A bug fix, a docs change and a test-only change need none of this — but the runner has to decide
 which kind of change it is making.

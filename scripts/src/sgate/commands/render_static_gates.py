@@ -3,9 +3,8 @@
 The shell registry used to be written by hand: 32 ``gate <mode> "<name>"
 <command>`` lines, each next to the prose that explains it, while
 ``sgate.commands._registry.GATES`` carried the same names and modes. Two
-declarations of one fact, and ``scripts/check-gate-registries.py`` existed to
-compare them — a check that proves two copies agree instead of removing the
-second copy.
+declarations of one fact, and a check that proved two copies agree stood in
+for removing the second copy.
 
 This command is the removal. The declarations live in
 ``sgate.gate_manifest.PLACEMENTS``; the region of ``scripts/ci/static-gates.sh``
@@ -115,7 +114,7 @@ def render_static_gates(check: bool, write: bool, emit_json: bool) -> None:
                 {"status": "current", "passed": True, "path": str(STATIC_GATES_SH)}
             ))
         else:
-            logger.info("the shell registry is current")
+            logger.info("the shell registry matches the manifest")
         raise SystemExit(CLEAN)
 
     try:

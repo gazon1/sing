@@ -8,6 +8,7 @@ import org.junit.jupiter.api.extension.TestExecutionExceptionHandler
 import org.junit.jupiter.api.extension.TestWatcher
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.TimeoutException
 
 /**
  * JUnit Jupiter [TestWatcher] + [TestExecutionExceptionHandler] that captures a coroutine
@@ -39,17 +40,13 @@ class CoroutinesTimeoutExtension :
         context: ExtensionContext,
         throwable: Throwable,
     ) {
-        // Only act on timeout exceptions — pass everything else through unchanged.
-        if (!isTimeoutException(throwable)) throw throwable
-
-        val testClass = context.requiredTestClass.simpleName
-        runCatching {
+        captureTimeoutDump(throwable) {
+            val testClass = context.requiredTestClass.simpleName
             val diagnosticsDir = File(buildDirPath, "diagnostics/$testClass")
             diagnosticsDir.mkdirs()
             val dumpFile = File(diagnosticsDir, "coroutines-timeout.txt")
             dumpFile.writeText(buildCoroutinesDump(testClass))
         }
-        throw throwable
     }
 
     private fun buildCoroutinesDump(testClass: String): String =
@@ -79,12 +76,27 @@ class CoroutinesTimeoutExtension :
                 appendLine("coroutines debug agent is not attached")
             }
         }
+}
 
-    private fun isTimeoutException(t: Throwable): Boolean {
-        val msg = t.message ?: return false
-        val name = t::class.simpleName ?: return false
-        return name.contains("Timeout", ignoreCase = true) ||
-            msg.contains("timed out", ignoreCase = true) ||
-            msg.contains("timeout", ignoreCase = true)
-    }
+/**
+ * Writes the coroutine dump when the failure is a timeout, and rethrows the original
+ * failure either way.
+ *
+ * Jupiter reports a timeout as [TimeoutException] — the engine's
+ * `TimeoutExceptionFactory` builds exactly that class, in the same-thread mode and in
+ * the separate-thread mode alike — so the type is the contract and the message is not:
+ * a failure that merely mentions a timeout in its text is not a timeout. The cause is
+ * checked once because a wrapper around the timeout would otherwise hide it.
+ *
+ * The dump is best-effort: a failure to write it must never replace the failure the
+ * test actually had. Split out of the JUnit callback so the classification and the
+ * rethrow can be tested without an [ExtensionContext].
+ */
+internal fun captureTimeoutDump(
+    throwable: Throwable,
+    writeDump: () -> Unit,
+) {
+    if (throwable !is TimeoutException && throwable.cause !is TimeoutException) throw throwable
+    runCatching { writeDump() }
+    throw throwable
 }

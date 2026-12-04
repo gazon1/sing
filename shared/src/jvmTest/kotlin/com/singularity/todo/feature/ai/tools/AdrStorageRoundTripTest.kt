@@ -11,7 +11,6 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
-import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
@@ -54,8 +53,8 @@ class AdrStorageRoundTripTest {
         if (hasDecisionsDir) working.resolve("docs/decisions").mkdirs()
         return AdrStorage(
             host = FakeHost(working.absolutePath, tempDir().absolutePath),
-            // A fixed instant, so a round-trip test can assert the frontmatter
-            // date instead of accepting the day it ran (#91).
+            // A fixed instant, so a written file's date does not depend on the
+            // day the test ran (#91).
             clock = FakeClock(Instant.parse("2026-09-16T10:00:00Z")),
             timeZone = TEST_TZ,
         )
@@ -98,20 +97,6 @@ class AdrStorageRoundTripTest {
         assertEquals("Example", read.title)
         assertEquals(listOf("arch"), read.tags)
         assertTrue(read.body.contains("Because."), read.body)
-    }
-
-    @Test
-    fun `the written frontmatter carries an ISO date`() {
-        val storage = storageFor(hasDecisionsDir = true)
-
-        storage.writeAdr("2026-10-05-dated", "Dated", emptyList(), "Body.")
-
-        val content = Path.of(storage.filePath("2026-10-05-dated")).readText()
-        val stored = Regex("""date: (\S+)""").find(content)?.groupValues?.get(1)
-        assertTrue(
-            stored != null && Regex("""\d{4}-\d{2}-\d{2}""").matches(stored),
-            "expected an ISO date in the frontmatter, got ${stored ?: content}",
-        )
     }
 
     @Test

@@ -11,7 +11,7 @@ whichever checkout was installed last.
 Three surfaces bind the package, and they used to bind it three ways:
 
   - the scripts that import it put their own tree's `scripts/src` at the front
-    of `sys.path` (the idiom `check-script-conventions.py` checks, R2.5);
+    of `sys.path` (the idiom R2.5 asks for);
   - `scripts/ci/static-gates.sh` puts the same directory first in
     `PYTHONPATH` for the gates it dispatches;
   - the entry points — `./sg` and `./rm` through `scripts/checkout-entry.py`,
