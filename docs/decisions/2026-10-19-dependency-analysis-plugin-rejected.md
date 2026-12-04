@@ -3,7 +3,7 @@ title: "The autonomousapps dependency-analysis plugin cannot see a KMP module, s
 date: 2026-10-19
 status: superseded
 tags: ["tooling", "gradle", "kotlin-multiplatform", "dependencies", "gates"]
-superseded-by: 2026-12-04-the-dependency-analysis-plugin-is-measured-and-the-custom-scanner-stays
+superseded-by: 2026-12-04-the-dependency-usage-gate-is-removed
 ---
 
 ## Context
