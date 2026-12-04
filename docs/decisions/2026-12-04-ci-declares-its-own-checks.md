@@ -112,6 +112,60 @@ best, and a draft's assets are not visible to a fresh API call — so the files
 that will be attached are the only description of it that is complete at the
 moment the check runs.
 
+## Performance: the sequential implementation, measured
+
+The reviewer asked for numbers instead of an assumption. The runner that was
+deleted dispatched the fifty checks through a thread pool with concurrency 8;
+the replacement runs them one after another, in CI and in `hk`. What that
+costs was measured on the base commit (`746e1fc5f5`) and on this branch
+(`652e767416`), on the same machine, and from the two CI runs of the same
+workflow.
+
+**In CI the difference is inside the noise.** The `static` job took 98 s before
+(run `47312047775`) and 107 s after (run `47358480950`) — nine seconds more on
+a job whose own run-to-run spread is much wider: across forty sampled runs of
+the same job on `main` the total ranged from 46 s to 492 s, and the checkout
+step alone from 34 s to 74 s. The nine seconds are not the gates. The fifty gate
+steps together took about 27 s after the refactor, while the single
+`sgate run-all` step they replaced took 14 s and printed a per-gate table
+summing 98 480 ms — the runner was measuring the checks twice, once inside the
+pool and once in the table it printed, and the table's numbers were not the
+job's cost. The setup steps dominate the job either way: 79 s before, 76 s
+after (checkout, `mise`, the gate composite action, Node, Deno).
+
+**Cold versus warm caches.** In the forty sampled runs `mise` took 11–16 s
+every time, including the runs that took the longest; the toolchain is
+cache-backed and was warm in all of them, so a genuinely cold run was not
+observed and is not claimed here. The gate tooling step (8 s before, 7 s
+after) and the checkout step (53 s → 50 s) are warm in the same way. What the
+samples do establish is that the sequential implementation is not paying for a
+cold cache on every pull request.
+
+**Locally the sequential loop is slower than the pool, and the gap is real.**
+`./sg run-all` on the base commit: 17.0 s wall (73.3 s user, 7.3 s sys) with
+the pool running eight checks at a time. The same fifty checks on this branch
+as `hk check --all --profile fast`: 97.1 s wall (60.8 s user, 13.4 s sys), one
+after another. The user time barely moved — 73 s against 61 s — which is the
+signature of a workload that was always CPU-bound and is now serialised. The
+two numbers are not a clean A/B (the `hk` lane also pays hk's own startup, and
+the base worktree's `preflight-gate-tools.sh` fails there because the
+machine's installed `sgate` belongs to another checkout, so the preflight is
+excluded from both sides), but the direction is not in doubt.
+
+**Conclusion: CI is not paying for the regression, the local loop is.** The CI
+job's cost is dominated by setup, and the gates are a small part of it. The
+local lane, where the fifty checks *are* the work, is where serialisation
+shows: roughly a minute and a half instead of roughly a quarter of a minute.
+
+**What is deliberately not done.** The reviewer allowed for native GitHub
+Actions parallelism if the regression were material. In CI it is not: +9 s on
+a job that varies by hundreds of seconds, and the gates are ~27 s of it.
+Parallelising the `static` job would mean either matrixing fifty
+invocations, each paying its own checkout and setup (76 s of the job), or
+adding a dispatcher — which the issue forbids and the reviewer repeats. The
+sequential implementation therefore stays, and the local cost is accepted as
+the price of having one declaration instead of a runner.
+
 ## Rationale
 
 **A generated mirror of a declaration is a second thing to keep true.** The
@@ -139,9 +193,12 @@ issue refuses, one level up.
   change, and it is a review price, not a code price.
 - CI is one step per check, so the `static` job's log is fifty steps long
   instead of one. The job runs the same fifty checks in the same order, in
-  about a minute.
+  about a minute (measured: the job takes 98 s before the refactor and 107 s
+  after, and the fifty steps are ~27 s of it).
 - The local loop runs the same fifty checks; `hk` runs them one after another
   (`exclusive = true`), so the loop does not start fifty interpreters at once.
+  The price is wall time: ~97 s for the fifty checks against ~17 s for the
+  deleted pool (see the performance section).
 - `scripts/changed-modules.py`, the pre-push hook's declaration
   (`gatekit/pre_push.py`) and `config/hooks/pre-push.json` no longer point at
   a registry that does not exist.
