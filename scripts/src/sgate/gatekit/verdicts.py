@@ -6,9 +6,6 @@ questions:
   * `scripts/ci/check-agent-review.py` asks whether a **pull request** carries
     a review — the comment on the pull request, opened by the marker and
     carrying a verdict;
-  * `scripts/check-review-verdicts.py` asks whether every **change** carries a
-    verdict — the file `.specify/reviews/<slug>.md`, with the commit the
-    review was made against and the digest of the contract it speaks for.
 
 The two verdicts have different scopes and different lives, and this module
 keeps the parts they share in one place, so that the two gates cannot drift
@@ -113,8 +110,7 @@ def verdict_of(fields: dict[str, str]) -> str | None:
     """The verdict a verdict file states, or `None`.
 
     A file states one verdict. A file that states none, or states a word that
-    is not a verdict, states nothing — and `scripts/check-review-verdicts.py`
-    is the gate that says so.
+    is not a verdict, states nothing.
     """
     stated = fields.get('verdict', '').strip().lower()
     return stated if stated in VERDICTS else None
@@ -288,7 +284,7 @@ def read_verdict_file(path: pathlib.Path) -> dict[str, str]:
 def baseline_slugs(baseline_path: pathlib.Path) -> set[str]:
     """The changes the rule does not ask a verdict file of.
 
-    The list is the one `scripts/check-review-verdicts.py` keeps: the changes
+    The list is the one the review-verdict rule keeps: the changes
     that predate the rule. It only shrinks, and an entry in it is an edit a
     reviewer can see.
     """

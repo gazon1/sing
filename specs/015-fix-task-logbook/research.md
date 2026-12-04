@@ -175,9 +175,9 @@ KDoc `watchForTask` переписывается с «via wikilinks» на «att
 **Decision**: работа живёт в `specs/015-fix-task-logbook/` + ADR; каталога
 `openspec/changes/<slug>/` не создаём.
 
-**Rationale**: конституция относит bug fixes к случаям без OpenSpec; гейты
-(`check-issue-registry.py`, `check-review-verdicts.py`) проверяют только существующие каталоги
-`openspec/changes/` и новых не требуют.
+**Rationale**: конституция относит bug fixes к случаям без OpenSpec; проверки реестра
+задач и ревью-вердиктов смотрят только существующие каталоги `openspec/changes/`
+и новых не требуют.
 
 **Alternatives considered**: завести OpenSpec-изменение «на всякий случай» — лишняя церемония
 и ревью-вердикт, который никто не просил.

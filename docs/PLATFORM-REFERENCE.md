@@ -11,13 +11,14 @@ stays in `AGENTS.md` and in `openspec/config.yaml`, because that is the part an
 agent must not get wrong. The inventory below is what to read when *adding* a
 port, which is not every task.
 
-Nothing here is generated, but the ports table **is** checked:
-`scripts/check-platform-reference-ports.py` reads the table below and compares it
-with the code — a port the platform modules bind and the table does not name
-fails the gate, a row that names a port the code does not bind fails it, and an
-implementation a row attributes to a platform has to exist in that platform's
-source set. The table says which of its rows the gate checks: the fourth column
-is `checked` or `prose`.
+Nothing here is generated. The ports table below is a human index over the seam
+registry, and the registry is what the build checks: `PlatformSeamGuardTest`
+holds `shared/src/jvmTest/resources/platform-seams.tsv` against the code — a port
+the platform modules bind and the registry does not name fails the build, a row
+that names a port the code does not bind fails it too, and an implementation a
+row attributes to a platform has to exist in that platform's source set. The
+fourth column of the table below says which of its rows the registry checks:
+`checked` or `prose`.
 
 The rest of this document — the time helpers, the factory functions, the
 navigation seams — is prose. No gate checks it, and the sections say so.

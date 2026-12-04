@@ -452,6 +452,11 @@ kotlin {
             // Architecture boundary tests (ArchitectureTest) — structural assertions
             // over commonMain sources, enforced as part of the regular test run.
             implementation(libs.konsist)
+            // The Kotlin PSI (compiler-embeddable) — the Koin guard reads the SYNTAX TREE
+            // of the test sources, not their text. Konsist already brings this jar onto
+            // the runtime classpath; it is declared here because the guard names PSI
+            // types, and a transitive runtime dependency cannot be compiled against.
+            implementation(libs.kotlin.compiler.embeddable)
             // kotlinx-coroutines-debug for coroutine dump on failure (FailureContextExtension).
             implementation(libs.kotlinx.coroutines.debug)
             // The preview fetcher's rules — redirects to a private address, oversized
@@ -672,7 +677,8 @@ tasks.withType<Test>().configureEach {
         // Jupiter parallel execution — classes run concurrently, methods within a class
         // also run concurrently by default (ExecutionMode.CONCURRENT).
         // Class-level parallelism is safe because:
-        //   - forkEvery=1 isolates Koin global state between classes
+        //   - no test touches the process-global Koin context, so no class needs its
+        //     own JVM to keep a global apart (see NoGlobalKoinInJvmTestsTest)
         //   - MutableStateFlow in fakes handles concurrent StateFlow reads/writes
         //   - Room databases are opened per-class via @BeforeEach (see FakeDatabaseFactory)
         systemProperty("junit.jupiter.execution.parallel.enabled", "true")
@@ -770,8 +776,8 @@ tasks.withType<Test>().configureEach {
 // Per-class JVM forking is disabled (forkEvery = 0).
 //
 // It used to be 1 for three reasons, all of which no longer hold:
-//   - Koin global state: cleaned up per class by KoinIsolationExtension
-//     (stopKoin() in @AfterAll).
+//   - Koin global state: no test uses it any more — every test builds its own
+//     koinApplication graph, and NoGlobalKoinInJvmTestsTest rejects a global call.
 //   - BackgroundFailureHandler: now a value, not process-wide mutable state.
 //   - FileSystemContract temp paths: unique via RUN_ID (UUID) + atomic counter.
 //
@@ -792,8 +798,8 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
     // manifest is a convention, not a copy in one module.
 
     // Published so `ForkEveryIsolationTest` can assert the invariant instead of trusting a
-    // comment here. Per-class forking is now off; Koin state is cleaned up per class by
-    // KoinIsolationExtension.
+    // comment here. Per-class forking is now off; there is no process-global Koin state
+    // left for it to isolate.
     systemProperty("jvmTest.forkEvery", forkEvery.toString())
 
     // mergeReruns=true: retry attempts (when -Dretry.maxAttempts > 1 is passed) merge
@@ -808,11 +814,11 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
     if (!archTask) {
         filter { excludeTestsMatching("$archPackage.*") }
     }
-    // Forks in parallel, still one JVM per class. `forkEvery = 1` is what isolates
+    // Forks in parallel, each JVM reused across classes. `forkEvery = 1` used to isolate
     // KoinPlatform state between classes; it costs a JVM start per class, and at
     // 190 classes that was 7m58s of which the tests themselves were a fraction.
-    // Parallel forks keep the isolation exactly — each fork is still its own
-    // process, re-created per class — and only overlap the startup cost.
+    // Parallel forks overlap the startup cost — each fork is still its own
+    // process — and nothing needs the per-class process any more.
     //
     // Scaled to the machine AND capped by the budget: CI runners have 2-4 cores,
     // and four forks there oversubscribe rather than speed anything up. Half the

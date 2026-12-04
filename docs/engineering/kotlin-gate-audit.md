@@ -107,7 +107,7 @@ checking anything.
 |---|---|---|---|
 | `KotlinText.kt` (193 стр.) | Лексер Kotlin: `stripComments`, `stripCode`, `matchingBrace`, `firstCodeBrace`, `blockBody`, `lineDepths` | 14 файлов | Да — `scripts/src/scanners/source_text.py` реализует те же шесть функций. **Но это не дубль, а контракт:** общая таблица фикстур `config/test-fixtures/kotlin-brace-matching.txt` + `ClassBodyScannerAgreementTest`/`KotlinTextFixtureTest` + `RunnableTestFixtureTest` держат две реализации в согласии |
 | `RunnableTestMember.kt` | «Должен ли JUnit исполнить этот класс?» | `ClassBodyScannerAgreementTest`, `RunnableTestFixtureTest`, `TestTagCoverageTest` | Да — `scripts/src/scanners/test_classes.py::has_runnable_test`. Та же схема: общая таблица `config/test-fixtures/runnable-test-members.txt` |
-| `SkillTables.kt` | Чтение таблиц SKILL.md (text-field shape, rewrite contract) | `TextFieldRewriteContractTest`, `TextFieldShapeConventionTest` | Нет — `check-skill-drift.py` проверяет экспортируемую поверхность тула, а не эти таблицы |
+| `SkillTables.kt` | Чтение таблиц SKILL.md (text-field shape, rewrite contract) | `TextFieldRewriteContractTest`, `TextFieldShapeConventionTest` | Нет — `scripts/tests/test_render_adr_tools_section.py` проверяет экспортируемую поверхность тула, а не эти таблицы |
 | `SourceScan.kt` | Обход дерева исходников commonMain | `CrossProfileReadRegistryTest`, `DroppedResultIsReportedTest`, `ScopedReadQueryIsolationTest`, `SyncedWriteEnqueuesTest` | Нет |
 | `TextFieldShapeScan.kt` | Вывод формы текстового поля из импортов | `TextFieldRewriteContractTest`, `TextFieldShapeConventionTest` | Нет |
 
@@ -481,8 +481,8 @@ without reading this document:
 | Профиль-изоляция записи | `ScopedWriteQueryIsolationTest.kt` | `scripts/check-sync-allowlist-regenerated.py` | **Не дубль.** Python проверяет, что сид allowlist'а совпадает с контрактом; Kotlin — что каждый `UPDATE`/`DELETE` скоуплен. Разные вопросы |
 | Неиспользуемые поверхности | `PlatformSeamGuardTest.kt` | `scripts/find-unwired-surfaces.py` | **Не дубль, но пересекаются.** Python ищет orphan-биндинги вообще; Kotlin — что каждый зарегистрированный seam реально связан на обеих платформах. Python-гейт про Kotlin-классы seam'ов не знает (`find-unwired-surfaces.py` упоминает seam только в комментариях) |
 | Теги `@Tag` присутствуют | `TestTagCoverageTest.kt` | `scripts/check-test-runs.py` | **Не дубль.** Python считает, сколько тестов выполнилось; Kotlin требует, чтобы каждый класс был помечен и каждое значение выбиралось CI |
-| Конвенции скриптов | `SharedHarnessConventionsTest.kt` | `scripts/check-script-conventions.py` | **Не дубль.** Python — по `scripts/**`; Kotlin — по `shared/src/{jvmTest,commonTest}`. Разные корпуса |
-| Скилл-дрейф | `SkillTables.kt` + `TextFieldShapeConventionTest.kt` | `scripts/check-skill-drift.py` | **Не дубль.** Python проверяет экспортируемую поверхность тула против ADR; Kotlin читает две конкретные таблицы SKILL.md |
+| Конвенции скриптов | `SharedHarnessConventionsTest.kt` | — | **Не дубль.** Python-проверка `check-script-conventions.py` удалена в #3350; Kotlin — по `shared/src/{jvmTest,commonTest}` |
+| Скилл-дрейф | `SkillTables.kt` + `TextFieldShapeConventionTest.kt` | `scripts/tests/test_render_adr_tools_section.py` | **Не дубль.** Python проверяет экспортируемую поверхность тула против ADR; Kotlin читает две конкретные таблицы SKILL.md |
 | ADR-ссылки | 22 файла без ссылки (F11) | `scripts/check-adr-references.py` | **Дыра в покрытии.** Python сканирует `docs/**`, `.agents/skills/**`, `openspec/**`, `config/**` — Kotlin-исходники не сканируются |
 | Мёртвые ссылки в исходниках | `CrossUserWriteRegistryTest.kt:50` (F7) | `scripts/check-doc-dead-refs.py` | **Дыра в покрытии.** `PATH_RE` требует backticks (`scripts/check-doc-dead-refs.py:176-178`), а путь в Kotlin лежит в строке сообщения об ошибке, без backticks |
 
@@ -554,11 +554,11 @@ Python-гейт ищет orphan-биндинги вообще, по всему D
 
 **«`SharedHarnessConventionsTest` дублирует `check-script-conventions.py`» — отклонено.**
 Первый — по `shared/src/{jvmTest,commonTest}/**`, второй — по `scripts/**`.
-Пересечения корпусов нет.
+Пересечения корпусов нет. Скрипт Python удалён в #3350 — вопрос снят сам собой.
 
 **«`SkillTables.kt` дублирует `check-skill-drift.py`» — отклонено.**
 Python проверяет, что экспортируемая поверхность тула совпадает с ADR
-(`scripts/check-skill-drift.py:257`). Kotlin читает две конкретные таблицы SKILL.md —
+(`scripts/tests/test_render_adr_tools_section.py`). Kotlin читает две конкретные таблицы SKILL.md —
 shape-классификацию текстовых полей и контракты перезаписи. Разные вопросы.
 
 **«Вложенные комментарии ломают `ArchitectureTest`» — отклонено как находка.**

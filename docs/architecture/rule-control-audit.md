@@ -211,9 +211,9 @@ scope. Of the 12:
 
 | Script | Status |
 |---|---|
-| `scripts/check-detekt-registrations.sh`, `check-doc-dead-refs.py`, `check-doc-links.sh`, `check-flaky-tests.py`, `check-room-schema-integrity.py`, `check-script-conventions.py`, `check-selectable-text-coverage.py`, `check-skill-drift.py`, `check-test-runs.py`, `check-test-task-inputs.py` | registered gates with a control or a stated exemption — e.g. `check-selectable-text-coverage.py` is exempt with `SelectableTextConventionTest.kt` named as its proving (`_registry.py:951-962`) |
-| `scripts/check-gate-wiring.py` | exempt with a reason (`_registry.py:956`) |
-| `scripts/check-openspec-stale.py` | has a control (`_registry.py:879`) but **no `GateSpec`** — the control proves a script that no registered gate runs |
+| `scripts/check-detekt-registrations.sh`, `check-doc-dead-refs.py`, `check-doc-links.sh`, `check-flaky-tests.py`, `check-room-schema-integrity.py`, `check-selectable-text-coverage.py`, `check-test-runs.py`, `check-test-task-inputs.py` | registered gates with a control or a stated exemption — e.g. `check-selectable-text-coverage.py` is exempt with `SelectableTextConventionTest.kt` named as its proving (`_registry.py:1522`) |
+| `scripts/check-gate-wiring.py` | exempt with a reason (`_registry.py:1534`) |
+| `scripts/check-openspec-stale.py` | has a control (`_registry.py:1196`) but **no `GateSpec`** — the control proves a script that no registered gate runs |
 | `scripts/check_adr_status.py` | no control, no `GateSpec` (see §4b) |
 
 So one skill-documented rule (`check-openspec-stale.py`) has a control for a script that
@@ -255,7 +255,8 @@ put the derivation in the gate. New gate `scripts/check-arch-rule-controls.py`:
 | 9 | **Migration order:** register the 26 Type-C rules with their current state (`no-control`) plus a `tracked_by` note, then land fixtures for the top 5. A registry that starts empty and fails CI is a change nobody merges; one that starts populated and ratchets down is one that gets merged. |
 
 **Do not** build this on the skill tables (`.agents/skills/**/SKILL.md`): those are outputs,
-kept in sync by `check-skill-drift.py`. The source of truth for *which rules exist* is the
+written by generators (`scripts/gen-detekt-rule-table.py`,
+`scripts/render-adr-tools-section.py`). The source of truth for *which rules exist* is the
 test source set.
 
 ## 7. Limitations of this audit

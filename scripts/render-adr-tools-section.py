@@ -21,7 +21,7 @@ described — the README numbers this repository already guards with
     python3 scripts/render-adr-tools-section.py            # rewrite the blocks
     python3 scripts/render-adr-tools-section.py --check    # report drift, write nothing
 
-`scripts/check-skill-drift.py` is the gate; it calls `--check` and prints the diff.
+Call it with `--check` to report drift and print the diff.
 
 Where the facts come from
 -------------------------
@@ -83,9 +83,9 @@ FLAG_END = "<!-- END GENERATED: tool-flags -->"
 # One of the two is no longer a skill. `singularity-todo-mcp-server` moved to
 # `docs/architecture/mcp-server.md` on 2026-10-15 because it described the state of the
 # code rather than a procedure, and this tuple points at wherever it now lives. That is
-# the seam that matters: `check-skill-drift.py` iterates THIS tuple, so a path that is
+# the seam that matters: the renderer iterates THIS tuple, so a path that is
 # wrong here is invisible there. Deleting an entry would be worse than leaving it stale —
-# the gate would keep passing while checking one document instead of two, and report
+# the check would keep passing while checking one document instead of two, and report
 # "OK — 1 document(s)" without anyone reading the number. The count is asserted by
 # `test_render_targets_two_documents_and_both_exist`.
 DOCUMENTS = (
@@ -94,7 +94,7 @@ DOCUMENTS = (
 )
 
 # Retained under the historical name: it is imported as `renderer.SKILLS` by
-# check-skill-drift.py and by its own tests. Renaming it here would break those callers
+# its own tests. Renaming it here would break those callers
 # to make a name accurate, which is the wrong trade.
 SKILLS = DOCUMENTS
 

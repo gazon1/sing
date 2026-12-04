@@ -53,7 +53,7 @@ import click
 # The sgate package lives in this checkout's own `scripts/src`, and the answer
 # this script takes from it — the environment a gate must read the repository
 # in — is about this checkout. The bootstrap puts that root on the path before
-# the import, the way `scripts/check-hook-gates.py` does: an import that
+# the import, the way every script that imports the package does: an import that
 # happens first is already bound to another tree's package under the same name.
 _scripts_src = str(pathlib.Path(__file__).resolve().parent / 'src')
 if _scripts_src not in sys.path:
@@ -130,7 +130,7 @@ def problems() -> list[str]:
             "config and leaves the shared one alone.",
         )
 
-    # The shape of the value is check-hooks-path.py's business: that the path
+    # The shape of the value is this gate's business: that the path
     # is relative and names the tracked directory. What this gate asks is the
     # other question — whether the path leads to hooks that actually exist.
     # A path that leads nowhere is a gate that reports success because

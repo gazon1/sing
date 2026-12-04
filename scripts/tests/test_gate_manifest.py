@@ -4,8 +4,8 @@ Run with: python3 -m unittest discover -s scripts/tests
 
 The gates used to be declared twice: once in `_registry.GATES` (name, mode,
 dispatch) and once in `scripts/ci/static-gates.sh` (name, mode, command) — with
-`check-gate-registries.py` comparing the two so that the drift was visible
-rather than impossible. The shell file is now rendered from one table, and these
+a checker comparing the two so that the drift was visible rather than
+impossible. The shell file is now rendered from one table, and these
 tests pin what the rendering must satisfy:
 
 - every registered gate is placed, and every placement names a real gate;

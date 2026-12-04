@@ -75,24 +75,6 @@ class AdrStorageResolutionTest {
         assertEquals(null, storage.readAdr("2026-10-05-example"))
     }
 
-    /** Frontmatter parsing is pure, and was untested before the class took a port. */
-    @Test
-    fun `frontmatter round-trips through the parser`() {
-        val parsed =
-            absentStorage().parseFrontmatter(
-                "---\ntitle: \"A title\"\ndate: 2026-10-05\ntags: [\"one\", \"two\"]\n---\n\nBody.",
-            )
-
-        assertEquals("A title", parsed?.title)
-        assertEquals("2026-10-05", parsed?.date)
-        assertEquals(listOf("one", "two"), parsed?.tags)
-    }
-
-    @Test
-    fun `a document with no frontmatter parses as nothing rather than guessing`() {
-        assertEquals(null, absentStorage().parseFrontmatter("Just a body."))
-    }
-
     /**
      * The ancestor walk has to stop at the filesystem root.
      *

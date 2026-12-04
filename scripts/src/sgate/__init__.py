@@ -6,10 +6,8 @@ of them written by hand is a list that loses a module, and the one this
 docstring used to carry had been missing `gatekit`, `controls`,
 `gate_manifest`, `models` and `gate_reachability` for weeks.
 
-Two places hold the inventory instead, and both read it from the files:
+One place holds the inventory, and it reads it from the files:
 
-  * `docs/tools/catalog.md` — what every module of the package is for,
-    rendered by `python3 scripts/check-tools-catalog.py --write`;
   * `scripts/tests/test_sgate_module_inventory.py` — that every module
     imports, and that no module is shadowed by a package of the same name.
 

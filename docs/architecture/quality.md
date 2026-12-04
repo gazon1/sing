@@ -1,11 +1,11 @@
 # Quality rules
 
 > **Reference, not a procedure.** This describes the thresholds and rules this
-> repository actually enforces. `scripts/check-quality-thresholds.py` reads the
-> table below and compares every stated value with `config/detekt/detekt.yml`
-> and with the default configuration the pinned detekt ships, so a value that
-> drifts is a finding rather than a sentence nobody checks. A change to a
-> threshold still updates this file in the same commit.
+> repository actually enforces. The values below are the ones
+> `config/detekt/detekt.yml` and `config/detekt/detekt-rules-module.yml`
+> declare, so a change to a threshold updates this file and that file in the
+> same commit. Nothing reads this page: it is a reference, and a reviewer reads
+> it.
 
 ## The thresholds this repository uses
 

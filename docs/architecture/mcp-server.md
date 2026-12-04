@@ -711,10 +711,12 @@ reads.
 This section used to show a `TOOL_ANNOTATIONS` map that no longer existed anywhere, keyed
 by names like `tasks.create` that no tool uses, and listing tools the toolbox does not have
 (`tasks.complete`, `tasks.restore`, `tags.assign`, `notes.list`). An agent reading it would
-have called tools that do not exist — the same defect the catalogue carried, one level down.
+have called tools that do not exist — the same defect the tool catalogue carried, one level
+down.
 
 The catalogue's `adr` domain is checked against the tool classes by
-`scripts/check-skill-drift.py`, so a row that stops being true is caught by the build.
+`scripts/tests/test_render_adr_tools_section.py`, so a row that stops being true is caught by
+the build.
 
 ### The surface is also read from the compiler
 
