@@ -297,5 +297,5 @@ val verifyDependencyBoundary =
 //
 // So it runs where the loop already runs such checks: as its own step in `hk.pkl` (the
 // `mvi:dependencyBoundary` entry) and as part of `:mvi`'s checks in `scripts/changed-modules.py`.
-// `println`-style report tasks in this repository — `:shared:printResolvedArtifacts` — are wired
+// `println`-style report tasks in this repository — `:shared:exportDependencyUsageResolution` — are wired
 // the same way for the same reason.

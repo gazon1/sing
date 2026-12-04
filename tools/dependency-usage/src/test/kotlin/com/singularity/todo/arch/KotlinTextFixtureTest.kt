@@ -37,9 +37,9 @@ import kotlin.test.assertTrue
 class KotlinTextFixtureTest {
     private val repoRoot: File =
         File(
-            System.getProperty("commonMain.root")
-                ?: error("commonMain.root is not set — see shared/build.gradle.kts"),
-        ).parentFile.parentFile.parentFile.parentFile
+            System.getProperty("repoRoot")
+                ?: error("repoRoot is not set — see tools/dependency-usage/build.gradle.kts"),
+        )
 
     private val fixtureFile = File(repoRoot, "config/test-fixtures/kotlin-brace-matching.txt")
 

@@ -110,6 +110,7 @@ SOURCE_ROOTS = [
     "mvi-consumer/src",
     "pro/src",
     "tools/unwritten-properties/src",
+    "tools/dependency-usage/src",
 ]
 
 # ── Comment stripping ───────────────────────────────────────────────────────

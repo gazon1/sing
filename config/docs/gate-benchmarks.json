@@ -20,7 +20,7 @@
     "cpus": 16,
     "javaHome": "/usr/lib/jvm/java-25-openjdk",
     "os": "Linux",
-    "python": "3.12.15"
+    "python": "3.14.8"
   },
   "gates": {
     "GitHub workflows are valid": {
@@ -48,9 +48,9 @@
       ]
     },
     "declared dependencies are used": {
-      "medianMs": 8528,
+      "medianMs": 16006,
       "samples": [
-        8528
+        16006
       ]
     },
     "doc dead refs": {
@@ -150,7 +150,7 @@
       ]
     }
   },
-  "recordedAt": "2026-11-03T15:13:39Z",
+  "recordedAt": "2026-12-04T17:09:43Z",
   "schemaVersion": 1,
   "steps": {
     "adr-cli:detekt": {

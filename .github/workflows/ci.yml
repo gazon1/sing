@@ -355,13 +355,8 @@ jobs:
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
-      # The gate script imports the gate package, so the venv has to exist before
-      # it runs.
-      - name: Set up gate tooling
-        uses: ./.github/actions/setup-python-tools
-
       - name: Declared dependencies are used
-        run: python3 scripts/check-dependency-usage.py
+        run: ./gradlew :tools:dependency-usage:verifyDependencyUsage
 
   # One Gradle invocation => one JVM start, one configuration phase, and the
   # tests run ONCE. The previous shape ran jvmTest twice (this job and
@@ -979,6 +974,7 @@ jobs:
             :mvi-consumer:jvmTest \
             :mvi-consumer:testAndroidHostTest \
             :tools:unwritten-properties:test \
+            :tools:dependency-usage:test \
             -Ptest.population="$TEST_POPULATION" \
             -Pcoverage.enabled=false \
             -Dsingularity.test.steps=true -Dsingularity.test.a11y=fail \

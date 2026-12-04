@@ -2,7 +2,7 @@
 #
 # Each line is `group:artifact` — a dependency this project declares itself,
 # whose artifact resolves, and whose package roots no import in its source sets
-# reaches. See scripts/check-dependency-usage.py for how that is measured.
+# reaches. See :tools:dependency-usage for how that is measured.
 #
 # This list exists so the gate can be ON while the debt is worked off, which is
 # the point: #205 measured that the naive prefix heuristic reports 45 unused

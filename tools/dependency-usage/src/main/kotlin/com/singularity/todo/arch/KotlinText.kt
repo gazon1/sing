@@ -50,6 +50,13 @@ package com.singularity.todo.arch
  * because a guard that compares an implementation with itself cannot fail. It is
  * a test double, not a third lexer in production use.
  *
+ * ## Where it lives
+ *
+ * In `:tools:dependency-usage`, because the dependency-usage gate needs it: the
+ * gate reads Kotlin sources to find what imports what, and prose that names a
+ * package is not a use of it. The architecture tests of `:shared` reach it
+ * from there — a second copy would be the thing this file exists to prevent.
+ *
  * ## The rules it follows
  *
  * - **A raw string wins over a plain one.** The three-quote form is matched
@@ -77,7 +84,7 @@ package com.singularity.todo.arch
  *   result has the same length as the input and an offset in the result still
  *   points at the same place in the source.
  */
-internal object KotlinText {
+object KotlinText {
     private const val TRIPLE = "\"\"\""
 
     /** The template opener, `${`. */

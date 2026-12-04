@@ -409,6 +409,7 @@ TASKS: ModuleChecks = ModuleChecks({
         ':detekt-rules:detekt',
     ],
     'tools:unwritten-properties': [':tools:unwritten-properties:test'],
+    'tools:dependency-usage': [':tools:dependency-usage:test'],
     'import-cli': [':import-cli:test', ':import-cli:detekt'],
 })
 
@@ -525,6 +526,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'mcp-server': [':mcp-server:compileKotlin', ':mcp-server:compileTestKotlin'],
     'androidApp': [':androidApp:compileDebugKotlin'],
     'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],
+    'tools:dependency-usage': [':tools:dependency-usage:compileKotlin', ':tools:dependency-usage:compileTestKotlin'],
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
     'pro': [],
 }

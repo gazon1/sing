@@ -283,8 +283,12 @@ _REGISTERED: tuple[GateSpec, ...] = (
     GateSpec(
         name="declared dependencies are used",
         mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-dependency-usage.py"),
+        # A Gradle run: the gate asks the build which files each configuration
+        # resolved and reads the archives for the packages they contribute. The
+        # resolution is the Dependency Resolution API, and the comparison lives
+        # in `:tools:dependency-usage`.
+        cmd_type=CmdType.PATH,
+        path_cmd=("./gw", ":tools:dependency-usage:verifyDependencyUsage"),
     ),
     GateSpec(
         name="room schema integrity",

@@ -63,7 +63,7 @@ change that moves neither Kotlin nor rules, and four for a change in
 
 <!-- BEGIN GENERATED: sgate gate-costs -->
 
-Recorded on 2026-11-03T15:13:39Z — cpus=16, javaHome=/usr/lib/jvm/java-25-openjdk, os=Linux, python=3.12.15.
+Recorded on 2026-12-04T17:09:43Z — cpus=16, javaHome=/usr/lib/jvm/java-25-openjdk, os=Linux, python=3.14.8.
 
 | What | Median |
 |------|--------|
@@ -87,7 +87,7 @@ Recorded on 2026-11-03T15:13:39Z — cpus=16, javaHome=/usr/lib/jvm/java-25-open
 | Gate: YAML is structurally valid | 4.0 s |
 | Gate: adr references are valid | 558 ms |
 | Gate: coverage holes did not grow | 1.4 s |
-| Gate: declared dependencies are used | 8.5 s |
+| Gate: declared dependencies are used | 16.0 s |
 | Gate: doc dead refs | 1.6 s |
 | Gate: doc links | 573 ms |
 | Gate: maestro flow catalogue is current | 880 ms |

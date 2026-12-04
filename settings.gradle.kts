@@ -416,7 +416,17 @@ kover {
     // is tooling, not application code, so it is excluded from the scope —
     // and its own suite still runs (`scripts/changed-modules.py` maps the
     // module to `:import-cli:test`).
-    skipProjects(":detekt-rules", ":adr-cli", ":tools:unwritten-properties", ":import-cli")
+    // `:tools:dependency-usage` is the dependency-usage gate: it reads the
+    // tree and it is not application code. Its own suite still runs
+    // (`scripts/changed-modules.py` maps the module to
+    // `:tools:dependency-usage:test`).
+    skipProjects(
+        ":detekt-rules",
+        ":adr-cli",
+        ":tools:unwritten-properties",
+        ":tools:dependency-usage",
+        ":import-cli",
+    )
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
     }
@@ -498,6 +508,9 @@ include(":detekt-rules")
 // A KSP processor, its own module: a detekt rule is handed one file at a
 // time and this question spans files. Not yet applied to :shared.
 include(":tools:unwritten-properties")
+// The dependency-usage gate: the analysis of what the project declares against
+// what it uses, and the one Kotlin lexer it reads the sources with.
+include(":tools:dependency-usage")
 
 // The source-available `pro` catalogue (FSL-1.1-ALv2, see LICENSE.pro).
 //
