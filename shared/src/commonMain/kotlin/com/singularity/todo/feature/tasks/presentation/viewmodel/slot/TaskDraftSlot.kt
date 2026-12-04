@@ -489,8 +489,11 @@ class TaskDraftSlot(
     /**
      * The values one write carries.
      *
-     * Two writes of the same values are the same write: the one the navigation asked
-     * for and the one the disposal asked for.
+     * The values alone do not tell a write from another one: the write also carries
+     * the edit it was made for (see [WriteRecord.generation]). Two writes of the same
+     * values *for the same edit* are the same write: the one the navigation asked for
+     * and the one the disposal asked for. The same values for a *new* edit are a new
+     * write, and that write is made.
      */
     private data class DraftValues(val title: String, val description: String)
 
