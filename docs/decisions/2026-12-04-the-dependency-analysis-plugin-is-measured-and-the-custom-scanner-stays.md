@@ -1,9 +1,10 @@
 ---
 title: "The dependency-analysis plugin is measured on this toolchain, and the custom scanner stays as the one implementation"
 date: 2026-12-04
-status: accepted
+status: superseded
 tags: ["tooling", "gradle", "kotlin-multiplatform", "dependencies", "gates"]
 supersedes: 2026-10-19-dependency-analysis-plugin-rejected
+superseded-by: 2026-12-04-the-dependency-usage-gate-resolves-through-the-gradle-api
 issue: "#3353"
 ---
 
