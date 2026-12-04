@@ -281,7 +281,10 @@ one record of the write it started. Four rules hold that together:
   whether it landed, and every caller that awaits the write sees that outcome — never a
   second write's outcome, never a guess. A write that was refused does not count as
   written: the next flush tries again, because the disposal is the last chance the edit
-  has.
+  has. The debounce does *not* try a refused value again — the user was told, and a
+  second attempt would only tell them twice. "The same value" means the same *edit*,
+  not the same text: words typed again after a refusal are a new edit, and they are
+  written.
 - **Several observers may watch one write.** The navigation that awaits it, the disposal
   that ignores it, and the debounce that wakes up afterwards are three observers of the
   same write, not three writers. The record is what tells them apart.

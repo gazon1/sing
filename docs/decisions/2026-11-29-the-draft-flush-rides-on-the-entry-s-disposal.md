@@ -80,7 +80,11 @@ queue, so a flush that was delayed cannot land after the edit that came after it
 The flush's two writes (title and description) are issued inside one write, so they
 cannot interleave with another write of the same task either.
 
-**The debounced writes stay on the screen's scope.** An ordinary edit that
+**The debounced writes stay on the screen's scope.** *(Superseded on 2026-12-04:
+the debounced write rides the writer's scope too. The teardown that flushes the draft is
+one of the callers of that write, and a write on the screen's scope would be cancelled by
+the very disposal that asks for it — see
+`2026-12-01-the-bridged-text-field-flushes-on-demand.md`.)* An ordinary edit that
 nobody is waiting for is cancelled with the screen that typed it — that is the
 truth about it. Only the flush's write outlives the screen.
 

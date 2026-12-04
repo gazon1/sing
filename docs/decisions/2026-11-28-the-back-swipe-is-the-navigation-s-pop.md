@@ -252,6 +252,9 @@ screen alone.
   would be cancelled with it.
 - The debounced writes of an ordinary edit stay on the screen's scope, so they are
   cancelled with the screen that typed them; only the flush's write outlives it.
+  *(Superseded on 2026-12-04: the debounced write rides the writer's scope too — see
+  `2026-11-29-the-draft-flush-rides-on-the-entry-s-disposal.md` and
+  `2026-12-01-the-bridged-text-field-flushes-on-demand.md`.)*
 - A flush that changes both fields of a task in a series keeps both: the two
   series writes are serialised, so the second one reads what the first one wrote.
   `FlushKeepsBothFieldsTest` holds this — the repository's read of the series is
