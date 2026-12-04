@@ -55,13 +55,13 @@ jobs:
       # minutes.
       population: ${{ steps.population.outputs.TEST_POPULATION }}
       # Whether the GATE CORPUS changed. The `scripts` filter above does NOT
-      # cover `config/**`, and the corpus is what the gate tooling job reads: the
-      # gates' own declarations and the configuration they read.
+      # cover `config/**`, and the corpus is what the tooling reads: the scripts
+      # themselves, the configuration they read, the workflow that runs them and
+      # the hook that runs them.
       #
       # This is a NEW filter rather than a wider `scripts` one, because
-      # `scripts` also decides whether the `static` job runs at all — widening
-      # it would change a gate's trigger, and this change is about the gate
-      # tooling job's condition, not about which gates run.
+      # `scripts` also covers `docs/**`, which the corpus does not: the two
+      # answer two different questions, and the static lane waits for both.
       gates: ${{ steps.filter.outputs.gates }}
       # Whether the RELEASE SNAPSHOT changed. The release bookkeeping check
       # reads one committed file, so it is worth running exactly when that file
@@ -202,11 +202,17 @@ jobs:
       # `actions: read`. Without it the cache restore is refused and the gate
       # that resolves the build runs against a cold Gradle home again.
       actions: read
-    # Run when scripts/docs changed, or when anything changed on main (always), or on
-    # workflow_dispatch (manual trigger).
+    # Run when scripts/docs changed, or when the corpus changed, or when anything
+    # changed on main (always), or on workflow_dispatch (manual trigger).
+    #
+    # The corpus is `scripts/**`, `config/**`, `.github/**`, `.githooks/**`. The
+    # checks below read the configuration as well as the scripts, and the
+    # tooling's own tests read the same files — so a change to the configuration
+    # has to reach this lane, and the `scripts` filter does not cover it.
     if: >
       (
         needs.changes.outputs.scripts == 'true'
+        || needs.changes.outputs.gates == 'true'
         || needs.changes.outputs.all == 'true'
         || github.ref == 'refs/heads/main'
         || github.event_name == 'workflow_dispatch'
@@ -280,6 +286,26 @@ jobs:
       # annotation step reads the repository's own JUnit reader.)
       - name: Preflight environment check
         uses: ./.github/actions/setup-repo-tools
+
+      # The tooling's own tests.
+      #
+      # The scripts under `scripts/` are tools this repository runs on itself:
+      # the checks below, the pre-push hook, the release bookkeeping. A tool
+      # that broke and still answers is the worst kind of broken, and the only
+      # proof is a test.
+      #
+      # Standard unittest discovery — the same command `hk.pkl` runs locally
+      # (`python3 -m unittest discover -s scripts/tests`). No bespoke runner and
+      # no JUnit report: the step log is the report, and it names the failing
+      # test. The `meta: Gate tooling` job that used to run them had a second
+      # copy of this Python setup, a JDK and a Maestro engine for a suite that
+      # needs none of them.
+      #
+      # No toolchain here either: the test that needs Gradle arms itself by name
+      # and skips when the engine is not there (`hk.pkl` sets it, because the
+      # hook has a warm daemon).
+      - name: the tooling's own tests
+        run: python3 -m unittest discover -s scripts/tests
 
       - uses: actions/setup-node@v6
         with:
@@ -480,109 +506,6 @@ jobs:
 
       - name: Declared dependencies are used
         run: python3 scripts/check-dependency-usage.py
-
-  # One Gradle invocation => one JVM start, one configuration phase, and the
-  # tests run ONCE. The previous shape ran jvmTest twice (this job and
-  # slow-tests), once more inside koverReport, and mcp-server:test twice (here
-  # and in its own job).
-  #
-  # This job is deliberately NOT split further. Three couplings inside the old
-  # monolith made a six-leaf split produce a green run that measured the wrong
-  # thing, and it was withdrawn for that reason — see
-  # docs/decisions/2026-10-05-ci-checks-run-in-parallel.md. What is here respects
-  # all three: the run stamp, the count and coverage floors, and the flake
-  # comparison all read results this same job produced, so they stay together.
-  # The gate tooling, on its own job.
-  #
-  # This check is about the gates, not about the app: it runs the gate
-  # scripts' own unit tests. They used to sit in the `tests` job, behind 40
-  # minutes of Gradle, where they added nothing to the wall time of the job
-  # that matters — they ran *after* it. On their own job they run in parallel
-  # with the JVM tests, so a broken gate is red while the app's own tests are
-  # still running.
-  meta:
-    name: Gate tooling
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    needs: [changes]
-    env:
-      # Same source as `e2e.yml`: the repository variable, with the pinned
-      # default. The installer step below refuses to run without it.
-      MAESTRO_VERSION: ${{ vars.MAESTRO_VERSION || '2.10.0' }}
-    # The gate scripts' own unit tests answer one question: does the corpus of
-    # the gates still work? The corpus is `scripts/**`, `config/**`,
-    # `.github/**`, `.githooks/**` — and `needs.changes.outputs.gates` is
-    # exactly that question, already answered by the job that has nothing
-    # else to do.
-    #
-    # The condition used to also ask `all`, and `all` is every path: the job
-    # ran on every pull request, including the ones that changed no gate
-    # script, and paid 303 s for a corpus nothing had touched.
-    #
-    # The trunk and a manual run still prove the corpus: the trunk is where
-    # the corpus lands, and a manual run is a request to see everything.
-    if: >
-      (
-        needs.changes.outputs.gates == 'true'
-        || github.ref == 'refs/heads/main'
-        || github.event_name == 'workflow_dispatch'
-      )
-    steps:
-      - id: checkout
-        uses: actions/checkout@v7
-
-      # Same action as the other jobs, one reason: the checks import `sgate`,
-      # which the action installs.
-      - name: Set up gate tooling
-        uses: ./.github/actions/setup-python-tools
-
-      # The Maestro engine, because the gate tests drive the runner the way a
-      # run does — and the runner refuses to start when the engine is not on
-      # PATH.
-      #
-      # Without the engine here, the job measured the runner's absence instead
-      # of the runner's behaviour: 24 failures and 2 errors, every one of them
-      # the same missing binary. The engine is installed the way `e2e.yml`
-      # installs it — pinned, and with a JDK the CLI can rely on.
-      - uses: actions/setup-java@v6
-        with:
-          java-version: 21
-          distribution: zulu
-
-      - name: Install Maestro (pinned)
-        run: |
-          : "${MAESTRO_VERSION:?set the repository variable MAESTRO_VERSION}"
-          MAESTRO_VERSION="$MAESTRO_VERSION" bash -c "$(curl -fsSL https://get.maestro.mobile.dev)"
-          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
-
-      # The gate scripts' own unit tests: the regression tests for the gate
-      # scripts themselves.
-      #
-      # The runner writes a JUnit XML report, and the report is uploaded as an
-      # artifact: the rule this repository already wrote down for the Kotlin
-      # tests is that the cause of a failed test is in the artifact and not in
-      # the step log — and a step log that says "FAILED (failures=1)" among
-      # thousands of assertions says nothing about which one.
-      - name: Gate scripts' own unit tests
-        run: >-
-          python3 scripts/run-gate-tests.py
-          --junit-xml build/diagnostics/gate-tests/junit.xml
-
-      - name: Upload gate test results
-        # `always()`: a cancelled gate run is still a gate run, and its JUnit
-        # report says which checks had already passed when it was called off.
-        if: ${{ always() && steps.checkout.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: gate-junit-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/diagnostics/gate-tests/*.xml
-          # `warn`, not `error`: this upload runs under `always()`, so a job
-          # cancelled before the gate tests wrote their report would fail here
-          # for the want of a file — and the cancellation would be reported as
-          # a failure of the upload instead of as the cancellation it was.
-          # The absence of the report is recorded in the evidence.
-          if-no-files-found: warn
-          retention-days: 7
 
   # ── The detekt job ───────────────────────────────────────────────────────
   #
@@ -826,6 +749,18 @@ jobs:
             echo "running: $command -Pcoverage.enabled=false"
             eval "$command -Pcoverage.enabled=false"
           done < selection.txt
+
+  # One Gradle invocation => one JVM start, one configuration phase, and the
+  # tests run ONCE. The previous shape ran jvmTest twice (this job and
+  # slow-tests), once more inside koverReport, and mcp-server:test twice (here
+  # and in its own job).
+  #
+  # This job is deliberately NOT split further. Three couplings inside the old
+  # monolith made a six-leaf split produce a green run that measured the wrong
+  # thing, and it was withdrawn for that reason — see
+  # docs/decisions/2026-10-05-ci-checks-run-in-parallel.md. What is here respects
+  # all three: the run stamp, the count and coverage floors, and the flake
+  # comparison all read results this same job produced, so they stay together.
 
   tests:
     name: JVM tests
@@ -1812,7 +1747,7 @@ jobs:
   # neutral. The assertion is load-bearing too: a failed leaf leaves its siblings
   # `skipped`, so checking only for "no failures" would pass on a skipped job.
   #
-  # Needs [static, meta, tests, android, changes, agent-review]. When a PR touches only scripts/:
+  # Needs [static, tests, android, changes, agent-review]. When a PR touches only scripts/:
   # - static runs (scripts changed), tests/android are skipped by their if: condition.
   # - ci-gate still runs (always()) and waits for static + changes to complete.
   # - The success check below allows skipped (tests/android) as valid outcomes.
@@ -1839,14 +1774,13 @@ jobs:
   ci-gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [static, meta, tests, android, changes, agent-review, quick, detekt, publish-allure]
+    needs: [static, tests, android, changes, agent-review, quick, detekt, publish-allure]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: All required jobs succeeded
         env:
           STATIC: ${{ needs.static.result }}
-          META: ${{ needs.meta.result }}
           TESTS: ${{ needs.tests.result }}
           ANDROID: ${{ needs.android.result }}
           CHANGES: ${{ needs.changes.result }}
@@ -1855,11 +1789,11 @@ jobs:
           DETEKT: ${{ needs.detekt.result }}
           ALLURE: ${{ needs.publish-allure.result }}
         run: |
-          echo "job results: $STATIC $META $TESTS $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT"
+          echo "job results: $STATIC $TESTS $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT"
           echo "allure publication: $ALLURE"
           # static must pass; tests/android may be skipped (path-filtered).
           # A skipped job has result "skipped" — not a failure.
-          for r in $STATIC $META $TESTS $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT; do
+          for r in $STATIC $TESTS $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT; do
             case "$r" in
               success|skipped) ;;
               *) echo "FAILED: $r"; exit 1 ;;

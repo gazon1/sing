@@ -1,14 +1,17 @@
-"""Unit tests for `scripts/run-gate-tests.py` — the report the gate tests leave.
+"""Unit tests for `scripts/run-gate-tests.py` — the report the ratchet reads.
 
 Run with: python3 -m unittest discover -s scripts/tests
 
-The gate scripts' own tests run in CI as a step of a job, and a step's console
-is a bad place for a failure: the repository's own rule is that the cause of a
-failed test is in an artifact and not in the step log. These tests pin that the
-runner writes a report a reader can open, and that the report says what the
-console says — including the cases the console reports in ways the report has
-to carry too: a sub-test that failed, a class that could not be set up, a
-skipped test, and a module that does not import.
+The runner is the pre-push hook's tool: it runs the test modules the push
+touches and writes a JUnit XML report of the run, because
+`scripts/pre-push-ratchet.py` has to know which TESTS failed to compare them
+with the base tree. These tests pin that the runner writes a report that says
+what the console says — including the cases the console reports in ways the
+report has to carry too: a sub-test that failed, a class that could not be set
+up, a skipped test, and a module that does not import.
+
+CI runs the same tests with standard discovery and needs no report: a step
+log names the failing test on the line above its traceback.
 """
 
 import importlib.util

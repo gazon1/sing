@@ -1,27 +1,24 @@
 #!/usr/bin/env python3
-# no-sgate: this script runs the gate scripts' own tests and writes a report.
-# It is not a gate — nothing about the tree it sits in is judged by it. The
-# gate scripts' own tests are what judge them.
-"""run-gate-tests.py — the gate scripts' own tests, and a report a reader can open.
+# no-sgate: this script runs the tooling's own tests and writes the report the
+# pre-push ratchet reads. It is not a gate — nothing about the tree it sits in
+# is judged by it. The tests are what judge the tooling.
+"""run-gate-tests.py — the tooling's own tests, and the report the ratchet reads.
 
-What went wrong
----------------
-The gate scripts have their own unit tests — the regression tests for the
-registry, the manifest and the verdict format. They
-run in the `Gate tooling` job of `ci.yml`, and until now they ran as a plain
-`python3 -m unittest discover`: the console of the job step.
+Who runs it
+-----------
+The pre-push hook, and the pre-push hook alone. It runs the test modules the
+push touches — `--module` — in the tree that is being pushed, and it writes a
+JUnit XML report of the run. The report is not for a reader: it is for
+`scripts/pre-push-ratchet.py`, which compares the failing TESTS of the pushed
+tree with the failing tests of the base tree, one by one. A console cannot
+answer that question — it says which test failed, but not which test of the
+pushed tree is new.
 
-A console is a bad place for a failure. The Kotlin tests of this repository
-publish their JUnit XML as an artifact, and the rule that the repository
-already wrote down for them is that *the cause of a failed test is in the
-artifact and not in the step log* — the step log prints the first lines of a
-stacktrace, and the text that explains the failure is somewhere else. The
-gate scripts' own tests had the opposite shape: their whole explanation was
-in a step log that nobody opens, and a red `Gate tooling` job said only that
-something among thousands of assertions was wrong.
-
-So the gate scripts' tests leave a report too — the same JUnit XML shape the
-Kotlin tests leave, in the same artifact convention, read by the same tools.
+CI runs the same tests with standard discovery — `python3 -m unittest discover
+-s scripts/tests`, the command `hk.pkl` runs locally — as a step of the
+`static` job. There is no report on that side: a step log names the failing
+test on the line above its traceback, which is the whole answer a CI step
+needs.
 
 What this script does
 ---------------------
@@ -33,9 +30,9 @@ a sub-test produced. The exit code is the one `unittest` would have returned:
 zero when everything passed, five when no test ran at all, one otherwise.
 
 A test module that cannot be imported is a failure of that module and not the
-end of the run: the report is written anyway, because the report is the reason
-the job publishes an artifact, and the case where the report is missing is
-exactly the case where somebody needs it.
+end of the run: the report is written anyway, because the report is what the
+ratchet reads, and the case where the report is missing is exactly the case
+where somebody needs it.
 
 What this script binds, and what it does not
 --------------------------------------------
@@ -62,9 +59,9 @@ A run of named modules
 that calls this runner judges the change that is being pushed, and a change
 that touches two test modules is judged by those two: a failure in a module
 the change does not touch is upstream's debt, and the suite as a whole is
-CI's — the `Gate tooling` job runs every module. The whole suite stays the
-default of this runner, because the report the runner leaves is about the
-whole suite, and CI is the place that judges it.
+CI's — CI runs every module, with standard discovery. The whole suite stays
+the default of this runner, because the report the runner leaves is about the
+whole suite.
 
 Usage:
     python3 scripts/run-gate-tests.py
