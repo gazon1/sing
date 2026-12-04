@@ -125,7 +125,9 @@ workflow.
 (run `47312047775`) and 107 s after (run `47358480950`) — nine seconds more on
 a job whose own run-to-run spread is much wider: across forty sampled runs of
 the same job on `main` the total ranged from 46 s to 492 s, and the checkout
-step alone from 34 s to 74 s. The nine seconds are not the gates. The fifty gate
+step alone from 34 s to 74 s. A third run of this branch, on the final
+docs-only commit (run `47360646213`), took 130 s — the same spread, from a
+change that touched no gate. The nine seconds are not the gates. The fifty gate
 steps together took about 27 s after the refactor, while the single
 `sgate run-all` step they replaced took 14 s and printed a per-gate table
 summing 98 480 ms — the runner was measuring the checks twice, once inside the
