@@ -1316,6 +1316,24 @@ private class FakeTaskDao(
         return 1
     }
 
+    /**
+     * The children of a task that is gone lose their link to it: the real table
+     * carries no foreign key and no cascade, so the link would point at nothing.
+     */
+    override suspend fun clearParentLinksForUser(
+        parentId: String,
+        userId: String,
+    ): Int {
+        val children = store.value.values.filter { it.userId == userId && it.parentTaskId == parentId }
+        val childIds = children.map { it.id }.toSet()
+        store.update { map ->
+            map.mapValues { (id, row) ->
+                if (id in childIds) row.copy(parentTaskId = null) else row
+            }
+        }
+        return children.size
+    }
+
     override suspend fun deleteTagRefsForUser(userId: String): Int {
         val owned =
             store.value.values

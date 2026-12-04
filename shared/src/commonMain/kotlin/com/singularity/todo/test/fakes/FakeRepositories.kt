@@ -989,6 +989,11 @@ internal class InMemoryTaskDao(private val clock: Clock = FakeClock()) : TaskDao
         userId: String,
     ): Int = error("not implemented")
 
+    override suspend fun clearParentLinksForUser(
+        parentId: String,
+        userId: String,
+    ): Int = error("not implemented")
+
     override suspend fun deleteTagRefsForUser(userId: String): Int = error("not implemented")
 
     override suspend fun deleteDependenciesForUser(userId: String): Int = error("not implemented")

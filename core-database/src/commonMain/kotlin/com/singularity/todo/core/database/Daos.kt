@@ -980,6 +980,22 @@ interface TaskLifecycleQueries {
     ): Int
 
     /**
+     * Detaches the children of a task that is gone.
+     *
+     * The tasks table carries no foreign key and no cascade: a child that keeps
+     * its link to a task that is not there any more points at nothing, and a
+     * dangling parent id hides the child from every list that asks for top-level
+     * tasks. So the link is taken away when the parent goes.
+     *
+     * @return the number of rows detached.
+     */
+    @Query("UPDATE tasks SET parent_task_id = NULL WHERE parent_task_id = :parentId AND user_id = :userId")
+    suspend fun clearParentLinksForUser(
+        parentId: String,
+        userId: String,
+    ): Int
+
+    /**
      * Removes the tag cross-references of every task owned by [userId].
      *
      * The references live in their own table and carry no owner column, so

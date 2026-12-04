@@ -137,12 +137,6 @@ class BackupImporter(
                 runTransaction {
                     var merged = migrated
                     val ownerId = options.ownerId ?: options.ownerUserId
-                    // Every task id this restore will write, base and changes
-                    // together: a parent link is resolved against all of them, so
-                    // a change may name a parent the base wrote.
-                    val knownTaskIds =
-                        (migrated.tasks + decodedChanges.flatMap { it.tasks })
-                            .mapTo(HashSet()) { it.id }
                     val existing =
                         if (options.keepExistingRows) {
                             existingRows(
@@ -154,12 +148,33 @@ class BackupImporter(
                             null
                         }
                     planChainExclusions(migrated, decodedChanges, existing, kept)
-                    // The tasks this restore writes, not the tasks the chain
-                    // carries: a task the plan leaves out is not written, and a
-                    // child that keeps a link to it points at a task that is
-                    // not there. A dangling parent id hides the child from
-                    // every list that asks for top-level tasks.
-                    val writtenTaskIds = knownTaskIds - kept.excludedTasks()
+                    // The tasks that are still there when the chain has run.
+                    //
+                    // A parent link is resolved against the tasks the restore
+                    // leaves behind, not against the tasks the chain carries: a
+                    // task the chain takes out is not there any more, and a child
+                    // that keeps a link to it points at a task that is not there.
+                    // The tasks table carries no foreign key and no cascade, so
+                    // nothing takes such a link back.
+                    //
+                    // The set is the state of the whole chain, not the state of
+                    // one payload: a removal in a later payload takes a task out
+                    // of the base as well, and the base's children are written
+                    // before that removal is seen.
+                    //
+                    // A task the plan leaves out is not written either, so it is
+                    // not in the set: a child that keeps a link to it points at a
+                    // task that is not there. A dangling parent id hides the
+                    // child from every list that asks for top-level tasks.
+                    //
+                    // A restore that keeps the rows the account holds drops the
+                    // removals whole — it was asked to leave what is there
+                    // alone — so nothing is taken out of the set there.
+                    val survivingIds =
+                        survivingTaskIds(
+                            payloads = listOf(migrated) + decodedChanges,
+                            removalsApply = existing == null,
+                        ) - kept.excludedTasks()
                     val outcome =
                         applyPayload(
                             migrated,
@@ -167,7 +182,7 @@ class BackupImporter(
                             ownerId,
                             now,
                             read.attachments,
-                            writtenTaskIds,
+                            survivingIds,
                             existing,
                             kept,
                         )
@@ -178,7 +193,7 @@ class BackupImporter(
                             ownerId,
                             now,
                             emptyMap(),
-                            writtenTaskIds,
+                            survivingIds,
                             existing,
                             kept,
                         )
@@ -251,7 +266,7 @@ class BackupImporter(
         ownerId: UserId?,
         now: Long,
         attachmentBytes: Map<String, ByteArray>,
-        knownTaskIds: Set<String>,
+        survivingIds: Set<String>,
         existing: BackupExistingRows?,
         kept: BackupKeptRows,
     ): AttachmentOutcome {
@@ -260,7 +275,7 @@ class BackupImporter(
         // one path, and what it writes is exactly what the account did not have.
         val applied = if (existing == null) payload else withoutExistingRows(payload, existing, kept)
 
-        applyRows(applied, targetUserId, now, knownTaskIds)
+        applyRows(applied, targetUserId, now, survivingIds)
         applyLinks(applied)
         applyViews(applied, targetUserId, now)
         applyGroups(applied, targetUserId, now)
@@ -281,7 +296,7 @@ class BackupImporter(
         // The removals come from `applied`, not from the payload as it arrived: a
         // restore that keeps existing rows has already dropped them, and reading
         // the original here would delete exactly the rows the person asked to keep.
-        applyRemovals(applied.removals, targetUserId, ownerId)
+        applyRemovals(applied.removals, targetUserId, ownerId, survivingIds)
 
         return attachments
     }
@@ -309,10 +324,11 @@ class BackupImporter(
         removals: Map<BackupEntityKind, List<String>>,
         userId: UserId,
         ownerId: UserId?,
+        survivingIds: Set<String>,
     ) {
         for (phase in BackupRemovalPhase.entries) {
             for (kind in phase.kinds) {
-                removals[kind]?.forEach { key -> removeRow(kind, key, userId, ownerId) }
+                removals[kind]?.forEach { key -> removeRow(kind, key, userId, ownerId, survivingIds) }
             }
         }
     }
@@ -343,6 +359,7 @@ class BackupImporter(
         key: String,
         userId: UserId,
         ownerId: UserId?,
+        survivingIds: Set<String>,
     ) {
         when (kind) {
             BackupEntityKind.TASK_TAGS -> {
@@ -401,6 +418,22 @@ class BackupImporter(
             }
 
             BackupEntityKind.TASKS -> {
+                // The children of a task that is gone lose their link to it.
+                //
+                // The tasks table carries no foreign key and no cascade, so a
+                // child that keeps its link points at a task that is not there
+                // — and a dangling parent id hides the child from every list
+                // that asks for top-level tasks. The link is taken away for the
+                // children the restore did not write too: they are the account's
+                // own rows, and the restore is what took their parent away.
+                //
+                // A task the chain takes out and writes again is there at the
+                // end, so its children keep their link: the set says which tasks
+                // are there, and the set is the same one the parent links of
+                // the rows the restore writes are resolved against.
+                if (key !in survivingIds) {
+                    taskDao.clearParentLinksForUser(key, userId.value)
+                }
                 taskDao.deleteForUser(key, userId.value)
             }
 
@@ -481,11 +514,11 @@ class BackupImporter(
         payload: BackupPayload,
         userId: UserId,
         now: Long,
-        knownTaskIds: Set<String>,
+        survivingIds: Set<String>,
     ) {
         for (task in payload.tasks) {
             taskDao.upsert(
-                task.withResolvedParent(knownTaskIds).toEntity(userId.value).copy(
+                task.withResolvedParent(survivingIds).toEntity(userId.value).copy(
                     updatedAt = now,
                     createdAt = task.createdAt,
                 ),

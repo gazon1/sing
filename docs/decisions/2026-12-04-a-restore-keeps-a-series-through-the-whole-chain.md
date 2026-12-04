@@ -33,6 +33,14 @@ came out of that:
   carry no foreign key. A task that was left out of a held series took its tag
   links and its dependency edges with it: the links of a task that is not there
   are links to nothing, and nothing in the database said so.
+- The parent link of a task was resolved against the tasks the chain carries,
+  and the chain carries more than the restore leaves behind: a removal in a
+  change takes a task out that the base wrote. The tasks table carries no
+  foreign key and no cascade, so a child that kept its link to a task the
+  chain took out was left pointing at a task that is not there — and a
+  dangling parent id hides the child from every list that asks for top-level
+  tasks. The children the account already holds are in the same case: the
+  restore is what took their parent away.
 
 The rule of the row still stands for everything else: a task that is kept
 because the account holds it keeps its own links, and the archive's links for
@@ -74,13 +82,28 @@ payload of the chain obeys that decision.
   `task_tags`, `task_dependencies` (both ends of the edge),
   `task_reminders`, `time_entries` and `checklist_items`. The rows of the
   kinds that do not hang off a task keep their own, row-level behaviour.
-- The parent link of a task that travels is resolved against the tasks the
-  restore actually writes, not against the tasks the chain carries: the ids
-  the plan leaves out are subtracted from the set of known task ids before the
-  payload is applied. A child of a task that was left out comes back as a
-  top-level task, the same way a child of a task the archive never carried
-  comes back as a top-level task. A dangling parent id would hide the child
-  from every list that asks for top-level tasks.
+- The parent link of a task that travels is resolved against the tasks
+  that are still there when the chain has run, not against the tasks the chain
+  carries. The set is folded over the whole chain, in the order the chain is
+  applied: a payload's tasks are written first and the removals of that
+  payload go after them, so a task that is taken out and written again further
+  down the chain is there at the end, and the answer keeps it. The ids the
+  plan leaves out are subtracted from that set, because a task that was left
+  out is not written either. A restore that keeps the rows the account holds
+  drops the removals whole — it was asked to leave what is there alone — so
+  nothing is taken out of the set there.
+  A child of a task that is not there comes back as a top-level task: a task
+  that was left out because its series is held, a task the archive never
+  carried, and a task the chain took out are one case. A dangling parent id
+  would hide the child from every list that asks for top-level tasks.
+- A task the chain takes out takes the children that point at it with it: the
+  link is taken away when the row goes. The children the restore writes are
+  covered by the resolution above, and the children the account already holds
+  are covered by the statement that clears the link — the restore is what took
+  their parent away, and a link to a task that is not there is a link to
+  nothing. A task the chain takes out and writes again is there at the end, so
+  its children keep their link: the set of the tasks that are there is the same
+  one the parent links are resolved against.
 
 ## Rationale
 
@@ -100,6 +123,14 @@ payload of the chain obeys that decision.
   see it, since the links are read through the tasks of the user.
 - Both ends of a dependency edge are checked: an edge that names the task
   that was left out, whichever end it is, names a task that is not there.
+- The parent link is resolved against the state of the whole chain, because a
+  removal in a change reaches back into the base: the base's children are
+  written before the change behind them is seen, and the tasks table carries
+  no foreign key and no cascade that would take such a link back.
+- The link of a child of a task that is gone is taken away, and not only for
+  the children the restore writes: the account's own children would keep a
+  link to a task that is not there, and the restore is what took the parent
+  away.
 
 ## Consequences
 
@@ -121,6 +152,16 @@ payload of the chain obeys that decision.
 - A child of a task that was left out is restored as a top-level task, not as
   the child of a task that is not there. The hierarchy the restore cannot
   prove is not restored.
+- A child of a task the chain takes out is restored as a top-level task as
+  well: the chain's removals are part of the state the parent links are
+  resolved against, and a task that is taken out and written again further
+  down the chain keeps its children.
+- A restore that keeps the rows the account holds drops the removals whole,
+  so the parent links there are resolved against the tasks the chain carries
+  without a removal — nothing is taken out of that account.
+- The restore leaves no task pointing at a task that is not there: a child of
+  a task the chain took out comes back as a top-level task, and a child the
+  account already held loses its link to a task that is gone.
 
 ## Links
 
@@ -134,6 +175,10 @@ payload of the chain obeys that decision.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupKeepExistingPlanTest.kt` —
   the plan of the whole chain, decided before the first write: a link the base
   carries for a task the change behind it leaves out.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupRemovalParentLinkTest.kt` —
+  the parent link of a child whose parent the chain takes out.
+- `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/Daos.kt` —
+  the statement that detaches the children of a task that is gone.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupKeepExistingTest.kt` —
   the rows the account holds, row by row.
 - `docs/decisions/2026-11-04-a-restore-can-keep-the-rows-the-account-has.md` —
