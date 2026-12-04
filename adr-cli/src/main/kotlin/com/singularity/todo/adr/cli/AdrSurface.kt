@@ -26,8 +26,8 @@ data class AdrMcpToolSpec(val command: String, val tool: String)
  *
  * ## Why the Python side parses this file instead of calling it
  *
- * The renderer is Python and the drift gate runs in `scripts/ci/static-gates.sh`,
- * which is specified to finish in about a minute **without a JVM**. Shelling out to a
+ * The renderer is Python and the drift gate runs as a plain step of the `static` job
+ * in `ci.yml`, which is specified to finish in about a minute **without a JVM**. Shelling out to a
  * built `singularity-adr` would make the cheapest gate in the repository the slowest,
  * and a gate that is usually skipped is a gate that is usually lying.
  *

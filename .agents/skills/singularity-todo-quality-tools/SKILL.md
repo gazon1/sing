@@ -63,14 +63,14 @@ just coverage                  # = ./gradlew koverReport
 
 ## Changing a gate
 
-**A gate is changed in one place.** `scripts/ci/static-gates.sh` is the single registry of
-every gate that needs no JVM and no build output, and both `ci.yml`'s `static` job and
-`check.sh` invoke it, so a gate cannot exist on one surface and be forgotten on the other.
-The `gate` line declares its mode, `blocking` or `advisory`; `|| true` and `set +e` on such
-a line are rejected by Part D of the meta-gate, so a gate cannot be quietly softened.
+**A gate is declared twice, by hand.** The `static` job in `.github/workflows/ci.yml`
+carries one step per gate, and `hk.pkl` carries one `exclusive = true` step per gate,
+named `gate: <name>`. Both are written out by hand — there is no registry and nothing is
+generated — so a gate that exists on one surface and is forgotten on the other is the
+defect to watch for. `check.sh` is a thin wrapper over `hk`.
 
 The rest of the CI shape — how a gate is declared, the gates that need a binary, the local
-toolchain bootstrap, the three workflows, the meta-gate's parts A–G, the two traps,
+toolchain bootstrap, the three workflows, the two traps,
 reading a red CI run, adding a new module, the troubleshooting tables and the files the
 quality tools touch — is in [`REFERENCE.md`](REFERENCE.md).
 

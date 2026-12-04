@@ -50,6 +50,7 @@ import com.singularity.todo.feature.timetracking.presentation.slot.TaskTimeSlot
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,7 +103,7 @@ class TaskDetailCoordinator(
      * place where the reminder is written.
      */
     private val sourceViewId: SavedAgendaViewId? = null,
-    crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
+    private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
     /**
      * The writer that owns the writes that must outlive this screen.
@@ -171,15 +172,21 @@ class TaskDetailCoordinator(
             // is what says an inline edit landed, so the write reports itself here
             // and not through [reportSaved].
             onSaved = { tryEmit(TaskDetailUiEvent.SavedPulse) },
+            // The write a pop asks for lands after this screen is gone, so its failure
+            // is reported to the reporter and not only to the screen.
+            crashReporter = crashReporter,
         )
 
     /**
-     * Flushes any pending debounced title/description edits before navigation.
+     * Flushes any pending debounced title/description edits before navigation, and
+     * hands back the write.
      *
      * The write goes to the writer's own scope, so it lands even though the disposal
-     * that asked for it destroys this screen.
+     * that asked for it destroys this screen. The caller that wants to know whether
+     * the edit landed awaits the returned write; the disposal, which cannot wait,
+     * ignores it.
      */
-    fun flushDraft() = draft.flush()
+    fun flushDraft(): Deferred<Result<Unit>> = draft.flush()
 
     private val entity =
         TaskEntitySlot(

@@ -1,8 +1,8 @@
 {
   "purpose": "What the pre-push hook judges, and what only CI judges. The hook is a fast local gate over the tree that is being pushed; CI is the authority over the whole tree. This file is the record of the difference.",
   "hook_scripts": {
-    "declared_in": "scripts/src/sgate/commands/_registry.py",
-    "declaration": "PRE_PUSH_STEPS in scripts/src/sgate/gatekit/pre_push.py, and PRE_PUSH_SCRIPTS derived from it in scripts/src/sgate/commands/_registry.py",
+    "declared_in": "scripts/src/sgate/gatekit/pre_push.py",
+    "declaration": "PRE_PUSH_STEPS in scripts/src/sgate/gatekit/pre_push.py, and PRE_PUSH_SCRIPTS derived from it in the same file",
     "verdict_delegate": "scripts/pre-push-verdict.py",
     "ratchet_tool": "scripts/pre-push-ratchet.py",
     "why": "one declaration serves the hook, the test fixture that drives it and this record — the hook reads the gates it runs instead of naming them, so a gate added to the declaration is a gate the hook runs, and a gate written into the hook is a gate nobody declared"
@@ -47,7 +47,7 @@
   },
   "gate_suite": {
     "judged_by_the_hook": "the test modules of the gate suite the push carries, that the pushed tree still holds — plus the modules that import a helper under `scripts/tests/` the push changes, and the modules those importers serve; run through `scripts/run-gate-tests.py --module`",
-    "judged_by_ci": "every module of the gate suite — the `Gate tooling` job runs the whole suite",
+    "judged_by_ci": "every module of the gate suite — the `static` job runs the whole suite with standard unittest discovery (`python3 -m unittest discover -s scripts/tests`)",
     "partiality": "The hook judges the test modules the push touches. CI judges every module of the suite. A failure in a module the push does not carry is upstream's debt — it is red in CI, where the whole suite runs, and it is not this push's to carry. A push that touches no test of the suite pays nothing for it. A module the push deletes or renames away is not in the tree any more, so it is not judged: a name the tree does not hold is a name the runner turns into a failed test. A module that holds no test cases is not judged either: the runner answers NO TESTS RAN, which is the absence of a measurement, not a failure of the tree."
   },
   "test_verdicts": {

@@ -45,6 +45,11 @@ rules:
   `SHA256SUMS.txt` coverage, match the assets actually attached, and its `prerelease`
   flag matches the tag.
 
+The check has since gained a second mode, `--dist`, which judges the release being
+published from the files that release is made of; it runs in the `publish` job of
+`release.yml`, and the reason it lives there rather than in the static lane is in
+ADR `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`.
+
 `release.yml` gains a second refusal next to the "tag must be on main" check: if
 `gh release view <tag>` already answers, the run stops. A draft counts — a force-moved
 tag with a release built from an earlier commit is worse than a failed build, because
@@ -71,12 +76,22 @@ itself — the part written by hand.
 
 ## Consequences
 
-- A new tag that produces no release is caught by the next gate run.
-- Publishing a release means refreshing the snapshot. That is a deliberate, visible step
-  between "tag pushed" and "release described".
-- `check-release-tags.py` has a positive control (`release-tags` in
-  `check-gate-wiring.py`'s `SCRIPT_GATES`): appending a tag that is neither released nor
-  excused must make the gate fail.
+- A new tag that produces no release is caught by the next run of the check. The
+  snapshot is refreshed by hand, and the refresh is what records the tag — so the
+  check fails on a snapshot that names a tag with no release and no excuse.
+- The check runs where the thing it judges lives. In CI it runs when the snapshot
+  itself changed (it is release bookkeeping, not an application invariant, so an
+  unrelated pull request does not depend on it); the release being published is
+  checked in `release.yml`, against the files the release is made of, in
+  `scripts/check-release-tags.py --dist`. Publishing a release therefore no
+  longer waits for a manual refresh: the release workflow judges the release it
+  is publishing, and the snapshot remains the record of what has been published.
+- The rules are covered by data, not by a wiring harness:
+  `scripts/tests/test_check_release_tags.py` plants each defect the check exists
+  to catch (a manifest that names nothing, a checksum that misses an artifact, a
+  tag with no release) and asserts that the check fires. The gate-wiring harness
+  that used to hold the positive control (`check-gate-wiring.py`) was removed
+  in `b700bf0719`.
 - The release-tag refusal in `meta` means re-running an existing tag requires deleting
   the release first. That is the intended cost: the alternative is artifacts that
   disagree with the tag they are named after.

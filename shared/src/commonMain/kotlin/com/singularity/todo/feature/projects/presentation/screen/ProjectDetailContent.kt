@@ -10,6 +10,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,6 +23,7 @@ import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.BottomSheetHost
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailIntent
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.presentation.components.ActiveSheet
@@ -93,6 +95,37 @@ fun ProjectDetailContent(
         }
     }
 
+    // The inline edits are debounced, and a user who types and navigates away in the same
+    // frame would otherwise leave the entry without its last keystroke: the debounce is a
+    // child of this screen's ViewModel, so it dies with the disposal that asked for it.
+    // The task detail screen flushes its draft the same way on dispose; the project
+    // detail drafts are the same shape (name + description) and the same loss, so the
+    // draft is written on dispose too.
+    //
+    // The write belongs to the ViewModel, not to this screen: it runs in a scope of its
+    // own so that it outlives the ViewModel's destruction, and it is the ViewModel that
+    // knows which values the last write carried — that is how the write here and the write
+    // the back button awaits do not happen twice.
+    //
+    // The hero's fields are owned text, so they take a flush handle: the handle pushes the
+    // field's current text into the ViewModel immediately (the bridge's own push lands a
+    // beat later, on the next frame), and only then does the ViewModel write its draft.
+    // That is what recovers an edit made before the bridge's first upstream push.
+    //
+    // The handle is flushed by the hero itself, in the hero's own disposal: the bridge
+    // unbinds a handle when the field leaves the composition, and this effect is registered
+    // before the Scaffold — so it is disposed *after* the hero's, when the handles are
+    // already unbound. Asking here would flush nothing. The order that makes it work is the
+    // hero's: the hero's fields are pushed into the draft first, and the draft is written
+    // here, afterwards.
+    val nameFlush = remember { TextFieldFlush() }
+    val descriptionFlush = remember { TextFieldFlush() }
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.flushDraftOnDispose()
+        }
+    }
+
     val contentState = state.value
     Scaffold(
         modifier = modifier,
@@ -100,7 +133,23 @@ fun ProjectDetailContent(
             ProjectDetailTopBar(
                 state = state,
                 actions = actions,
-                onBack = { nav.back() },
+                onBack = {
+                    // The save lands before the screen goes.
+                    //
+                    // The text lives in the field until the bridge pushes it upstream, and
+                    // the push is asynchronous — a keystroke in the same frame as the tap
+                    // is still in the field. Flush the fields into the draft first; only
+                    // then write the draft. The write outlives the screen, but a
+                    // navigation that does not wait for it leaves the user with an edit
+                    // that may or may not have been saved. Awaiting it makes the outcome
+                    // known: the screen is left when the write landed, and stays — with
+                    // the failure told to the user — when it did not.
+                    nameFlush.flush()
+                    descriptionFlush.flush()
+                    scope.launch {
+                        if (viewModel.flushDraft().isSuccess) nav.back()
+                    }
+                },
             )
         },
         bottomBar = {
@@ -146,6 +195,8 @@ fun ProjectDetailContent(
                         now = clock.now(),
                         nameSource = draftState.nameSource,
                         descriptionSource = draftState.descriptionSource,
+                        nameFlush = nameFlush,
+                        descriptionFlush = descriptionFlush,
                         actions = actions,
                     )
                     ProjectMetaChipsRow(ui = s.ui, actions = actions)

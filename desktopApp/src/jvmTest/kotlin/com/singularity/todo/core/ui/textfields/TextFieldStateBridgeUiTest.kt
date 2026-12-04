@@ -3,6 +3,8 @@ package com.singularity.todo.core.ui.textfields
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +22,7 @@ import com.singularity.todo.test.helpers.clearTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * The state-based text field and the string a ViewModel keeps, side by side.
@@ -293,6 +296,61 @@ class TextFieldStateBridgeUiTest {
             }
         }
 
+    /**
+     * The flush of a screen that writes through a static source — the task-create
+     * editor's save, the chat's send.
+     *
+     * The static upstream never rewrites, so the flush has one job: push the text the
+     * field holds. Type inside the debounce window, ask for the push, and the upstream
+     * has to hold the last text.
+     */
+    @Test
+    fun the_flush_pushes_the_text_the_field_holds_on_a_static_source() =
+        runIsolatedComposeTest {
+            val upstream = Upstream()
+            val flush = TextFieldFlush()
+            setContent { BridgeField(upstream, tag = STATIC_FIELD, flush = flush) }
+
+            awaitTag(STATIC_FIELD).performTextInput("Buy milk")
+            flush.flush()
+
+            assert(upstream.value == "Buy milk") {
+                "the flush must push what the field holds on a static source, got: ${upstream.value}"
+            }
+        }
+
+    @Test
+    fun a_flush_on_the_way_out_delivers_the_value_once() =
+        runIsolatedComposeTest {
+            val upstream = OwnedUpstream()
+            val flush = TextFieldFlush()
+            var visible by mutableStateOf(true)
+            setContent {
+                if (visible) {
+                    OwnedBridgeField(upstream, flush = flush)
+                    // The owner flushes in its own disposal, registered after the field
+                    // — the same ordering the hero uses. The bridge also flushes on the
+                    // field's disposal. The value must reach the upstream once.
+                    DisposableEffect(Unit) {
+                        onDispose { flush.flush() }
+                    }
+                }
+            }
+
+            awaitTag(FIELD).performTextInput("a")
+            waitForIdle()
+            awaitTag(FIELD).performTextInput("b")
+            visible = false
+            waitForIdle()
+
+            assert(upstream.value == "ab") {
+                "the last value must reach the upstream, got: ${upstream.value}"
+            }
+            assert(upstream.pushes == 2) {
+                "each edit is delivered once; the double disposal must not add a third, pushes: ${upstream.pushes}"
+            }
+        }
+
     @Test
     fun the_flush_does_not_push_a_value_the_upstream_already_holds() =
         runIsolatedComposeTest {
@@ -308,6 +366,38 @@ class TextFieldStateBridgeUiTest {
 
             assert(upstream.pushes == pushesAfterTheEdit) {
                 "a flush must not push what the upstream already holds, pushes: ${upstream.pushes}"
+            }
+        }
+
+    /**
+     * The flush must not push a value the upstream cleared from the outside.
+     *
+     * The window is the one between the upstream's write and the bridge's own effect:
+     * the upstream holds the new value, the field still shows the old text, and the
+     * screen writes what the field holds. A flush that pushed the field's text would
+     * hand the upstream back the value it threw away — and a ViewModel that takes the
+     * write would keep it.
+     */
+    @Test
+    fun a_flush_does_not_push_a_cleared_static_upstream() =
+        runIsolatedComposeTest {
+            val upstream = Upstream(initial = "abc")
+            val flush = TextFieldFlush()
+            setContent {
+                // The screen writes what the field holds as soon as the upstream's value
+                // changes. The effect sits outside the bridge, so it runs before the
+                // bridge's own effect has taken the new value — the window the race is in.
+                val value = upstream.value
+                LaunchedEffect(value) { flush.flush() }
+                BridgeField(upstream, tag = STATIC_FIELD, flush = flush)
+            }
+
+            waitForIdle()
+            upstream.rewrite("")
+            waitForIdle()
+
+            assert(upstream.writes.none { it == "abc" }) {
+                "the text the upstream cleared must not be pushed back to it, writes: ${upstream.writes}"
             }
         }
 
@@ -363,6 +453,9 @@ class TextFieldStateBridgeUiTest {
 
         var pushes: Int = 0
 
+        /** The texts the field wrote to this upstream, in order. */
+        val writes: MutableList<String> = mutableListOf()
+
         /**
          * The value as the field's source.
          *
@@ -416,14 +509,17 @@ class TextFieldStateBridgeUiTest {
     private fun BridgeField(
         upstream: Upstream,
         tag: String = FIELD,
+        flush: TextFieldFlush? = null,
     ) {
         val state =
             rememberBridgedTextFieldState(
                 source = upstream.source,
                 onTextChanged = { newText ->
                     upstream.pushes++
+                    upstream.writes += newText
                     upstream.rewrite(newText)
                 },
+                flush = flush,
             )
         OutlinedTextField(
             state = state,
@@ -476,6 +572,71 @@ class TextFieldStateBridgeUiTest {
             modifier = Modifier.testTag(FIELD),
         )
     }
+
+    /**
+     * A rewrite to a previously pushed value must not be undone by disposal.
+     *
+     * The field pushed A, then B; the upstream intentionally rewrites to A (a value
+     * the field once pushed). If the field leaves composition before taking the
+     * rewrite, disposal must not push B back.
+     */
+    @Test
+    fun disposal_does_not_undo_owned_rewrite_to_previously_pushed_value() =
+        runIsolatedComposeTest {
+            val upstream = OwnedUpstream("A")
+            var visible by mutableStateOf(true)
+            setContent {
+                if (visible) {
+                    OwnedBridgeField(upstream)
+                }
+            }
+
+            awaitTag(FIELD).performTextReplacement("B")
+            waitForIdle()
+            assertEquals("B", upstream.value)
+
+            upstream.rewrite("A")
+            visible = false
+            waitForIdle()
+
+            assertEquals(
+                "A",
+                upstream.value,
+                "disposal must not resend the old edit over an owned rewrite to a previously pushed value, got pushes=${upstream.pushes}",
+            )
+        }
+
+    /**
+     * Re-typing a previously pushed value after an external rewrite is a new edit.
+     *
+     * The field pushed A; upstream rewrote to B; user typed A again and flushed
+     * immediately. The new A must reach upstream, not be deduped as the old A.
+     */
+    @Test
+    fun retyping_previously_pushed_value_after_external_rewrite_is_delivered_on_flush() =
+        runIsolatedComposeTest {
+            val upstream = Upstream("A")
+            val flush = TextFieldFlush()
+            setContent { BridgeField(upstream, flush = flush) }
+
+            awaitTag(FIELD).performTextReplacement("A2")
+            waitForIdle()
+            assertEquals("A2", upstream.value)
+
+            upstream.rewrite("B")
+            waitForIdle()
+            assertTagTextEquals(FIELD, "B")
+
+            awaitTag(FIELD).performTextReplacement("A")
+            flush.flush()
+            waitForIdle()
+
+            assertEquals(
+                "A",
+                upstream.value,
+                "re-typing a previously pushed value after external rewrite must be delivered, got pushes=${upstream.writes.toList()}",
+            )
+        }
 
     private companion object {
         const val FIELD = "bridge_field"

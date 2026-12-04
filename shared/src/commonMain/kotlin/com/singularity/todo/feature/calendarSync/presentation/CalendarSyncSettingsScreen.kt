@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -30,6 +31,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.SettingsSection
 import com.singularity.todo.core.ui.components.SettingsSwitchRow
 import com.singularity.todo.core.ui.text.SelectableText
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.calendarSync.auth.GoogleAuthorization
 import com.singularity.todo.feature.calendarSync.auth.rememberGoogleConsent
@@ -478,10 +480,12 @@ private fun GoogleClientIdSection(
     // text while the user types it — the bridge keeps the two in step. The value
     // is a *draft* until the button says otherwise, so a keystroke never writes
     // to the keystore; only the save does.
+    val clientIdFlush = remember { TextFieldFlush() }
     val clientIdState =
         rememberBridgedTextFieldState(
             source = state.googleClientIdSource,
             onTextChanged = { onIntent(SetGoogleClientId(it)) },
+            flush = clientIdFlush,
         )
     SettingsSection(title = "Google Cloud client id") {
         Text(
@@ -499,15 +503,25 @@ private fun GoogleClientIdSection(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
+                    .padding(top = 8.dp)
+                    .testTag(TestTags.CalendarSync.GOOGLE_CLIENT_ID_INPUT),
         )
         Button(
-            onClick = { onIntent(SaveGoogleClientId) },
+            // The save writes the draft, and the draft is fed by the field's push:
+            // flush it before the write, or the save writes the text from before the
+            // last keystroke.
+            onClick = {
+                clientIdFlush.flush()
+                onIntent(SaveGoogleClientId)
+            },
             enabled =
                 clientIdState.text
                     .toString()
                     .isNotBlank(),
-            modifier = Modifier.padding(top = 8.dp),
+            modifier =
+                Modifier
+                    .padding(top = 8.dp)
+                    .testTag(TestTags.CalendarSync.GOOGLE_CLIENT_ID_SAVE),
         ) {
             Text("Save client id")
         }

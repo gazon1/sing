@@ -51,6 +51,7 @@ import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.ai.ui.AgentPlanCard
 import com.singularity.todo.feature.ai.ui.humanToolName
@@ -100,10 +101,16 @@ fun ChatScreenContent(
     // The field owns its text; the ViewModel keeps the last value so the chat can still be
     // restored and the send action can read it. Sending clears the ViewModel's copy, and the
     // bridge pulls that empty value back into the field.
+    //
+    // The send reads that value, and the push is asynchronous — it lands a beat after the
+    // keystroke — so a send in the same frame as the last keystroke would read the text from
+    // before it. The flush asks the bridge for the push now, before the send takes the value.
+    val inputFlush = remember { TextFieldFlush() }
     val inputState =
         rememberBridgedTextFieldState(
             source = state.inputSource,
             onTextChanged = { vm.onIntent(ChatViewModel.Intent.InputChanged(it)) },
+            flush = inputFlush,
         )
 
     Scaffold(
@@ -154,7 +161,13 @@ fun ChatScreenContent(
                 HorizontalDivider()
                 ChatInputBar(
                     state = inputState,
-                    onSend = { vm.onIntent(ChatViewModel.Intent.Send) },
+                    onSend = {
+                        // The send reads the field's text; the push is asynchronous, so the
+                        // keystroke the user just made may not have landed yet. Flush first,
+                        // then send — the turn must carry what is on screen.
+                        inputFlush.flush()
+                        vm.onIntent(ChatViewModel.Intent.Send)
+                    },
                     enabled = !state.isLoading,
                     // While a turn runs there is nothing to send, and the reader may want it to stop.
                     onStop =

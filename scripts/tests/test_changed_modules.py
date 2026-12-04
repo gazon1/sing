@@ -112,10 +112,10 @@ class PlanTest(unittest.TestCase):
     def test_a_change_in_the_gates_runs_the_gate_suite(self):
         tasks, _reasons = changed.plan(['scripts/check-detekt-registrations.sh'])
 
-        self.assertIn('scripts/ci/static-gates.sh', tasks)
+        self.assertIn(changed.GATE_LANE, tasks)
 
     def test_a_change_under_the_gate_tests_runs_them(self):
-        tasks, _reasons = changed.plan(['scripts/tests/test_sgate_gates.py'])
+        tasks, _reasons = changed.plan(['scripts/tests/test_sgate_output.py'])
 
         self.assertIn('scripts/tests', tasks)
 
@@ -125,7 +125,7 @@ class PlanTest(unittest.TestCase):
         self.assertIn(':shared:jvmTest', tasks)
         self.assertIn(':mcp-server:test', tasks)
         self.assertIn(':adr-core:jvmTest', tasks)
-        self.assertIn('scripts/ci/static-gates.sh', tasks)
+        self.assertIn(changed.GATE_LANE, tasks)
 
     def test_a_change_to_the_convention_plugins_runs_everything(self):
         """`build-logic/` holds the convention plugins every module uses.
@@ -140,7 +140,7 @@ class PlanTest(unittest.TestCase):
         self.assertIn(':shared:jvmTest', tasks)
         self.assertIn(':desktopApp:test', tasks)
         self.assertIn(':detekt-rules:test', tasks)
-        self.assertIn('scripts/ci/static-gates.sh', tasks)
+        self.assertIn(changed.GATE_LANE, tasks)
 
     def test_a_path_no_module_owns_runs_nothing(self):
         tasks, reasons = changed.plan(['README.md'])

@@ -2,6 +2,7 @@
 
 package com.singularity.todo.feature.projects
 
+import androidx.lifecycle.ViewModelStore
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeZoneProvider
@@ -16,6 +17,7 @@ import com.singularity.todo.feature.projects.domain.state.ProjectDetailIntent
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.FakePreferencesDataStore
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
@@ -40,10 +42,12 @@ import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import com.singularity.todo.test.helpers.VmScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -57,6 +61,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import com.singularity.todo.test.helpers.testVm as harnessTestVm
 
 /**
  * Counts how many times the task stream for this project is subscribed.
@@ -72,6 +77,28 @@ private class CountingTaskRepository(private val delegate: TaskRepository) : Tas
     override fun observeByFilter(filter: TaskFilter): Flow<List<Task>> {
         if (filter is TaskFilter.ByProject) projectFilterSubscriptions++
         return delegate.observeByFilter(filter)
+    }
+}
+
+/**
+ * Counts how many times the draft fields are written.
+ *
+ * The flush writes both edited fields as one narrow update; two writes of one flush
+ * would each land on their own and can interleave. The count is what makes the "one
+ * write" contract observable.
+ */
+private class CountingProjectsRepository(private val delegate: ProjectsRepository) : ProjectsRepository by delegate {
+    var updateCalls: Int = 0
+        private set
+
+    override suspend fun updateNameAndDescription(
+        id: ProjectId,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Result<Unit> {
+        updateCalls++
+        return delegate.updateNameAndDescription(id, name, description, updatedAt)
     }
 }
 
@@ -123,11 +150,17 @@ class ProjectDetailViewModelTest {
         scope: CoroutineScope,
         taskRepo: TaskRepository = fakeTaskRepo,
         projectRepo: com.singularity.todo.feature.projects.domain.port.ProjectsRepository = fakeProjectsRepo,
+        writeCoordinator: ProjectWriteCoordinator? = null,
+        updateProject: UpdateProjectUseCase? = null,
         fakeProjectReminders: FakeProjectRemindersRepository = this.fakeProjectReminders,
         notificationsSettings: FakeNotificationsSettingsRepository = this.fakeNotificationSettings,
         recentEmojiStore: RecentEmojiStore = RecentEmojiStore(FakePreferencesDataStore(), scope = scope),
         projectReview: ProjectReviewUseCase? = null,
+        vmScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
+        writerScope: CoroutineScope = scope,
     ): ProjectDetailViewModel {
+        val coord = writeCoordinator ?: ProjectWriteCoordinator(writerScope)
+        val upd = updateProject ?: UpdateProjectUseCase(projectRepo, FakeClock(TEST_NOW), coord)
         val vm =
             ProjectDetailViewModel(
                 projectId = ProjectId("p1"),
@@ -141,8 +174,9 @@ class ProjectDetailViewModelTest {
                         taskRepo = taskRepo,
                         clock = FakeClock(TEST_NOW),
                         unitOfWork = FakeUnitOfWork(),
+                        coordinator = coord,
                     ),
-                updateProject = UpdateProjectUseCase(fakeProjectsRepo, FakeClock(TEST_NOW)),
+                updateProject = upd,
                 updateTask = UpdateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW)),
                 createTaskUseCase = CreateTaskUseCase(fakeTaskRepo, FakeClock(TEST_NOW), fakeCurrentUser),
                 projectReminders = fakeProjectReminders,
@@ -150,10 +184,34 @@ class ProjectDetailViewModelTest {
                 recentEmojiStore = recentEmojiStore,
                 clock = FakeClock(TEST_NOW),
                 projectReview = projectReview,
-                scope = AutoCloseableCoroutineScope(scope.coroutineContext),
+                scope = vmScope,
+                writeCoordinator = coord,
             )
         return vm
     }
+
+    /**
+     * The ViewModel in the shape the closing-write test needs.
+     *
+     * The harness builds the scope ([VmScope.Background]): the ViewModel's own `Job`
+     * hangs off the background scope, so clearing the ViewModel cancels the
+     * ViewModel's work and nothing else.
+     */
+    private fun TestScope.projectDetailVm(
+        projectRepo: ProjectsRepository,
+        writerScope: CoroutineScope,
+    ): ProjectDetailViewModel =
+        harnessTestVm(
+            stateAccessor = { it.stateFlow },
+            vmScope = VmScope.Background,
+        ) { harnessScope ->
+            createVm(
+                scope = harnessScope,
+                projectRepo = projectRepo,
+                vmScope = harnessScope,
+                writerScope = writerScope,
+            )
+        }.vm
 
     private fun seedProject(id: ProjectId = ProjectId("p1")): Project {
         val project =
@@ -249,6 +307,88 @@ class ProjectDetailViewModelTest {
             val updated = fakeProjectsRepo.store["p1"]
             assertNotNull(updated)
             assertEquals(newColor, updated.color)
+        }
+
+    @Test
+    fun `flushing a dirty draft persists both edited fields in one update`() =
+        runTest {
+            seedProject()
+            val countingRepo = CountingProjectsRepository(fakeProjectsRepo)
+            val vm =
+                createVm(
+                    backgroundScope,
+                    projectRepo = countingRepo,
+                    // The writer's scope is the test's own scope — the shape of the
+                    // application scope in production: the ViewModel's teardown cannot
+                    // reach it, so the write it started lands.
+                    writerScope = this,
+                )
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue(vm.stateFlow.value is ProjectDetailUiState.Content)
+
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateDescription("<p>Edited description</p>"))
+            // Flush before the debounce window closes — the way the screen does when the
+            // user navigates away. The flush is awaited: it returns when the write landed.
+            val updatesBeforeFlush = countingRepo.updateCalls
+            vm.flushDraft()
+            // Exactly one write for the whole flush: one read-modify-write, not two that can
+            // interleave and drop one field of the pair.
+            assertEquals(
+                updatesBeforeFlush + 1,
+                countingRepo.updateCalls,
+                "the flush writes both edited fields in a single project update",
+            )
+
+            val stored = fakeProjectsRepo.store["p1"]
+            assertNotNull(stored)
+            assertEquals("Renamed Project", stored.name)
+            assertEquals("<p>Edited description</p>", stored.description)
+        }
+
+    /**
+     * The write the disposal asks for outlives the ViewModel that asked for it.
+     *
+     * The disposal that flushes the draft is the same disposal that clears the ViewModel,
+     * so a write on the ViewModel's own scope is cancelled by the very ask that wanted
+     * it — the edit is thrown away by the navigation that was supposed to keep it (#3298).
+     *
+     * So the test destroys the ViewModel *immediately* after the flush, before the write
+     * could have landed, and then checks that both edited fields reached the repository.
+     */
+    @Test
+    fun `the flush write survives the destruction of the ViewModel`() =
+        runTest {
+            seedProject()
+            val countingRepo = CountingProjectsRepository(fakeProjectsRepo)
+            // The ViewModel runs in the harness's background scope, whose `Job` is the
+            // ViewModel's own: clearing the ViewModel cancels that `Job` and nothing
+            // else, so the write is not cancelled by the very teardown that asked for it.
+            val vm = projectDetailVm(projectRepo = countingRepo, writerScope = this)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue(vm.stateFlow.value is ProjectDetailUiState.Content)
+
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Renamed Project"))
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateDescription("<p>Edited description</p>"))
+            // The disposal cannot await the write — it is not a suspending context — so
+            // it asks for it and lets the writer's scope carry it out.
+            vm.flushDraftOnDispose()
+
+            // The screen leaves in the same breath as the flush: the ViewModel is gone
+            // before the write could have landed.
+            ViewModelStore().apply {
+                put("project-detail", vm)
+                clear()
+            }
+
+            advanceUntilIdle()
+
+            val stored = fakeProjectsRepo.store["p1"]
+            assertNotNull(stored, "the flush write did not reach the repository at all")
+            assertEquals("Renamed Project", stored.name)
+            assertEquals("<p>Edited description</p>", stored.description)
         }
 
     @Test

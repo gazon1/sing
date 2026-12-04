@@ -22,8 +22,10 @@ import com.singularity.todo.test.fakes.SequenceIdGenerator
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTagEnabled
 import com.singularity.todo.test.helpers.assertTagExists
+import com.singularity.todo.test.helpers.clickContentDescription
 import com.singularity.todo.test.helpers.clickTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
+import com.singularity.todo.test.helpers.typeIntoTag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -214,6 +217,45 @@ class AcpExternalAgentScreenTest {
                 "a screen that draws its own back arrow owns the control, so the shell stands down",
             )
             assertTagExists(TestTags.ACP_BACK_BUTTON)
+        }
+
+    /**
+     * The last character typed reaches the *sent* message, not only the field.
+     *
+     * The bridge pushes the field's text upstream asynchronously, so the send button and
+     * the keystroke before it can be in the same frame. The screen flushes the field
+     * before it sends — that is what makes the turn carry the last character instead of
+     * the text from before it.
+     */
+    @Test
+    fun `the last character reaches the sent message`() =
+        runIsolatedComposeTest {
+            val vm = viewModel(launcher = RunningLauncher)
+
+            setContent { AcpExternalAgentScreenContent(vm = vm) }
+
+            vm.onIntent(AcpExternalAgentViewModel.Intent.Connect)
+            waitUntil { vm.stateFlow.value.connection is AcpConnection.Connected }
+
+            typeIntoTag(TestTags.CHAT_INPUT, "What is on my agenda?")
+            clickContentDescription("Send")
+
+            waitUntil {
+                vm.stateFlow.value.messages
+                    .any { it.fromUser }
+            }
+            val sent =
+                vm.stateFlow.value.messages
+                    .first { it.fromUser }
+            assertEquals(
+                "What is on my agenda?",
+                sent.text,
+                "the sent message carries the text as it was typed, last character included",
+            )
+
+            // The turn never finishes on its own: end it, so the harness has nothing
+            // to wait for.
+            vm.onIntent(AcpExternalAgentViewModel.Intent.Disconnect)
         }
 
     // ── Fixtures ───────────────────────────────────────────────────────────────

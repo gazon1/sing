@@ -3,8 +3,8 @@
 The local loop is the sum of decisions nobody priced. This page publishes what it
 costs, so that the next decision is priced too.
 
-The numbers come from the runs that happened anyway: `sgate run-all` times every gate
-it runs, and the loop's steps are declared in `hk.pkl`, whose `HK_TIMING_JSON` records
+The numbers come from the runs that happened anyway: the loop's steps are declared
+in `hk.pkl`, whose `HK_TIMING_JSON` records
 the wall time of every step — the Gradle ones and the ones that are not Gradle at all,
 like the formatting check. The report reads that record as it is; nothing translates
 it on the way. Nothing is executed twice to
@@ -63,7 +63,7 @@ change that moves neither Kotlin nor rules, and four for a change in
 
 <!-- BEGIN GENERATED: sgate gate-costs -->
 
-Recorded on 2026-12-04T17:09:43Z — cpus=16, javaHome=/usr/lib/jvm/java-25-openjdk, os=Linux, python=3.14.8.
+Recorded on 2026-11-03T15:13:39Z — cpus=16, javaHome=/usr/lib/jvm/java-25-openjdk, os=Linux, python=3.12.15.
 
 | What | Median |
 |------|--------|
@@ -83,27 +83,6 @@ Recorded on 2026-12-04T17:09:43Z — cpus=16, javaHome=/usr/lib/jvm/java-25-open
 | Step: shared:jvmTest | 6 min 44 s |
 | Step: shared:testAndroidHostTest | 35.8 s |
 | Step: static gates | 38.3 s |
-| Gate: GitHub workflows are valid | 307 ms |
-| Gate: YAML is structurally valid | 4.0 s |
-| Gate: adr references are valid | 558 ms |
-| Gate: coverage holes did not grow | 1.4 s |
-| Gate: declared dependencies are used | 16.0 s |
-| Gate: doc dead refs | 1.6 s |
-| Gate: doc links | 573 ms |
-| Gate: maestro flow catalogue is current | 880 ms |
-| Gate: maestro selectors valid | 809 ms |
-| Gate: pro licence boundary | 558 ms |
-| Gate: provenance | 2.0 s |
-| Gate: releases describe themselves | 839 ms |
-| Gate: room schema integrity | 752 ms |
-| Gate: settings read by a feature | 2.0 s |
-| Gate: supabase schema is self-consistent | 915 ms |
-| Gate: sync allowlist seed matches contract | 991 ms |
-| Gate: ui wait budgets are consistent | 1.3 s |
-| Gate: unwired surfaces | 26.1 s |
-| Gate: version catalog has no literals | 990 ms |
-| Gate: workflow env context resolves | 920 ms |
-| Gate: workflow steps keep their exit status | 1.1 s |
 
 ## The instrumented coverage run
 

@@ -30,7 +30,7 @@ Where the facts come from
 * MCP tool names and descriptions — the `adr` domain entries of `McpToolCatalog.kt`,
   which is the single registry the MCP server itself serves from.
 
-Both are *parsed*, not executed. `scripts/ci/static-gates.sh` is specified to finish
+Both are *parsed*, not executed. The gate suite is specified to finish
 without a JVM, and shelling out to a built CLI would make the cheapest gate in the
 repository the slowest — a gate that is usually skipped is a gate that is usually
 lying. The cost of parsing is that a declaration it cannot read must be an error, not

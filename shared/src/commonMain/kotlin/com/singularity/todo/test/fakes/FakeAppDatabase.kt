@@ -1805,6 +1805,14 @@ private class FakeProjectDao(private val store: MutableStateFlow<Map<String, Pro
         userId: String,
     ): Int = mutateForUser(id, userId) { if (it.closedAt == null) it else it.copy(closedAt = null, updatedAt = ts) }
 
+    override suspend fun updateNameAndDescriptionForUser(
+        id: String,
+        name: String,
+        description: String?,
+        ts: Long,
+        userId: String,
+    ): Int = mutateForUser(id, userId) { it.copy(name = name, description = description, updatedAt = ts) }
+
     override suspend fun setParentForUser(
         id: String,
         parentId: String?,

@@ -16,7 +16,8 @@ worse. So the answer is computed from the module graph the build files declare:
   the reach is what the local verdict judges;
 * a change in the build itself can break everything, and that is a separate case;
 * a change under `scripts/`, `docs/` or `config/` is a change to the *gates*, so
-  the gate suite is what has to run.
+  the tree checks are what has to run. They are declared in `hk.pkl`, so the plan
+  names the lane that runs them and not a script of its own (#3351).
 
 Two questions live in this graph, and they are not the same question. The REACH of
 a change — what it can break — is `DOWNSTREAM`, and the local verdict and the
@@ -543,6 +544,12 @@ NOT_COMPILED_LOCALLY: dict[str, str] = {
     ),
 }
 
+#: The local lane that runs the tree checks when a change is a change to the
+#: gates. The checks themselves are declared in `hk.pkl`; this is the command
+#: that runs them, and the fast profile is the one that runs the checks a
+#: change can break and nothing else.
+GATE_LANE = 'hk check --all --profile fast'
+
 #: The areas where a change is a change to the *gates* rather than to the app.
 GATE_AREAS = (
     'scripts/',
@@ -778,7 +785,7 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
             reasons.append('detekt-rules changed — the detekt runs of its consumers repeated')
 
     if gates:
-        tasks.append('scripts/ci/static-gates.sh')
+        tasks.append(GATE_LANE)
     if script_tests:
         tasks.append('scripts/tests')
 

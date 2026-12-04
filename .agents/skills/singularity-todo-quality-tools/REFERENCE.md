@@ -7,26 +7,31 @@ quality tools touch. The method — the tool stack, the conventions, the recipes
 
 ## The CI/CD shape, and how to change a gate
 
-**One registry, two callers.** `scripts/ci/static-gates.sh` is the single list of
-every gate that needs no JVM and no build output. `ci.yml`'s `static` job and
-`check.sh` both invoke it, so a gate cannot exist on one surface and be
-forgotten on the other — which was the actual cause of two separate incidents
-here. Adding a gate is one line:
+**Two surfaces, both by hand.** There is no gate registry and nothing is generated.
+Every gate is written out twice: one step in the `static` job of `ci.yml`, and one
+`exclusive = true` step named `gate: <name>` in `hk.pkl`. A gate that exists on one
+surface and is forgotten on the other was the actual cause of two separate incidents
+here, so adding a gate is one step in each file:
 
-```bash
-gate blocking "room schema integrity" python3 scripts/check-room-schema-integrity.py
-gate advisory "openspec stale" python3 scripts/check-openspec-stale.py
+```yaml
+- name: Room schema integrity
+  run: python3 scripts/check-room-schema-integrity.py
 ```
 
-`advisory` is the only non-blocking mode and it surfaces as a warning
-annotation plus a summary row. `|| true` on a `gate` line is **rejected** by
-Part D of the meta-gate, so a gate cannot be quietly softened by pasting an
-idiomatic shell expression instead of declaring the mode. `set +e` is rejected
-the same way. A `|| true` *inside a helper function* is fine and is not flagged
-— `n=$(grep -c … || true)` captures a count, it does not suppress a verdict.
+```pkl
+["gate: Room schema integrity"] {
+  exclusive = true
+  check = "python3 scripts/check-room-schema-integrity.py"
+}
+```
+
+Every gate is blocking: a failing step fails the job, and a failing local step fails
+`hk`. A step that must not fail the run says so in its own `if:` condition — there is
+no `advisory` mode to soften it with.
 
 **Gates that need a binary.** Three gates shell out to a tool that is not part
-of the Python venv: `actionlint` and `yamllint` (inline in the registry) and
+of the Python venv: `actionlint` and `yamllint` (through
+`scripts/ci/check-actionlint.sh` and `scripts/ci/check-yaml-syntax.sh`) and
 `lychee` (behind `scripts/check-doc-links.sh`). CI installs them through mise
 (see `mise.toml`, which holds the pinned versions); locally they must be on
 `PATH`, and a missing one is a **loud failure, not a skip** — a gate that cannot
@@ -69,7 +74,7 @@ Two details that are not negotiable:
   installing something the interpreter could not import). A venv on `PATH`
   answers all four.
 
-`check.sh` runs `scripts/ci/preflight-gate-tools.sh` before the gate suite, so a missing
+`hk.pkl` runs `scripts/ci/preflight-gate-tools.sh` as its first step, so a missing
 tool is named — with the fix command — instead of surfacing as a traceback from
 inside a gate.
 
@@ -101,8 +106,11 @@ was replaced rather than repaired: the whole lifecycle now lives in
 **Where a gate's own proof lives.** A gate that cannot fail is a gate that
 reports success forever, so every gate ships a test that plants the defect
 it exists to catch and asserts the gate refuses it. That test lives beside
-the gate, in `scripts/tests/test_check_<name>.py`, and
-`scripts/run-gate-tests.py` runs them all and writes the report CI publishes.
+the gate, in `scripts/tests/test_check_<name>.py`, and the suite runs them
+all with standard discovery — `python3 -m unittest discover -s scripts/tests`,
+in CI and in `hk.pkl`. The pre-push hook runs the same suite through
+`scripts/run-gate-tests.py`, which narrows the run to the modules the push
+touches and writes the report the push's ratchet reads.
 
 Two invariants that used to be checked by a separate meta-gate now live in
 the gates themselves:
@@ -111,8 +119,9 @@ the gates themselves:
   `scripts/check-detekt-registrations.sh` refuses any module whose detekt
   task sets `ignoreFailures = true`.
 - **A coverage floor must be declared where the build reads it.**
-  `scripts/check-coverage-floor-declaration.py` reads the floor from
-  `settings.gradle.kts` and refuses a bound that cannot resolve to it.
+  `scripts/check-coverage-floor-declaration.py` holds the minimum floor
+  (`KOVER_MIN_FLOOR`) and refuses a `settings.gradle.kts` that declares a bound
+  below it.
 
 **Two traps worth knowing before you touch a gate.**
 

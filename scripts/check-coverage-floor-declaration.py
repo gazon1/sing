@@ -83,8 +83,8 @@ Six halves, and all are needed:
 7. The minimum is a MINIMUM, not a formula. `require(FLOOR >= 0)` is written
    like a minimum and lets the floor go to zero; a floor a module checks is
    held to the minimum this gate holds every kover verify rule to
-   (`_KOVER_MIN_FLOOR`, read from the gate registry of THIS checkout), so the
-   two gates cannot disagree about what a usable floor is.
+   (`KOVER_MIN_FLOOR`, declared in this script), so the two gates cannot
+   disagree about what a usable floor is.
 8. A bound is the declared constant, not an expression of it. `minValue =
    FLOOR - 40` is a different number from the floor, and the name in front
    of it satisfies every other check of this gate.
@@ -122,7 +122,6 @@ Exit codes:
 
 from __future__ import annotations
 
-import ast
 import pathlib
 import re
 import sys
@@ -142,12 +141,14 @@ VALIDATION_FAILURE = 1
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-#: The gate registry of THIS checkout — the file this gate reads its own
-#: minimum from. It is read by path and never imported through the installed
-#: `sgate` package; see `_registry_minimum`.
-REGISTRY_FILE = (
-    ROOT / "scripts" / "src" / "sgate" / "commands" / "_registry.py"
-)
+#: The minimum every kover verify rule is held to.
+#:
+#: It lives HERE, in the gate that holds the rules to it, and not in the build
+#: file the gate reads: a minimum read back out of the file it judges is the
+#: file's own number, and lowering both together would look like a policy that
+#: had been lowered on purpose. The registry that used to carry it is gone
+#: (#3351), and this constant is where the number lives now.
+KOVER_MIN_FLOOR = 60
 
 #: The one file the aggregation plugin reads its rules from — and the one
 #: file every coverage floor of this repository is declared in.
@@ -609,49 +610,10 @@ def outside_settings_findings(
     return findings
 
 
-def _registry_minimum() -> tuple[int | None, str | None]:
-    """The minimum this gate holds every kover verify rule to.
-
-    The number is a policy constant of the gate registry, and it is read from
-    the registry of THIS checkout — by path and by AST, never through the
-    installed `sgate` package. `sgate` is installed as an editable package,
-    and a sibling worktree can be what is installed: on this host
-    `import sgate` resolved into another worktree's tree, and a gate that read
-    the registry from there would hold this repository's floors to another
-    tree's minimum — silently, and with a verdict about the wrong
-    repository.
-
-    Returns the minimum, or None and the reason it could not be read. A
-    reason is not a reason to carry on: a gate that cannot know the minimum
-    has no verdict, and "checked nothing" must not look like "checked and
-    green".
-    """
-    path = REGISTRY_FILE
-    if not path.is_file():
-        return None, f"{path} is not there"
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError) as exc:
-        return None, f"{path} could not be read ({exc})"
-    for node in tree.body:
-        if not isinstance(node, ast.AnnAssign):
-            continue
-        target = node.target
-        if not isinstance(target, ast.Name) or target.id != "_KOVER_MIN_FLOOR":
-            continue
-        value = node.value
-        if value is None or not isinstance(value, ast.Constant):
-            continue
-        if isinstance(value.value, bool) or not isinstance(value.value, int):
-            continue
-        return value.value, None
-    return None, f"{path} declares no `_KOVER_MIN_FLOOR` integer this gate can read"
-
-
 def require_minimum_findings(
     text: str,
     module_bound: set[str],
-    minimum: int | None,
+    minimum: int,
 ) -> list[str]:
     """The findings about the `require(…)` minimum of each declared floor.
 
@@ -667,9 +629,9 @@ def require_minimum_findings(
     a MODULE checks) — the two gates cannot disagree about what a usable
     floor is.
 
-    The minimum is None when the registry could not be read; then the
-    threshold is not compared, and the reason is reported by the caller as a
-    finding of its own.
+    The minimum is the gate's own constant, so it is always known: a
+    threshold that cannot be compared is a check that did not run, and a check
+    that did not run must not look like a check that passed.
     """
     findings: list[str] = []
     declarations = _val_declarations(text)
@@ -704,7 +666,7 @@ def require_minimum_findings(
                     f"stands."
                 )
                 continue
-        if minimum is not None and name in module_bound and threshold < minimum:
+        if name in module_bound and threshold < minimum:
             findings.append(
                 f"{DECLARATION_FILE}:{line}: the floor {name} is checked by a module, "
                 f"and its minimum require({name} >= {threshold}) is below the "
@@ -820,22 +782,10 @@ def check() -> list[str]:
                 f"question — under a name the reader will take for the aggregate one."
             )
 
-    # The minimum is read after the modules are known: a floor a module checks
-    # is held to the minimum this gate holds it to, and that is a fact
-    # about the modules. The minimum itself comes from the registry of this
-    # checkout — and a registry this gate cannot read is a finding, not a
-    # reason to check less: "checked nothing" must not look like "checked and
-    # green".
-    minimum, problem = _registry_minimum()
-    if problem is not None:
-        errors.append(
-            f"the minimum every kover verify rule is held to is unknown: {problem}. "
-            f"Without it this gate cannot tell whether the minimum a floor carries is "
-            f"the one this gate holds rules to, so that half of the check does "
-            f"not run — and a check that does not run is indistinguishable from a check "
-            f"that passed."
-        )
-    errors.extend(require_minimum_findings(text, module_bound, minimum))
+    # The minimum is applied after the modules are known: a floor a module
+    # checks is held to the minimum this gate holds it to, and that is a fact
+    # about the modules.
+    errors.extend(require_minimum_findings(text, module_bound, KOVER_MIN_FLOOR))
 
     return errors
 

@@ -18,12 +18,11 @@ checkouts it is the difference between 5 and 40 minutes.
 
 ```bash
 just gate         # every gate: check.sh → detekt → just cr → just gm agenda (SKIP_MAESTRO=1 — no flows)
-./check.sh        # the gate registry + tests + Android + detekt
+./check.sh        # the gates + tests + Android + detekt
 ./check.sh --fast    # the fast lane: the checks this change can break (≈5 min, no JVM suite)
 just tests::check-fast    # the same fast lane, through just
 just tests::check-device  # the device lane: instrumentation → floor → Maestro flows (needs a device)
 just tests::cost    # what the last cycle cost, step by step
-bash scripts/ci/static-gates.sh   # the script gates only (≈1 min, no JVM)
 just tests::impact    # the tests this change can break (a map over the tree)
 ./gw :shared:jvmTest     # the fast cycle (no -Ptest.tags = only fast)
 ./gw :shared:jvmTest -Ptest.tags=fast,slow   # the full set, as CI runs it
@@ -175,17 +174,15 @@ It is generated (`./gw :shared:exportToolSurface`) and checked by a gate.
 Change the schema or the description of a tool and regenerate it at once,
 otherwise the gate says the catalogue is stale rather than what you changed.
 
-## Every gate, one command, with a summary
+## Every gate, one command
 
-`sgate run-all` prints a table and a panel per failing gate: a lot of lines,
-of which the reader needs only the failures. `sgate run-all --summary` prints
-one line per failing gate with the reason — enough to decide what to do next.
-The full report is needed only when the summary's reason is unclear.
+`hk check --all` runs the whole lane and prints one line per step, so the reader
+needs only the failures. The gates are declared as steps in `hk.pkl` — one
+`exclusive = true` step per gate, named `gate: <name>`.
 
 ```bash
-sgate run-all --summary              # one line per failing gate
-sgate run-all                        # the full report (table + panels)
-sgate run-all --gate "write tool"    # one gate, by name
+hk check --all --profile fast              # the fast lane
+hk check --all --step "gate: write tool"   # one gate, by name
 ```
 
 ## A long run is one background task, not a poll loop

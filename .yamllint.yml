@@ -1,7 +1,8 @@
 # yamllint — lean config: structure only, no style.
 #
-# Wired as the blocking gate "YAML is structurally valid" in
-# scripts/ci/static-gates.sh. actionlint covers GitHub Actions *semantics*
+# Wired as the blocking check "YAML is structurally valid" in
+# scripts/ci/check-yaml-syntax.sh — the same script the static job and the
+# local loop run. actionlint covers GitHub Actions *semantics*
 # (expressions, injection, action inputs); this covers the YAML itself with a
 # second parser (ruamel), which is stricter than the PyYAML the other gates use
 # — PyYAML silently overwrites duplicate keys and accepts tabs-in-flow where

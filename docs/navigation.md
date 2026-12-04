@@ -210,10 +210,11 @@ keyboard and leaves the screen alone (`ImeAwareBackHandler` /
 The draft the task detail flushes on the way out is written by
 `TaskDetailDraftWriter` — an application-lifetime scope of its own, not the
 screen's. The pop destroys the screen the draft belonged to, so a write on the
-screen's own scope would be cancelled by the very pop that asked for it. Only
-that write outlives the screen: the debounced writes of an ordinary edit stay on
-the screen's scope, and a write that lands after its screen is gone reports to
-nobody.
+screen's own scope would be cancelled by the very pop that asked for it. Every
+write of that draft rides the writer's scope — the debounced write of an
+ordinary edit too, because the pop that flushes the draft is one of the callers of
+the write. The debounce's *timer* stays on the screen's scope and is cancelled with
+it. A write that lands after its screen is gone reports to nobody.
 
 The flush is triggered by the entry's own disposal (`DisposableEffect(coordinator)`
 → `onDispose`), so it fires on a pop, on a forward navigation, on leaving the

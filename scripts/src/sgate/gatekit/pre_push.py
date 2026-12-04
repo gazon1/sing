@@ -212,6 +212,23 @@ PRE_PUSH_MACHINERY: tuple[str, ...] = (
     "scripts/ci-verdict.py",
 )
 
+#: Every script the pre-push hook runs.
+#:
+#: The hook skips a rule the pushed tree does not have, so the list is what the
+#: hook *may* run; the tree decides what it does. The test stubs all of them,
+#: because a hook that calls a script nobody stubbed fails for a reason that
+#: has nothing to do with what the test is about.
+#:
+#: The list is derived from the steps and the machinery, so it cannot name a
+#: script the hook does not run: a gate that is added to the table is a gate
+#: the hook runs, and a gate that is removed from the table is a gate that is
+#: not run.
+PRE_PUSH_SCRIPTS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        tuple(step.script for step in PRE_PUSH_STEPS) + PRE_PUSH_MACHINERY
+    )
+)
+
 
 
 def pre_push_step_table() -> str:

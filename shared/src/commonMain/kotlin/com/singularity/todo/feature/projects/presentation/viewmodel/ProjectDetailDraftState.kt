@@ -46,6 +46,20 @@ import kotlinx.coroutines.flow.asStateFlow
  * name and the count in two fields could replace the name and leave the count
  * where it was, and the field would treat the replacement as an echo of its own
  * last push. One object, one way to change it.
+ *
+ * ## The count of the edits
+ *
+ * The [Revisioned] counts the *replacements* — how often the text was rewritten
+ * from outside. The draft counts the *edits* the person made, in [edits]: how
+ * often the person touched the field.
+ *
+ * The two are told apart because a write is identified by the edit it carries. A
+ * person who types the same words again after a refused write has made a new
+ * edit, and that edit belongs in the repository; the refused edit of those words
+ * is not tried again behind their back.
+ *
+ * The count lives in the draft because the draft owns the text. The writer only
+ * learns which edit a write carries.
  */
 @Stable
 class ProjectDetailDraftState(initial: ProjectDetailDraft = ProjectDetailDraft.empty()) {
@@ -94,12 +108,30 @@ class ProjectDetailDraftState(initial: ProjectDetailDraft = ProjectDetailDraft.e
             )
     }
 
+    /**
+     * Sets the name the person typed.
+     *
+     * Every call is an edit the person made, and the count of those edits moves with
+     * the text: a person who types the same words again after a refused write has
+     * made a new edit, and the write of that edit is not the write that was refused.
+     */
     fun setName(name: String) {
-        _state.value = _state.value.copy(name = _state.value.name.typed(name))
+        val current = _state.value
+        _state.value = current.copy(name = current.name.typed(name), edits = current.edits + 1)
     }
 
+    /**
+     * Sets the description the person typed.
+     *
+     * The count of the edits moves here for the same reason as in [setName].
+     */
     fun setDescription(description: String) {
-        _state.value = _state.value.copy(description = _state.value.description.typed(description))
+        val current = _state.value
+        _state.value =
+            current.copy(
+                description = current.description.typed(description),
+                edits = current.edits + 1,
+            )
     }
 }
 
@@ -113,6 +145,9 @@ class ProjectDetailDraftState(initial: ProjectDetailDraft = ProjectDetailDraft.e
  * @property originalName the name as the repository last accepted it.
  * @property originalDescription the description as the repository last accepted it.
  * @property initialized whether the draft has been seeded at all.
+ * @property edits how many edits the person has made. The count of the edits, not of
+ *   the replacements the [Revisioned]s carry: a write is identified by the edit it
+ *   carries, so the same text typed again is a new edit and a new write.
  */
 data class ProjectDetailDraft(
     val name: Revisioned<String>,
@@ -120,6 +155,7 @@ data class ProjectDetailDraft(
     val originalName: String,
     val originalDescription: String,
     val initialized: Boolean = false,
+    val edits: Long = 0,
 ) {
     companion object {
         fun empty() =
