@@ -73,12 +73,15 @@ runs:
         # mise shims must be on PATH for later steps too.
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-    - name: Verify both gate registries load
+    # The gate package and the traceability package have to be importable after
+    # this action: the gates import them, and a gate that fails on an ImportError
+    # reports a tooling problem as a gate failure.
+    - name: Verify the gate packages load
       shell: bash
       run: |
         set -euo pipefail
-        python3 scripts/check-gate-registries.py || {
-          echo "::error ::a gate registry is empty or unloadable"
+        python3 -c "import sgate" || {
+          echo "::error ::sgate is not importable after this action"
           exit 1
         }
         python3 -c "import traceability" || {

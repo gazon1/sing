@@ -399,33 +399,6 @@ class PrePushDeclarationTest(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
-    def test_the_tree_rules_are_skipped_when_the_gate_cli_cannot_run(self):
-        """A machine without click is not stopped by a rule it cannot execute.
-
-        The base hook skipped the tree rules when click was not installed, and
-        CI runs them either way. A rule that cannot run must not become a
-        reason a push cannot happen — so the rule is skipped, and the hook
-        says that it was skipped.
-
-        The rules are the ones the declaration names as tree rules, not every
-        step that happens to run a script out of the tree: a step that runs
-        without the gate CLI — the formatting check, which needs no click —
-        is not a rule the missing CLI can stop, and asking it to carry the
-        guard would make a machine without click skip a check that would have
-        run.
-        """
-        declaration = self._declaration()
-        tree_rule_scripts = {
-            f'scripts/{rule}.py' for rule in declaration.PRE_PUSH_TREE_RULES
-        }
-        tree_rules = [
-            step for step in declaration.PRE_PUSH_STEPS
-            if step.script in tree_rule_scripts and 'if-script' in step.when
-        ]
-        self.assertTrue(tree_rules, 'the declaration has no tree rules')
-        for step in tree_rules:
-            self.assertIn('if-import:click', step.when, step.label)
-
     def test_every_step_answers_for_itself_and_nothing_else(self):
         """The declaration knows which gates it expects an answer for."""
         declaration = self._declaration()

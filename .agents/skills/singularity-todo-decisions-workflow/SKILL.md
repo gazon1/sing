@@ -220,7 +220,7 @@ singularity-adr validate   # runs scripts/check_adr_status.py
 ```
 
 The full command and flag list is the generated section at the end of this file,
-which `scripts/check-skill-drift.py` keeps equal to the code.
+which `scripts/render-adr-tools-section.py` keeps equal to the code.
 
 ### Workflow
 

@@ -67,8 +67,7 @@ it is never a hardcoded pair of module names that goes stale.
 The verdict is PARTIAL, and says so: it judges the modules this change can
 affect. A violation in a module the change does not touch is CI's to find —
 CI judges every module, the hook judges the affected ones. The registry
-``config/hooks/pre-push.json`` records both sides, and
-``scripts/check-hook-gates.py`` checks that they still agree.
+``config/hooks/pre-push.json`` records both sides.
 
 Usage:
     python3 scripts/pre-push-verdict.py --sha <sha> [--repo .] [--fallback-tree PATH]
@@ -200,7 +199,7 @@ DETEKT_PATHSPECS = (
 #: choice is computed from the module graph (see `detekt_tasks_for_change`),
 #: and this list is only the fallback for a push whose range has no known base.
 #: The CI judges more modules — see config/hooks/pre-push.json, which is what
-#: check-hook-gates.py reads.
+#: config/hooks/pre-push.json names.
 DEFAULT_TASKS = (":shared:detekt", ":desktopApp:detekt")
 
 #: Paths whose change can change the verdict of EVERY module: the rules, the

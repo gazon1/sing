@@ -41,34 +41,16 @@
         558
       ]
     },
-    "ci workflow shape is declared": {
-      "medianMs": 2175,
-      "samples": [
-        2175
-      ]
-    },
     "coverage holes did not grow": {
       "medianMs": 1350,
       "samples": [
         1350
       ]
     },
-    "coverage matrix current": {
-      "medianMs": 912,
-      "samples": [
-        912
-      ]
-    },
     "declared dependencies are used": {
       "medianMs": 8528,
       "samples": [
         8528
-      ]
-    },
-    "detekt governance is consistent": {
-      "medianMs": 3532,
-      "samples": [
-        3532
       ]
     },
     "doc dead refs": {
@@ -81,24 +63,6 @@
       "medianMs": 573,
       "samples": [
         573
-      ]
-    },
-    "gate registries agree": {
-      "medianMs": 300,
-      "samples": [
-        300
-      ]
-    },
-    "gate registry is current": {
-      "medianMs": 710,
-      "samples": [
-        710
-      ]
-    },
-    "git hooks path is per-worktree": {
-      "medianMs": 674,
-      "samples": [
-        674
       ]
     },
     "maestro flow catalogue is current": {
@@ -137,18 +101,6 @@
         752
       ]
     },
-    "scenario specs valid": {
-      "medianMs": 1042,
-      "samples": [
-        1042
-      ]
-    },
-    "script conventions": {
-      "medianMs": 682,
-      "samples": [
-        682
-      ]
-    },
     "settings read by a feature": {
       "medianMs": 2041,
       "samples": [
@@ -167,24 +119,6 @@
         991
       ]
     },
-    "the published gate costs are current": {
-      "medianMs": 521,
-      "samples": [
-        521
-      ]
-    },
-    "the shell registry is current": {
-      "medianMs": 512,
-      "samples": [
-        512
-      ]
-    },
-    "the toolbox surface is declared once": {
-      "medianMs": 481,
-      "samples": [
-        481
-      ]
-    },
     "ui wait budgets are consistent": {
       "medianMs": 1330,
       "samples": [
@@ -201,12 +135,6 @@
       "medianMs": 990,
       "samples": [
         990
-      ]
-    },
-    "waiver references resolve": {
-      "medianMs": 1307,
-      "samples": [
-        1307
       ]
     },
     "workflow env context resolves": {

@@ -201,7 +201,8 @@ The same file has a false-positive path: `_ENV_WRITE` (`:53-56`) recognises
 
 ### F4 — `check-script-conventions` has two permanently-dead rules
 
-`scripts/check-script-conventions.py:76-80`, rule R5.4:
+The script was deleted in #3350, and the two rules that never fired died with it.
+For the record, R5.4 read (`scripts/check-script-conventions.py:76-80`):
 
 ```python
         if "gate" in name or len(content) > 500:
@@ -412,8 +413,9 @@ adapter was an orphan of a gate retired on 2026-10-15 and is gone. See
 ### F10 — The registry is duplicated, and the duplication is checked rather than removed
 
 30 gate lines in `scripts/ci/static-gates.sh`; 45 `GateSpec` entries in
-`_registry.GATES`. `scripts/check-gate-registries.py` compares them — names, modes,
-and coverage — and fails on drift. Nine Python gates have no shell line because a
+`_registry.GATES`. `scripts/check-gate-registries.py` compared them — names, modes,
+and coverage — and failed on drift. (The comparator was deleted in #3350; the shell
+file is rendered from one table now.) Nine Python gates have no shell line because a
 cluster wrapper runs them; that membership is **inferred** by regex over the
 wrapper's source (`scripts/src/gate_reachability.py:197`), not declared. Renaming a
 line inside a wrapper would silently drop a gate from the covered set.
@@ -484,9 +486,9 @@ drift without anyone noticing.
 
 **Status: FIXED (2026-10-20).** The generator reads `_registry.GATES`; the table now has
 one row per registered gate (45 + header) with the registry's own mode. A new blocking
-gate, `gate registry is current`, runs `sgate render-registry --check` in the static
+gate, `gate registry is current`, ran `sgate render-registry --check` in the static
 job, with a sabotage control that edits the table's mode column and requires the gate
-to fail.
+to fail. (The gate was deleted in #3350; the command stays.)
 
 ## Classification
 
@@ -679,9 +681,9 @@ Writing the tests also surfaced four behaviours that are wrong but were not fixe
 there, because each is a behaviour change of its own: `check-rebase-compiles.py`
 matches directory patterns against file paths (so `core/di/` is never DI-sensitive),
 `check-sync-allowlist-regenerated.py --self-test` passes on an up-to-date seed
-although it promises to assert the opposite, `check-hooks-path.py` checks
+although it promises to assert the opposite, `check-hooks-path.py` checked
 `.githooks` instead of the configured path, and `check-gate-registries.py` imported
-`click` twice. Issues #807, #808 and #809 carry the first three; the fourth went
+`click` twice. (Both scripts were deleted in #3350.) Issues #807, #808 and #809 carry the first three; the fourth went
 with the seventh round.
 
 ### What the seventh round of fixes changed (F10, F11)
@@ -718,8 +720,8 @@ before the freshness gate itself was added.
 the wrapper's source, so renaming a line inside a wrapper dropped a gate from
 the covered set — silently, because a gate that is not known to run is a gate
 nobody looks for. `CLUSTERS` declares the membership, `covered_scripts` reads
-the declaration, and `check-gate-registries.py` compares it with the wrapper's
-own `MEMBERS` list.
+the declaration, and `check-gate-registries.py` compared it with the wrapper's
+own `MEMBERS` list. (Both were deleted in #3350.)
 
 ADR: `docs/decisions/2026-10-21-one-manifest-and-one-placement-table.md`.
 

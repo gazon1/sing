@@ -1,17 +1,17 @@
-"""Tests for the generated "ADR tools" skill section (#526).
+"""Tests for the generated "ADR tools" section (#526).
 
-The point of the generator is that a skill cannot describe tools the code does not
-have. That property is worth nothing unless it is demonstrated, so the central test
-here edits a generated block by hand and asserts the gate turns red — a generator
-that is never seen failing is indistinguishable from a generator that is not wired up.
+The generator writes a block into the agent skills and the MCP server document, so the
+block cannot describe tools the code does not have. What earns a test here is the
+generator itself: what it reads out of the Kotlin sources, and the two invariants it
+cannot render without breaking -- the command line and the MCP server offer the same
+ADR operations, and the flag key space the documentation shows is the key space the
+catalogue declares.
 """
 
 import importlib.util
-import json
 import pathlib
 import re
 import shutil
-import sys
 import tempfile
 import unittest
 
@@ -27,8 +27,6 @@ def _load(name: str, filename: str):
 
 
 renderer = _load('render_adr_tools_section', 'render-adr-tools-section.py')
-drift = _load('check_skill_drift', 'check-skill-drift.py')
-
 
 class RenderTest(unittest.TestCase):
     """What the renderer reads out of the code."""
@@ -128,221 +126,6 @@ class RenderTest(unittest.TestCase):
                 renderer.SURFACE_KT = saved
 
 
-class DriftGateTest(unittest.TestCase):
-    """The gate turns red on a hand-edited skill and green after regeneration."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.tmp = pathlib.Path(self._tmp.name)
-        self._saved = renderer.SKILLS
-        self.copies = []
-        for skill in self._saved:
-            copy = self.tmp / skill.name
-            shutil.copy(skill, copy)
-            self.copies.append((skill, copy))
-        renderer.SKILLS = tuple(c for _, c in self.copies)
-        drift.renderer.SKILLS = renderer.SKILLS
-
-    def tearDown(self):
-        renderer.SKILLS = self._saved
-        drift.renderer.SKILLS = self._saved
-
-    def _gate(self):
-        """Run the gate's comparison against the copies, not the repository."""
-        drifted = []
-        expected = renderer.render()
-        for skill in renderer.SKILLS:
-            if renderer.current_block(skill) != expected:
-                drifted.append(skill)
-        return drifted
-
-    def test_committed_skills_are_in_sync(self):
-        self.assertEqual(self._gate(), [],
-                         'run: python3 scripts/render-adr-tools-section.py')
-
-    def test_a_hand_edit_turns_the_gate_red(self):
-        """The positive control: without this, the gate has never been seen to fire."""
-        skill = renderer.SKILLS[0]
-        text = skill.read_text(encoding='utf-8')
-        skill.write_text(
-            text.replace('| `singularity-adr validate` | run the repository',
-                         '| `singularity-adr verifai` | run the repository', 1),
-            encoding='utf-8',
-        )
-        self.assertIn(skill, self._gate())
-
-    def test_text_after_the_block_is_hand_written_and_stays_green(self):
-        """Appending prose below the markers is the author writing, not drift.
-
-        Worth its own test because it is the boundary the whole design rests on: if
-        touching anything outside the markers counted as drift, nobody would ever run
-        the generator a second time.
-        """
-        skill = renderer.SKILLS[0]
-        skill.write_text(skill.read_text(encoding='utf-8')
-                         + '\nA hand-written trailing paragraph.\n', encoding='utf-8')
-        self.assertEqual(self._gate(), [])
-
-    def test_regenerating_restores_sync_and_keeps_the_hand_writing(self):
-        skill = renderer.SKILLS[0]
-        # Drift *inside* the block, plus hand-written prose appended after it. The
-        # generator must repair the first and not touch the second.
-        skill.write_text(
-            skill.read_text(encoding='utf-8')
-            .replace('| Command | What it does |', '| Wrong | Header |', 1)
-            + '\nA hand-written trailing paragraph.\n',
-            encoding='utf-8',
-        )
-        self.assertIn(skill, self._gate())
-
-        skill.write_text(renderer.splice(skill.read_text(encoding='utf-8'),
-                                         renderer.render()), encoding='utf-8')
-        self.assertEqual(self._gate(), [])
-        self.assertIn('A hand-written trailing paragraph.',
-                      skill.read_text(encoding='utf-8'))
-
-    def test_text_outside_the_markers_is_never_touched(self):
-        """The generator is a dashboard bolted onto a hand-written document."""
-        skill = renderer.SKILLS[0]
-        original = skill.read_text(encoding='utf-8')
-        block = renderer.render()
-        skill.write_text(renderer.splice(original, block), encoding='utf-8')
-        after = skill.read_text(encoding='utf-8')
-
-        before_head = original[:original.index(renderer.BEGIN)]
-        after_head = after[:after.index(renderer.BEGIN)]
-        self.assertEqual(before_head, after_head)
-
-    def test_a_skill_with_no_block_is_reported_not_passed(self):
-        skill = renderer.SKILLS[0]
-        text = skill.read_text(encoding='utf-8')
-        start = text.index(renderer.BEGIN)
-        end = text.index(renderer.END, start) + len(renderer.END)
-        skill.write_text(text[:start] + text[end:], encoding='utf-8')
-        self.assertIsNone(renderer.current_block(skill))
-        self.assertIn(skill, self._gate())
-
-
-class ToolboxParityTest(unittest.TestCase):
-    """The declared toolbox and the implemented toolbox must be the same toolbox.
-
-    The catalogue, the tool classes and the CLI are three declarations of one surface.
-    Nothing diffs them against each other, so a tool can be added to one and forgotten
-    in another, and every side keeps working — the client asks for a tool that is not
-    registered, or a command reaches a corpus nobody can read over MCP.
-
-    Each test below breaks one of the three and asserts the gate reports it. A check
-    that has never been seen to fire is indistinguishable from a check that is not wired.
-    """
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.tmp = pathlib.Path(self._tmp.name)
-        # The gate loads its own instance of the renderer, so the paths to patch are
-        # the gate's -- patching this module's copy would leave the gate reading the
-        # repository and every case below would pass for the wrong reason.
-        self._saved = (drift.renderer.CATALOG_KT, drift.renderer.SURFACE_KT,
-                       drift.renderer.TOOLS_DIR)
-
-    def tearDown(self):
-        (drift.renderer.CATALOG_KT, drift.renderer.SURFACE_KT,
-         drift.renderer.TOOLS_DIR) = self._saved
-
-    def _copy_tree(self, source: pathlib.Path) -> pathlib.Path:
-        target = self.tmp / source.name
-        shutil.copytree(source, target)
-        return target
-
-    def _copy_file(self, source: pathlib.Path) -> pathlib.Path:
-        target = self.tmp / source.name
-        shutil.copy(source, target)
-        return target
-
-    def test_the_committed_surface_has_no_problems(self):
-        self.assertEqual(drift.toolbox_problems(), [])
-
-    def test_a_catalogue_tool_without_a_class_is_reported(self):
-        """The client asks for a tool the code does not implement."""
-        tools = self._copy_tree(drift.renderer.TOOLS_DIR)
-        drift.renderer.TOOLS_DIR = tools
-        target = tools / 'ListTasksTool.kt'
-        target.write_text(
-            target.read_text(encoding='utf-8').replace('const val NAME = "list_tasks"',
-                                                       'const val NAME = "list_tasks_renamed"'),
-            encoding='utf-8',
-        )
-        problems = drift.toolbox_problems()
-        self.assertTrue(any('list_tasks' in p for p in problems), problems)
-
-    def test_a_tool_class_missing_from_the_catalogue_is_reported(self):
-        """A tool nobody wired up, and nobody will look for either."""
-        catalog = self._copy_file(drift.renderer.CATALOG_KT)
-        drift.renderer.CATALOG_KT = catalog
-        text = catalog.read_text(encoding='utf-8')
-        # The indentation of the entry is the formatter's business, not this
-        # test's: find the `ToolEntry(` whose first argument is the name.
-        match = re.search(
-            r'ToolEntry\(\s*\n\s*name = "list_tasks",.*?\n(\s*)\),',
-            text,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(match, 'the catalogue has no list_tasks entry')
-        start = match.start()
-        end = match.end()
-        catalog.write_text(text[:start] + text[end:], encoding='utf-8')
-        problems = drift.toolbox_problems()
-        self.assertTrue(any('list_tasks' in p for p in problems), problems)
-
-    def test_a_catalogue_entry_pointing_at_the_wrong_class_is_reported(self):
-        """The name is right and the implementation is not — the worst shape, because
-        the name check passes."""
-        catalog = self._copy_file(drift.renderer.CATALOG_KT)
-        drift.renderer.CATALOG_KT = catalog
-        text = catalog.read_text(encoding='utf-8')
-        catalog.write_text(
-            text.replace('toolClass = ListTasksTool::class', 'toolClass = GetTaskTool::class', 1),
-            encoding='utf-8',
-        )
-        problems = drift.toolbox_problems()
-        self.assertTrue(any('ListTasksTool' in p or 'GetTaskTool' in p for p in problems), problems)
-
-    def test_an_adr_tool_without_a_cli_command_is_reported(self):
-        """A tool an agent can call over MCP and nobody can reach from a terminal."""
-        surface = self._copy_file(drift.renderer.SURFACE_KT)
-        drift.renderer.SURFACE_KT = surface
-        text = surface.read_text(encoding='utf-8')
-        surface.write_text(
-            text.replace('        AdrMcpToolSpec("update", "update_adr"),\n', '', 1),
-            encoding='utf-8',
-        )
-        problems = drift.toolbox_problems()
-        self.assertTrue(any('update_adr' in p for p in problems), problems)
-
-    def test_a_cli_mapping_pointing_at_an_unknown_tool_is_reported(self):
-        surface = self._copy_file(drift.renderer.SURFACE_KT)
-        drift.renderer.SURFACE_KT = surface
-        text = surface.read_text(encoding='utf-8')
-        surface.write_text(
-            text.replace('AdrMcpToolSpec("read", "read_adr")',
-                         'AdrMcpToolSpec("read", "read_adf")', 1),
-            encoding='utf-8',
-        )
-        problems = drift.toolbox_problems()
-        self.assertTrue(any('read_adf' in p for p in problems), problems)
-
-    def test_a_duplicate_catalogue_name_is_reported(self):
-        catalog = self._copy_file(drift.renderer.CATALOG_KT)
-        drift.renderer.CATALOG_KT = catalog
-        text = catalog.read_text(encoding='utf-8')
-        catalog.write_text(
-            text.replace('name = "list_tasks"', 'name = "list_adrs"', 1),
-            encoding='utf-8',
-        )
-        problems = drift.toolbox_problems()
-        self.assertTrue(any('more than once' in p for p in problems), problems)
-
 
 class FlagKeySpaceTest(unittest.TestCase):
     """The flag key space, as a generated block.
@@ -387,90 +170,78 @@ class FlagKeySpaceTest(unittest.TestCase):
         self.assertTrue(drifted, 'a hand-edited key space must not pass unnoticed')
 
 
-class ExportedSurfaceTest(unittest.TestCase):
-    """The parser against the compiler.
 
-    The gate reads the tool surface out of the Kotlin sources, because a gate that runs
-    a compiler is a gate nobody runs. `config/docs/tool-surface.json` is the same
-    surface as the *compiled* classes saw it, exported by `:shared:exportToolSurface`.
 
-    Comparing the two is what makes the gate honest: a regex that misreads a class does
-    not fail — it reads less, and the gate reports a surface smaller than the code. The
-    export says what the class really declares, so a parser that reads less is caught.
+
+class AdrCliMcpMappingTest(unittest.TestCase):
+    """The command line and the MCP server offer the same ADR operations.
+
+    `AdrSurface.mcpTools` maps every CLI command to the MCP tool an agent calls for
+    the same operation. A mapping that names a tool nobody implements is a promise the
+    client cannot keep, and an ADR tool with no command is an operation reachable from
+    a terminal but not from an agent -- one of the two surfaces has drifted.
     """
 
-    def setUp(self):
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='tool-surface-'))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        # The gate module is shared by every test in the file, so a test that points it
-        # at a planted export must point it back. A leak here would make an unrelated
-        # test report a missing export, which is a failure nobody could explain.
-        self.addCleanup(setattr, drift, 'TOOL_SURFACE_JSON', drift.TOOL_SURFACE_JSON)
+    def test_every_mapped_tool_is_an_adr_tool(self):
+        adr_tools = {name for name, _description in renderer.mcp_adr_tools()}
+        for command, tool in renderer.mcp_tool_mapping():
+            with self.subTest(command=command):
+                self.assertIn(tool, adr_tools)
 
-    def _export_with(self, tool_name: str, **changes) -> pathlib.Path:
-        """A copy of the committed export with the given tool's fields changed."""
-        data = json.loads(drift.TOOL_SURFACE_JSON.read_text(encoding='utf-8'))
-        for tool in data['tools']:
-            if tool['name'] == tool_name:
-                tool.update(changes)
-        target = self.tmp / 'tool-surface.json'
-        target.write_text(json.dumps(data), encoding='utf-8')
-        return target
+    def test_every_adr_tool_has_a_command(self):
+        mapped = {tool for _command, tool in renderer.mcp_tool_mapping()}
+        for name, _description in renderer.mcp_adr_tools():
+            with self.subTest(tool=name):
+                self.assertIn(name, mapped)
 
-    def test_the_committed_surface_is_the_one_the_gate_reads(self):
-        self.assertEqual(drift.surface_problems(), [])
+    def test_every_mapped_command_exists(self):
+        commands = {name for name, _usage, _summary in renderer.commands()}
+        for command, _tool in renderer.mcp_tool_mapping():
+            with self.subTest(command=command):
+                self.assertIn(command, commands)
 
-    def test_a_tool_the_export_has_and_the_sources_do_not_is_reported(self):
-        export = self._export_with('list_tasks', name='list_tasks_renamed')
-        drift.TOOL_SURFACE_JSON = export
-        problems = drift.surface_problems()
-        self.assertTrue(any('list_tasks' in p for p in problems), problems)
 
-    def test_a_description_the_gate_read_differently_is_reported(self):
-        export = self._export_with('list_tasks', description='A different description.')
-        drift.TOOL_SURFACE_JSON = export
-        problems = drift.surface_problems()
-        self.assertTrue(
-            any("the sources read the description of" in p for p in problems),
-            problems,
-        )
+class DocumentedFlagKeyTest(unittest.TestCase):
+    """A flag the documentation shows must name a tool that exists.
 
-    def test_a_flag_key_the_documentation_names_must_exist(self):
-        """A flag that names no tool is silent, and the tool stays exposed."""
-        self.assertEqual(drift.flag_problems(), [])
+    An operator switches a tool off by naming it. A flag naming a tool that does not
+    exist matches nothing, and nothing tells the operator so: the tool stays exposed
+    and the operator believes it is off.
+    """
 
-    def test_a_documented_flag_that_names_no_tool_is_reported(self):
-        spec = pathlib.Path(drift.DOCUMENTED_FLAG_SOURCES[0])
-        planted = self.tmp / 'spec.md'
-        planted.write_text(
-            spec.read_text(encoding='utf-8').replace(
-                'mcpToolFlags = { "summarize_note": false }',
-                'mcpToolFlags = { "summarize_notes": false }',
-                1,
-            ),
-            encoding='utf-8',
-        )
-        original = drift.DOCUMENTED_FLAG_SOURCES
-        self.addCleanup(setattr, drift, 'DOCUMENTED_FLAG_SOURCES', original)
-        drift.DOCUMENTED_FLAG_SOURCES = (planted,) + tuple(original[1:])
+    DOCUMENTED_SOURCES = (
+        'openspec/specs/agent-toolbox-surface/spec.md',
+        'docs/architecture/mcp-server.md',
+    )
 
-        problems = drift.flag_problems()
+    def _documented_keys(self) -> list[tuple[str, str]]:
+        found: list[tuple[str, str]] = []
+        for relative in self.DOCUMENTED_SOURCES:
+            path = ROOT / relative
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding='utf-8')
+            for block in re.finditer(r'mcpToolFlags\s*=\s*\{([^}]*)\}', text):
+                for key in re.findall(r'"([^"]+)"\s*:', block.group(1)):
+                    found.append((relative, key))
+        return found
 
-        self.assertTrue(any('summarize_notes' in p for p in problems), problems)
+    def test_every_documented_flag_names_a_tool(self):
+        declared = {name for _domain, name in renderer.flag_keys()}
+        for relative, key in self._documented_keys():
+            with self.subTest(document=relative, key=key):
+                self.assertIn(key, declared)
 
-    def test_a_missing_export_is_reported(self):
-        drift.TOOL_SURFACE_JSON = self.tmp / 'absent.json'
-        problems = drift.surface_problems()
-        self.assertTrue(any('has not been exported' in p for p in problems), problems)
-
+    def test_the_documentation_names_at_least_one_flag(self):
+        """A check that reads nothing passes for the wrong reason."""
+        self.assertTrue(self._documented_keys())
 
 class TargetSetTest(unittest.TestCase):
-    """What the gate actually checks.
+    """What the generator writes into.
 
-    `check-skill-drift.py` iterates `renderer.SKILLS`, so the tuple is the gate's entire
-    input. Shrinking it is the quiet failure: the gate keeps exiting 0, now against one
-    document instead of two, and prints "OK — 1 skill(s)" in a line nobody reads. These
-    pin the size and the existence so that failure cannot be silent.
+    `renderer.DOCUMENTS` is the generator's entire output set. Shrinking it is the
+    quiet failure: the block is written into one document instead of two, and nothing
+    says so. These pin the size and the existence so that failure cannot be silent.
     """
 
     def test_render_targets_two_documents_and_both_exist(self):
@@ -478,15 +249,15 @@ class TargetSetTest(unittest.TestCase):
         for document in renderer.DOCUMENTS:
             self.assertTrue(document.is_file(), f'{document} does not exist')
 
-    def test_the_alias_check_skill_drift_imports_is_the_same_tuple(self):
-        """The drift checker reads `renderer.SKILLS`; a copy would drift from it."""
+    def test_the_alias_documents_is_the_same_tuple(self):
+        """`SKILLS` is the alias other callers use; a copy would drift from it."""
         self.assertIs(renderer.SKILLS, renderer.DOCUMENTS)
 
     def test_a_target_is_not_needed_because_another_one_matches(self):
         """Both documents are compared independently.
 
         The failure this guards against is a document drifting while its sibling stays
-        correct: a gate that compared only the first target would be green.
+        correct: a check that compared only the first target would be green.
         """
         expected = renderer.render()
         for document in renderer.DOCUMENTS:

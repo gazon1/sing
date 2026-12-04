@@ -23,9 +23,9 @@ import kotlin.test.assertTrue
  * rather than at build time. A tool added to the list and forgotten in the catalogue is
  * a tool nobody documented.
  *
- * The static gate (`scripts/check-skill-drift.py`) compares the catalogue with the tool
- * *classes*. It cannot see the DI list, because a list of `get<XTool>()` calls is not a
- * declaration of anything the parser can read. This test closes that gap the only way
+ * A script compares the catalogue with the tool *classes*, but it cannot see the DI
+ * list, because a list of `get<XTool>()` calls is not a declaration of anything a
+ * parser can read. This test closes that gap the only way
  * it can be closed: by **resolving the graph** and looking at what it actually holds.
  *
  * The check exists on the JVM and on Android because the two lists are separate files.

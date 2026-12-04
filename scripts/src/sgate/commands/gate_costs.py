@@ -26,7 +26,8 @@ environment they were measured in. It is committed, so the cost of the loop is a
 in the repository rather than a memory in someone's head.
 
 *Publication* — ``docs/testing/gate-costs.md`` carries the baseline as a generated
-block, and the gate "the published gate costs are current" says the two agree.
+block, and ``sgate gate-costs --write`` renders the page from the record it
+reads.
 
 The verdict is a second loop
 ----------------------------
@@ -777,9 +778,10 @@ def _render_ci_block(baseline: dict[str, object]) -> list[str]:
             "into a price of a loop that no longer exists. It is not stale when "
             f"`{CI_BRANCH}` moves — a later run with the same jobs is another sample of "
             "the same loop, so re-recording it would move the numbers without making "
-            "the page truer. A gate says so when it happens: "
-            "`scripts/check-recorded-ci-jobs.py` names the recorded job the workflow "
-            "no longer declares — a rename or a removal. An addition is not visible "
+            "the page truer. Nothing on the page hides that: a recorded job the "
+            "workflow no longer declares — a rename or a removal — makes the record "
+            "a history of a loop that no longer runs. "
+            "An addition is not visible "
             "to it: a job the record does not name is indistinguishable from a job "
             "the run did not run."
         )

@@ -49,7 +49,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Static gates
-        run: python3 scripts/check-script-conventions.py
+        run: python3 scripts/check-room-schema-integrity.py
 
   tests:
     name: JVM tests, detekt, coverage

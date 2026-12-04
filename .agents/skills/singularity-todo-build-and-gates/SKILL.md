@@ -208,8 +208,6 @@ findings itself). Skipping the hook sends the same finding to CI — minutes
 instead of half an hour. `--no-verify` is for WIP commits only.
 
 The hook also carries the tree rules (on the pushable tree, not the working
-one): the `AGENTS.md` pointers (`scripts/check-agents-pointers.py`), the
-change's registry entry (`scripts/check-issue-registry.py`), the change's
-review verdict (`scripts/check-review-verdicts.py`). Together they take under
-two seconds; the full gate suite is deliberately *not* in the hook (1 m 17 s,
-and two thirds of it is gates that have to run everything).
+one): the gate suite and the detekt sweep. The full gate suite is deliberately
+*not* in the hook (1 m 17 s, and two thirds of it is gates that have to run
+everything).

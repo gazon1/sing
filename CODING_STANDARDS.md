@@ -101,8 +101,8 @@ tell it apart from a number that was still true.
 
 - **A count that the tree can change comes from a generator.** The repository
   already does this for the tag catalogue (`Maestro/TAGS.md` is generated and
-  checked against `TestTags.kt`) and for the gate catalogue
-  (`docs/tools/catalog.md`). A new count follows the same road: a generator, a
+  checked against `TestTags.kt`) and for the gate registry
+  (`docs/scripts/gate-registry.md`). A new count follows the same road: a generator, a
   golden file, and a gate that says when the file is stale.
 - **A decision record is history; a living document is the present.** An ADR
   states what was decided at a moment, and its numbers are the numbers of that
@@ -650,7 +650,7 @@ re-deriving them.
 | Room schema changes bump `SCHEMA_VERSION` and add a migration | `scripts/check-room-schema-integrity.py` |
 | A chain that fixes a size below 48 dp expands the target before that size | `scripts/check-touch-targets.py` |
 | A touch target expands to 48 dp, and a size before the expansion caps it | `TouchTargetMeasurementTest` (+ `scripts/check-touch-targets.py` for the chain shape) |
-| New ports bind in both `PlatformModule.*.kt` | `scripts/check-platform-reference-ports.py` |
+| New ports bind in both `PlatformModule.*.kt` | `PlatformSeamGuardTest.kt` |
 
 ---
 

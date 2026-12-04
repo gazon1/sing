@@ -1,7 +1,7 @@
 """sgate.gates.cli — the shape every gate command has.
 
-The repository's own convention gate states the rules a gate command follows
-(`scripts/check-script-conventions.py`, R2.1 and R2.2):
+The rules a gate command follows are the repository's convention (R2.1 and
+R2.2):
 
   * it is a Click command, not an argparse script;
   * it accepts `--check` and `--json`;

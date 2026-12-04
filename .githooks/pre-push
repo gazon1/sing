@@ -18,8 +18,9 @@
 # partial — CI judges the modules its own list names, and that list is
 # hand-written, not read from the build: a module the graph knows and CI's
 # list does not name is judged here and by nobody else. The difference is
-# written down in config/hooks/pre-push.json, and scripts/check-hook-gates.py
-# keeps that record and this hook in step.
+# written down in config/hooks/pre-push.json. The gate that compared that
+# record with this hook is gone (#3350): the record is a statement of intent,
+# and this hook is what actually runs.
 #
 # `git push` hands the hook the refs it is about to write:
 #     <local ref> <local sha> <remote ref> <remote sha>
@@ -612,8 +613,8 @@ for i in "${!PUSH_REFS[@]}"; do
     #
     # The declaration is read by path, not imported: the tree being pushed
     # carries the file, and a tree that carries it does not carry the rest of
-    # the gate package. The path is part of the declaration, and the gate
-    # that compares the hook with the registry checks that the two agree.
+    # the gate package. The path is part of the declaration, and the hook
+    # runs the steps the table names and nothing else.
     PRE_PUSH_STEPS_TABLE="$(cd "$REPO_ROOT" && \
         python3 "$REPO_ROOT/scripts/src/sgate/gatekit/pre_push.py" --table 2>/dev/null || echo '')"
     if [ -z "$PRE_PUSH_STEPS_TABLE" ]; then
@@ -621,7 +622,7 @@ for i in "${!PUSH_REFS[@]}"; do
         GATES_FAILED=1
         echo ""
         echo "pre-push FAILED — the list of gates the hook runs could not be read from the registry."
-        echo "Run python3 scripts/check-hook-gates.py to see whether the registry is readable, or push with --no-verify."
+        echo "Run "python3 scripts/src/sgate/gatekit/pre_push.py --table" to see whether the registry is readable, or push with --no-verify."
     else
         # What the hook has an answer for. A gate that ran and a gate that was
         # skipped are both answers; a gate the hook never reached is not, and
@@ -889,7 +890,7 @@ EOF
             echo ""
             echo "pre-push FAILED — the hook did not answer for every gate the registry declares,"
             echo "so it checked a tree it never looked at."
-            echo "Run python3 scripts/check-hook-gates.py to see whether the registry is readable, or push with --no-verify."
+            echo "Run "python3 scripts/src/sgate/gatekit/pre_push.py --table" to see whether the registry is readable, or push with --no-verify."
         fi
     fi
     rm -f "$PROMISE_OUT"

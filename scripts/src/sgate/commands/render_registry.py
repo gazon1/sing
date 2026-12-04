@@ -161,10 +161,9 @@ def render_registry(check: bool, json: bool) -> None:
     the mode the registry declares. Purpose, exit codes and the ADR reference
     come from the docstring of the script the gate runs.
 
-    The JSON document carries `passed`, because this command is also a gate
-    ("gate registry is current") and every gate's document says whether the
-    gate passed. A consumer that has to infer it from a status word is back to
-    parsing prose.
+    The JSON document carries `passed`, because this command is also run as a
+    gate, and every gate's document says whether the gate passed. A consumer that
+    has to infer it from a status word is back to parsing prose.
 
     Exit codes:
       0 = clean (generated successfully or --check passed)

@@ -76,8 +76,8 @@ class ChangePathTest(unittest.TestCase):
 
     The archive's directories carry the date of the change they hold, so
     `openspec/changes/archive/2026-10-20-<slug>/` looks exactly like a dated
-    ADR slug. It is not one: it is a directory of changes, and the gate that
-    checks those is `check-review-verdicts.py`. Reading it as a citation would
+    ADR slug. It is not one: it is a directory of changes, and the verdicts that
+    record them live in `.specify/reviews/`. Reading it as a citation would
     make every pointer to an archived change a dangling reference.
     """
 

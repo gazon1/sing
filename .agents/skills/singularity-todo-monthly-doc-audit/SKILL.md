@@ -97,8 +97,6 @@ high-traffic rules against reality:
   worse than a missing one, because it will be used correctly-looking.
 - `ARCHITECTURE.md` §1 source tree — regenerate with
   `python3 scripts/print-source-tree.py --output /tmp/source-tree.md` and diff.
-- `docs/SKILLS-CATALOG.md` — regenerate with `just docs-regen`; a stale catalog is worse
-  than none, because it looks current.
 
 ## 6 — Write it down
 

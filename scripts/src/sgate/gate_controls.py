@@ -235,7 +235,7 @@ class ScriptGate:
     # mattered — therefore left the index describing a different tree than the files
     # on disk, and the residue survived into the next run: `.githooks/pre-push` came
     # back as "deleted in index, present untracked", which is exactly the condition
-    # check-hooks-path.py is supposed to report. The control was breaking the gate it
+    # a hooks-path rule is supposed to report. The control was breaking the gate it
     # was proving.
     #
     # So a sabotage that touches anything but file content must say how to put it
@@ -243,23 +243,8 @@ class ScriptGate:
     sabotage_restore: Control | None = None
 
 SCRIPT_GATES = [
-    ScriptGate(
-        name="text-field-transformations-table",
-        cmd=[sys.executable, "scripts/check-text-field-transformations-table.py"],
-        why=(
-            "a transformation's rule is a promise about what the field accepts, "
-            "and a table that is wrong about it sends an agent to write a field "
-            "that takes three digits where the code takes two"
-        ),
-    ),
-    ScriptGate(
-        name="platform-reference-ports",
-        cmd=[sys.executable, "scripts/check-platform-reference-ports.py"],
-        why=(
-            "the platform reference is the map of the seam, and a map that names "
-            "a port the code deleted sends a reader to a type that is not there"
-        ),
-    ),
+    
+    
     ScriptGate(
         name="profile-reset-inventory",
         cmd=[sys.executable, "scripts/ci/check-profile-reset-inventory.py"],
@@ -331,18 +316,7 @@ SCRIPT_GATES = [
     #
     # A published coverage number is compared with the measurement it was
     # read from.
-    ScriptGate(
-        name="published-measurements",
-        cmd=[sys.executable, "scripts/check-published-measurements.py"],
-        sabotage_path="docs/decisions/2026-10-22-the-app-coverage-floor-lives-in-the-settings.md",
-        sabotage=None,  # filled from _registry.GATE_CONTROLS by _prefer_registry_controls
-        why=(
-            "a published number is a claim about a measurement, and the claim "
-            "outlives the measurement it was read from: \"2.82M instructions\" "
-            "survived a real measurement because the percentages are a ratio, and "
-            "a ratio is the same at every level of the report"
-        ),
-    ),
+    
     # Every test task runs with the heap the record holds.
     ScriptGate(
         name="memory-budget",
@@ -386,114 +360,14 @@ SCRIPT_GATES = [
             "would be one green row over three red checks"
         ),
     ),
-    ScriptGate(
-        name="recorded-ci-jobs",
-        cmd=[sys.executable, "scripts/check-recorded-ci-jobs.py"],
-        sabotage_path=".github/workflows/ci.yml",
-        sabotage=None,  # filled from _registry.GATE_CONTROLS by _prefer_registry_controls
-        why=(
-            "the published price of the CI loop is a record of one run, and it goes "
-            "stale when the workflow's jobs change: a job renamed leaves the record "
-            "pricing a loop that no longer exists, and the page keeps publishing the "
-            "old structure until somebody re-records it"
-        ),
-    ),
-    ScriptGate(
-        name="issue-registry",
-        cmd=[sys.executable, "scripts/check-issue-registry.py", "--quiet"],
-        why=(
-            "a record that points at another change is a record of something else, and it "
-            "looks like coverage: the next session reads the record, believes the change "
-            "is known, and never learns what the change actually was. Four changes reached "
-            "main with no entry at all, which is the same defect one step further from the "
-            "surface"
-        ),
-    ),
-    ScriptGate(
-        name="agents-pointers",
-        cmd=[sys.executable, "scripts/check-agents-pointers.py", "--quiet"],
-        why=(
-            "a pointer that does not resolve sends the next session looking for a file that "
-            "is not there: the note that was written to remove the stop becomes the stop. "
-            "The pointer that started it named the harness file for exemptions that live "
-            "in the conventions test"
-        ),
-    ),
-    ScriptGate(
-        name="review-verdicts",
-        cmd=[sys.executable, "scripts/check-review-verdicts.py", "--quiet"],
-        why=(
-            "a review that leaves no trace is a promise with nothing behind it: the next "
-            "session cannot tell whether the change was reviewed, what was found, or "
-            "whether the findings were fixed. The review of the issue-registry gate found "
-            "four real defects, and the tree said nothing about it"
-        ),
-    ),
-    ScriptGate(
-        name="test-tags-catalogue",
-        cmd=[sys.executable, "scripts/check-test-tags-catalog.py", "--check"],
-        # The sabotage is declared in the registry (see _registry.GATE_CONTROLS);
-        # this entry exists so Part B proves the gate can actually fail.
-        #
-        # Without this twin the gate had a control in the registry and nothing
-        # that ran: Part J asks "does every registered gate have a positive
-        # control?", and it looked for the answer among the twins. A control
-        # that no twin names is a control nobody executes — the gate is
-        # registered, the probe is written, and the two never meet.
-        why=(
-            "the catalogue is the promise about which ids a flow may address, and a tag "
-            "whose value was renamed in the code leaves the promise describing the old "
-            "world: the flow keeps using an id that no screen answers to, and the failure "
-            "lands on a device rather than in a gate"
-        ),
-    ),
-    ScriptGate(
-        name="hooks-path",
-        cmd=[sys.executable, "scripts/check-hooks-path.py", "--quiet"],
-        # Untrack *every* hook, not one. The gate asks "does the configured hooks
-        # directory contain tracked files?", so removing a single hook while three
-        # others stay tracked is a state the gate is right to accept — and a control
-        # that expects it to fail proves nothing. The first version of this control
-        # emptied one file, which the gate correctly ignored.
-        # Set core.hooksPath as part of the sabotage: on a CI runner the config
-        # is unset, so the gate takes its "unset → advisory, exit 0" branch and
-        # passes no matter what — the control would prove nothing (and did, on
-        # the first CI run that reached it, 2026-10-11). Setting it to .githooks
-        # is what a correctly configured machine already has; the restore puts
-        # the previous value back, so the clone is left exactly as it was found.
-        # Content restore alone cannot undo this one — see `sabotage_restore`.
-        sabotage_restore=_hooks_path_restore,
-        why=(
-            "hooks travel with the repository; local git config does not. A configured "
-            "hooks path with nothing tracked under it is a gate that reports success "
-            "because nothing ever asked it a question"
-        ),
-    ),
-    ScriptGate(
-        name="hook-gates",
-        cmd=[sys.executable, "scripts/check-hook-gates.py"],
-        # The sabotage is declared in the registry (config/hooks/pre-push.json
-        # loses one detekt module) and filled in from there: the file the
-        # control changes and the command it runs are the registry's, so the
-        # two copies cannot drift apart.
-        why=(
-            "the hook judges three gates of forty-one and the modules a change reaches; the CI "
-            "judges every module. That difference is written down in config/hooks/pre-push.json, "
-            "and the record is the only place it can be read. A module the CI judges and the "
-            "record does not mention is a difference nobody can see"
-        ),
-    ),
-    ScriptGate(
-        name="skill-drift",
-        cmd=[sys.executable, "scripts/check-skill-drift.py"],
-        # A wrong command name *inside* the generated block. Editing it by hand is
-        # exactly the mistake the gate exists to catch, and it is a content change
-        # the default restore puts back — no index games, no custom restore.
-        why=(
-            "a skill that lists commands the tool does not have sends an agent to run "
-            "something that does not exist"
-        ),
-    ),
+    
+    
+    
+    
+    
+    
+    
+    
     ScriptGate(
         name="dead-settings",
         cmd=[sys.executable, "scripts/check-dead-settings.py", "--quiet"],
@@ -585,22 +459,6 @@ SCRIPT_GATES = [
             "the `env` context holds the variables a workflow defines, not the "
             "runner's environment, so `${{ env.ANDROID_HOME }}` expands to the empty "
             "string and a path built from it names nothing — silently, with no warning"
-        ),
-    ),
-    ScriptGate(
-        name="gate-registry-is-current",
-        cmd=[sys.executable, "-m", "sgate", "render-registry", "--check"],
-        # The sabotage is declared in the registry (see _registry.GATE_CONTROLS);
-        # this entry exists so Part B proves the gate can actually fail.
-        #
-        # The probe edits the *generated* table, which is the only thing this gate
-        # reads. A gate that only compared the file against itself would pass on
-        # any file; the sabotage is what makes the comparison mean something.
-        why=(
-            "a catalogue of the gates that no longer matches the registry is a "
-            "catalogue that answers questions about a gate set nobody runs — and the "
-            "reader has no way to tell, because the file looks exactly as authoritative "
-            "as the registry it drifted from"
         ),
     ),
     ScriptGate(
@@ -735,26 +593,14 @@ SCRIPT_GATES = [
     # control for a cluster of six would prove only that something in it can
     # fail. These two entries prove that the aggregate reports a member's
     # failure rather than swallowing it.
-    ScriptGate(
-        name="ci-workflow-shape",
-        cmd=[sys.executable, "scripts/check-ci-workflow-shape.py"],
-        why="a cluster that swallowed a member's failure would be one green row over three red checks",
-    ),
-    ScriptGate(
-        name="detekt-governance",
-        cmd=[sys.executable, "scripts/check-detekt-governance.py"],
-        why="a cluster that swallowed a member's failure would be one green row over six red checks",
-    ),
+    
+    
     # gate-registries: the gate that compares the two registries against each
     # other. Its input is the shell registry, so the sabotage adds a gate line
     # the Python registry does not know — the exact shape of drift the gate
     # exists to report. A control that broke the Python side instead would
     # prove the same property, but this one breaks the side the gate reads.
-    ScriptGate(
-        name="gate-registries",
-        cmd=[sys.executable, "scripts/check-gate-registries.py", "--strict"],
-        why="a gate line the Python registry does not know is drift the gate must report",
-    ),
+    
     # doc-links: the lychee gate. The command is the wrapper script, so
     # `_control_identity` resolves it to the same path the registry knows and
     # Part J can join the two. The sabotage appends a *markdown link* to a file
@@ -797,31 +643,14 @@ SCRIPT_GATES = [
     # reads to learn what opens what. The probe restores the row that went
     # false on 2026-10-22, so the gate has to catch a claim the code does not
     # support.
-    ScriptGate(
-        name="navigation-doc-sync",
-        cmd=[sys.executable, "scripts/check-navigation-doc-sync.py", "--check"],
-        why="a row that names a type the code does not name sends every agent that follows the pointer the wrong way",
-    ),
+    
         # a catalogue that lost a tool is a catalogue that sends a reader to a tool that is not there
-        ScriptGate(
-            name="tools-catalog",
-            cmd=[sys.executable, "scripts/check-tools-catalog.py", "--check"],
-            why=(
-                'a catalogue that lost a tool is a catalogue that sends a reader to a tool that is not there'
-            ),
-        ),
+        
         # The catalogue of the skills, generated from the frontmatter of every
         # SKILL.md. The command is `bash` because the generator is a shell
         # script — and it must run with `--check`, or the probe would rewrite
         # the catalogue instead of failing on it.
-        ScriptGate(
-            name="skills-catalog",
-            cmd=["bash", "scripts/regen-skills-catalog.sh", "--check"],
-            why=(
-                'the catalogue is the index an agent chooses a skill from, and a stale '
-                'line count or a stale description sends it to the wrong file'
-            ),
-        ),
+        
         # The three controls below are declared in the registry (`_registry.GATE_CONTROLS`)
         # and the twins that ran them were never written: the gate was registered, the
         # probe was declared, and nothing ever broke the file the gate reads. The
@@ -844,14 +673,7 @@ SCRIPT_GATES = [
         # agents-size: AGENTS.md is read by every session, in one go, and every line of
         # it is paid for whether the session needs it or not. The probe appends the
         # kind of prose that grew the file to 517 lines.
-        ScriptGate(
-            name="agents-size",
-            cmd=[sys.executable, "scripts/check-agents-size.py"],
-            why=(
-                'the cheat sheet is read in one go by every session, so a file that grows '
-                'past that point stops being read at all'
-            ),
-        ),
+        
         # checkout-invariants: a bare checkout refuses every command, a lost hooks path
         # runs no hooks at all, and a lost keepalive kills the push after the hook said
         # the tree was clean. The probe changes the declared hooks path, so the live

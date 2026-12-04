@@ -15,10 +15,11 @@ Adding a gate used to mean five files and four names for one gate:
     runs and the prose that explains it;
   * `scripts/tests/test_check_<name>.py` — the gate's own test.
 
-And the four names: the display name ("navigation doc matches the code"), the
-slug ("navigation-doc-sync"), the command ("navigation_doc_matches_the_code")
-and the file ("check-navigation-doc-sync.py"). A name mistyped in one of them
-is a gate that does not run, or a control that proves nothing.
+And the four names: the display name ("the maestro flow catalogue is current"),
+the slug ("maestro-flow-catalogue"), the command
+("maestro_flow_catalogue_is_current") and the file
+("check-maestro-flow-catalogue.py"). A name mistyped in one of them is a gate
+that does not run, or a control that proves nothing.
 
 This command takes the display name and the script, derives the other names,
 writes all five pieces, and verifies that the three modules still import.
@@ -27,8 +28,8 @@ ADR `docs/decisions/2026-10-22-the-gate-suite-runs-this-checkout.md`.
 
 Usage:
     python3 scripts/ci/new-gate.py \\
-        --display-name "navigation doc matches the code" \\
-        --script scripts/check-navigation-doc-sync.py \\
+        --display-name "the maestro flow catalogue is current" \\
+        --script scripts/check-maestro-flow-catalogue.py \\
         --why "a row that names a type the code does not name sends every agent the wrong way" \\
         --note "The doc is pointed at from the nav3 skill." \\
         [--mode blocking|advisory] \\
@@ -74,12 +75,12 @@ ANCHORS = {
 
 
 def slugify(text: str) -> str:
-    """`navigation doc matches the code` → `navigation-doc-matches-the-code`."""
+    """`version catalog has no literals` → `version-catalog-has-no-literals`."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
 def command_name(text: str) -> str:
-    """`navigation doc matches the code` → `navigation_doc_matches_the_code`."""
+    """`version catalog has no literals` → `version_catalog_has_no_literals`."""
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
 
@@ -241,8 +242,8 @@ def main() -> int:
 
     display = args.display_name
     script = args.script
-    # The slug follows the script — `check-navigation-doc-sync.py` is the gate
-    # `navigation-doc-sync` — and the command follows the display name, because
+    # The slug follows the script — `check-maestro-flow-catalogue.py` is the gate
+    # `maestro-flow-catalogue` — and the command follows the display name, because
     # that is what `sgate` names the command after.
     slug = slugify(Path(script).stem.removeprefix("check-"))
     command = command_name(display)

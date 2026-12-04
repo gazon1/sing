@@ -670,8 +670,8 @@ Alternatives: обойтись как «bug fix» — не подходит: п�
 
 **D-12 — OpenSpec-изменение не заводим.**
 Decision: работа живёт в `specs/015-fix-task-logbook/` + ADR; каталога `openspec/changes/<slug>/`
-не создаём. Rationale: конституция относит bug fixes к случаям без OpenSpec; гейты
-(`check-issue-registry.py`, `check-review-verdicts.py`) проверяют только существующие каталоги.
+не создаём. Rationale: конституция относит bug fixes к случаям без OpenSpec; проверки
+реестра задач и ревью-вердиктов смотрят только существующие каталоги.
 Alternatives: завести OpenSpec «на всякий случай» — лишняя церемония и ревью-вердикт, который
 никто не просил.
 
@@ -814,7 +814,7 @@ Alternatives: завести OpenSpec «на всякий случай» — л�
 2. `./gw :shared:jvmTest` — юнит-тесты (T1–T3).
 3. `just lint-changed` (detekt по изменённым файлам); при сомнениях — `just lint`.
 4. Точечные гейты: `python3 scripts/check-maestro-flow-catalogue.py`,
-   `scripts/check-test-tags-catalog.py`, `scripts/check-ui-wait-budgets.py`,
+   `scripts/check-ui-wait-budgets.py`,
    `scripts/ci/validate-maestro-selectors.py`, `scripts/check-maestro-keyboard-commands.py`,
    `scripts/check-maestro-screen-geometry.py`, `python3 -m traceability validate`,
    `just trace-coverage`, `just trace-coverage-check`,

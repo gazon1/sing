@@ -22,9 +22,9 @@ fit in it whole, and a gate says so before the harness has to.
 
 One record
 ----------
-The number lives here, and both the gate (`scripts/check-agents-size.py`) and
-the command that reports a checkout's state (`sgate checkout-state`) read it
-from here. A budget written twice is a budget that drifts.
+The number lives here, and the command that reports a checkout's state
+(`sgate checkout-state`) reads it from here. A budget written twice is a
+budget that drifts.
 """
 
 from __future__ import annotations

@@ -21,9 +21,8 @@ data class AdrMcpToolSpec(val command: String, val tool: String)
  *
  * This list is what both are rendered from. `AdrCli.usage()` prints it;
  * `scripts/render-adr-tools-section.py` reads it to write the generated block in
- * the SKILL.md of each ADR skill; `scripts/check-skill-drift.py` re-renders and fails on
- * any difference. Adding a subcommand here therefore puts it into `--help`, into the
- * skill, and into the gate's expectations in one edit.
+ * the SKILL.md of each ADR skill. Adding a subcommand here therefore puts it into
+ * `--help` and into the skill in one edit.
  *
  * ## Why the Python side parses this file instead of calling it
  *
@@ -85,8 +84,9 @@ object AdrSurface {
      * The CLI and the MCP server are two interfaces to the same corpus, and the
      * mapping between them used to live nowhere: a tool could lose its terminal
      * face, or a command could lose its tool face, and both sides kept working.
-     * Declared here, it is checked by `scripts/check-skill-drift.py` against the
-     * `adr` domain of `McpToolCatalog.kt`.
+     * Declared here, it is checked against the `adr` domain of
+     * `McpToolCatalog.kt` by the test that owns the pair
+     * (`scripts/tests/test_render_adr_tools_section.py`).
      *
      * **One declaration per line**, for the same reason the commands are one per
      * line: the renderer refuses a declaration it cannot read rather than skipping it.

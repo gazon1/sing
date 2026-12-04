@@ -193,7 +193,7 @@ the server has not been migrated for is a deployment gap, not a lie in the
 contract. It is tracked by issue #1050.
 
 ## Migration note
-Migrated 2026-10-17 from argparse to Click (R2.1 of check-script-conventions.py).
+Migrated 2026-10-17 from argparse to Click (R2.1 of the script conventions).
 Uses sgate.commands.base.CLEAN and VALIDATION_FAILURE for exit codes.
 
 Run standalone: PYTHONPATH=scripts/src python3 scripts/check-sync-allowlist-regenerated.py
