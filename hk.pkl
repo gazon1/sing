@@ -107,11 +107,6 @@ hooks {
         check = "python3 scripts/ci/check-tag-entity-normalized.py"
       }
 
-      ["gate: migration index names follow convention"] {
-        exclusive = true
-        check = "python3 scripts/ci/check-migration-naming.py"
-      }
-
       ["gate: workflow env context resolves"] {
         exclusive = true
         check = "python3 scripts/check-workflow-env-context.py"

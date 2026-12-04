@@ -69,7 +69,7 @@ The disposition of every one of the 89 original gates, by exact display name:
 | 12 | `declared dependencies are used` | **MOVE** | ci.yml — the Dependency usage job, step Declared dependencies are used (schedule and workflow_dispatch). |
 | 13 | `room schema integrity` | **KEEP** | The Room schema and its exported snapshots are consistent — the data-integrity invariant. |
 | 14 | `tag entity constructions include nameNormalized` | **KEEP** | Every tag entity construction sets the normalized name. |
-| 15 | `migration index names follow convention` | **KEEP** | Migrations are named by a convention that a reader can rely on. |
+| 15 | `migration index names follow convention` | **DELETE** | The `index_` prefix is a style, not an invariant: Room's exported schema and the migration round-trip tests own the schema, and neither reads the index name. |
 | 16 | `the toolbox surface is declared once` | **DELETE** | The toolbox surface is declared in code; ToolSurfaceWiringTest already owns that it is declared once. |
 | 17 | `workflow env context resolves` | **KEEP** | Every env reference in a workflow resolves. |
 | 18 | `maestro flow catalogue is current` | **KEEP** | The Maestro flow catalogue matches the flows on disk. |
@@ -141,11 +141,18 @@ The disposition of every one of the 89 original gates, by exact display name:
 | 84 | `the mobile build carries no external-agent code` | **KEEP** | The mobile build ships no external agent code. |
 | 85 | `a specification and the tree agree` | **KEEP** | The specification and the tree say the same thing. |
 | 86 | `hideKeyboard follows an input` | **KEEP** | Hiding the keyboard follows an input. |
-| 87 | `maestro smoke suite matches the doc` | **KEEP** | The smoke suite matches the document that names it. |
+| 87 | `maestro smoke suite matches the doc` | **MOVE** | It is a Maestro suite and shard-plan invariant: it runs when its inputs change and in the Maestro workflow, not in the generic static lane. |
 | 88 | `touch targets meet minimum` | **KEEP** | The touch targets meet the minimum. |
 | 89 | `the test profiles agree with the repository` | **KEEP** | The test profiles agree with what the repository runs. |
 
-Summary: **53 KEEP, 9 MOVE, 26 DELETE, 1 REPLACE**.
+Summary: **51 KEEP, 10 MOVE, 27 DELETE, 1 REPLACE**.
+
+### Amendment (2026-12-04)
+
+The current-tree audit of parent issue #3354 re-read the tree and corrected two
+dispositions above: #15 is deleted (#3366) and #87 moves to the Maestro
+workflow (#3368). The summary counts follow. The audit is recorded in the ADRs
+those issues add; this table stays the inventory.
 
 ### The retention rule
 
@@ -173,6 +180,7 @@ Summary: **53 KEEP, 9 MOVE, 26 DELETE, 1 REPLACE**.
 | rebase compiles | ci.yml — the `Post-rebase DI compile` step of the `tests` job | after the Gradle invocation it compiles |
 | test runs | ci.yml — the `Executed test counts` step of the `tests` job | after Gradle writes the XML |
 | instrumented test floor | android-device-tests.yml — the `Check the instrumented suite's floor` step | the emulator job |
+| maestro smoke suite matches the doc | e2e.yml — the `smoke-suite` job, and the scoped step of the `static` lane in ci.yml | the Maestro corpus changed, or the nightly/manual Maestro run |
 
 No moved check became unreachable: the placement table keeps every one of them
 with its pointer, and the reachability check that enforces it stays.
@@ -195,14 +203,14 @@ with its pointer, and the reachability check that enforces it stays.
 ## Rationale
 
 The retained set is explainable by one question, and the answer is the same
-shape for all 53: *what breaks*. Room schema integrity breaks the data.
+shape for all 51: *what breaks*. Room schema integrity breaks the data.
 Maestro selector validity breaks the tests. Provenance and the licence
 boundary break the release. The detekt rule inventory breaks the promise that
 a rule fires — a rule with no positive control is indistinguishable from a
 rule that cannot fire.
 
 The deleted set answers a different question, and the answer is the same for
-all 26: *who reads this?* Nobody. A gate that reports “the shell registry and
+all 27: *who reads this?* Nobody. A gate that reports “the shell registry and
 the source registry disagree” reports a disagreement that the generator
 creates and `sgate render-static-gates --write` resolves; a gate that reports
 “the tool catalogue does not list a tool” reports a stale list that

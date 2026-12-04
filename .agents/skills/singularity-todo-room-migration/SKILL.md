@@ -326,7 +326,8 @@ The Room KSP plugin exports the new schema to `schemas/com.singularity.todo.core
 ## Retro notes (migration gotchas)
 
 - A hand-written partial index must be named `index_<table>_<cols>` to match what
-  Room generates, otherwise the schema diff flags a mismatch.
+  Room generates, otherwise the schema diff flags a mismatch. This is Room's own
+  requirement, not a repository naming convention — no gate enforces the prefix.
 - A column added with `DEFAULT ''` must declare `defaultValue = "''"` in
   `@ColumnInfo`, otherwise Room's exported schema omits the default and the
   round-trip check fails.

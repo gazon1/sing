@@ -124,6 +124,35 @@ jobs:
           shards=$(python3 scripts/e2e-shard-plan.py --suite "$suite" --matrix)
           echo "suite=$suite" >> "$GITHUB_OUTPUT"
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  # The smoke suite's size is a Maestro invariant, not a generic tree
+  # invariant: the number written in Maestro/CONVENTIONS.md against the
+  # number of flows the `smoke` tag selects, and the largest smoke shard
+  # against the largest full-suite shard.
+  #
+  # It belongs to this workflow, which owns the flows and the shard plan.
+  # The same command runs in ci.yml, but only when one of its inputs
+  # changes; here it runs on the nightly and the manual Maestro runs, so the
+  # relationship is checked even when nothing changed.
+  smoke-suite:
+    needs: [plan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v5
+      - name: Maestro smoke suite matches the doc
+        run: |
+          # A venv, not the system environment: the runner's /usr is
+          # EXTERNALLY-MANAGED and its user cannot write /usr/local, so a
+          # plain `pip install` exits 1 here. Same shape as the selectors
+          # job above.
+          uv venv "$HOME/ci-venv"
+          # The repository's own tooling package: the check imports the gate
+          # runner and the flow reader, which live in scripts/src.
+          VIRTUAL_ENV="$HOME/ci-venv" uv pip install --editable scripts/src/
+          PATH="$HOME/ci-venv/bin:$PATH" python scripts/check-maestro-smoke-suite.py
+
   # The one place the debug APK the shards install is assembled. ci.yml's
   # `android` free leg used to assemble the same APK for the same commit — one
   # APK, built twice, in two workflows, on two runners, each with its own
