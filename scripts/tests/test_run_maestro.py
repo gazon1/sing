@@ -8,6 +8,7 @@ filter_flows_by_tag, as well as FakeMaestro integration tests.
 """
 from __future__ import annotations
 
+import dataclasses
 import pathlib
 import tempfile
 import unittest
@@ -1337,6 +1338,76 @@ class SleepScreenTest(unittest.TestCase):
         self.assertEqual(result.exit_code, EXIT_FAIL)
         self.assertNotIn(("shell", "input", "keyevent", "KEYCODE_WAKEUP"), recorded)
         self.assertNotIn(("shell", "input", "keyevent", "KEYCODE_SLEEP"), recorded)
+
+
+class TheEngineIsNotThereTest(unittest.TestCase):
+    """A run that cannot use the engine is refused; a dry run is not.
+
+    The engine is the bundle's business: the real bundle answers with the
+    machine's own PATH, and a bundle that fakes the runner says yes because
+    the engine it will use is the fake. A bundle that says no is refused
+    before a device is touched — and a dry run, which reads the flow files
+    and drives nothing, still works.
+    """
+
+    FLOW = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
+
+    def _deps(self, *, engine_ready):
+        fake = FakeMaestro([FakeMaestroResult(0, stdout="flow passed")])
+        deps = _make_deps(fake)
+        inner = deps.try_run
+
+        def try_run(cmd, **kw):
+            # A real Maestro run writes the JUnit report it was asked for;
+            # the fake has to write it too, or every flow looks like one
+            # that never reported.
+            if cmd and cmd[0] == "maestro" and "--output" in cmd:
+                report = pathlib.Path(cmd[cmd.index("--output") + 1])
+                report.parent.mkdir(parents=True, exist_ok=True)
+                report.write_text(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<testsuite name="smoke" tests="1" failures="0"/>\n'
+                )
+                return unittest.mock.Mock(
+                    returncode=0, stdout="flow passed", stderr=""
+                )
+            return inner(cmd, **kw)
+
+        return dataclasses.replace(deps, try_run=try_run, engine_ready=engine_ready)
+
+    def _invoke(self, deps, argv):
+        from click.testing import CliRunner
+
+        orig = _cli._default_device_deps
+        try:
+            _cli._default_device_deps = lambda: deps
+            return CliRunner().invoke(_cli.main, argv)
+        finally:
+            _cli._default_device_deps = orig
+
+    def test_a_run_without_the_engine_is_refused(self):
+        """A bundle that says the engine is not there ends the run."""
+        deps = self._deps(engine_ready=lambda engine: False)
+        result = self._invoke(
+            deps, ["--flow", str(self.FLOW), "--skip-install", "--allow-stale-apk"]
+        )
+        self.assertEqual(result.exit_code, EXIT_FAIL, f"output={result.output}")
+
+    def test_a_dry_run_does_not_need_the_engine(self):
+        """A dry run reads the flow files and drives nothing."""
+        deps = self._deps(engine_ready=lambda engine: False)
+        result = self._invoke(
+            deps, ["--flow", str(self.FLOW), "--dry-run"]
+        )
+        self.assertEqual(result.exit_code, EXIT_PASS, f"output={result.output}")
+
+    def test_a_bundle_that_brings_its_own_engine_is_not_refused(self):
+        """A bundle that fakes the runner runs the flow through the fake."""
+        deps = self._deps(engine_ready=lambda engine: True)
+        result = self._invoke(
+            deps, ["--flow", str(self.FLOW), "--skip-install", "--allow-stale-apk"]
+        )
+        self.assertEqual(result.exit_code, EXIT_PASS, f"output={result.output}")
 
 
 if __name__ == "__main__":
