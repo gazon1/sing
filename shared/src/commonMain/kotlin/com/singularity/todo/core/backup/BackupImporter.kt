@@ -153,6 +153,7 @@ class BackupImporter(
                         } else {
                             null
                         }
+                    planChainExclusions(migrated, decodedChanges, existing, kept)
                     val outcome =
                         applyPayload(
                             migrated,
@@ -807,3 +808,26 @@ private suspend fun existingRows(
                 .mapNotNull { row -> row.seriesId?.let { row.id to it } }
                 .toMap(),
     )
+
+/**
+ * The task rows the whole chain leaves out, planned before the first write.
+ *
+ * The rows that hang off a task are filtered against the tasks the chain
+ * leaves out, and the answer has to be the same for the base and for every
+ * change behind it: a link in the base that names a task the change behind it
+ * leaves out is written before the change has been seen, and nothing takes it
+ * back. So the plan is computed over the whole chain here, and every payload
+ * of the chain is filtered against it.
+ *
+ * A restore that was not asked to keep the rows the account holds has no
+ * snapshot to plan against, and keeps nothing out.
+ */
+private fun planChainExclusions(
+    base: BackupPayload,
+    changes: List<BackupPayload>,
+    existing: BackupExistingRows?,
+    kept: BackupKeptRows,
+) {
+    if (existing == null) return
+    kept.planExclusions(planExcludedTasks(listOf(base) + changes, existing))
+}

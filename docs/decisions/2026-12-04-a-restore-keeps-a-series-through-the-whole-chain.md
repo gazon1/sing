@@ -54,13 +54,22 @@ payload of the chain obeys that decision.
 - `BackupImporter` reads that snapshot once, inside the transaction of the
   restore, and filters every payload of the chain against it. The base and the
   changes behind it are filtered against the same answer.
-- `BackupKeptRows` holds the decision for the whole restore: `keepSeries`
-  records a series that is kept as a group, and `seriesKept()` hands that
-  decision to the payload behind. A series the base kept is kept by the change
-  too, whichever payload carried the member the account has.
-- `BackupKeptRows.excludeTask` records the task rows the restore left out
-  because their series is held, and `excludedTasks()` hands that set to the
-  rows that hang off a task.
+- `BackupKeptRows` holds the decision for the whole restore:
+  `planExclusions` records the task rows the chain leaves out, and
+  `excludedTasks()` hands that set to the rows that hang off a task.
+- The plan is computed over the whole chain before the first row is written.
+  `planExcludedTasks` walks the base and every change behind it, in the order
+  the chain is applied, and answers one question: which task rows does the
+  chain leave out? A task row that names a series the account holds a member of
+  travels neither way — the series is kept whole. The plan is decided per task,
+  not per row: a task the chain carries in more than one payload is one task,
+  and one payload naming a held series is enough to say that the task stays
+  out.
+- Because the plan comes before the first write, the rows that hang off a task
+  are filtered against the whole chain, not against the payload that carries
+  them. A link in the base that names a task the change behind it leaves out is
+  filtered too — otherwise it is written before the change has been seen, and
+  nothing takes it back.
 - The rows that hang off a task that was left out are not written:
   `task_tags`, `task_dependencies` (both ends of the edge),
   `task_reminders`, `time_entries` and `checklist_items`. The rows of the
@@ -74,7 +83,10 @@ payload of the chain obeys that decision.
   contradict.
 - The decision is recorded in the bookkeeping, not recomputed per payload,
   because the chain is one restore: the base and the changes behind it are one
-  operation with one meaning.
+  operation with one meaning. The plan is computed over the whole chain
+  before the first write, because the rows that hang off a task are filtered
+  against it: a link written for a task the chain leaves out is a link to
+  nothing, and the link tables carry no foreign key to say so.
 - A task that was left out takes its links with it because the links name a
   task that is not there. The alternative — a link to a task the restore did
   not write — is a row the database cannot explain, and the DAO cannot even
@@ -93,6 +105,12 @@ payload of the chain obeys that decision.
   that keeps a series leaves no link to a task it did not restore.
 - The importer reads the task rows of the account once more, next to the ids it
   already read: one more statement per restore that keeps the rows.
+- The plan is computed over the payload rows the chain carries, in memory: no
+  statement of its own.
+- A task the chain carries in more than one payload is one task, and the plan
+  decides for the task: if one of those payloads places it in a series the
+  account holds, the task stays out of every payload of the chain, including
+  the one that carried it before the series was named.
 
 ## Links
 
@@ -103,6 +121,9 @@ payload of the chain obeys that decision.
   it.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupKeepExistingChainTest.kt` —
   the chain of a restore, and the links of a task that was left out.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupKeepExistingPlanTest.kt` —
+  the plan of the whole chain, decided before the first write: a link the base
+  carries for a task the change behind it leaves out.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupKeepExistingTest.kt` —
   the rows the account holds, row by row.
 - `docs/decisions/2026-11-04-a-restore-can-keep-the-rows-the-account-has.md` —

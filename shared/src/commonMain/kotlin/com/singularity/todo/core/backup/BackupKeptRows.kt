@@ -130,6 +130,57 @@ internal fun withoutExistingRows(
 }
 
 /**
+ * The task rows the whole chain leaves out, decided before anything is written.
+ *
+ * A task row is left out because the series it belongs to is held: the account
+ * holds a member of that series, so the series is left alone. The rows that hang
+ * off a task that is left out must not travel either — the link tables carry no
+ * foreign key, so a link that names a task that is not there is a link to
+ * nothing.
+ *
+ * So the exclusion has to be known before the first link is written. A link in
+ * the base that names a task the change behind it leaves out is written before
+ * the change has been seen, and nothing takes it back: the plan is computed over
+ * the whole chain, in the order the chain is applied, and it is the same
+ * decision the filter makes row by row — the account's rows, then the rows an
+ * earlier payload of the chain wrote, then the series the account holds.
+ *
+ * The plan is the one place that decides. The filter does not work the series
+ * out again: it asks the plan which task rows the chain leaves out, and the
+ * rows that hang off them travel nowhere.
+ */
+internal fun planExcludedTasks(
+    payloads: List<BackupPayload>,
+    existing: BackupExistingRows,
+): Set<String> {
+    val present = existing.ids[BackupEntityKind.TASKS].orEmpty()
+    // The series the account holds a member of. The member may be missing from
+    // every payload of the chain, and the answer comes from the snapshot of the
+    // account — the same answer the filter gives.
+    val heldSeries = existing.taskSeries.values
+    // The task rows the chain leaves out. A row that names a held series
+    // travels neither way: the series is kept whole, so the member of it that
+    // the archive carries is not restored into a series that is not there.
+    //
+    // The decision is per task, not per row: a task the chain carries in more
+    // than one payload is one task, and one of those payloads naming a held
+    // series is enough to say that the task stays out — the series is kept
+    // whole, and a task that belongs to a kept series belongs to it.
+    val held = mutableSetOf<String>()
+    for (payload in payloads) {
+        for (row in payload.tasks) {
+            if (row.seriesId != null && row.seriesId in heldSeries) {
+                held.add(row.id)
+            }
+        }
+    }
+    return held
+        // The account held it at restore start: it stays, and it is not left out.
+        .filterNot { it in present }
+        .toSet()
+}
+
+/**
  * The task rows that travel, with a series kept or restored as a group.
  *
  * A series is not a row. The rows of a series say one thing about the work, and
@@ -154,22 +205,12 @@ internal fun keepTaskRows(
 ): List<TaskDto> {
     if (tasks.isEmpty()) return tasks
     val present = existing.ids[BackupEntityKind.TASKS].orEmpty()
-    // The series the account holds a member of. The member may be missing from
-    // this payload, and this payload may be a change behind a base: the answer
-    // comes from the snapshot of the account, and the decision it produces is
-    // recorded in [kept], so every payload of the chain obeys it.
-    val heldByAccount = existing.taskSeries.values
     return tasks.filterNot { row ->
         val rowKey = row.id
-        val seriesId = row.seriesId
         when {
             // The account held it at restore start: leave it alone and count it once.
             rowKey in present -> {
                 kept.add(BackupEntityKind.TASKS, rowKey)
-                // The series the account holds this member in is the account's own
-                // series, not the one the archive names: the account's member is
-                // the evidence that the series is held.
-                existing.taskSeries[rowKey]?.let { kept.keepSeries(it) }
                 true
             }
 
@@ -179,12 +220,12 @@ internal fun keepTaskRows(
                 true
             }
 
-            // The series is kept as a group: this member travels neither way. It
-            // is not counted as kept — the account never held it — and the rows
-            // that hang off it travel with it.
-            seriesId != null && (seriesId in heldByAccount || seriesId in kept.seriesKept()) -> {
-                kept.keepSeries(seriesId)
-                kept.excludeTask(rowKey)
+            // The chain leaves it out: the series it belongs to is held, so this
+            // member travels neither way. It is not counted as kept — the
+            // account never held it — and the rows that hang off it travel with
+            // it. The plan covers the whole chain, so a member the change behind
+            // it leaves out is left out here too.
+            rowKey in kept.excludedTasks() -> {
                 true
             }
 
@@ -304,28 +345,20 @@ internal class BackupKeptRows {
         key: String,
     ): Boolean = written[kind]?.contains(key) == true
 
-    /** Records that the row [taskId] was left out because its series is kept as a group. */
-    fun excludeTask(taskId: String) {
-        excludedTasks.add(taskId)
+    /**
+     * Records the task rows the whole chain leaves out.
+     *
+     * The plan is one decision for the whole restore, made before the first
+     * row is written: a task row that the chain leaves out is left out in
+     * every payload of the chain, and the rows that hang off it travel
+     * nowhere — in the base and in every change behind it.
+     */
+    fun planExclusions(taskIds: Collection<String>) {
+        excludedTasks.addAll(taskIds)
     }
 
     /** The task rows this restore left out because their series is kept as a group. */
     fun excludedTasks(): Set<String> = excludedTasks
-
-    // The series this restore keeps as a group. The decision belongs to the
-    // restore, not to the payload: a series the account holds a member of is
-    // kept whole — in the base and in every change behind it — and the series
-    // ids are recorded here so that the payload behind obeys the decision the
-    // payload in front made.
-    private val keptSeries = mutableSetOf<String>()
-
-    /** Records that the series [seriesId] is kept as a group for the whole restore. */
-    fun keepSeries(seriesId: String) {
-        keptSeries.add(seriesId)
-    }
-
-    /** The series this restore keeps as a group. */
-    fun seriesKept(): Set<String> = keptSeries
 
     fun counts(): EntityCounts {
         val c = BackupEntityKind.entries.associateWith { size(it) }
