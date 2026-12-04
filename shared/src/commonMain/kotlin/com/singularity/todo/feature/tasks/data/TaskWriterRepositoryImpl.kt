@@ -112,6 +112,32 @@ internal class TaskWriterRepositoryImpl(
     }
 
     /**
+     * The whole-row write of the generic update: the row the caller holds,
+     * written as it is.
+     *
+     * The membership of the row may not change. A membership change is not an
+     * edit of a row: it is a change of the series, and the series operations
+     * read the series inside the transaction and decide on it as a whole (see
+     * [startRecurringSeries], [adoptIntoSeries], [detachFromSeries] and
+     * [detachRowsFromSeries]). A row that left its series here would leave
+     * the rest of the series behind without a decision — a series of one that
+     * the database cannot explain.
+     *
+     * The row is read inside the transaction that writes it, so the comparison
+     * is against the row as the database holds it *now*: another writer that
+     * changed the membership of the row in between is refused here, not
+     * overwritten.
+     */
+    suspend fun writeWholeRow(item: Task): Task {
+        currentUser.assertCanWrite(entityId = item.syncId, entityUserId = item.userId)
+        val before =
+            taskDao.getByIdForUser(item.id.value, currentUser.scopedUserId.value.value)?.toTask()
+                ?: throw IllegalArgumentException("Task not found: ${item.id.value}")
+        TaskSeriesDecisions.requireMembershipUnchanged(before, item)
+        return writeTask(item)
+    }
+
+    /**
      * The single-row read-modify-write: the row is read inside the transaction that
      * writes it, so the transform sees the row as the database holds it *now*.
      *

@@ -1392,6 +1392,21 @@ open class FakeTaskRepository(
             writeBoundary.write { seriesMutations.detachFromSeries(taskId, decide) }
         }
 
+    /**
+     * The planned detach: the rows that leave the series as the materialisation
+     * decides it.
+     *
+     * The same critical section the production repository runs it in, and the
+     * same refusal: a row that is not in the series is not detached.
+     */
+    override suspend fun detachRowsFromSeries(
+        seriesId: TaskSeriesId,
+        rowIds: List<TaskId>,
+    ): Result<List<Task>> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.detachRowsFromSeries(seriesId, rowIds) }
+        }
+
     override suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> =
         runCatchingCancellable { seriesWrites.archiveSeries(seriesId) }
 

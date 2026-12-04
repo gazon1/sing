@@ -655,6 +655,7 @@ abstract class TaskRepositoryContractTest {
             advanceUntilIdle()
             assertEquals(1, repo.observeSeries(seriesId).first().size, "the first series kept its member")
         }
+
     // ─── User scoping ───────────────────────────────────────────────────────────
 
     @Test

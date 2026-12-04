@@ -48,6 +48,23 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
     // `createAll` here made that the invisible choice of every caller. See ADR
     // 2026-11-24-the-seed-writes-its-rows-without-a-patch.
 
+    /**
+     * Writes [item] as a whole row — the row, its links, the series repair around
+     * it and the patch that describes it, as one unit of work.
+     *
+     * ## What it may not do
+     *
+     * It may not change the **membership** of the row — the series the row
+     * belongs to. A membership change is not an edit of a row: it is a change
+     * of the series, and the series operations read the series inside the
+     * transaction and decide on it as a whole (see [startRecurringSeries],
+     * [adoptIntoSeries], [detachFromSeries], [detachRowsFromSeries]). A row
+     * that left its series here would leave the rest of the series behind
+     * without a decision — a series of one that the database cannot explain.
+     *
+     * A row that is written with the membership it had is an ordinary edit,
+     * and this is the path for it.
+     */
     suspend fun update(item: Task): Result<Task>
 
     /**
@@ -563,6 +580,38 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
         taskId: TaskId,
         decide: (task: Task, members: List<Task>) -> List<Task>,
     ): Result<Task>
+
+    /**
+     * Takes the rows that leave a series out of it — in one transaction.
+     *
+     * ## Why this exists
+     *
+     * The materialisation lets rows go: the row that falls out of the window
+     * and the row the ceiling rotates out leave the series and keep the work.
+     * That is a membership change, so the generic [update] refuses it — and
+     * the materialisation needs a path of its own, the way the start of a
+     * series has one ([startRecurringSeries]).
+     *
+     * ## What the caller decides
+     *
+     * The caller names the rows that leave; the repository decides what they
+     * become. The rows are read inside the transaction that writes them, and
+     * the write is derived from the row the database holds — the caller cannot
+     * smuggle a change of the work into a detach: the title, the project, the
+     * tags and the occurrence stay what the database holds, and only the
+     * membership and the repeat rule go.
+     *
+     * A row that is not in the series, or a row that is not there, is refused:
+     * the refusal is the write, and the series keeps the rows it had.
+     *
+     * @param seriesId the series the rows leave.
+     * @param rowIds the rows that leave it.
+     * @return the rows as they stand after the detach, or a failure.
+     */
+    suspend fun detachRowsFromSeries(
+        seriesId: TaskSeriesId,
+        rowIds: List<TaskId>,
+    ): Result<List<Task>>
 
     /**
      * Archives every member of [seriesId] — in one transaction.

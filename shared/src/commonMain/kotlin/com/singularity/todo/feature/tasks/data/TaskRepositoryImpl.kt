@@ -10,6 +10,7 @@ import com.singularity.todo.core.database.toEpochMillisOrNull
 import com.singularity.todo.core.database.toIsoOrNull
 import com.singularity.todo.core.database.toLocalTimeIsoOrNull
 import com.singularity.todo.core.database.toTask
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.platform.TimeConstants
 import com.singularity.todo.core.repository.assertCanWrite
@@ -27,6 +28,7 @@ import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.blockingDependencyIdsForUser
 import com.singularity.todo.feature.tasks.domain.TaskDomain
+import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
@@ -38,6 +40,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.DependencyValidator
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.followUpDependencyIdsForUser
+import com.singularity.todo.feature.tasks.freshTask
 import com.singularity.todo.feature.tasks.withExtras
 import com.singularity.todo.feature.tasks.withScopedExtras
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -332,7 +335,7 @@ class TaskRepositoryImpl(
     override suspend fun update(item: Task): Result<Task> =
         runCatchingCancellable {
             unitOfWork.write {
-                val written = writer.writeTask(item)
+                val written = writer.writeWholeRow(item)
                 // The patch is enqueued here, in the transaction that wrote the row:
                 // the row and the patch that describes it commit together.
                 writer.enqueueFresh(written.id)
@@ -440,6 +443,48 @@ class TaskRepositoryImpl(
         taskId: TaskId,
         decide: (task: Task, members: List<Task>) -> List<Task>,
     ): Result<Task> = writer.detachFromSeries(taskId, decide)
+
+    /**
+     * The planned detach: the rows that leave the series as the materialisation
+     * decides it — the row that falls out of the window and the row the
+     * ceiling rotates out.
+     *
+     * The rows are read inside the transaction that writes them, and the write
+     * is derived from the row the database holds: the caller names the rows,
+     * the repository decides what they become. A row that is not in the
+     * series is refused, and the refusal leaves the series as it was.
+     */
+    override suspend fun detachRowsFromSeries(
+        seriesId: TaskSeriesId,
+        rowIds: List<TaskId>,
+    ): Result<List<Task>> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                val rows =
+                    rowIds.map { id ->
+                        taskDao.freshTask(id.value, uid)
+                            ?: throw AppError.NotFound("Task $id not found", code = "task.not_found")
+                    }
+                rows.map { row ->
+                    // The timestamp moves with the work: the row is written as the
+                    // database holds it, with the membership and the rule gone.
+                    // The stamp the writer puts on it is the writer's business —
+                    // the detach itself changes where the row belongs, not what
+                    // it is.
+                    val detached = row.copy(seriesId = null, recurrence = null)
+                    // The rule is the one the user-driven detach holds to: the
+                    // row leaves the series and keeps the work.
+                    TaskSeriesDecisions.requirePlannedDetach(seriesId, row, detached)
+                    val written = writer.writeTask(detached)
+                    // The patch is enqueued here, in the transaction that wrote
+                    // the row: the row and the patch that describes it commit
+                    // together.
+                    writer.enqueueFresh(written.id)
+                    written
+                }
+            }
+        }
 
     override suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> = writer.archiveSeries(seriesId)
 

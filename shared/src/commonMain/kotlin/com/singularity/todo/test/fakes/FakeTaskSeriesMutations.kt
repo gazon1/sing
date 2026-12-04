@@ -139,6 +139,40 @@ internal class FakeTaskSeriesMutations(
     }
 
     /**
+     * The planned detach: the rows that leave the series as the materialisation
+     * decides it — the row that falls out of the window and the row the
+     * ceiling rotates out.
+     *
+     * The same rule the production repository holds the detach to: the rows are
+     * read in the store, the write is derived from the row the store holds, and
+     * a row that is not in the series is refused.
+     *
+     * @param seriesId the series the rows leave.
+     * @param rowIds the rows that leave it.
+     * @return the rows as they stand after the detach.
+     */
+    suspend fun detachRowsFromSeries(
+        seriesId: TaskSeriesId,
+        rowIds: List<TaskId>,
+    ): List<Task> {
+        val uid = currentUserId()
+        val rows =
+            rowIds.map { id ->
+                store[id.value]?.takeIf { it.userId == uid }
+                    ?: throw AppError.NotFound("Task $id not found", code = "task.not_found")
+            }
+        return rows.map { row ->
+            // The row is written as the store holds it, with the membership and
+            // the rule gone — the detach changes where the row belongs, not
+            // what it is.
+            val detached = row.copy(seriesId = null, recurrence = null)
+            TaskSeriesDecisions.requirePlannedDetach(seriesId, row, detached)
+            store.upsert(detached)
+            detached
+        }
+    }
+
+    /**
      * The merge: both series are read and written in one critical section, so
      * the join is made on the series as they stand now.
      */

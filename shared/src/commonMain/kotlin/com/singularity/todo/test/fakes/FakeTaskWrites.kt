@@ -99,6 +99,18 @@ internal class FakeTaskWrites(
             requireOwnedByCurrentUser(item, uid)
             TaskSeriesShape.requireRuleLivesInSeries(item)
             beforeUpdate?.invoke(item)
+            // The membership of a row is not an edit of that row: it is a
+            // change of the series, and the series operations are the ones
+            // that decide on it. The same refusal the production repository
+            // makes — a rule checked in the fake and not in production is a
+            // rule the tests do not hold the production code to.
+            //
+            // The row is read again after the hook, so the comparison is
+            // against the row as it stands at the moment of the write.
+            val current =
+                store[item.id.value]?.takeIf { it.userId == uid }
+                    ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
+            TaskSeriesDecisions.requireMembershipUnchanged(current, item)
             // Production re-stamps the row it writes with the current user
             // (`TaskWriterRepositoryImpl.writeTask`), and an anonymous row that
             // is written becomes the current user's row there. An upsert of the

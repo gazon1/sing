@@ -245,6 +245,47 @@ object TaskSeriesDecisions {
     }
 
     /**
+     * The rule a planned detach may not break: the row leaves the series it is
+     * in, and it leaves it with nothing but the membership changed.
+     *
+     * A planned detach is the materialisation letting go of a row — the row
+     * that falls out of the window, the row the ceiling rotates out. It holds
+     * to the same rule as the user-driven detach ([requireDetachDecision]): a
+     * detach changes where a row belongs, not what the work is. The repeat
+     * rule goes with the series id — a rule on a row that stands alone
+     * promises a repeat nothing materialises — and everything else about the
+     * row stays what it was.
+     *
+     * The rule is here, in one place, because two writers answer it: the
+     * production repository and the fake the tests run against.
+     *
+     * @param seriesId the series the row leaves.
+     * @param before the row as the database held it.
+     * @param after the row the caller wants to write.
+     */
+    fun requirePlannedDetach(
+        seriesId: TaskSeriesId,
+        before: Task,
+        after: Task,
+    ) {
+        require(before.seriesId == seriesId) {
+            "A detach reaches a row that is not in the series ${seriesId.value}: ${before.id.value}"
+        }
+        require(after.seriesId == null) {
+            "A detach leaves the series, it does not move the row into another one: ${after.id.value}"
+        }
+        require(after.recurrence == null) {
+            "A row that leaves its series carries no rule: ${after.id.value}"
+        }
+        require(TaskSeriesInvariants.sharedFieldsOf(after) == expectedSharedOfDetach(before)) {
+            "A detach changes the work of the row it writes: ${after.id.value}"
+        }
+        require(sameOccurrence(after, before)) {
+            "A detach changes what belongs to the occurrence ${after.id.value}"
+        }
+    }
+
+    /**
      * The shared fields a row that leaves its series may still carry.
      *
      * The repeat rule goes with the series id — a rule on a row that stands

@@ -140,8 +140,14 @@ class MaterializeRecurringSeriesUseCase(
                     // The rows that leave the series are written on their own: they carry
                     // no series id, and a batch that mixed them with the members would be
                     // the two-series-ids write `createSeries` refuses.
-                    plan.toDetach.forEach { detached ->
-                        repo.update(detached).getOrThrow()
+                    //
+                    // The detach is an operation of its own: the generic update refuses
+                    // to change the membership of a row, and these rows change theirs.
+                    // The operation names the rows and derives what they become from the
+                    // row the database holds, so the materialisation cannot smuggle a
+                    // change of the work into a detach.
+                    if (plan.toDetach.isNotEmpty()) {
+                        repo.detachRowsFromSeries(seriesId, plan.toDetach.map { it.id }).getOrThrow()
                     }
                 }
                 plan
