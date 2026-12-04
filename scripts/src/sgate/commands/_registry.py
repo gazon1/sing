@@ -462,6 +462,18 @@ _REGISTERED: tuple[GateSpec, ...] = (
         mode=GateMode.BLOCKING,
         cmd_type=CmdType.PYTHON3,
         script=Path("scripts/check-dependency-usage.py"),
+        parity=Parity(
+            scope="ci",
+            tracked_by=".github/workflows/ci.yml#Declared dependencies are used",
+            why=(
+                "the gate resolves the Gradle configurations and reads the jars they "
+                "contribute: minutes of work for a question about the tree as a whole, "
+                "and a dependency that was unused yesterday is still unused today. It "
+                "runs on the schedule and on demand, in a job of its own, and the fast "
+                "static lane does not pay for it — so it is not in the shared registry, "
+                "and the scope says ci because ci is the only surface that runs it."
+            ),
+        ),
     ),
     GateSpec(
         name="room schema integrity",
