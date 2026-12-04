@@ -239,11 +239,14 @@ minutes of runner time resolving Gradle configurations, and
 - `scripts/ci/static-gates.sh` and `docs/scripts/gate-registry.md` are
   generated artifacts; they are regenerated in the same commit as the registry
   change.
-- **Risk, stated.** Deleting `the shell registry is current` means
-  `scripts/ci/static-gates.sh` can drift from `_registry.GATES` until #3351
-  retires the second registry. The mitigation is the render command:
-  `scripts/ci/new-gate.py` writes the file, and `sgate render-static-gates
-  --write` rewrites it.
+- **Risk, stated.** The dedicated freshness gate `the shell registry is
+  current` is gone, but its question still has an owner:
+  `scripts/tests/test_gate_manifest.py` asserts that every registered gate
+  has a placement and that the generated region of
+  `scripts/ci/static-gates.sh` is what the manifest renders, and the Gate
+  tooling job runs that suite whenever the gate corpus changes. What was lost
+  is the check as a *gate*, not the check. The second registry itself — and
+  what #3351 retires — is untouched.
 - **Risk, stated.** `sgate gate-costs` remains a tool while its freshness gate
   is gone, so `docs/testing/gate-costs.md` can drift from
   `config/docs/gate-benchmarks.json` until the next render.
