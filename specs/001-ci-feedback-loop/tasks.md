@@ -229,7 +229,7 @@ python scripts/junit-annotations.py desktopApp/build/test-results/test/
 | gates are alive | `python3 scripts/check-gate-liveness.py` | `sgate gates_are_alive` |
 | closed ADRs immutable | `python3 scripts/check-adr-immutable.py` | `sgate closed_adrs_keep_their_body` |
 | skills describe tools | `python3 scripts/check-skill-drift.py` | `sgate skills_describe_the_tools_that_exist` |
-| git hooks path per-worktree | `python3 scripts/check-hooks-path.py` | `sgate git_hooks_path_is_per_worktree` |
+| git hooks are installed in this worktree | `python3 scripts/check-hooks-path.py` | `sgate git_hooks_are_installed_in_this_worktree` |
 | unwired surfaces | `python3 scripts/find-unwired-surfaces.py` | `sgate unwired_surfaces` |
 | unwired backlog refs | `python3 scripts/check-unwired-backlog-refs.py` | `sgate unwrapped_backlog_refs` |
 | settings read by feature | `python3 scripts/check-dead-settings.py` | `sgate settings_read_by_a_feature` |

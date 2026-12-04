@@ -84,7 +84,7 @@ extension cannot do what that script does, and this repository needs all of it:
 | What | Where |
 |---|---|
 | the `core.bare` repair — a worktree of a bare main checkout is not usable | `scripts/setup-worktree.sh:182-183` |
-| the per-worktree `core.hooksPath` — the pre-push hook must be this repository's | `scripts/setup-worktree.sh:197-209` |
+| worktree-scoped Git config hooks — the hooks must be installed in this checkout's `config.worktree` | `scripts/setup-worktree.sh`, `just setup-hooks` |
 | the `.env` copy — the canonical checkout holds it, a worktree does not | `scripts/setup-worktree.sh:268-286` |
 | the per-checkout venv and the private Gradle home — two builds at once must not share a cache | `scripts/setup-worktree.sh:311-335`, `docs/decisions/2026-10-04-gradle-daemon-isolation.md` |
 

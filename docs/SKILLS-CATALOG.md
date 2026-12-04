@@ -100,7 +100,7 @@ state *which tasks need the skill*, not summarise its contents.
 | `singularity-todo-vm-migration-playbook` | 383 | Step-by-step playbook for migrating an existing ViewModel from stateIn/combine/scopeOverride to the canonical scope-as-default-param pattern. |
 | `singularity-todo-vm-pattern-overview` | 80 | Router skill — index to all ViewModel-related skills. |
 | `singularity-todo-workflow-evals` | 103 | Run workflow evals to measure agent quality — run tasks, compare against baseline, report results. |
-| `singularity-todo-worktree-isolation` | 148 | Run a refactor in an isolated git worktree so the main checkout stays clean and parallel work is unaffected. |
+| `singularity-todo-worktree-isolation` | 149 | Run a refactor in an isolated git worktree so the main checkout stays clean and parallel work is unaffected. |
 | `singularity-todo-write-pipeline` | 207 | Canonical write pipeline for user-scoped repositories. |
 
 ## Generic / meta skills

@@ -72,17 +72,18 @@ main ($MAIN_CHECKOUT)
 
 Before starting Epic 2: merge Epic 1 into main, then create Epic 2 worktree from updated main.
 
-## Git Hooks Path Convention
+## Git Hooks Convention
 
-**Hooks live in `.githooks/` (version-controlled)**, not `.git/hooks/`. This allows worktrees to share the same hooks via `core.hooksPath`.
+**Hooks live in `.githooks/` (version-controlled)** and are installed as Git config hooks in each worktree's own `config.worktree` (`hook.hk-*.command` + `hook.hk-*.event`, with `extensions.worktreeConfig=true`). This keeps hook installation worktree-scoped and repo-local: no shared absolute `core.hooksPath`, no global git config.
 
 ```
-main/.githooks/         ← versioned, canonical copy
-  pre-commit
-  pre-push
-  post-checkout
+.githooks/              ← versioned hook scripts
+  pre-commit            ← hk pipeline
+  pre-push              ← specialized pushed-ref verdict
+  post-checkout         ← lifecycle tasks
+  post-merge            ← lifecycle tasks
 
-main/.git/hooks/        ← NOT versioned; managed by git
+.git/config.worktree    ← per-worktree hook installation (not shared)
 ```
 
 ### Installing hooks
@@ -93,7 +94,7 @@ After cloning or creating a worktree, run:
 just setup-hooks
 ```
 
-It resolves the hooks source from the main checkout (three levels up from a worktree's git-dir), preferring the versioned `.githooks/` and falling back to `.git/hooks/` where the versioned copy has not landed yet. It **verifies the directory actually contains an executable `pre-commit` before pointing `core.hooksPath` at it** — pointing `core.hooksPath` at a missing directory does not error; git silently runs no hooks at all (this was the failure mode of the previous recipe, see `docs/decisions/2026-09-28-setup-hooks-broken-githooks-path.md`).
+It enables `extensions.worktreeConfig`, writes the required hook commands into this worktree's `config.worktree`, and removes the obsolete shared `core.hooksPath=.githooks` when present. Hook commands run from the worktree root and point at that checkout's `.githooks/` scripts. A missing hook installation is silent in git; `python3 scripts/check-hooks-path.py` and `scripts/doctor.sh` diagnose it.
 
 ### Hooks behavior
 

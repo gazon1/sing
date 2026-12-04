@@ -10,8 +10,8 @@ session, and each corruption had a different symptom:
     operation must be run in a work tree"), so nothing could be committed;
   - `core.sshCommand` replaced by another value — the keepalive was gone, and
     a push died with 141 after the hook had already said the tree was clean;
-  - `core.hooksPath` lost — git silently ran NO hooks, so the pre-push
-    verdict never happened and nothing said so.
+  - hooks lost — git silently ran NO hooks, so the pre-push verdict never
+    happened and nothing said so.
 
 Each time the cause had to be found from scratch, because the symptom names
 the failure, never the cause. The cause was found on 2026-10-23: the test
@@ -24,10 +24,10 @@ The rule
 The checkout this gate runs in must be able to do its job:
 
   1. it is not a bare repository;
-  2. `core.hooksPath` is relative (so it is right in every worktree) and, when
-     the hooks are expected to be installed, points at a directory that HOLDS
-     an executable pre-push — git runs no hooks at all when the path does not
-     exist, and that silence reads as a green push;
+  2. required git hooks are installed in THIS worktree's own `config.worktree`
+     as `hook.<name>.command` / `hook.<name>.event` entries, and
+     `extensions.worktreeConfig` is enabled so git can see them. Shared
+     `core.hooksPath` is obsolete in this model;
   3. `core.sshCommand`, when set, carries the keepalive — the pre-push hook
      takes minutes, and the connection is opened before the hook runs.
 
@@ -93,6 +93,37 @@ def config(key: str) -> str | None:
     return value or None
 
 
+def config_bool_state(key: str) -> str:
+    """The state of a boolean config key: "true", "false", "unset" or "invalid".
+
+    Git's own conversion is the one that counts: "yes", "on" and "1" are the
+    boolean true, and a key written without a value is the boolean true too.
+    A gate that reads the raw value instead answers "off" for a repository
+    whose switch is on — and reports a repository that works as broken.
+
+    A value Git cannot read is "invalid", not "unset": git refuses to start
+    in a repository whose boolean config is broken, and the difference
+    between "not switched on" and "not readable" is the difference between a
+    repository to install hooks in and a repository to report.
+
+    A failure that is not about the VALUE is not a broken value: git also
+    exits with an error when it cannot find a repository at all, and that is
+    a broken checkout, not a switch that cannot be read. So the value is
+    called invalid only when git says so.
+    """
+    proc = subprocess.run(
+        ['git', 'config', '--type=bool', '--get', key],
+        cwd=ROOT, capture_output=True, text=True, env=clean_env(),
+    )
+    if proc.returncode == 0:
+        return proc.stdout.strip() or 'true'
+    if proc.returncode == 1:
+        return 'unset'
+    if 'bad boolean config value' in proc.stderr:
+        return 'invalid'
+    return 'unreadable'
+
+
 def is_bare() -> bool:
     """Whether this checkout is a bare repository."""
     proc = subprocess.run(
@@ -114,12 +145,46 @@ def declaration() -> dict:
         return {}
 
 
+def worktree_config_path() -> pathlib.Path | None:
+    proc = subprocess.run(
+        ['git', 'rev-parse', '--git-dir'], cwd=ROOT, capture_output=True, text=True, env=clean_env(),
+    )
+    if proc.returncode != 0:
+        return None
+    git_dir = pathlib.Path(proc.stdout.strip())
+    if not git_dir.is_absolute():
+        git_dir = (ROOT / git_dir).resolve()
+    return git_dir / 'config.worktree'
+
+
+def hook_events(wt_config: pathlib.Path) -> dict[str, str]:
+    proc = subprocess.run(
+        ['git', 'config', '--file', str(wt_config), '--get-regexp', r'^hook\.hk-.*\.event$'],
+        cwd=ROOT, capture_output=True, text=True, env=clean_env(),
+    )
+    events: dict[str, str] = {}
+    if proc.returncode != 0:
+        return events
+    for line in proc.stdout.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        key, event = parts
+        name = key.removeprefix('hook.').removesuffix('.event')
+        cmd_proc = subprocess.run(
+            ['git', 'config', '--file', str(wt_config), '--get', f'hook.{name}.command'],
+            cwd=ROOT, capture_output=True, text=True, env=clean_env(),
+        )
+        events[event] = cmd_proc.stdout.strip() if cmd_proc.returncode == 0 else ''
+    return events
+
+
 def problems() -> list[str]:
     """Every broken invariant, in the order they are decided."""
     found: list[str] = []
     declared = declaration()
     expected_bare = bool(declared.get('bare', False))
-    expected_hooks = str(declared.get('hooks_path', '.githooks'))
+    expected_hooks = declared.get('hooks', {})
     keepalive_marker = str(declared.get('ssh_keepalive', 'ServerAliveInterval'))
 
     if is_bare() != expected_bare:
@@ -130,27 +195,53 @@ def problems() -> list[str]:
             "config and leaves the shared one alone.",
         )
 
-    # The shape of the value is check-hooks-path.py's business: that the path
-    # is relative and names the tracked directory. What this gate asks is the
-    # other question — whether the path leads to hooks that actually exist.
-    # A path that leads nowhere is a gate that reports success because
-    # nothing ever asked it a question.
-    hooks_path = config('core.hooksPath')
-    if hooks_path is None:
-        if not in_ci():
-            found.append(
-                'core.hooksPath is not set — git runs NO hooks, so the pre-push verdict '
-                "never happens. Install them with 'just setup-hooks'.",
-            )
-    elif not (ROOT / hooks_path / 'pre-push').is_file():
+    worktree_config_state = config_bool_state('extensions.worktreeConfig')
+    if worktree_config_state == 'invalid':
+        # Reported on its own: a value git cannot read makes git refuse to
+        # start in this repository, so the git dir below does not resolve
+        # either — and the switch is the reason why.
         found.append(
-            f'core.hooksPath points at {hooks_path}, which holds no pre-push — git runs '
-            'no hooks at all, and that silence reads as a green push.',
+            'extensions.worktreeConfig holds a value git cannot read — git refuses to '
+            'start in this repository; fix the value by hand'
         )
-    elif hooks_path != expected_hooks:
+
+    wt_config = worktree_config_path()
+    if wt_config is None:
+        found.append('could not resolve this worktree git dir, so hook installation cannot be checked')
+    elif not in_ci() and worktree_config_state in ('true', 'false', 'unset'):
+        # Only an answer or silence is read here. A state git could not answer
+        # at all is neither "on" nor "off", and calling it "off" is the guess
+        # this check exists to avoid.
+        if worktree_config_state != 'true':
+            found.append(
+                'extensions.worktreeConfig is not enabled — git cannot see this worktree’s '
+                "hook configuration. Install hooks with 'just setup-hooks'."
+            )
+        if not wt_config.is_file():
+            found.append(
+                f'worktree config is missing ({wt_config}) — git runs NO hooks for this worktree. '
+                "Install them with 'just setup-hooks'."
+            )
+        else:
+            events = hook_events(wt_config)
+            for event, expected_cmd in expected_hooks.items():
+                cmd = events.get(event)
+                if cmd is None:
+                    found.append(
+                        f'missing worktree hook for {event} — git runs NO hooks for that event. '
+                        "Install them with 'just setup-hooks'."
+                    )
+                elif cmd != expected_cmd:
+                    found.append(
+                        f'worktree hook for {event} runs {cmd!r}, but the declaration expects '
+                        f'{expected_cmd!r}.'
+                    )
+
+    shared_hooks_path = config('core.hooksPath')
+    if shared_hooks_path and pathlib.PurePath(shared_hooks_path).is_absolute():
         found.append(
-            f'core.hooksPath is {hooks_path}, and the declaration says it must be '
-            f'{expected_hooks}.',
+            f'shared core.hooksPath is the absolute path {shared_hooks_path!r}; it makes '
+            'every worktree run hooks from another checkout. Remove it with `just setup-hooks`.'
         )
 
     ssh_command = config('core.sshCommand')

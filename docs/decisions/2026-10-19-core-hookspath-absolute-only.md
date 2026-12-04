@@ -2,10 +2,17 @@
 created: 2026-10-19
 tags: [git, hooks, worktree, infrastructure]
 status: accepted
+superseded-by: 2026-11-30-worktree-scoped-git-config-hooks
 ---
 
-# ADR: `core.hooksPath` — absolute path only, machine-specific by design
-
+> **Superseded in part (2026-11-30):** the shared/per-worktree `core.hooksPath` model described
+> here is no longer the active hook-installation model. Hooks are installed as Git config hooks
+> in each worktree's own `config.worktree` (`hook.<name>.command/event`, with
+> `extensions.worktreeConfig=true`), and shared `core.hooksPath` is removed as obsolete by
+> `just setup-hooks`. The specialized `.githooks/pre-push` script remains, but it is invoked
+> through worktree config hook installation, not `core.hooksPath`.
+> See [2026-11-30-worktree-scoped-git-config-hooks.md](2026-11-30-worktree-scoped-git-config-hooks.md).
+>
 > **Superseded in part (2026-10-23):** the decision below is about the value in the
 > **shared** config, and it still holds there. It no longer holds for the **per-worktree**
 > config, which is where the value lives now: `extensions.worktreeConfig` splits the two,
@@ -17,6 +24,8 @@ status: accepted
 >
 > The premise that made a relative path fail — the hooks living in ONE checkout, so a
 > worktree had none — is gone: `.githooks/` is tracked, so every worktree has it.
+
+# ADR: `core.hooksPath` — absolute path only, machine-specific by design
 
 ## Context
 

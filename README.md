@@ -122,9 +122,7 @@ git worktree add ../my-worktree -b my-branch
 ./scripts/setup-worktree.sh   # run inside ../my-worktree
 ```
 
-It also points `core.hooksPath` at that worktree's own `.githooks`. A single
-absolute value in the shared config otherwise makes every worktree run the hooks
-of one checkout — silently, and in the wrong directory.
+It installs Git hooks in that worktree's own `config.worktree` (`hook.<name>.command/event`), so hook installation stays worktree-scoped and repo-local. The old shared `core.hooksPath` model made every worktree run one checkout's hooks; `just setup-hooks` removes that obsolete shared value when present.
 
 Never run `./gradlew --stop` in a shared home; if a daemon must go, stop it
 through `./gw --stop`. See

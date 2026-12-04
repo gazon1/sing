@@ -31,9 +31,10 @@
 # or wrongness has already cost a session:
 #
 #   1. the checkout is not bare;
-#   2. core.hooksPath, when set, is the relative path the repository declares
-#      (config/checkout-invariants.json) and points at a directory that HOLDS
-#      the hooks (git runs no hooks at all when the path does not exist);
+#   2. required hooks are installed in THIS worktree's own config.worktree as
+#      Git config hooks (hook.<name>.command/event), and extensions.worktreeConfig
+#      is enabled so git can see them; a shared absolute core.hooksPath is the
+#      old cross-worktree defect, and no installed hooks means git runs none;
 #   3. core.sshCommand, when set, carries the keepalive;
 #   4. the remote is configured;
 #   5. the Gradle wrapper is private per worktree (./gw), so one worktree's
@@ -43,11 +44,11 @@
 #      measures that tree and reports the verdict as this one's.
 #
 # Exit code: 0 when every invariant holds, 1 when at least one does not.
-# `--fix` repairs the two that are safe to repair (bare, hooksPath) and only
-# when the target is known to exist. It never touches core.sshCommand when a
-# value is already there: a configured value may carry a different binary, a
-# port or an identity, and overwriting it would break the push in a way
-# nobody would read as this.
+# `--fix` repairs the worktree-local invariants it can prove safe (bare flag,
+# worktree config hook installation) and only when the target is known to
+# exist. It never touches core.sshCommand when a value is already there: a
+# configured value may carry a different binary, a port or an identity, and
+# overwriting it would break the push in a way nobody would read as this.
 #
 # WHERE THE REPAIRS ARE WRITTEN — per worktree, never the shared config
 #
@@ -96,6 +97,10 @@ for arg in "$@"; do
 done
 
 problems=0
+
+in_ci() {
+    [[ "${CI:-}" == "true" || "${CI:-}" == "1" ]]
+}
 
 report() {
     # report <ok|bad> <what> <detail>
@@ -147,14 +152,27 @@ GIT_LAYOUT_DEFER=1
 . "$helper"
 unset GIT_LAYOUT_DEFER
 
-if ! git_layout_resolve; then
+# The helper refuses a repository it cannot read, and says on stderr what it
+# did not understand. The doctor repeats that refusal as the broken invariant
+# it is: a checkout whose config holds a value git cannot read is not a
+# checkout that works, and "no git repository here" would send the operator
+# looking in the wrong place entirely.
+layout_log="$(mktemp "${TMPDIR:-/tmp}/checkout-doctor-layout.XXXXXX")"
+if ! git_layout_resolve 2>"$layout_log"; then
+    layout_reason="$(sed -n '1p' "$layout_log")"
+    rm -f "$layout_log"
     echo "=== checkout doctor: $PWD ==="
     echo ""
-    report bad "repository" "no git repository here — the doctor judges a checkout"
+    if [[ -n "$layout_reason" ]]; then
+        report bad "repository" "${layout_reason#ERROR: }"
+    else
+        report bad "repository" "no git repository here — the doctor judges a checkout"
+    fi
     echo ""
     echo "checkout doctor: $problems broken invariant(s) — the lines above say which"
     exit 1
 fi
+rm -f "$layout_log"
 
 repo_root="$GIT_LAYOUT_ROOT"
 git_dir="$GIT_LAYOUT_GIT_DIR"
@@ -176,7 +194,16 @@ cd "$repo_root" || {
 # per-worktree config visible to Git at all. Until it is on, a
 # `config.worktree` is inert — and a repair written into an inert file is
 # not a repair. The doctor therefore says so when it writes one.
-worktree_config_on="$(git config --file "$shared_config" --get extensions.worktreeConfig 2>/dev/null || true)"
+#
+# The switch is read the way Git reads it: "yes", "on" and "1" are the
+# boolean true, so a repository whose switch is written in one of those
+# spellings is switched ON. A raw `--get` answers "true" for one spelling
+# only, and reports a repository that works as broken.
+#
+# A value Git cannot read is not read as "off" either: the layout above
+# refuses such a repository and names the value, so the doctor reports the
+# broken repository instead of a switch that is switched off.
+worktree_config_on="$GIT_LAYOUT_WORKTREE_CONFIG_SWITCH"
 
 read_config() {
     # read_config <key> — the effective value, in the order Git reads them.
@@ -219,26 +246,9 @@ print(value if isinstance(value, str) else "")
     printf '%s' "$value"
 }
 
-declared_hooks_path() {
-    # The hooks path this repository declares. The declaration belongs to the
-    # repository, so the checkout's own copy comes first; the copy that ships
-    # with this script is the fallback for a checkout that does not have one.
-    local file value=""
-    for file in "$repo_root/config/checkout-invariants.json" \
-                "$script_root/config/checkout-invariants.json"; do
-        [[ -f "$file" ]] || continue
-        value="$(read_json_string "$file" hooks_path)"
-        if [[ -n "$value" ]]; then
-            printf '%s' "$value"
-            return 0
-        fi
-    done
-    printf '%s' ".githooks"
-}
-
 resolve_against_root() {
-    # A relative hooks path is resolved by Git against the top level of the
-    # work tree — never against the directory the doctor happens to run in.
+    # A relative path is resolved by Git against the top level of the work
+    # tree — never against the directory the doctor happens to run in.
     local path="$1"
     if [[ "$path" == /* ]]; then
         printf '%s' "$path"
@@ -290,18 +300,27 @@ fi
 
 # Is this the BARE REPOSITORY ITSELF rather than one of its worktrees?
 #
-# The two look alike from the outside: in both, the shared config says
-# `core.bare = true` and the git dir equals the common dir. They differ in one
-# thing — a bare repository IS its git dir (it holds HEAD, objects and refs,
-# and no `.git` inside it), while an ordinary checkout that somebody broke has
-# a `.git` directory inside it. That is the difference between "this is a bare
-# repository, leave its flag alone" and "this is a checkout whose core.bare
-# was corrupted, and it is repairable". The helper resolved which of the two
-# this is: GIT_LAYOUT_ROOT_IS_GIT_DIR is true for the bare repository itself.
-shared_bare="$(git config --file "$shared_config" --get core.bare 2>/dev/null || true)"
+# The two look alike from the outside: in both, the git dir equals the common
+# dir, and the shared config can say the same thing. They differ in the SHAPE
+# of the tree: the main entry of a bare repository that stands on its own has
+# no directory whose own `.git` entry names the common dir, while a checkout
+# has one. The INDEX is not the difference — a bare repository can have one
+# (a `git add` run against it with a work tree points at writes the index
+# into it), and a checkout that was initialized and never staged anything has
+# none.
+#
+# That is the difference between "this is a bare repository, leave its flag
+# alone" and "this is a checkout whose core.bare was corrupted, and it is
+# repairable".
+#
+# It matters, because a `core.bare = false` written in the main entry's own
+# per-worktree config turns the bare repository into a non-bare one — and
+# nothing else in the tree would notice. The helper resolved which of the two
+# this is, by the shape of the tree and by the repository's own record of how
+# it was created (core.logallrefupdates): GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE
+# is false for the bare repository's own main entry.
 is_bare_main_entry=false
-if [[ "$git_dir" == "$common_dir" && "$shared_bare" == "true" \
-      && "$GIT_LAYOUT_ROOT_IS_GIT_DIR" == "true" ]]; then
+if [[ "$git_dir" == "$common_dir" && "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" != "true" ]]; then
     is_bare_main_entry=true
 fi
 
@@ -321,34 +340,386 @@ else
     fi
 fi
 
-# ── 2. the hooks are where they say they are ─────────────────────────────────
-expected_hooks="$(declared_hooks_path)"
-hooks_path="$(read_config core.hooksPath)"
+# ── 2. the hooks are installed in this worktree's own config ───────────────
+required_events=(pre-commit post-checkout post-merge pre-push)
+expected_cmd_for() {
+    case "$1" in
+        pre-commit)   echo 'bash .githooks/pre-commit' ;;
+        post-checkout) echo 'bash .githooks/post-checkout' ;;
+        post-merge)   echo 'bash .githooks/post-merge' ;;
+        pre-push)     echo 'bash .githooks/pre-push' ;;
+        *)            echo '' ;;
+    esac
+}
+
 hooks_broken=false
-if [[ -z "$hooks_path" ]]; then
-    report bad "core.hooksPath" "not set — git runs NO hooks (the pre-push verdict never happens)"
+# A switch that git cannot read never reaches this point: the layout is
+# resolved before, and the layout refuses a repository whose config holds a
+# value git cannot read — it names the value in git's own words. So the state
+# here is an answer or silence, and silence is the only thing to report.
+if [[ "$worktree_config_on" != "true" ]] && ! in_ci; then
+    report bad "worktree hooks" "extensions.worktreeConfig is not enabled — git cannot see config.worktree hook installation"
     hooks_broken=true
-elif [[ ! -x "$(resolve_against_root "$hooks_path")/pre-push" ]]; then
-    report bad "core.hooksPath" "$hooks_path — no executable pre-push there (resolved against the repository root), so git runs no hooks"
-    hooks_broken=true
-elif [[ "$hooks_path" != "$expected_hooks" ]]; then
-    report bad "core.hooksPath" "$hooks_path — the declaration says $expected_hooks, and only a relative value is right in every worktree"
-    hooks_broken=true
-else
-    report ok "core.hooksPath" "$hooks_path"
 fi
 
-if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
-    expected_dir="$(resolve_against_root "$expected_hooks")"
-    if [[ -x "$expected_dir/pre-push" ]]; then
-        if write_worktree_config core.hooksPath "$expected_hooks"; then
-            echo "        written: core.hooksPath=$expected_hooks (in $worktree_config — the shared config is untouched)"
-            note_inert_worktree_config
-        else
-            echo "        NOT fixed: git refused the write to $worktree_config"
+for event in "${required_events[@]}"; do
+    expected_cmd="$(expected_cmd_for "$event")"
+    found_cmd=""
+    if [[ -f "$worktree_config" ]]; then
+        # Find hook.<name>.event == $event, then read hook.<name>.command.
+        while IFS= read -r line; do
+            key="${line%% *}"
+            val="${line#* }"
+            [[ "$val" == "$event" ]] || continue
+            name="${key#hook.}"; name="${name%.event}"
+            found_cmd="$(git config --file "$worktree_config" --get "hook.${name}.command" 2>/dev/null || true)"
+            break
+        done < <(git config --file "$worktree_config" --get-regexp '^hook\.hk-.*\.event$' 2>/dev/null || true)
+    fi
+    if [[ -z "$found_cmd" ]]; then
+        if ! in_ci; then
+            report bad "hook $event" "not installed in $worktree_config"
+            hooks_broken=true
         fi
+    elif [[ "$found_cmd" != "$expected_cmd" ]]; then
+        report bad "hook $event" "$found_cmd (expected $expected_cmd)"
+        hooks_broken=true
     else
-        echo "        NOT fixed: $expected_dir holds no executable pre-push — there is nothing safe to point at"
+        report ok "hook $event" "worktree config"
+    fi
+done
+
+shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+if [[ -n "$shared_hooks_path" ]]; then
+    if [[ "$shared_hooks_path" == /* ]]; then
+        report bad "shared core.hooksPath" "$shared_hooks_path — absolute path makes every worktree run another checkout's hooks"
+        hooks_broken=true
+    elif [[ "$shared_hooks_path" == ".githooks" ]]; then
+        report bad "shared core.hooksPath" "$shared_hooks_path — obsolete; hooks are installed as worktree config hooks"
+        hooks_broken=true
+    fi
+fi
+
+# The same key in THIS worktree's own config is a defect for the same
+# reason, and it is worse here: it shadows the hooks the lines above report
+# as installed. Git runs the hooks of the path this key names, so the
+# worktree config hooks never run at all — and the checkout looks healthy
+# while it runs nothing. The gate says the same about this key
+# (scripts/check-hooks-path.py), and the two have to say the same thing.
+worktree_hooks_path="$(git config --file "$worktree_config" --get core.hooksPath 2>/dev/null || true)"
+if [[ -n "$worktree_hooks_path" ]]; then
+    report bad "worktree core.hooksPath" "$worktree_hooks_path — git runs the hooks of THIS path, so the worktree config hooks never run"
+    hooks_broken=true
+fi
+
+# ── The obsolete shared hooks path ──────────────────────────────────────────
+#
+# The old installation wrote an ABSOLUTE `core.hooksPath` into the shared
+# config: the canonical checkout's `.githooks` (or its `.git/hooks`). The
+# value was resolved to a real path, and it names a checkout that is not
+# necessarily the one the doctor runs in — a migration that only knows its own
+# checkout does not recognise it, and the value survives the migration, and
+# the gate rejects EVERY absolute shared hooksPath.
+#
+# So the value is compared the way the old installation wrote it: resolved.
+# GIT_LAYOUT_LEGACY_HOOKS_PATHS holds the paths it could have been — the
+# canonical checkout's, and the obsolete relative `.githooks`.
+#
+# An absolute shared hooksPath is removed whatever it points at: it is a
+# defect in this model (the repository's own hooks are installed as worktree
+# config hooks), and the gate the doctor repairs says so too.
+is_obsolete_shared_hooks_path() {  # <value>
+    local value="$1" candidate resolved_value resolved_candidate
+    if [[ "$value" != /* ]]; then
+        [[ "$value" == ".githooks" ]] && return 0
+        return 1
+    fi
+    resolved_value="$(readlink -f "$value" 2>/dev/null || printf '%s' "$value")"
+    for candidate in "${GIT_LAYOUT_LEGACY_HOOKS_PATHS[@]}"; do
+        [[ "$candidate" == /* ]] || continue
+        resolved_candidate="$(readlink -f "$candidate" 2>/dev/null || printf '%s' "$candidate")"
+        [[ "$resolved_value" == "$resolved_candidate" ]] && return 0
+    done
+    return 1
+}
+
+remove_obsolete_shared_hooks_path() {
+    local value="$1"
+    [[ -n "$value" ]] || return 0
+    if [[ "$value" == /* ]] || is_obsolete_shared_hooks_path "$value"; then
+        # The removal is CHECKED, not assumed: a shared config that refuses
+        # the write leaves the old absolute hooksPath exactly where it was,
+        # and every worktree of the repository keeps running another
+        # checkout's hooks while the repair reports success. The file that
+        # refused the write is named.
+        if ! git_layout_unset_config_key "$shared_config" core.hooksPath; then
+            echo "        NOT repaired: core.hooksPath could not be removed from:"
+            echo "                    $shared_config"
+            echo "                  the old hooks path is still in place — fix the file and run again"
+            return 1
+        fi
+        if is_obsolete_shared_hooks_path "$value"; then
+            echo "        removed the shared core.hooksPath=$value (the old installation wrote it; hooks are installed as worktree config hooks now)"
+        else
+            echo "        removed the shared core.hooksPath=$value (a shared hooks path is a defect in this model — restore it if it was yours)"
+        fi
+    fi
+    return 0
+}
+
+if [[ "$hooks_broken" == "true" && "$fix" == "1" ]]; then
+    git_version_raw="$(git --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)"
+    git_major="${git_version_raw%%.*}"
+    git_minor_patch="${git_version_raw#*.}"
+    git_minor="${git_minor_patch%%.*}"
+    if [[ "$git_major" -lt 2 || ( "$git_major" -eq 2 && "$git_minor" -lt 54 ) ]]; then
+        echo "        NOT repaired: git $git_version_raw does not support config-based hooks (needs Git >= 2.54)"
+    else
+        missing_hook_script=false
+        for event in "${required_events[@]}"; do
+            if [[ ! -x "$repo_root/.githooks/$event" ]]; then
+                echo "        NOT repaired: $repo_root/.githooks/$event is missing or not executable"
+                missing_hook_script=true
+            fi
+        done
+        if [[ "$missing_hook_script" != "true" ]]; then
+            # ── The migration order: every worktree first, then the hooks ──
+            #
+            # `extensions.worktreeConfig` is repo-wide: the moment it is on,
+            # every worktree reads `core.bare` from its OWN config.worktree.
+            # A worktree whose file does not say `core.bare = false` falls
+            # back to the shared value, and where the shared value says `true`
+            # that worktree becomes a bare repository — `git status`, `git add`
+            # and `git commit` refuse, and the checkout that caused the damage
+            # is the one that still looks fine.
+            #
+            # So every worktree gets its bare flag BEFORE the switch is
+            # switched on. scripts/setup-worktree.sh and `just setup-hooks` do
+            # the same thing in the same order; a repair that changes that
+            # order breaks the worktrees nobody asked it about.
+            #
+            # The list of worktrees is: this one, every LINKED one, and the
+            # PRIMARY one. The primary is the work tree the repository was
+            # cloned into, and its own config file is the common dir's
+            # `config.worktree` — the linked-worktree loop does not cover it,
+            # so a migration run from a linked worktree leaves the primary
+            # reading the shared `core.bare`, and the primary breaks.
+            #
+            # The bare repository's own main entry is left alone: it is the
+            # repository, not a worktree of it, and a `core.bare = false`
+            # written there would turn the bare repository into a non-bare one.
+            # GIT_LAYOUT_PRIMARY_WORKTREE_ROOT is empty in that case.
+            #
+            # And the preparation is FAIL-CLOSED: a worktree whose config file
+            # refuses the write stays broken, and a switch that is turned on
+            # anyway turns every worktree that was not prepared into a bare
+            # repository. So the switch is only turned on when every write
+            # succeeded, and the worktrees that failed are named.
+            prepared=0
+            failed=()
+            prepare_worktree_config() {  # <config file>
+                local config_file="$1"
+                if git config --file "$config_file" core.bare false >/dev/null 2>&1; then
+                    prepared=$((prepared + 1))
+                else
+                    failed+=("$config_file")
+                fi
+            }
+            if [[ "$is_bare_main_entry" != "true" ]]; then
+                prepare_worktree_config "$worktree_config"
+            fi
+            for linked_git_dir in "$common_dir"/worktrees/*; do
+                [[ -d "$linked_git_dir" ]] || continue
+                prepare_worktree_config "$linked_git_dir/config.worktree"
+            done
+            # The primary worktree's config file is the common dir's own
+            # config.worktree — the same file the bare repository's main entry
+            # would use, which is why the primary is prepared only when the
+            # main entry is an ordinary checkout. The FACT is what decides it
+            # (GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE); the root of the primary is
+            # only reported, and a checkout with a separate git dir has no root
+            # to report while its main entry is a work tree all the same.
+            if [[ "$GIT_LAYOUT_MAIN_ENTRY_IS_WORK_TREE" == "true" \
+                && "$worktree_config" != "$common_dir/config.worktree" ]]; then
+                prepare_worktree_config "$common_dir/config.worktree"
+            fi
+            if [[ ${#failed[@]} -gt 0 ]]; then
+                echo "        NOT repaired: core.bare=false could not be written into:"
+                for failed_config in "${failed[@]}"; do
+                    echo "                    $failed_config"
+                done
+                echo "                  the switch stays off — turning it on now would break those worktrees"
+            elif ! git_layout_snapshot_managed_hooks "$worktree_config"; then
+                # The values the hook entries are about to overwrite are
+                # recorded BEFORE anything is taken away, so that a repair
+                # that fails afterwards can put them back. A file that cannot
+                # be read stops the repair here, while there is still nothing
+                # to put back.
+                echo "        NOT repaired: the hook entries in $worktree_config could not be read."
+                echo "                    Nothing was taken away, and the hooks that ran before still run"
+            else
+                echo "        prepared: core.bare=false in $prepared worktree config(s) (before the switch)"
+                # ── The order the three implementations share ──────────────────
+                #
+                # 1. every worktree's bare flag is written (above),
+                # 2. the obsolete hooks paths are removed,
+                # 3. this worktree's hook entries are written,
+                # 4. and the repo-wide switch goes on LAST.
+                #
+                # The switch sits where it sits because of WHAT IT MAKES VISIBLE:
+                # until it is on, the per-worktree config is INERT, so the hook
+                # entries written in step 3 are not the ones Git runs yet. And a
+                # checkout that has BOTH the old hooks path and the new entries
+                # runs its hooks TWICE — the configured hook first, the hook in
+                # the hooks directory last (git-hook(1), git 2.54+; measured on
+                # git 2.56).
+                #
+                # The paths go before the ENTRIES, and not only before the
+                # switch. With the extension off, an entry written into the
+                # per-worktree config is inert — but with the extension ALREADY
+                # on, the very same entry is LIVE, and a live entry next to the
+                # old hooks path runs the hook twice. So the entries are written
+                # only after the paths are gone, in every case.
+                #
+                # A removal that did not happen stops the repair before the
+                # entries are written: the old path is then still in place, the
+                # old hooks keep running, and no entry is written next to it.
+                # And a write that fails puts the entries and the paths back,
+                # so the checkout keeps running the hooks it ran before.
+                # scripts/setup-worktree.sh and `just setup-hooks` do the same
+                # thing in the same order.
+                local_hooks_path="$(git config --file "$worktree_config" --get core.hooksPath 2>/dev/null || true)"
+                hooks_path_removed=true
+                if ! git_layout_unset_config_key "$worktree_config" core.hooksPath; then
+                    hooks_path_removed=false
+                    echo "        NOT repaired: core.hooksPath could not be removed from:"
+                    echo "                    $worktree_config"
+                    echo "                  the old hooks path is still in place — it still runs the hooks, no hook entry is written next to it, and the switch stays off"
+                fi
+                shared_hooks_path_removed=""
+                if [[ "$hooks_path_removed" == "true" ]]; then
+                    shared_hooks_path="$(git config --file "$shared_config" --get core.hooksPath 2>/dev/null || true)"
+                    if [[ -n "$shared_hooks_path" ]] \
+                        && { [[ "$shared_hooks_path" == /* ]] || is_obsolete_shared_hooks_path "$shared_hooks_path"; }; then
+                        if remove_obsolete_shared_hooks_path "$shared_hooks_path"; then
+                            shared_hooks_path_removed="$shared_hooks_path"
+                        else
+                            hooks_path_removed=false
+                            # The repair takes things away only when it can
+                            # finish: a failure after a removal puts the
+                            # removed path back, so the checkout is left the
+                            # way it was found.
+                            if git_layout_rollback_hooks_paths \
+                                "$worktree_config" "$local_hooks_path" \
+                                "$shared_config" ""; then
+                                echo "                  the hooks path of this worktree was put back"
+                            else
+                                echo "                  AND the hooks path of this worktree could not be put back"
+                            fi
+                        fi
+                    fi
+                fi
+                if [[ "$hooks_path_removed" == "true" ]]; then
+                    # ── The hook entries — after the obsolete hooks paths ─────
+                    #
+                    # The entries are written LAST of the two, and they are
+                    # written only when the paths are gone: an entry that is
+                    # live next to the old hooks path runs the hook twice, and
+                    # the entries are live whenever the extension is ALREADY on.
+                    #
+                    # The writes are CHECKED, and the entries were made
+                    # reversible above — before anything was taken away — so
+                    # an entry that was not there before has to go away again
+                    # if the repair fails, and one that was there has to come
+                    # back with the values it had.
+                    hook_write_failed=""
+                    for event in "${required_events[@]}"; do
+                        expected_cmd="$(expected_cmd_for "$event")"
+                        hook_name="hk-${event}"
+                        if ! git config --file "$worktree_config" "hook.${hook_name}.command" "$expected_cmd" \
+                            || ! git config --file "$worktree_config" "hook.${hook_name}.event" "$event"; then
+                            hook_write_failed="$hook_name"
+                            break
+                        fi
+                    done
+                    if [[ -n "$hook_write_failed" ]]; then
+                        echo "        NOT repaired: the hook entry $hook_write_failed could not be written into:"
+                        echo "                    $worktree_config"
+                        echo "                  this worktree's hooks are not installed — fix the file and run again"
+                        rollback_rc=0
+                        git_layout_rollback_migration \
+                            "$worktree_config" "$worktree_config" "$local_hooks_path" \
+                            "$shared_config" "$shared_hooks_path_removed" || rollback_rc=$?
+                        if [[ "$rollback_rc" == "0" ]]; then
+                            echo "                  the hook entries and the hooks paths were put back, so the hooks that ran before still run"
+                        elif [[ "$rollback_rc" == "1" ]]; then
+                            echo "                  the hook entries were put back, but the hooks paths could not be: this checkout runs no hooks until the repair succeeds"
+                        else
+                            echo "                  AND the hook entries could not be put back: the hooks paths stay away on purpose, because a checkout that has both the old hooks path and the entries the repair wrote runs its hooks twice; this checkout runs no hooks until the repair succeeds"
+                        fi
+                    else
+                        # ── The switch — the LAST write ─────────────────────────
+                        #
+                        # The switch is what makes the hook entries visible at
+                        # all: without it, every worktree keeps reading the
+                        # shared config and the entries written above stay
+                        # inert. So a switch that cannot be written is a repair
+                        # that did not happen — and it is reported as one,
+                        # naming the file that refused the write.
+                        #
+                        # It is read the way Git reads it: "yes", "on" and "1"
+                        # are the boolean true, so a repository that already has
+                        # it on is not written to again — a write that cannot
+                        # land is not an error then, and the repair does not
+                        # report a failure that did not happen.
+                        worktree_config_switch_state="$(git_layout_config_bool_state "$shared_config" extensions.worktreeConfig)"
+                        switch_is_on=false
+                        if [[ "$worktree_config_switch_state" == "true" ]]; then
+                            echo "        extensions.worktreeConfig is already on in $shared_config"
+                            switch_is_on=true
+                        else
+                            # git-config-shared: the extension is a repo-wide switch — it belongs in the
+                            # shared config of the whole repository, and the ADR that describes it says
+                            # so: docs/decisions/2026-11-30-worktree-scoped-git-config-hooks.md
+                            #
+                            # A switch that cannot be written is a repair that did not happen: the
+                            # hook entries written above stay inert, so the refusal names the file
+                            # that refused the write.
+                            if ! git config extensions.worktreeConfig true; then
+                                echo "        NOT repaired: extensions.worktreeConfig could not be written into:"
+                                echo "                    $shared_config"
+                                echo "                  the hooks stay inert until the switch is on — fix the file and run again"
+                                # The entries stay where they are: they are
+                                # COMPLETE, and with the extension still off
+                                # they are inert. Only the paths have to go
+                                # back — a checkout whose old hooks are gone
+                                # and whose new hooks are invisible runs NO
+                                # hooks at all.
+                                if git_layout_rollback_hooks_paths \
+                                    "$worktree_config" "$local_hooks_path" \
+                                    "$shared_config" "$shared_hooks_path_removed"; then
+                                    echo "                  the hooks paths were put back, so the hooks that ran before still run"
+                                else
+                                    echo "                  AND the hooks paths could not be put back: this checkout runs no hooks until the repair succeeds"
+                                fi
+                            else
+                                switch_is_on=true
+                            fi
+                        fi
+                        # The repair is COMPLETE only when the switch is on: the
+                        # hook entries are written either way, but without the
+                        # switch Git does not read them, and the worktree runs
+                        # no hooks. So the success is reported only when the
+                        # switch is on — a doctor that reported a repair that
+                        # did not happen would leave a checkout without hooks
+                        # looking healthy.
+                        if [[ "$switch_is_on" == "true" ]]; then
+                            echo "        repaired: worktree config hooks installed in $worktree_config"
+                        fi
+                    fi
+                fi
+            fi
+        fi
     fi
 fi
 

@@ -57,7 +57,7 @@ would be a second, drifting copy of them.
 
 **A worktree recipe exists.** `scripts/setup-worktree.sh` handles what a bare
 `git worktree add` does not in this repo: the `core.bare` repair, the
-per-worktree `core.hooksPath`, copying `.env` from the canonical checkout, and
+worktree-scoped Git config hooks in `config.worktree`, copying `.env` from the canonical checkout, and
 creating the per-worktree Python venv and Gradle home. It is documented as
 mandatory ("Run once per worktree, right after creating it"). A pipeline that
 skips it produces worktrees that fail at the first Gradle command.
@@ -457,7 +457,7 @@ A worktree on `agent/issue-<N>` from the base commit — the mechanics come
 from `@signalridge/pi-worktree` — and then `scripts/setup-worktree.sh` run in
 it before any other command there, because that script does what a generic
 worktree extension cannot: the `core.bare` repair, the per-worktree
-`core.hooksPath`, the `.env` copy and the private Gradle home
+worktree-scoped Git config hooks, the `.env` copy and the private Gradle home
 (`scripts/setup-worktree.sh:5-8,182-183,268-333`). The agent commits locally;
 the runner pushes, fast-forwarding the branch from the base to the agent's
 commits.

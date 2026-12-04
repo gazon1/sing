@@ -93,9 +93,10 @@ class DoctorShTest(unittest.TestCase):
         # The hooks the doctor is expected to point at.
         hooks = self.repo / '.githooks'
         hooks.mkdir()
-        pre_push = hooks / 'pre-push'
-        pre_push.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
-        pre_push.chmod(0o755)
+        for name in ('pre-commit', 'post-checkout', 'post-merge', 'pre-push'):
+            hook = hooks / name
+            hook.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+            hook.chmod(0o755)
 
         # The private Gradle home the doctor asks about.
         gradle_home = self.repo / 'gw'
@@ -111,6 +112,21 @@ class DoctorShTest(unittest.TestCase):
 
         # A remote, so that the checkout is healthy in every other respect.
         _git('remote', 'add', 'origin', str(self.tmp / 'remote.git'), cwd=self.repo, env=self._env())
+
+        # A file and a commit: the doctor judges a checkout, and the fixture is
+        # one. The INDEX is not what tells a checkout from the bare
+        # repository's own main entry — a bare repository can have one too,
+        # and a checkout that was initialized and never staged anything has
+        # none. The SHAPE of the tree tells them apart: the fixture's own
+        # `.git` names the common dir, and the repository records how it was
+        # created (`core.logallrefupdates`, written by `git init`).
+        (self.repo / 'README.md').write_text('# fixture\n', encoding='utf-8')
+        _git('add', 'README.md', cwd=self.repo, env=self._env())
+        _git(
+            '-c', 'user.email=doctor@example.com', '-c', 'user.name=doctor',
+            'commit', '-q', '-m', 'init',
+            cwd=self.repo, env=self._env(),
+        )
 
         # The gate tooling of THIS checkout: a venv named after it, whose
         # `sgate` answers `whereami` with this checkout's own path. The doctor
@@ -153,6 +169,12 @@ class DoctorShTest(unittest.TestCase):
         env['XDG_CONFIG_HOME'] = str(self.home / '.config')
         env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        # The doctor keeps quiet about missing hooks when CI is set: a CI clone
+        # has no worktree hooks installed, so the finding would be about the
+        # runner, not about the checkout. These tests assert what the doctor
+        # does when it DOES look — and repairs — so the variable that turns
+        # the looking off is removed from their environment.
+        env.pop('CI', None)
         # The venv of THIS checkout, named: the doctor asks the tooling whose
         # service is in question, and the ambient environment must not decide
         # which tooling that is.
@@ -217,10 +239,17 @@ class DoctorShTest(unittest.TestCase):
             if line.startswith('  OK ') or line.startswith('  BROKEN ')
         ]
 
+    def _install_hooks(self) -> None:
+        """Install required hooks in this worktree's own config.worktree."""
+        _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo, env=self._env())
+        wt = self._worktree_config()
+        for event in ('pre-commit', 'post-checkout', 'post-merge', 'pre-push'):
+            _git('config', '--file', str(wt), f'hook.hk-{event}.command', f'bash .githooks/{event}', cwd=self.repo, env=self._env())
+            _git('config', '--file', str(wt), f'hook.hk-{event}.event', event, cwd=self.repo, env=self._env())
+
     def _make_healthy(self) -> None:
         """The configuration a checkout that holds every invariant carries."""
-        _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo, env=self._env())
-        _git('config', 'core.hooksPath', '.githooks', cwd=self.repo, env=self._env())
+        self._install_hooks()
         _git(
             'config', 'core.sshCommand', 'ssh -o ServerAliveInterval=30',
             cwd=self.repo, env=self._env(),
@@ -229,30 +258,17 @@ class DoctorShTest(unittest.TestCase):
     # ── the properties ──────────────────────────────────────────────────────
 
     def test_the_repair_lands_in_this_worktree_and_not_in_the_shared_config(self):
-        """The defect: a plain `git config` lands in the config of every worktree."""
-        # The extension makes the per-worktree config visible to git — the
-        # switch the setup script turns on, and the reason a per-worktree
-        # value can be a repair at all.
+        """Hook installation goes to this worktree's config.worktree."""
         _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo, env=self._env())
 
         result = self._run('--fix')
 
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         shared = self._shared_config().read_text(encoding='utf-8')
-        self.assertNotIn(
-            'hooksPath', shared,
-            f'the repair was written into the shared config: {shared}',
-        )
-        self.assertTrue(
-            self._worktree_config().exists(),
-            'the repair did not land in this worktree\'s own config',
-        )
-        self.assertEqual(
-            '.githooks',
-            self._config_get(self._worktree_config(), 'core.hooksPath'),
-        )
-        # And the repair took effect: git reads it in this checkout.
-        self.assertEqual('.githooks', self._effective('core.hooksPath'))
+        self.assertNotIn('hooksPath', shared, f'the repair wrote core.hooksPath to shared config: {shared}')
+        self.assertTrue(self._worktree_config().exists(), 'the repair did not land in config.worktree')
+        self.assertEqual('bash .githooks/pre-push', self._config_get(self._worktree_config(), 'hook.hk-pre-push.command'))
+        self.assertEqual('pre-push', self._config_get(self._worktree_config(), 'hook.hk-pre-push.event'))
 
     def test_the_bare_flag_is_never_written_into_the_shared_config(self):
         """ADR: a `core.bare = false` in the shared config un-bares every worktree."""
@@ -270,6 +286,53 @@ class DoctorShTest(unittest.TestCase):
         self.assertEqual(
             'false',
             self._config_get(self._worktree_config(), 'core.bare'),
+        )
+
+    def test_every_worktree_is_prepared_before_the_shared_switch_is_switched_on(self):
+        """The switch is repo-wide; a worktree without the bare flag breaks.
+
+        `extensions.worktreeConfig` is on or off for the WHOLE repository, and
+        the moment it is on every worktree reads `core.bare` from its own
+        config.worktree. A worktree that does not say `core.bare = false` falls
+        back to the shared value, and where the shared value says `true` that
+        worktree becomes a bare repository: `git status`, `git add` and
+        `git commit` refuse there, while the checkout that switched the
+        extension on still looks fine.
+
+        So the doctor has to prepare every linked worktree BEFORE it switches
+        the extension on — the same order scripts/setup-worktree.sh and
+        `just setup-hooks` use.
+        """
+        _git(
+            '-c', 'user.email=doctor@example.com', '-c', 'user.name=doctor',
+            'commit', '-q', '--allow-empty', '-m', 'init',
+            cwd=self.repo, env=self._env(),
+        )
+        linked = self.tmp / 'linked'
+        _git('worktree', 'add', '-q', '-b', 'linked', str(linked), cwd=self.repo, env=self._env())
+        # The shared config says the repository is bare — the case in which a
+        # worktree without its own flag turns into a bare repository.
+        _git('config', 'core.bare', 'true', cwd=self.repo, env=self._env())
+        # And the hooks are broken, so that --fix has something to repair.
+        _git('config', 'core.hooksPath', '.githooks', cwd=self.repo, env=self._env())
+
+        result = self._run('--fix')
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        linked_config = self.repo / '.git' / 'worktrees' / 'linked' / 'config.worktree'
+        self.assertTrue(
+            linked_config.exists(),
+            'the linked worktree was not prepared before the switch: '
+            f'{result.stdout}{result.stderr}',
+        )
+        self.assertEqual(
+            'false',
+            self._config_get(linked_config, 'core.bare'),
+            'the linked worktree reads the shared bare flag and is broken',
+        )
+        self.assertEqual(
+            'true',
+            self._config_get(self._shared_config(), 'extensions.worktreeConfig'),
         )
 
     def test_the_verdict_does_not_depend_on_the_directory_the_doctor_started_in(self):
@@ -291,32 +354,68 @@ class DoctorShTest(unittest.TestCase):
 
         self._run('--fix', cwd=self.subdir)
 
-        self.assertEqual(
-            '.githooks',
-            self._config_get(self._worktree_config(), 'core.hooksPath'),
-        )
-        self.assertNotIn(
-            'hooksPath',
-            self._shared_config().read_text(encoding='utf-8'),
-        )
+        self.assertEqual('bash .githooks/pre-push', self._config_get(self._worktree_config(), 'hook.hk-pre-push.command'))
+        self.assertNotIn('hooksPath', self._shared_config().read_text(encoding='utf-8'))
 
-    def test_a_relative_hooks_path_that_leads_nowhere_is_broken(self):
-        """Git resolves a relative path against the top level — not the CWD."""
-        _git('config', 'core.hooksPath', 'nowhere-hooks', cwd=self.repo, env=self._env())
+    def test_a_shared_obsolete_hookspath_is_broken(self):
+        """Shared core.hooksPath is obsolete in the config-hook model."""
+        self._install_hooks()
+        _git('config', 'core.hooksPath', '.githooks', cwd=self.repo, env=self._env())
+
+        result = self._run()
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        broken = [line for line in self._verdict(result.stdout) if 'core.hooksPath' in line or 'hook' in line]
+        self.assertTrue(any('BROKEN' in line for line in broken), result.stdout)
+
+    def test_a_worktree_local_hookspath_is_broken(self):
+        """A worktree-local core.hooksPath shadows the hooks the doctor reports.
+
+        Git runs the hooks of the path this key names, so the worktree config
+        hooks never run — while the doctor reports them as installed, and the
+        checkout looks healthy while it runs nothing. The gate says the same
+        about this key (scripts/check-hooks-path.py), and the two have to say
+        the same thing.
+        """
+        self._make_healthy()
+        _git(
+            'config', '--file', str(self._worktree_config()), 'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
 
         result = self._run()
 
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         broken = [
             line for line in self._verdict(result.stdout)
-            if 'core.hooksPath' in line
+            if 'worktree core.hooksPath' in line
         ]
         self.assertEqual(1, len(broken), result.stdout)
         self.assertTrue(broken[0].startswith('  BROKEN '), broken[0])
-        self.assertIn('nowhere-hooks', broken[0])
-        # The path is named as it is configured — relative to the root — and
-        # not resolved against the directory the doctor ran in.
-        self.assertNotIn(str(self.subdir), broken[0])
+
+    def test_the_fix_removes_a_worktree_local_hookspath(self):
+        """The repair removes the key from THIS worktree's config.
+
+        The repair is what the doctor does with the finding it just made: a
+        key that is reported as broken and left in place is a finding the
+        operator has to resolve by hand, every time.
+        """
+        self._make_healthy()
+        _git(
+            'config', '--file', str(self._worktree_config()), 'core.hooksPath', '.githooks',
+            cwd=self.repo, env=self._env(),
+        )
+
+        first = self._run('--fix')
+        self.assertEqual(1, first.returncode, first.stdout + first.stderr)
+        self.assertNotIn(
+            'core.hooksPath',
+            self._worktree_config().read_text(encoding='utf-8'),
+            f'the repair left the key in place: {first.stdout}{first.stderr}',
+        )
+
+        second = self._run()
+        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
 
     def test_a_healthy_checkout_passes(self):
         """The doctor has to be able to say that everything holds."""
@@ -326,6 +425,43 @@ class DoctorShTest(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn('every invariant holds', result.stdout)
+
+    def test_a_switch_written_as_yes_is_switched_on(self):
+        """Git reads "yes", "on" and "1" as the boolean true — so the doctor does.
+
+        A repository whose switch is written in one of those spellings is
+        switched ON for git, and its per-worktree config is visible. A doctor
+        that reads the raw value answers "off" and reports a checkout that
+        works as broken — which is how a working checkout gets "repaired" into
+        a broken one.
+        """
+        self._make_healthy()
+        _git('config', 'extensions.worktreeConfig', 'yes', cwd=self.repo, env=self._env())
+
+        result = self._run()
+
+        self.assertNotIn(
+            'extensions.worktreeConfig is not enabled',
+            result.stdout,
+            result.stdout + result.stderr,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_a_switch_git_cannot_read_is_broken(self):
+        """A switch git cannot read is not a switch that is off.
+
+        Git refuses to start in a repository whose boolean config is broken, so
+        the checkout is not usable at all — and the doctor says which value is
+        broken instead of reporting the switch as off.
+        """
+        self._make_healthy()
+        _git('config', 'extensions.worktreeConfig', 'bogus', cwd=self.repo, env=self._env())
+
+        result = self._run()
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn('extensions.worktreeConfig', result.stdout)
+        self.assertIn('cannot read', result.stdout)
 
     def test_a_checkout_whose_tooling_serves_another_checkout_is_broken(self):
         """The gate CLI is an editable install: it serves ONE checkout.
@@ -386,12 +522,7 @@ class DoctorShTest(unittest.TestCase):
         self.assertTrue(ok[0].startswith('  OK '), ok[0])
 
     def test_the_fix_writes_both_values_into_the_worktree_config_only(self):
-        """One repair, one destination: this worktree's own config.
-
-        The shared config belongs to every worktree of the clone at once, so a
-        repair written there is a repair applied to twenty checkouts, none of
-        which asked for it.
-        """
+        """Repairs land in config.worktree; shared config is not given hooksPath."""
         _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo, env=self._env())
         _git('config', 'core.bare', 'true', cwd=self.repo, env=self._env())
 
@@ -400,19 +531,70 @@ class DoctorShTest(unittest.TestCase):
         self.assertEqual(1, result.returncode, result.stdout + result.stderr)
         shared = self._shared_config().read_text(encoding='utf-8')
         self.assertNotIn('hooksPath', shared, f'the repair reached the shared config: {shared}')
-        self.assertEqual(
-            'true',
-            self._config_get(self._shared_config(), 'core.bare'),
-            'the shared config\'s bare flag was overwritten',
+        self.assertEqual('true', self._config_get(self._shared_config(), 'core.bare'))
+        self.assertEqual('false', self._config_get(self._worktree_config(), 'core.bare'))
+        self.assertEqual('bash .githooks/pre-push', self._config_get(self._worktree_config(), 'hook.hk-pre-push.command'))
+
+    def test_fix_refuses_unsupported_git_version(self):
+        """doctor --fix must not silently install config hooks on old Git."""
+        # Make hooks broken by disabling extensions.worktreeConfig and removing hook config.
+        hooks_dir = self.repo / '.githooks'
+        for name in ['pre-commit', 'post-checkout', 'post-merge', 'pre-push']:
+            p = hooks_dir / name
+            p.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+            p.chmod(0o755)
+        subprocess.run(['git', 'config', '--unset-all', 'extensions.worktreeConfig'], cwd=self.repo, capture_output=True, text=True, env=self._env())
+        wt = self.repo / '.git' / 'config.worktree'
+        if wt.exists():
+            wt.write_text('[core]\n\tbare = false\n', encoding='utf-8')
+
+        bin_dir = self.tmp / 'bin'
+        bin_dir.mkdir(exist_ok=True)
+        real_git = shutil.which('git')
+        fake_git = bin_dir / 'git'
+        fake_git.write_text(
+            f"""#!/usr/bin/env bash
+if [[ "$1" == "--version" ]]; then echo "git version 2.53.0"; exit 0; fi
+exec "{real_git}" "$@"
+""",
+            encoding='utf-8',
         )
-        self.assertEqual(
-            'false',
-            self._config_get(self._worktree_config(), 'core.bare'),
+        fake_git.chmod(0o755)
+        env = self._env()
+        env['PATH'] = f"{bin_dir}{os.pathsep}{env.get('PATH','')}"
+
+        result = subprocess.run(
+            ['bash', str(self.script), '--fix'],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            env=env,
         )
-        self.assertEqual(
-            '.githooks',
-            self._config_get(self._worktree_config(), 'core.hooksPath'),
-        )
+
+        output = result.stdout + result.stderr
+        self.assertIn('NOT repaired', output)
+        self.assertIn('2.54', output)
+        self.assertNotIn('repaired: worktree config hooks installed', output)
+
+    def test_fix_refuses_missing_hook_script(self):
+        """doctor --fix must not report success when hook scripts are missing."""
+        hooks_dir = self.repo / '.githooks'
+        for name in ['pre-commit', 'post-checkout', 'post-merge', 'pre-push']:
+            p = hooks_dir / name
+            p.write_text('#!/usr/bin/env bash\nexit 0\n', encoding='utf-8')
+            p.chmod(0o755)
+        subprocess.run(['git', 'config', '--unset-all', 'extensions.worktreeConfig'], cwd=self.repo, capture_output=True, text=True, env=self._env())
+        wt = self.repo / '.git' / 'config.worktree'
+        if wt.exists():
+            wt.write_text('[core]\n\tbare = false\n', encoding='utf-8')
+        (hooks_dir / 'pre-push').unlink()
+
+        result = self._run('--fix')
+
+        output = result.stdout + result.stderr
+        self.assertIn('NOT repaired', output)
+        self.assertIn('pre-push', output)
+        self.assertNotIn('repaired: worktree config hooks installed', output)
 
 
 class GitLayoutHelperTest(unittest.TestCase):
@@ -464,6 +646,12 @@ class GitLayoutHelperTest(unittest.TestCase):
         env['XDG_CONFIG_HOME'] = str(self.home / '.config')
         env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        # The doctor keeps quiet about missing hooks when CI is set: a CI clone
+        # has no worktree hooks installed, so the finding would be about the
+        # runner, not about the checkout. These tests assert what the doctor
+        # does when it DOES look — and repairs — so the variable that turns
+        # the looking off is removed from their environment.
+        env.pop('CI', None)
         return env
 
     def _resolve(self, cwd: pathlib.Path, env: dict[str, str] | None = None):
@@ -572,13 +760,19 @@ class GitLayoutHelperTest(unittest.TestCase):
         self.assertEqual(str(self.bare.resolve()), resolved['GIT_LAYOUT_COMMON_DIR'])
         self.assertEqual('true', resolved['GIT_LAYOUT_ROOT_IS_GIT_DIR'])
 
-    def test_the_resolution_does_not_call_git(self):
-        """The helper reads the FILES. A git on the PATH is never asked.
+    def test_the_resolution_asks_git_about_files_only(self):
+        """The helper reads the FILES. Git is never asked to RESOLVE A REPOSITORY.
 
-        The stub below records every call; the resolution of a bare
-        repository — the case where `git rev-parse` refuses — must not
-        produce a single record.
+        The stub below records every call. It answers the ONE documented git
+        call — `git config --file`, which asks a FILE a question and resolves
+        no repository — with the real git, so a resolution that only asks
+        about files still succeeds. Every other call is a repository-resolving
+        one (`git rev-parse`, `git status`, …), and the resolution must not
+        make any: a checkout that git already considers bare answers no
+        questions.
         """
+        real_git = shutil.which('git')
+        self.assertIsNotNone(real_git, 'the tests need a git on the PATH')
         marker = self.tmp / 'git-was-called'
         stub_dir = self.tmp / 'bin'
         stub_dir.mkdir()
@@ -586,6 +780,9 @@ class GitLayoutHelperTest(unittest.TestCase):
         stub.write_text(
             '#!/usr/bin/env bash\n'
             f'echo "$*" >> "{marker}"\n'
+            'if [[ "$1" == "config" && "$2" == "--file" ]]; then\n'
+            f'  exec "{real_git}" "$@"\n'
+            'fi\n'
             'exit 1\n',
             encoding='utf-8',
         )
@@ -596,10 +793,12 @@ class GitLayoutHelperTest(unittest.TestCase):
         result = self._resolve(self.bare, env=env)
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertFalse(
-            marker.exists(),
-            'the resolution asked git: ' + (marker.read_text(encoding='utf-8') if marker.exists() else ''),
-        )
+        calls = marker.read_text(encoding='utf-8').splitlines() if marker.exists() else []
+        for call in calls:
+            self.assertTrue(
+                call.startswith('config --file '),
+                'the resolution asked git to resolve a repository: ' + call,
+            )
 
 
 class DoctorShBareRepositoryTest(unittest.TestCase):
@@ -668,6 +867,12 @@ class DoctorShBareRepositoryTest(unittest.TestCase):
         env['XDG_CONFIG_HOME'] = str(self.home / '.config')
         env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        # The doctor keeps quiet about missing hooks when CI is set: a CI clone
+        # has no worktree hooks installed, so the finding would be about the
+        # runner, not about the checkout. These tests assert what the doctor
+        # does when it DOES look — and repairs — so the variable that turns
+        # the looking off is removed from their environment.
+        env.pop('CI', None)
         env['GIT_LAYOUT_HELPER'] = str(self.bare / 'scripts' / 'git-layout.sh')
         return env
 

@@ -75,7 +75,11 @@ class PreCommitHookTest(unittest.TestCase):
         _git('config', 'user.email', 'hook@example.com', cwd=self.repo)
         _git('config', 'user.name', 'Hook Test', cwd=self.repo)
         _git('config', 'commit.gpgsign', 'false', cwd=self.repo)
-        _git('config', 'core.hooksPath', '.githooks', cwd=self.repo)
+        _git('config', 'extensions.worktreeConfig', 'true', cwd=self.repo)
+        wt = self.repo / '.git' / 'config.worktree'
+        wt.write_text('[core]\n\tbare = false\n', encoding='utf-8')
+        _git('config', '--file', str(wt), 'hook.hk-pre-commit.command', 'bash .githooks/pre-commit', cwd=self.repo)
+        _git('config', '--file', str(wt), 'hook.hk-pre-commit.event', 'pre-commit', cwd=self.repo)
         self._write('.githooks/pre-commit', HOOK.read_text(encoding='utf-8'), executable=True)
         # The stand-in hk lives outside the repository: a file in the tree
         # would be committed by the fixture and would show up in `git status`
