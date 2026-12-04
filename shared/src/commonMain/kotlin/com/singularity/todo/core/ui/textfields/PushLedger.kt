@@ -16,7 +16,7 @@ internal const val PUSH_LEDGER_MAX_KEY_LENGTH: Int = 1024
  * needs a key that stands for the value, not the value itself. A value longer than
  * [PUSH_LEDGER_MAX_KEY_LENGTH] is therefore stored under a bounded fingerprint of
  * itself: without that, one paste of a large description would put the ledger over its
- * own memory limit, and the limit would be a promise the ledger cannot keep.
+ * own character budget, and the budget would be a promise the ledger cannot keep.
  *
  * The fingerprint is the value's length and the SHA-256 of its bytes. Two values of
  * the same length do not share a key unless their bytes hash alike, and SHA-256 makes

@@ -32,8 +32,12 @@ import com.singularity.todo.core.text.TextSource
  * rewrite). The ledger is not a content history — the upstream's echo of a push *acknowledges*
  * it, and [BridgeHistory.pruneAcknowledgedPushes] drops pushes the upstream has already echoed,
  * so a long typing session holds only pushes still in flight instead of every prefix the user
- * typed. Unacknowledged pushes are never evicted by the memory budget: dropping an in-flight
- * push would let its late echo be misread as an external rewrite and overwrite newer text.
+ * typed. The soft character budget prunes only what the upstream has already
+ * acknowledged, so an in-flight push survives it: dropping an in-flight push would let
+ * its late echo be misread as an external rewrite and overwrite newer text. The hard
+ * character limit is the deliberate exception — over it the oldest pushes go, in-flight
+ * ones included, because a ledger that grows without bound is a worse failure than a
+ * misread echo.
  *
  * Trade-off for static sources: if upstream deliberately rewrites to a previously-pushed
  * value, content alone cannot distinguish it from lag; owned sources resolve this via
@@ -240,7 +244,7 @@ class TextFieldFlush {
 internal const val PUSH_LEDGER_CHARACTER_BUDGET: Int = 8 * 1024
 
 /**
- * The hard ceiling on the push ledger's memory.
+ * The hard ceiling on the push ledger's characters.
  *
  * The budget above is a soft one: it prunes the pushes the upstream has already
  * acknowledged, and it cannot prune anything else without risking a late echo.
@@ -286,7 +290,7 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
      *
      * The ledger's order is the order of the pushes, so the oldest entries are the
      * ones at the front: that is what lets [recordPush] keep the ledger under its
-     * memory budget without forgetting the pushes that are still in flight.
+     * character budget without forgetting the pushes that are still in flight.
      */
     val pushedGenerationByValue: PushLedger = PushLedger()
 
@@ -343,7 +347,7 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
     }
 
     /**
-     * Keeps the push ledger under its memory budget by dropping acknowledged pushes.
+     * Keeps the push ledger under its character budget by dropping acknowledged pushes.
      *
      * The ledger is not a content history: a long typing session holds every prefix as a
      * key, which is the sum of prefix lengths. Acknowledged pushes (upstream has echoed a
@@ -352,7 +356,7 @@ internal class BridgeHistory(initialText: String, initialRevision: Long?) {
      * overwrite newer text. So the budget only prunes acknowledged entries; in-flight
      * entries are kept even when they exceed the budget.
      *
-     * The hard limit is what closes the memory contract for a stretch in which nothing
+     * The hard limit is what closes the size contract for a stretch in which nothing
      * is ever acknowledged: over it, the oldest entries go — the ones the user typed
      * first — and the newest stays, because a lagging upstream may still echo it back.
      */
