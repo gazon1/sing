@@ -487,6 +487,41 @@ class ProjectDetailDraftFlushTest {
         }
 
     /**
+     * A new edit of a refused value is written.
+     *
+     * The write of the first edit was refused and the person was told. The person types
+     * other words and comes back to the first ones: the text is the same, but the edit
+     * is a new one, and it belongs in the repository. The draft counts the edits the
+     * person made, so the write of the new edit is not taken for the write that was
+     * refused — and the debounce, which drops a value it has already seen, does not
+     * fold the new edit into the old one.
+     */
+    @Test
+    fun `a new edit of a refused value is written`() =
+        runTest {
+            val fixture = Fixture(StandardTestDispatcher(testScheduler))
+            fixture.seedProject()
+            val vm = createVm(fixture, backgroundScope, this)
+            advanceUntilIdle()
+
+            fixture.countingRepo.failWith = IllegalStateException("the disk said no")
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("A"))
+            advanceTimeBy(300)
+            runCurrent()
+            assertEquals(1, fixture.countingRepo.updateCalls, "the debounced write of the first edit was not refused")
+
+            fixture.countingRepo.failWith = null
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("B"))
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("A"))
+            advanceTimeBy(300)
+            runCurrent()
+            advanceUntilIdle()
+
+            assertEquals(2, fixture.countingRepo.updateCalls, "the new edit of the same text was not written")
+            assertEquals("A", fixture.storedName(), "the new edit did not reach the repository")
+        }
+
+    /**
      * An edit made after the flush is not lost.
      *
      * The flush writes the draft as of the moment it took the lock. An edit that lands

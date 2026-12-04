@@ -91,6 +91,11 @@ internal class ProjectDetailDraftPersistence(
      *
      * One collector for both fields: the name and the description are one row, and the
      * write that carries them is the same write the flush makes.
+     *
+     * The collected value carries the count of the edits as well as the text. The
+     * collector drops a value it has already seen, and the same text typed again is
+     * a new edit: without the count, the new edit would be folded into the one that
+     * was already written, and it would be lost.
      */
     private fun startDebounceJobs() {
         draftDebounceJob?.cancel()
@@ -116,6 +121,10 @@ internal class ProjectDetailDraftPersistence(
      * A write that was *refused* is not tried again either: the user was told, and a
      * retry behind their back would only tell them twice. The retry is theirs to
      * trigger — another edit, or the save button.
+     *
+     * "The same draft" means the same *edit*, not the same text. The draft counts the
+     * edits the person made, and the count travels with the values: words typed again
+     * after a refusal are a new edit, and that edit is written.
      */
     private fun onDraftEdited() {
         val values = draftValues(draftState.current)
@@ -180,6 +189,7 @@ internal class ProjectDetailDraftPersistence(
         DraftValues(
             name = draft.name.value,
             description = draft.description.value,
+            edits = draft.edits,
         )
 
     /**
@@ -391,7 +401,8 @@ internal class ProjectDetailDraftPersistence(
  * difference between "the edit is saved" and "the edit was saved, but not the one the
  * user made last".
  *
- * @property values the values the write carried.
+ * @property values the values the write carried — the text, and the count of the
+ *   edits it was made for.
  * @property result the outcome of the write.
  */
 private class DraftWrite(val values: DraftValues, val result: Result<Unit>)
@@ -399,8 +410,14 @@ private class DraftWrite(val values: DraftValues, val result: Result<Unit>)
 /**
  * The values one write of the draft carries.
  *
+ * Two values are the same write when their text and their count of the edits agree.
+ * The count is part of the identity: the same text typed again is a new edit, and a
+ * new edit is a new write — the write that was refused is not retried behind the
+ * person's back, while the edit that followed it is written.
+ *
  * @property name the name to write.
  * @property description the description to write. The narrow update owns this field, so
  *   the value is written as the draft holds it.
+ * @property edits how many edits the person had made when the values were taken.
  */
-private data class DraftValues(val name: String, val description: String)
+private data class DraftValues(val name: String, val description: String, val edits: Long)
