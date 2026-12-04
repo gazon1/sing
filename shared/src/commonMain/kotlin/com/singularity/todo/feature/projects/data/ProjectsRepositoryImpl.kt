@@ -290,6 +290,29 @@ class ProjectsRepositoryImpl(
         return projectDao.findByIdempotencyKeyForUser(key, uid)?.toProject()
     }
 
+    override suspend fun updateNameAndDescription(
+        id: ProjectId,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value.value
+                val rows =
+                    projectDao.updateNameAndDescriptionForUser(
+                        id = id.value,
+                        name = name,
+                        description = description,
+                        ts = updatedAt,
+                        userId = uid,
+                    )
+                require(rows > 0) { "Project $id not found or not owned by user" }
+                // name and description are serialised fields of Project.
+                enqueueFresh(id)
+            }
+        }
+
     override suspend fun close(
         id: ProjectId,
         closedAt: Long,

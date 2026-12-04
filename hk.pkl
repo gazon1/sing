@@ -44,9 +44,272 @@ hooks {
     // only there, one with `!name` runs everywhere but that lane.
 
     steps {
-      ["static gates"] {
+      // The retained tree checks, one step each.
+      //
+      // This file is the LOCAL declaration of what the local loop runs. CI
+      // declares its own checks in the workflow (ADR
+      // docs/decisions/2026-12-04-ci-declares-its-own-checks.md); the two
+      // surfaces name the same commands, and neither reads a registry the
+      // other one has to keep in step.
+      //
+      // The steps are exclusive: they run one after another, so the loop does
+      // not start fifty interpreters at once, and a failure is the failure of
+      // the step that found it.
+      ["gate tooling preflight"] {
         exclusive = true
-        check = "bash scripts/ci/preflight-gate-tools.sh && ./sg run-all"
+        // Before the checks, not after: a check that cannot run looks exactly
+        // like a check that has nothing to report.
+        check = "bash scripts/ci/preflight-gate-tools.sh"
+      }
+
+      ["gate: version catalog has no literals"] {
+        exclusive = true
+        check = "python3 scripts/build-version-catalog-gate.py --quiet ."
+      }
+
+      ["gate: the edge functions' own tests"] {
+        exclusive = true
+        check = "deno test infra/supabase/functions/google-oauth-exchange/"
+      }
+
+      ["gate: build-output readers precede the invocations that rewrite them"] {
+        exclusive = true
+        check = "python3 scripts/check-build-output-readers.py"
+      }
+
+      ["gate: the memory budget is one record"] {
+        exclusive = true
+        check = "python3 scripts/check-memory-budget.py"
+      }
+
+      ["gate: the build toolchain matrix is declared"] {
+        exclusive = true
+        check = "python3 scripts/check-build-toolchain-matrix.py"
+      }
+
+      ["gate: gradle invocations keep one test population"] {
+        exclusive = true
+        check = "python3 scripts/check-gradle-test-population.py"
+      }
+
+      ["gate: test-task external inputs declared"] {
+        exclusive = true
+        check = "python3 scripts/check-test-task-inputs.py"
+      }
+
+      ["gate: room schema integrity"] {
+        exclusive = true
+        check = "python3 scripts/check-room-schema-integrity.py"
+      }
+
+      ["gate: tag entity constructions include nameNormalized"] {
+        exclusive = true
+        check = "python3 scripts/ci/check-tag-entity-normalized.py"
+      }
+
+      ["gate: migration index names follow convention"] {
+        exclusive = true
+        check = "python3 scripts/ci/check-migration-naming.py"
+      }
+
+      ["gate: workflow env context resolves"] {
+        exclusive = true
+        check = "python3 scripts/check-workflow-env-context.py"
+      }
+
+      ["gate: maestro flow catalogue is current"] {
+        exclusive = true
+        check = "python3 scripts/check-maestro-flow-catalogue.py"
+      }
+
+      ["gate: maestro flows are qualified for blocking scopes"] {
+        exclusive = true
+        check = "python3 scripts/check-maestro-flow-qualification.py"
+      }
+
+      ["gate: ui wait budgets are consistent"] {
+        exclusive = true
+        check = "python3 scripts/check-ui-wait-budgets.py"
+      }
+
+      ["gate: a git command that reads a tree controls its environment"] {
+        exclusive = true
+        check = "python3 scripts/check-git-environment.py"
+      }
+
+      ["gate: the checkout can work"] {
+        exclusive = true
+        check = "python3 scripts/check-checkout-invariants.py"
+      }
+
+      ["gate: settings read by a feature"] {
+        exclusive = true
+        check = "python3 scripts/check-dead-settings.py --quiet"
+      }
+
+      ["gate: the coverage contract holds"] {
+        exclusive = true
+        check = "python3 scripts/check-coverage-contract.py"
+      }
+
+      ["gate: selectable text coverage"] {
+        exclusive = true
+        check = "python3 scripts/check-selectable-text-coverage.py --quiet --check"
+      }
+
+      ["gate: detekt rules config is current"] {
+        exclusive = true
+        check = "python3 scripts/gen-detekt-rules-config.py --check"
+      }
+
+      ["gate: detekt rule inventory is current"] {
+        exclusive = true
+        check = "python3 scripts/gen-detekt-rule-table.py --check"
+      }
+
+      ["gate: detekt rule registry"] {
+        exclusive = true
+        check = "bash scripts/check-detekt-registrations.sh"
+      }
+
+      ["gate: detekt baseline ratchet"] {
+        exclusive = true
+        check = "python3 scripts/check-baseline-ratchet.py"
+      }
+
+      ["gate: lint rules are declared decisions"] {
+        exclusive = true
+        check = "python3 scripts/check-rule-intent.py"
+      }
+
+      ["gate: file-level suppressions explain themselves"] {
+        exclusive = true
+        check = "python3 scripts/check-suppression-intent.py"
+      }
+
+      ["gate: coverage holes did not grow"] {
+        exclusive = true
+        check = "python3 scripts/check-traceability-ratchet.py"
+      }
+
+      ["gate: supabase schema is self-consistent"] {
+        exclusive = true
+        check = "python3 scripts/check-supabase-schema-integrity.py"
+      }
+
+      ["gate: sync allowlist seed matches contract"] {
+        exclusive = true
+        check = "python3 scripts/check-sync-allowlist-regenerated.py"
+      }
+
+      ["gate: workflow steps keep their exit status"] {
+        exclusive = true
+        check = "python3 scripts/check-workflow-exit-status.py"
+      }
+
+      ["gate: releases describe themselves"] {
+        exclusive = true
+        check = "python3 scripts/check-release-tags.py"
+      }
+
+      ["gate: maestro selectors valid"] {
+        exclusive = true
+        check = "python3 scripts/ci/validate-maestro-selectors.py"
+      }
+
+      ["gate: maestro keyboard commands have something to hide"] {
+        exclusive = true
+        check = "python3 scripts/check-maestro-keyboard-commands.py"
+      }
+
+      ["gate: maestro flows do not name a pixel"] {
+        exclusive = true
+        check = "python3 scripts/check-maestro-screen-geometry.py"
+      }
+
+      ["gate: maestro seeded titles are stable"] {
+        exclusive = true
+        check = "python3 scripts/check-maestro-seeded-titles.py"
+      }
+
+      ["gate: profile reset inventory is true"] {
+        exclusive = true
+        check = "python3 scripts/ci/check-profile-reset-inventory.py"
+      }
+
+      ["gate: doc dead refs"] {
+        exclusive = true
+        check = "python3 scripts/check-doc-dead-refs.py --strict"
+      }
+
+      ["gate: doc links"] {
+        exclusive = true
+        check = "bash scripts/check-doc-links.sh"
+      }
+
+      ["gate: DI fixture matches the definitions"] {
+        exclusive = true
+        check = "python3 scripts/check-di-fixture-sync.py --check"
+      }
+
+      ["gate: GitHub workflows are valid"] {
+        exclusive = true
+        check = "bash scripts/ci/check-actionlint.sh"
+      }
+
+      ["gate: YAML is structurally valid"] {
+        exclusive = true
+        check = "bash scripts/ci/check-yaml-syntax.sh"
+      }
+
+      ["gate: pro licence boundary"] {
+        exclusive = true
+        check = "python3 scripts/check-pro-licence-boundary.py"
+      }
+
+      ["gate: provenance"] {
+        exclusive = true
+        check = "python3 scripts/check-provenance.py"
+      }
+
+      ["gate: adr references are valid"] {
+        exclusive = true
+        check = "python3 scripts/check-adr-references.py"
+      }
+
+      ["gate: compose stability contract"] {
+        exclusive = true
+        check = "python3 scripts/check-compose-stability-config.py"
+      }
+
+      ["gate: the mobile build carries no external-agent code"] {
+        exclusive = true
+        check = "python3 scripts/check-mobile-isolation.py --check"
+      }
+
+      ["gate: a specification and the tree agree"] {
+        exclusive = true
+        check = "python3 scripts/check-spec-requirement-traceability.py --check"
+      }
+
+      ["gate: hideKeyboard follows an input"] {
+        exclusive = true
+        check = "python3 scripts/check-maestro-hidekeyboard.py"
+      }
+
+      ["gate: maestro smoke suite matches the doc"] {
+        exclusive = true
+        check = "python3 scripts/check-maestro-smoke-suite.py"
+      }
+
+      ["gate: touch targets meet minimum"] {
+        exclusive = true
+        check = "python3 scripts/check-touch-targets.py"
+      }
+
+      ["gate: the test profiles agree with the repository"] {
+        exclusive = true
+        check = "python3 scripts/check-test-profiles.py"
       }
 
       ["ktlint (formatting)"] {

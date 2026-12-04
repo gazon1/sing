@@ -461,7 +461,7 @@ class CoverageFloorDeclarationTest(unittest.TestCase):
     def test_a_require_minimum_below_the_gate_minimum_is_a_finding(self) -> None:
         """A module's floor may not have a smaller minimum than the gate.
 
-        The wiring gate holds every kover verify rule to `_KOVER_MIN_FLOOR`;
+        The wiring gate holds every kover verify rule to `KOVER_MIN_FLOOR`;
         a floor whose own minimum is below that could be lowered past what
         the gate watches, and the two would disagree about what a usable
         floor is.

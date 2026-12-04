@@ -17,8 +17,8 @@ pins the shape of that path:
 * the affected-test job runs BESIDE the suite job, and names one population in
   one spelling;
 * the merge gate waits for the jobs that carry verdicts;
-* the gate tooling job — the gate scripts' own unit tests — runs when the gate
-  corpus changed or on the schedule, and not otherwise.
+* the tooling's own unit tests run in the static lane, with standard unittest
+  discovery, and the lane runs when the corpus changed or on the schedule.
 
 Every assertion is about the file as it is, not about a fixture. A test that
 asserts a synthetic workflow proves that the parser reads what it claims to
@@ -618,33 +618,54 @@ class MergeGateRequiresTheNewJobs(unittest.TestCase):
         self.assertIn("success|skipped", _job_text(_jobs()["ci-gate"]))
 
 
-class GateToolingPlacement(unittest.TestCase):
-    """The gate tooling job runs where it is worth running."""
+class ToolingTestsPlacement(unittest.TestCase):
+    """The tooling's own tests run where it is worth running them."""
 
     def test_the_gate_suite_runs_in_the_static_job(self):
         jobs = _jobs()
+        static = _job_text(jobs["static"])
 
-        self.assertIn("sgate run-all", _job_text(jobs["static"]))
+        # The workflow declares the checks itself: one step per gate, and no
+        # runner in between.
+        self.assertIn("python3 scripts/check-doc-dead-refs.py --strict", static)
+        self.assertNotIn("sgate run-all", static)
+        self.assertNotIn("static-gates.sh", static)
 
-    def test_the_gate_tooling_job_runs_on_a_gate_change_and_not_otherwise(self):
-        """The gate tooling job runs when the gate corpus changed, or on the schedule.
+    def test_the_tooling_tests_run_with_standard_discovery(self):
+        """Standard unittest discovery, not a bespoke runner.
 
-        The job runs the gate scripts' own unit tests. A change to the app
-        cannot make a gate script stop working, so running them on every pull
-        request is minutes spent on a question the change did not raise. A
-        change to the GATES is exactly that question.
+        The command is the one `hk.pkl` runs locally, so a local run and a CI
+        run measure the same thing. There is no separate job for them any more:
+        a job that exists only to run them was a second copy of the Python
+        setup and a second toolchain for the same tests.
+        """
+        jobs = _jobs()
+        static = _job_text(jobs["static"])
+
+        self.assertIn("python3 -m unittest discover -s scripts/tests", static)
+        self.assertNotIn("run-gate-tests.py", static)
+        self.assertNotIn("meta", jobs)
+
+    def test_the_static_lane_runs_when_the_corpus_changed(self):
+        """The lane runs when the corpus changed, or on the schedule.
+
+        The tooling's own tests are the regression tests for the scripts under
+        `scripts/`. A change to the app cannot make a script stop working, so
+        running them on every pull request is minutes spent on a question the
+        change did not raise. A change to the corpus is exactly that question.
         """
         jobs = _jobs()
 
-        condition = str(jobs["meta"].get("if", ""))
+        condition = str(jobs["static"].get("if", ""))
         self.assertIn("needs.changes.outputs.gates", condition)
         self.assertIn("github.ref == 'refs/heads/main'", condition)
         self.assertIn("github.event_name == 'workflow_dispatch'", condition)
 
-        # And the corpus is the gates' own declarations, the configuration they
+        # And the corpus is the scripts themselves, the configuration they
         # read, the workflow they read, and the hook that runs them: the
         # pre-push hook is a gate surface too, and a change that touches only
-        # the hook runs neither the gate suite nor the static gates otherwise.
+        # the hook runs neither the tooling tests nor the static checks
+        # otherwise.
         filters = _filters(jobs["changes"])
         self.assertEqual(
             {"scripts/**", "config/**", ".github/**", ".githooks/**"},

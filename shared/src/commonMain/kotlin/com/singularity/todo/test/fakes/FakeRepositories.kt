@@ -2557,6 +2557,26 @@ class FakeProjectsRepository(
             .firstOrNull { it.idempotencyKey == key && it.userId == uid }
     }
 
+    override suspend fun updateNameAndDescription(
+        id: ProjectId,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            val uid = currentUser.scopedUserId.value
+            val existing =
+                store[id.value]?.takeIf { it.userId == uid }
+                    ?: error("Project $id not found or not owned by user")
+            store.upsert(
+                existing.copy(
+                    name = name,
+                    description = description,
+                    updatedAt = kotlin.time.Instant.fromEpochMilliseconds(updatedAt),
+                ),
+            )
+        }
+
     override suspend fun close(
         id: ProjectId,
         closedAt: Long,

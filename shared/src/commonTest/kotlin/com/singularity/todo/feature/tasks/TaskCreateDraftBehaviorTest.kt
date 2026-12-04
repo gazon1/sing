@@ -348,6 +348,47 @@ class TaskCreateDraftBehaviorTest {
         }
 
     /**
+     * The edit that was already on its way when the person threw the draft away.
+     *
+     * The field pushes its text asynchronously, so an edit can reach the editor after
+     * the discard: the delivery was on its way when the person decided to throw the
+     * text away. Accepting it would write the thrown-away text back into the store,
+     * and the next editor would open it.
+     */
+    @Test
+    fun `a late edit after the discard does not bring the thrown-away text back`() =
+        runTest {
+            val projectId = ProjectId("project-1")
+            val vm = createVm(initialProjectId = projectId)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            val scopedKey = taskDraftStorageKey(null, projectId, emptySet())
+            vm.onIntent(TaskCreateIntent.TitleChanged("Thrown away"))
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(TaskCreateIntent.Discard)
+            runCurrent()
+
+            // The delivery that was on its way when the person threw the draft away.
+            vm.onIntent(TaskCreateIntent.TitleChanged("Late"))
+            vm.onIntent(TaskCreateIntent.DescriptionChanged("<p>Late</p>"))
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(
+                "Thrown away",
+                vm.state.value.draft.title.text,
+                "the late edit does not overwrite the draft the person threw away",
+            )
+            assertNull(
+                fakeDraftStore.load(scopedKey, TaskDraft.serializer()),
+                "the late edit is not stored: the next editor must start empty",
+            )
+        }
+
+    /**
      * The end of the sequence #3256 describes, on the editor's own terms: save inside the
      * debounce, advance past it, reopen the create editor. The store must be empty, so the
      * reopened editor starts blank and the person cannot submit the same draft twice.

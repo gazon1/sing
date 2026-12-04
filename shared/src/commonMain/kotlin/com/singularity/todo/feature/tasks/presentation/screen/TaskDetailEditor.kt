@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.attachments.Attachment
@@ -19,6 +20,7 @@ import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.localizedShortDateWithYear
 import com.singularity.todo.core.ui.linkpreview.LinkPreview
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.attachments.AttachmentsIntent
 import com.singularity.todo.feature.attachments.AttachmentsUiEvent
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
@@ -44,6 +46,7 @@ import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
@@ -75,6 +78,34 @@ internal fun TaskDetailEditor(
         )
     val ui = editorState.ui
     val coordinator = editorState.coordinator
+
+    // The handles the fields' push is asked through.
+    //
+    // The editor owns the fields, but the back button owns the flush: the bridge
+    // pushes the field's text upstream a beat after the keystroke, so a back that
+    // navigates right away would write the text from before the last keystroke.
+    // The handle is how the back asks for that push *now*.
+    val titleFlush = remember { TextFieldFlush() }
+    val descriptionFlush = remember { TextFieldFlush() }
+    val scope = rememberCoroutineScope()
+    val navigator = LocalTasksNavigator.current
+
+    // The back the person asked for: the draft is written, and the screen is left
+    // only once the write landed.
+    //
+    // The write rides the writer's scope, so awaiting it does not make this screen
+    // its owner. A refused write leaves the person on the screen, where the error
+    // can be read, and the next back tries again — the draft is still there.
+    val flushAndGoBack: () -> Unit = {
+        titleFlush.flush()
+        descriptionFlush.flush()
+        scope.launch {
+            if (coordinator.flushDraft().await().isSuccess) {
+                navigator.back()
+            }
+        }
+    }
+
     TaskEditorContent(
         model = taskDetailEditorModel(editorState),
         titleSource = ui.titleSource,
@@ -117,7 +148,11 @@ internal fun TaskDetailEditor(
                 onHide = { coordinator.onIntent(TaskDetailIntent.Domain.HideLinkPreview) },
             )
         },
-        callbacks = taskDetailEditorCallbacks(editorState, banner),
+        callbacks = taskDetailEditorCallbacks(editorState, banner, onBack = flushAndGoBack),
+        // The handles the back asks through: the last keystroke has to reach the
+        // draft before the draft is written.
+        titleFlush = titleFlush,
+        descriptionFlush = descriptionFlush,
         isCompleted = ui.task.isCompleted,
         // A finished task says when it finished, in words. The date
         // comes from the task's own `completedAt` — there is no other

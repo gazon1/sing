@@ -39,21 +39,24 @@ affected:
         exit 0
     fi
     GRADLE=()
-    SHELL_TASKS=()
+    HK_LANE=()
     SCRIPT_TESTS=0
     for task in "${TASKS[@]}"; do
         case "$task" in
             scripts/tests) SCRIPT_TESTS=1 ;;
-            scripts/*) SHELL_TASKS+=("$task") ;;
+            "hk check"*) HK_LANE+=("$task") ;;
             *) GRADLE+=("$task") ;;
         esac
     done
-    echo "affected: ${GRADLE[*]:-none} ${SHELL_TASKS[*]:-none}"
+    echo "affected: ${GRADLE[*]:-none} ${HK_LANE[*]:-none}"
     if [ ${#GRADLE[@]} -gt 0 ]; then
         ./gw "${GRADLE[@]}" --quiet
     fi
-    for task in ${SHELL_TASKS[@]+"${SHELL_TASKS[@]}"}; do
-        bash "$task"
+    # The tree checks are declared in hk.pkl, so the plan names the lane that
+    # runs them rather than a script of its own.
+    for task in ${HK_LANE[@]+"${HK_LANE[@]}"}; do
+        read -r -a lane <<< "$task"
+        "${lane[@]}"
     done
     if [ "$SCRIPT_TESTS" = "1" ]; then
         python3 -m unittest discover -s scripts/tests

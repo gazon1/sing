@@ -11,6 +11,7 @@ import com.singularity.todo.feature.projects.domain.ProjectsDomain
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.state.ProjectEditorIntent
 import com.singularity.todo.feature.projects.domain.usecase.CreateProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.FakePreferencesDataStore
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
@@ -19,7 +20,9 @@ import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
@@ -53,7 +56,14 @@ class ProjectEditorViewModelTest {
     ) = ProjectEditorViewModel(
         projectId = projectId,
         createProject = CreateProjectUseCase(fakeProjectsRepo, Clock.System, fakeCurrentUser),
-        updateProject = UpdateProjectUseCase(fakeProjectsRepo, Clock.System),
+        updateProject =
+            UpdateProjectUseCase(
+                fakeProjectsRepo,
+                Clock.System,
+                ProjectWriteCoordinator(
+                    CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                ),
+            ),
         projectsRepo = fakeProjectsRepo,
         recentEmojiStore = recentEmojiStore,
         scope = testScope(scope),

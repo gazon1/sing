@@ -288,17 +288,28 @@ class DraftSurvivesThePopTest {
 }
 
 /**
- * Which write belongs to the screen and which belongs to the writer.
+ * Which write outlives the screen, and what does not.
  *
- * The write an entry's disposal asks for outlives the screen that typed it — that is
- * the whole point of the writer. What must *not* outlive the screen is the screen's
- * own reaction to the write: a ViewModel that has been torn down has no business
- * being told that a write landed.
+ * Every write of the draft belongs to the writer: the one an entry's disposal asks
+ * for and the one a debounce starts after a keystroke. That is the whole point of the
+ * writer — a write on the screen's scope would be cancelled by the very
+ * disposal that asks for it. What must *not* outlive the screen is the screen's own
+ * reaction to the write: a ViewModel that has been torn down has no business being
+ * told that a write landed.
  */
 @Tag("fast")
 class DraftWriteLifecycleTest {
+    /**
+     * An ordinary write belongs to the writer, like the write a disposal asks for.
+     *
+     * The debounce that follows a keystroke starts a write of the draft, and that
+     * write is the draft's write: it belongs to the writer, so it lands even when the
+     * screen that typed it is gone. A write on the screen's own scope would be
+     * cancelled by the very disposal that flushes the draft — and that disposal is
+     * one of the callers of the write.
+     */
     @Test
-    fun `an ordinary write belongs to the screen and dies with it`() =
+    fun `an ordinary write belongs to the writer and outlives the screen`() =
         runTest {
             val draft = pendingDraft()
 
@@ -306,16 +317,16 @@ class DraftWriteLifecycleTest {
             runCurrent()
             assertEquals(1, draft.repo.writes, "the debounce has to start the write")
 
-            // The screen is gone, and the write it started goes with it.
+            // The screen is gone, and the write it started goes on without it.
             draft.screenScope.close()
             draft.repo.release()
             pumpTheWrite()
 
             assertEquals(
-                "Original",
+                "Edited",
                 draft.repo.tasks.value["t1"]
                     ?.title,
-                "a write that belongs to the screen is cancelled with the screen",
+                "the write belongs to the writer, so it lands even when the screen is gone",
             )
         }
 
@@ -398,7 +409,11 @@ private fun <T : FakeTaskRepository> TestScope.detailSlot(
             taskFlow = TaskSource(task("t1", title = "Original")).state,
             onError = {},
         )
-    slot.seed(title, "")
+    // The draft is seeded with the row's own title and the edit is typed: a seeded
+    // draft is clean, and a clean draft owes no write. The edit the person made is
+    // what the flush has to carry.
+    slot.seed(STORED_TITLE, "")
+    slot.onIntent(TaskDetailIntent.Domain.TitleChanged(title))
     return PendingDraft(repo, slot, screenScope)
 }
 
@@ -428,6 +443,9 @@ private fun TestScope.pumpTheWrite() {
 
 /** Virtual time past the 300ms debounce the slot is configured with. */
 private const val DEBOUNCE_PLUS_SETTLE = 400L
+
+/** The title the row holds; the draft is seeded with it and edited away from it. */
+private const val STORED_TITLE = "Original"
 
 /** The screen, its draft, and the write that is waiting to be let through. */
 private class PendingDraft<T : FakeTaskRepository>(

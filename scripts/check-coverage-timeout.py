@@ -74,8 +74,8 @@ run, so the margin is what covers the rest.
 
 How the CI timeout is found
 ---------------------------
-The workflow has several `timeout-minutes:` values (the static job, the meta
-job, the JVM tier, the Android tier and the small gates). The one that
+The workflow has several `timeout-minutes:` values (the static job, the
+JVM tier, the Android tier and the small gates). The one that
 matters is the `timeout-minutes` of the JOB whose steps run `:koverVerify`
 (`./gradlew :koverVerify -Ptest.population="$TEST_POPULATION"`), NOT the
 first one in the file.

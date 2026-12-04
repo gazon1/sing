@@ -13,6 +13,7 @@ import com.singularity.todo.core.ui.components.CollectEvents
 import com.singularity.todo.core.ui.components.DiscardChangesDialog
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
 import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
@@ -76,6 +77,13 @@ fun TaskCreateScreen(
     val projects by projectsRepo.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val selectedProject = state.draft.projectId?.let { id -> projects.firstOrNull { it.id.value == id } }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // The editor's fields push their text upstream asynchronously — the push is
+    // observed, so it lands a beat after the keystroke. The save writes the draft,
+    // so it has to ask for the pushes to happen now, or it writes the text from
+    // before the last keystroke.
+    val titleFlush = remember { TextFieldFlush() }
+    val descriptionFlush = remember { TextFieldFlush() }
 
     var showDiscard by remember { mutableStateOf(false) }
     var isNavigatingBack by remember { mutableStateOf(false) }
@@ -151,12 +159,22 @@ fun TaskCreateScreen(
                     TaskSaveBar(
                         isEnabled = state.isSaveEnabled,
                         isLoading = state.isSaving,
-                        onSaveClick = { vm.onIntent(TaskCreateIntent.SaveClicked) },
+                        // The save writes the draft, and the draft is fed by the
+                        // fields' pushes: flush both before the write, or a save in
+                        // the same frame as the last keystroke writes the text from
+                        // before it.
+                        onSaveClick = {
+                            titleFlush.flush()
+                            descriptionFlush.flush()
+                            vm.onIntent(TaskCreateIntent.SaveClicked)
+                        },
                     )
                 },
             ),
         titleSource = state.draft.titleSource,
         descriptionSource = state.draft.descriptionSource,
+        titleFlush = titleFlush,
+        descriptionFlush = descriptionFlush,
         now = now,
         titleError = titleError,
         snackbarHost = { SnackbarHost(snackbarHostState) },

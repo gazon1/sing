@@ -1,28 +1,25 @@
 ---
 name: singularity-todo-ci-cd
-description: How the gate suite, the CI workflows and the review verdicts fit together in the Singularity Todo repository. Use when adding or changing a gate, when a generated gate file has to be regenerated, when waiting for CI to finish, when the gate tooling is suspected of measuring another checkout, or before opening a pull request. Covers the gate registry as the single source, the generated surfaces, the measurement gates and their floors, and where a review verdict is recorded.
+description: How the gate suite, the CI workflows and the review verdicts fit together in the Singularity Todo repository. Use when adding or changing a gate, when waiting for CI to finish, when the gate tooling is suspected of measuring another checkout, or before opening a pull request. Covers the two surfaces that declare the gates (the CI workflow and hk.pkl), the measurement gates and their floors, and where a review verdict is recorded.
 ---
 
-# CI, the gate registry and the review verdicts
+# CI, the gates and the review verdicts
 
-## The registry is the only list of gates
+## The gates live in two surfaces, both by hand
 
-`scripts/src/sgate/commands/_registry.py` plus
-`scripts/src/sgate/gate_manifest.py` hold every gate. `scripts/ci/static-gates.sh`
-and `docs/scripts/gate-registry.md` are **generated** from it — do not edit
-them by hand:
+There is no gate registry and nothing is generated. Every gate is written out
+twice:
 
-```bash
-PYTHONPATH=scripts/src python3 -m sgate render-static-gates --write
-python3 -m sgate render-registry
-```
+- **CI** — the `static` job in `.github/workflows/ci.yml` carries one step per
+  gate, and that job is the CI orchestration;
+- **local** — `hk.pkl` carries one `exclusive = true` step per gate, named
+  `gate: <name>`, so a gate that is in CI is also in the local selection.
 
-The `static` job in `ci.yml` and `check.sh` take the same registry: a gate
-cannot live on one surface and be missing from the other. A new gate is one
-entry in the registry plus one `gate blocking|advisory <name> <cmd>` line;
-`|| true` on a `gate` line is forbidden. Branch protection requires **one**
-check — `CI gate`. The composition of the workflows, the parts A–G of the
-meta-gate and the recipes are in the skill `singularity-todo-quality-tools`.
+A new gate is one step in `ci.yml` plus one step in `hk.pkl`; a gate that
+lives on one surface and is missing from the other is a defect. `check.sh` is a
+thin wrapper over `hk`. Branch protection requires **one** check — `CI gate`.
+The composition of the workflows and the recipes are in the skill
+`singularity-todo-quality-tools`.
 
 ## Waiting for CI — one command, not a poll loop
 
@@ -49,10 +46,10 @@ sgate whereami                                 # the path must match this clone
 `bash scripts/ci/preflight-gate-tools.sh` checks this and says what to fix. A
 manual `PYTHONPATH` inside a script is not a path: the gate unit tests run
 the scripts with a minimal environment (`env={'PATH': ...}`), and a package
-visible only through `PYTHONPATH` is invisible to them. Our `sgate run-all`
-runs this clone's gates itself (`run_all.py` → `_repo_env()`), so a foreign
-install on `PATH` does not spoil the gate results — but calling `sgate` by
-hand then is not allowed.
+visible only through `PYTHONPATH` is invisible to them. The gate steps bind
+this checkout's package before they run (see `scripts/package-binding.py`), so
+a foreign install on `PATH` does not spoil the gate results — but calling
+`sgate` by hand then is not allowed.
 
 ## The job graph — where each verdict is produced
 

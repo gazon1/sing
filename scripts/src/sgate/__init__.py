@@ -11,17 +11,17 @@ One place holds the inventory, and it reads it from the files:
   * `scripts/tests/test_sgate_module_inventory.py` — that every module
     imports, and that no module is shadowed by a package of the same name.
 
-`KIWI_UNAVAILABLE` (4) is still defined for compatibility with the generated
-gate shims, but no gate emits it: the Kiwi TCMS stand is gone, and the three
-traceability gates that used to declare themselves Kiwi-dependent never needed
-it. A soft skip that reads as a pass is worse than a hard failure, so `run-all`
-no longer treats a non-zero exit as green.
+`KIWI_UNAVAILABLE` (4) is still defined for compatibility with the scripts
+that used to be dispatched as gates, but no check emits it: the Kiwi TCMS
+stand is gone, and the three traceability checks that used to declare
+themselves Kiwi-dependent never needed it. A soft skip that reads as a pass
+is worse than a hard failure.
 """
 from __future__ import annotations
 
 __version__ = "0.1.0"
 
-from sgate import gates, log, output, repo
+from sgate import log, output, repo
 from sgate.commands.base import (
     CLEAN,
     CONFIG_ERROR,
@@ -57,5 +57,4 @@ __all__ = [
     "log",
     "output",
     "repo",
-    "gates",
 ]

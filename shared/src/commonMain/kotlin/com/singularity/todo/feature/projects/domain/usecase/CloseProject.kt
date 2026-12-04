@@ -89,6 +89,7 @@ class CloseProjectUseCase(
     private val taskRepo: TaskRepository,
     private val clock: Clock,
     private val unitOfWork: UnitOfWork,
+    private val coordinator: ProjectWriteCoordinator,
 ) {
     /**
      * Closes [projectId] and the tasks that are still open in it.
@@ -102,33 +103,36 @@ class CloseProjectUseCase(
         force: Boolean = false,
     ): Result<ProjectCloseOutcome> =
         runCatchingCancellable {
-            // The project's own tasks, not the whole task list: a question about
-            // ten tasks does not need an answer about ten thousand.
-            val projectTasks = taskRepo.observeByFilter(TaskFilter.ByProject(projectId)).first()
-            val openTasks = projectTasks.filter { it.completedAt == null }
+            val write: suspend () -> ProjectCloseOutcome = {
+                // The project's own tasks, not the whole task list: a question about
+                // ten tasks does not need an answer about ten thousand.
+                val projectTasks = taskRepo.observeByFilter(TaskFilter.ByProject(projectId)).first()
+                val openTasks = projectTasks.filter { it.completedAt == null }
 
-            // The prerequisites of those tasks, resolved by the database rather
-            // than by walking the task list here.
-            val blockedIds = taskRepo.blockedTaskIds(openTasks.map { it.id })
-            val blocked = openTasks.filter { it.id in blockedIds }
-            if (blocked.isNotEmpty() && !force) {
-                return@runCatchingCancellable ProjectCloseOutcome.NeedsConfirmation(
-                    blockedTasks = blocked,
-                    openTaskCount = openTasks.size,
-                )
-            }
-
-            val now = clock.now()
-            unitOfWork.write {
-                openTasks.forEach { task ->
-                    // `completedAt` directly, and not the recurring-task path: a
-                    // project that is being closed does not schedule another
-                    // occurrence of its work for tomorrow.
-                    val completed = taskRepo.complete(task.id, force = true).getOrThrow()
-                    check(completed) { "Task ${task.id} could not be closed" }
+                // The prerequisites of those tasks, resolved by the database rather
+                // than by walking the task list here.
+                val blockedIds = taskRepo.blockedTaskIds(openTasks.map { it.id })
+                val blocked = openTasks.filter { it.id in blockedIds }
+                if (blocked.isNotEmpty() && !force) {
+                    ProjectCloseOutcome.NeedsConfirmation(
+                        blockedTasks = blocked,
+                        openTaskCount = openTasks.size,
+                    )
+                } else {
+                    val now = clock.now()
+                    unitOfWork.write {
+                        openTasks.forEach { task ->
+                            // `completedAt` directly, and not the recurring-task path: a
+                            // project that is being closed does not schedule another
+                            // occurrence of its work for tomorrow.
+                            val completed = taskRepo.complete(task.id, force = true).getOrThrow()
+                            check(completed) { "Task ${task.id} could not be closed" }
+                        }
+                        projectRepo.close(projectId, now.toEpochMilliseconds()).getOrThrow()
+                    }
+                    ProjectCloseOutcome.Closed(projectId, openTasks.size)
                 }
-                projectRepo.close(projectId, now.toEpochMilliseconds()).getOrThrow()
             }
-            ProjectCloseOutcome.Closed(projectId, openTasks.size)
+            coordinator.write(projectId) { write() }
         }
 }

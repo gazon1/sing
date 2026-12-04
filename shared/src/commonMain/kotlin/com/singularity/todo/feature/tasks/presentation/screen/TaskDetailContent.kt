@@ -147,8 +147,16 @@ fun TaskDetailContent(
     //
     // The write itself belongs to the writer's scope, so it lands even though this
     // entry's ViewModel — and its scope — are cleared right after this.
+    //
+    // Flush order: the editor's fields push their text into the draft (the editor is
+    // the child, and the children are disposed first), and then this disposal writes
+    // the draft. The write therefore carries the last keystroke: the bridge's own
+    // disposal push is not enough for the very first unsaved keystroke, which is why
+    // the editor asks for the flush through handles bound to the live fields.
     DisposableEffect(coordinator) {
-        onDispose { coordinator.flushDraft() }
+        onDispose {
+            coordinator.flushDraft()
+        }
     }
 
     NotificationHost(

@@ -120,6 +120,29 @@ class ProjectDetailDraftStateTest {
         assertEquals("Mine and more", s.current.name.value)
     }
 
+    // ─── the count of the edits ──────────────────────────────────────────────
+
+    /**
+     * The count of the edits moves with the text the person typed, and with nothing
+     * else.
+     *
+     * The seed is not an edit — it is the project the repository holds — and the echo
+     * of a save is not an edit either. Only the person's own typing is.
+     */
+    @Test
+    fun `the count of the edits moves with the text and with nothing else`() {
+        val s = newState()
+        s.seed("First", "Desc")
+        assertEquals(0L, s.current.edits, "the seed is not an edit")
+
+        s.setName("Mine")
+        s.setDescription("My desc")
+        assertEquals(2L, s.current.edits, "every edit the person made is counted")
+
+        s.seed("Mine", "My desc")
+        assertEquals(2L, s.current.edits, "the echo of the save is not an edit")
+    }
+
     // ─── setName / setDescription ─────────────────────────────────────────────
 
     @Test

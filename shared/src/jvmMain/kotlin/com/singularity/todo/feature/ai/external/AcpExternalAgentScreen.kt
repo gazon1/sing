@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -37,6 +38,7 @@ import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.PublishScreenBackControl
 import com.singularity.todo.core.ui.components.sheet.BottomSheetHost
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.ai.acp.AcpAgentProfile
 import com.singularity.todo.feature.ai.ui.AgentPlanCard
@@ -95,10 +97,12 @@ fun AcpExternalAgentScreenContent(
     // not two.
     val drawsBackControl = PublishScreenBackControl()
 
+    val inputFlush = remember { TextFieldFlush() }
     val inputState =
         rememberBridgedTextFieldState(
             source = state.inputSource,
             onTextChanged = { vm.onIntent(AcpExternalAgentViewModel.Intent.InputChanged(it)) },
+            flush = inputFlush,
         )
 
     Column(
@@ -121,30 +125,14 @@ fun AcpExternalAgentScreenContent(
             AcpToolAccess.Granted, AcpToolAccess.Unknown -> Unit
         }
 
-        LazyColumn(
+        AcpMessageList(
+            state = state,
             modifier =
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .testTag(TestTags.ACP_MESSAGES),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding =
-                androidx.compose.foundation.layout
-                    .PaddingValues(16.dp),
-        ) {
-            items(state.messages, key = { it.id }) { message ->
-                MessageBubble(
-                    role = if (message.fromUser) BubbleRole.User else BubbleRole.Assistant,
-                    content = message.text,
-                )
-            }
-            if (state.activity.plan.isNotEmpty()) {
-                item { AgentPlanCard(steps = state.activity.plan) }
-            }
-            if (state.activity.calls.isNotEmpty()) {
-                item { ToolCallSummaryLine(state.activity.calls) }
-            }
-        }
+        )
 
         state.turnOutcome?.let { outcome ->
             TurnOutcomeLine(outcome)
@@ -155,7 +143,10 @@ fun AcpExternalAgentScreenContent(
         AgentInputRow(
             state = state,
             inputState = inputState,
-            onSend = { vm.onIntent(AcpExternalAgentViewModel.Intent.Send) },
+            onSend = {
+                inputFlush.flush()
+                vm.onIntent(AcpExternalAgentViewModel.Intent.Send)
+            },
             onCancel = { vm.onIntent(AcpExternalAgentViewModel.Intent.Cancel) },
         )
     }
@@ -179,6 +170,39 @@ fun AcpExternalAgentScreenContent(
         mapper = { it.toNotification() },
         modifier = Modifier.testTag(TestTags.ACP_NOTIFICATION_HOST),
     )
+}
+
+/**
+ * The conversation: prior turns, then the plan and the tool calls of the turn in flight.
+ */
+@Composable
+private fun AcpMessageList(
+    state: AcpExternalAgentUiState,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(TestTags.ACP_MESSAGES),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding =
+            androidx.compose.foundation.layout
+                .PaddingValues(16.dp),
+    ) {
+        items(state.messages, key = { it.id }) { message ->
+            MessageBubble(
+                role = if (message.fromUser) BubbleRole.User else BubbleRole.Assistant,
+                content = message.text,
+            )
+        }
+        if (state.activity.plan.isNotEmpty()) {
+            item { AgentPlanCard(steps = state.activity.plan) }
+        }
+        if (state.activity.calls.isNotEmpty()) {
+            item { ToolCallSummaryLine(state.activity.calls) }
+        }
+    }
 }
 
 private fun AcpExternalAgentViewModel.UiEvent.toNotification(): Notification =
