@@ -10,7 +10,6 @@ import com.singularity.todo.core.observability.reportingScope
 import com.singularity.todo.core.settings.SettingsDefaults
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviViewModel
-import com.singularity.todo.core.ui.debounce.Debouncer
 import com.singularity.todo.feature.ai.use_cases.ProjectReviewUseCase
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -42,8 +41,6 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -59,7 +56,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 /**
@@ -73,11 +69,10 @@ import kotlin.time.Instant
  * [_lastEditedAt] is a continuous state exposed as [lastEditedAt] for the screen
  * to render "Saved X ago" via [formatSavedRelative].
  *
- * LargeClass is suppressed for now: the draft-flush path added the disposal
- * write and the queue it takes its place in, and splitting the class is a change
- * of its own.
+ * The draft's write path lives in [ProjectDetailDraftPersistence]: it is the part
+ * that outlives this ViewModel, and it is long enough to have needed a
+ * `LargeClass` suppression here.
  */
-@Suppress("LargeClass")
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectDetailViewModel(
     private val projectId: ProjectId,
@@ -462,317 +457,48 @@ class ProjectDetailViewModel(
     private val _lastEditedAt = MutableStateFlow<Instant?>(null)
     val lastEditedAt: StateFlow<Instant?> = _lastEditedAt
 
-    /** Debouncer for silent inline edits (name, description). */
-    private val debouncer = Debouncer(scope, 300.milliseconds)
-
-    /** The pending debounced write for the draft, cancelled by a flush. */
-    private var draftDebounceJob: Job? = null
-
     /**
-     * The draft write that was started last, if any.
+     * The draft's persistence: the debounced edit, the awaited flush and the
+     * disposal write.
      *
-     * It is how a flush knows that the draft is already on its way to the repository:
-     * one flush is one write, and a write that is already running carries the draft as
-     * of the moment it took the lock — so the flush waits for it instead of writing the
-     * same draft a second time.
+     * The write path is the part of this ViewModel that outlives it, and it is
+     * long enough to have needed a `LargeClass` suppression here. It lives in its
+     * own class now, and the boundaries stay where they were: the bridge owns the
+     * field's push, the write coordinator owns the order of the writes, the draft
+     * state owns the text.
      */
-    private var draftWrite: Deferred<DraftWrite>? = null
-
-    /** At most one dispose follow-up waiting for an in-flight write. */
-    private var disposeFollowUpScheduled: Boolean = false
-
-    init {
-        startDebounceJobs()
-    }
-
-    /**
-     * (Re)starts the silent debounce collector for the draft.
-     *
-     * The collector lives as long as the ViewModel, not as long as a screen composition:
-     * an explicit flush cancels the pending work and writes the draft straight through, and
-     * this restarts the collector so later edits debounce again instead of being lost.
-     *
-     * One collector for both fields: the name and the description are one row, and the
-     * write that carries them is the same write the flush makes.
-     */
-    private fun startDebounceJobs() {
-        draftDebounceJob?.cancel()
-        draftDebounceJob =
-            debouncer.debounce(draftState.state.map { draftValues(it) }) {
-                onDraftEdited()
-            }
-    }
-
-    /**
-     * Writes the draft after a silent edit.
-     *
-     * The write is the same one the flush makes — the draft is written by one mechanism,
-     * so the debounced edit and the explicit save have the same guarantee — and the
-     * failure is told to the user, because the screen is still there to be told.
-     *
-     * A draft that was already tried is not tried again. The flush takes the pending
-     * debounced work over and restarts the collector afterwards, so without this the
-     * collector would fire on the draft the flush had just written and write it a
-     * second time. One flush is one write — and the flush is one write even when the
-     * debounce that follows it wakes up.
-     *
-     * A write that was *refused* is not tried again either: the user was told, and a
-     * retry behind their back would only tell them twice. The retry is theirs to
-     * trigger — another edit, or the save button.
-     */
-    private fun onDraftEdited() {
-        val values = draftValues(draftState.current)
-        val last = draftWrite
-        if (last != null && last.isCompleted && !last.isCancelled) {
-            val written = last.getCompleted()
-            if (written.values == values) return
-        }
-        // The write belongs to the writer, not to this ViewModel: the disposal that asks
-        // for the flush is the same disposal that clears the ViewModel, and a write on the
-        // ViewModel's scope would be cancelled by its own ask.
-        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
-        draftWrite = write
-        vmScope.launch {
-            val written = write.await()
-            if (written.result.isFailure) {
-                emit(ProjectDetailUiEvent.ShowError(written.failureMessage()))
-            }
-        }
-    }
-
-    /**
-     * Writes the draft as it is right now.
-     *
-     * The caller must already hold this project's [writeCoordinator] queue position.
-     * Reserving the queue again from inside a reserved write deadlocks: the inner
-     * reservation waits for the outer write to release the queue, and the outer write
-     * waits for the inner reservation. Every public entry point that reaches this
-     * method goes through [writeCoordinator.start]/[launch] exactly once.
-     *
-     * The write is a narrow update of the two fields the draft owns. A full row rewrite
-     * would carry every other field with it and write them back as the draft read them —
-     * a close, a colour, or a parent change that landed in the meantime would be lost.
-     * The narrow update leaves every field the draft does not own exactly as it is.
-     */
-    private suspend fun writeCurrentDraft(): DraftWrite {
-        val draft = draftState.current
-        val values = draftValues(draft)
-        if (!draft.isDirty) {
-            return DraftWrite(values, Result.success(Unit))
-        }
-        val result =
-            projectRepo.updateNameAndDescription(
-                id = projectId,
-                name = values.name,
-                description = values.description,
-                updatedAt = clock.now().toEpochMilliseconds(),
-            )
-        if (result.isSuccess) _lastEditedAt.value = clock.now()
-        result.onFailure { failure -> reportDraftWriteFailure(failure) }
-        return DraftWrite(values, result)
-    }
-
-    /**
-     * The values a write of the draft carries.
-     *
-     * The description is written as the draft holds it: an empty description is an empty
-     * description, and the draft owns the field. The narrow update writes only these two
-     * fields, so it cannot accidentally put an old colour or a cleared close back.
-     */
-    private fun draftValues(draft: ProjectDetailDraft): DraftValues =
-        DraftValues(
-            name = draft.name.value,
-            description = draft.description.value,
+    private val draftPersistence =
+        ProjectDetailDraftPersistence(
+            projectId = projectId,
+            projectRepo = projectRepo,
+            draftState = draftState,
+            writeCoordinator = writeCoordinator,
+            clock = clock,
+            crashReporter = crashReporter,
+            scope = scope,
+            onWritten = { _lastEditedAt.value = clock.now() },
+            onFailure = { message -> emit(ProjectDetailUiEvent.ShowError(message)) },
         )
 
     /**
      * Writes the pending draft and suspends until the write has landed.
      *
-     * The screen awaits this before it navigates back: the write outlives the screen, but
-     * a navigation that does not wait for it leaves the user with an edit that may or may
-     * not have been saved. Awaiting it makes the outcome known — the caller gets the
-     * result and can stay on the screen when the write failed.
-     *
-     * The write that is already running is waited for rather than repeated: one flush is
-     * one write. A write that carried the draft as of an earlier moment is written again
-     * — the loop — so an edit that landed while the write was running is not lost.
-     *
-     * @return the outcome of the write: success when the draft is persisted, failure when
-     *   the repository refused it.
+     * The screen awaits this before it navigates back: the write outlives the
+     * screen, but a navigation that does not wait for it leaves the user with an
+     * edit that may or may not have been saved. Awaiting it makes the outcome
+     * known — the caller gets the result and can stay on the screen when the write
+     * failed.
      */
-    suspend fun flushDraft(): Result<Unit> {
-        // The flush takes the pending debounced write over: the draft is written here,
-        // and a debounce that fires afterwards would write the same draft again.
-        draftDebounceJob?.cancel()
-        draftDebounceJob = null
-        try {
-            var outcome: Result<Unit>? = null
-            while (outcome == null) {
-                outcome = flushStep()
-            }
-            return outcome
-        } finally {
-            // Later edits debounce again rather than being lost when the flush took the
-            // pending work over.
-            startDebounceJobs()
-        }
-    }
-
-    /**
-     * One turn of the flush.
-     *
-     * @return the outcome of the flush, or `null` when the draft has to be written again —
-     *   an edit landed while the write was running, so the write does not carry it.
-     */
-    private suspend fun flushStep(): Result<Unit>? {
-        val draft = draftState.current
-        val values = draftValues(draft)
-        val running = draftWrite
-        return when {
-            !draft.isDirty -> {
-                Result.success(Unit)
-            }
-
-            running != null && !running.isCompleted -> {
-                // A write is running. It carries the draft as of the moment it took the
-                // lock, so it is waited for rather than repeated.
-                val written = running.await()
-                when {
-                    written.result.isFailure -> written.result
-
-                    draftValues(draftState.current) == written.values -> written.result
-
-                    // An edit landed while the write was running: it is not in the write,
-                    // so the draft is written again.
-                    else -> writeNewDraft()
-                }
-            }
-
-            running != null && running.isCompleted && !running.isCancelled -> {
-                // A write already landed. It carries the draft only if it carried
-                // *these* values — an edit since then is not in it. A write that was
-                // refused is not a landing: the user asked to save, so the save is
-                // tried again.
-                val landed = running.getCompleted()
-                if (landed.result.isSuccess && landed.values == values) {
-                    landed.result
-                } else {
-                    writeNewDraft()
-                }
-            }
-
-            else -> {
-                writeNewDraft()
-            }
-        }
-    }
-
-    /**
-     * Writes the draft once and waits for the write to land.
-     *
-     * The failure of *this* write is reported here: the user is still on the screen, and
-     * the failure is the reason they stay there. A write that the debounce started has
-     * already reported its own failure.
-     *
-     * @return the outcome of the write, or `null` when it landed but did not carry the
-     *   draft as it is now, so the draft has to be written again.
-     */
-    private suspend fun writeNewDraft(): Result<Unit>? {
-        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
-        draftWrite = write
-        val written = write.await()
-        if (written.result.isFailure) {
-            emit(ProjectDetailUiEvent.ShowError(written.failureMessage()))
-            return written.result
-        }
-        return if (draftValues(draftState.current) == written.values) written.result else null
-    }
+    suspend fun flushDraft(): Result<Unit> = draftPersistence.flushDraft()
 
     /**
      * Starts the draft write without waiting for it.
      *
-     * The disposal cannot wait: it is not a suspending context, and the screen it tears
-     * down is the thing that asked for the write. The write belongs to the writer, so it
-     * lands whether or not the screen is still there.
-     *
-     * A draft that the awaited flush already wrote is not written again: the flush and
-     * the disposal are one ask, not two. A draft whose write was *refused* is written
-     * again: the disposal is the last chance the edit has.
-     *
-     * The disposal path is one branch per state of the draft write — in flight,
-     * finished, refused. Splitting it would spread one decision over three functions
-     * and hide the order the branches run in.
+     * The disposal cannot wait: it is not a suspending context, and the screen it
+     * tears down is the thing that asked for the write. The write belongs to the
+     * writer, so it lands whether or not the screen is still there.
      */
-    @Suppress("CyclomaticComplexMethod", "ComplexCondition")
-    fun flushDraftOnDispose() {
-        val draft = draftState.current
-        if (!draft.isDirty) return
-        val values = draftValues(draft)
-        val last = draftWrite
-        if (last != null && last.isCompleted && !last.isCancelled) {
-            val written = last.getCompleted()
-            if (written.result.isSuccess && written.values == values) return
-        }
-        if (last != null && !last.isCompleted) {
-            // A write is already in flight. Keep at most one follow-up that waits for
-            // it and writes only if a newer revision is still dirty afterwards.
-            if (disposeFollowUpScheduled) return
-            disposeFollowUpScheduled = true
-            val writerScope = this
-            writeCoordinator.launch(projectId) {
-                try {
-                    last.await()
-                    var latest = writerScope.draftWrite
-                    if (latest != null && latest !== last && !latest.isCompleted) {
-                        latest.await()
-                        latest = writerScope.draftWrite
-                    }
-                    val current = writerScope.draftState.current
-                    if (!current.isDirty) return@launch
-                    val currentValues = writerScope.draftValues(current)
-                    if (
-                        latest != null &&
-                        latest.isCompleted &&
-                        !latest.isCancelled &&
-                        latest.getCompleted().let { it.result.isSuccess && it.values == currentValues }
-                    ) {
-                        return@launch
-                    }
-                    // Already inside this project's reserved queue position: run the
-                    // write directly. Starting another queued write here would wait for
-                    // this queue position to release - deadlock.
-                    val written = writerScope.writeCurrentDraft()
-                    writerScope.draftWrite =
-                        kotlinx.coroutines.CompletableDeferred<DraftWrite>().apply { complete(written) }
-                } finally {
-                    writerScope.disposeFollowUpScheduled = false
-                }
-            }
-            return
-        }
-        draftDebounceJob?.cancel()
-        draftDebounceJob = null
-        val write = writeCoordinator.start(projectId) { writeCurrentDraft() }
-        draftWrite = write
-    }
-
-    /**
-     * Reports a draft write that failed.
-     *
-     * The write outlives the screen that asked for it, so by the time it fails the user
-     * may be gone and there is nobody left to tell. The report is the only trace that the
-     * edit was lost, and an edit that is lost silently is the defect this whole path
-     * exists to prevent.
-     */
-    private fun reportDraftWriteFailure(failure: Throwable) {
-        crashReporter.report(failure, DRAFT_WRITE_FAILURE_ISSUE_KEY)
-    }
-
-    /**
-     * The message a failed draft write is shown with.
-     */
-    private fun DraftWrite.failureMessage(): String =
-        result.exceptionOrNull()?.toMessage("Update project failed") ?: "Update project failed"
+    fun flushDraftOnDispose() = draftPersistence.flushDraftOnDispose()
 
     // ─── Intent dispatcher ─────────────────────────────────────────────────────
 
@@ -1055,37 +781,4 @@ class ProjectDetailViewModel(
             }
         }
     }
-
-    private companion object {
-        /**
-         * The issue key a failed draft write is grouped under.
-         *
-         * Machine-shaped, like every key that goes off-device: a fixed literal, never
-         * derived from the failure's message or type. The write it names is the one the
-         * draft makes — the last edit of a project that was left behind.
-         */
-        const val DRAFT_WRITE_FAILURE_ISSUE_KEY: String = "project.draft_write_failed"
-    }
 }
-
-/**
- * One write of the draft: the values it carried and how it ended.
- *
- * The values are the point of the record. A write that carried older values than the
- * draft holds now did not save the draft, and the caller has to know that: it is the
- * difference between "the edit is saved" and "the edit was saved, but not the one the
- * user made last".
- *
- * @property values the values the write carried.
- * @property result the outcome of the write.
- */
-private class DraftWrite(val values: DraftValues, val result: Result<Unit>)
-
-/**
- * The values one write of the draft carries.
- *
- * @property name the name to write.
- * @property description the description to write. The narrow update owns this field, so
- *   the value is written as the draft holds it.
- */
-private data class DraftValues(val name: String, val description: String)
