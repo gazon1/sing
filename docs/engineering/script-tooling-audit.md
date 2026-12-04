@@ -13,6 +13,15 @@
 > findings below that name those files describe the state at `59163997` and are kept
 > as a record of that audit; the current surfaces are documented in
 > `docs/architecture/ci.md` and `docs/architecture/registering-a-gate.md`.
+>
+> **Superseded in part (2026-12-04, issue #3353).** The dependency-usage gate
+> itself — `scripts/check-dependency-usage.py`, its fixture, its allowlist and the
+> CI job that ran it — was deleted, because the scanner matched import *packages*
+> against the package roots artifacts contribute, and a namespace is not a Maven
+> coordinate (ADR
+> `docs/decisions/2026-12-04-the-dependency-usage-gate-is-removed.md`). The rows
+> below that name it describe the state at `59163997` and are kept as a record of
+> that audit; nothing in the tree detects unused dependencies now.
 
 Scope: `scripts/**`, the four packages under `scripts/src/`, the gate registries, and
 the CI surfaces that invoke them. Product code (Kotlin) is out of scope.

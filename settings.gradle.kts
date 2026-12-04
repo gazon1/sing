@@ -421,7 +421,12 @@ kover {
     // is tooling, not application code, so it is excluded from the scope —
     // and its own suite still runs (`scripts/changed-modules.py` maps the
     // module to `:import-cli:test`).
-    skipProjects(":detekt-rules", ":adr-cli", ":tools:unwritten-properties", ":import-cli")
+    skipProjects(
+        ":detekt-rules",
+        ":adr-cli",
+        ":tools:unwritten-properties",
+        ":import-cli",
+    )
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
     }

@@ -1,8 +1,9 @@
 ---
 title: "A dependency-usage scan has an acceptance fixture: a dependency known to be used must be visible"
 date: 2026-10-19
-status: accepted
+status: superseded
 tags: ["tooling", "build", "ci", "gates"]
+superseded-by: 2026-12-04-the-dependency-usage-gate-is-removed
 ---
 
 ## Context
