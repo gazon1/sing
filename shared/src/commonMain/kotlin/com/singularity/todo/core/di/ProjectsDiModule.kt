@@ -2,6 +2,7 @@ package com.singularity.todo.core.di
 
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
+import com.singularity.todo.core.observability.crashReportingFailureHandler
 import com.singularity.todo.feature.ai.use_cases.ProjectReviewUseCase
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.data.DataStoreProjectsTreeSettingsRepository
@@ -12,13 +13,13 @@ import com.singularity.todo.feature.projects.domain.port.ProjectsTreeSettingsRep
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.CreateProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectDetailViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectEditorViewModel
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeViewModel
-import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
@@ -48,9 +49,14 @@ fun projectsModule(): org.koin.core.module.Module =
         // ─── Use Cases ─────────────────────────────────────────────────────
 
         factory { CreateProjectUseCase(get(), get(), get()) }
-        factoryOf(::UpdateProjectUseCase)
+        single {
+            ProjectWriteCoordinator(
+                createBackgroundScope(crashReportingFailureHandler(get())),
+            )
+        }
+        factory { UpdateProjectUseCase(repo = get(), clock = get(), coordinator = get()) }
         factory { DeleteProjectUseCase(get<ProjectsRepository>(), get()) }
-        factory { CloseProjectUseCase(get(), get(), get(), get()) }
+        factory { CloseProjectUseCase(get(), get(), get(), get(), get()) }
 
         // ─── ViewModels ─────────────────────────────────────────────────────
 
@@ -90,6 +96,7 @@ fun projectsModule(): org.koin.core.module.Module =
                 // project detail screen down with it.
                 projectReview = getOptionalOrNull<ProjectReviewUseCase> { reportBrokenAi(it) },
                 crashReporter = get(),
+                writeCoordinator = get(),
             )
         }
 

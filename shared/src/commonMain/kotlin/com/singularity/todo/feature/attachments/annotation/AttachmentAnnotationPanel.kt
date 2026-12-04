@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,9 +35,11 @@ import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationId
 import com.singularity.todo.core.attachments.annotation.TextRange
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.IntentActions
+import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.preview.PreviewSamples
 import org.koin.compose.viewmodel.koinViewModel
@@ -222,25 +225,36 @@ private fun AnnotationEditorForm(
     val isEditing = draft.editing != null
     // The states are created above the quote field's visibility check: a state created
     // inside the `if` would be thrown away on the first recomposition.
+    //
+    // The save writes the annotation from the draft, and the draft is fed by the
+    // fields' pushes — the save button asks for the pushes to happen now.
+    val startFlush = remember { TextFieldFlush() }
+    val endFlush = remember { TextFieldFlush() }
+    val quoteFlush = remember { TextFieldFlush() }
+    val noteFlush = remember { TextFieldFlush() }
     val startState =
         rememberBridgedTextFieldState(
             source = draft.startSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftStartChanged(it)) },
+            flush = startFlush,
         )
     val endState =
         rememberBridgedTextFieldState(
             source = draft.endSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftEndChanged(it)) },
+            flush = endFlush,
         )
     val quoteState =
         rememberBridgedTextFieldState(
             source = draft.quoteSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftQuoteChanged(it)) },
+            flush = quoteFlush,
         )
     val noteState =
         rememberBridgedTextFieldState(
             source = draft.noteSource,
             onTextChanged = { onIntent(AttachmentAnnotationIntent.DraftNoteChanged(it)) },
+            flush = noteFlush,
         )
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -253,35 +267,63 @@ private fun AnnotationEditorForm(
                 label = { Text("Start") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.START_INPUT),
             )
             OutlinedTextField(
                 state = endState,
                 label = { Text("End") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.END_INPUT),
             )
         }
         if (!isEditing) {
             OutlinedTextField(
                 state = quoteState,
                 label = { Text("Selected text") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.QUOTE_INPUT),
             )
         }
         OutlinedTextField(
             state = noteState,
             label = { Text("Note") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.NOTE_INPUT),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onIntent(AttachmentAnnotationIntent.SubmitEditor) }) {
-                Text("Save")
-            }
-            TextButton(onClick = { onIntent(AttachmentAnnotationIntent.CloseEditor) }) {
-                Text("Cancel")
-            }
+        AnnotationEditorActions(
+            onSave = {
+                // The fields that take part in this submit.
+                //
+                // The offsets are editable only while the note is created, and the quoted
+                // words are shown only while it is created: an edit changes the words of
+                // the note, never what it points at. A field that is not part of the form
+                // does not take part in the submit — otherwise the API would allow the
+                // disabled fields to send data, and the contract of the form would be
+                // "four fields, of which two are ignored".
+                val fieldsInSubmit =
+                    if (isEditing) {
+                        listOf(noteFlush)
+                    } else {
+                        listOf(startFlush, endFlush, quoteFlush, noteFlush)
+                    }
+                fieldsInSubmit.forEach { it.flush() }
+                onIntent(AttachmentAnnotationIntent.SubmitEditor)
+            },
+            onCancel = { onIntent(AttachmentAnnotationIntent.CloseEditor) },
+        )
+    }
+}
+
+@Composable
+private fun AnnotationEditorActions(
+    onSave: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onSave) {
+            Text("Save")
+        }
+        TextButton(onClick = onCancel) {
+            Text("Cancel")
         }
     }
 }

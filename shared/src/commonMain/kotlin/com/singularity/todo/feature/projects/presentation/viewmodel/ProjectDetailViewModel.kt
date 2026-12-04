@@ -10,7 +10,6 @@ import com.singularity.todo.core.observability.reportingScope
 import com.singularity.todo.core.settings.SettingsDefaults
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviViewModel
-import com.singularity.todo.core.ui.debounce.Debouncer
 import com.singularity.todo.feature.ai.use_cases.ProjectReviewUseCase
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -20,6 +19,7 @@ import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.domain.usecase.CloseProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.ProjectCloseOutcome
+import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
 import com.singularity.todo.feature.projects.presentation.model.ParentOption
@@ -56,7 +56,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 /**
@@ -69,6 +68,10 @@ import kotlin.time.Instant
  *
  * [_lastEditedAt] is a continuous state exposed as [lastEditedAt] for the screen
  * to render "Saved X ago" via [formatSavedRelative].
+ *
+ * The draft's write path lives in [ProjectDetailDraftPersistence]: it is the part
+ * that outlives this ViewModel, and it is long enough to have needed a
+ * `LargeClass` suppression here.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectDetailViewModel(
@@ -102,7 +105,29 @@ class ProjectDetailViewModel(
      * is still a project detail screen.
      */
     private val projectReview: ProjectReviewUseCase? = null,
-    crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
+    /**
+     * The reporter the handled failures go to.
+     *
+     * Held, not just passed on: the flush write outlives the ViewModel, so its failure
+     * is reported from a scope this ViewModel does not own — and by then the event bus
+     * that would have told the user is closed. The report is what is left.
+     */
+    private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
+    /**
+     * Serializes project writes across ViewModels and owns the outliving draft-write scope.
+     *
+     * Every write persists via [UpdateProjectUseCase] — a read-modify-write — so two
+     * writes in flight would otherwise read the same row and let the second overwrite the
+     * first's edit. The draft's write ([writeCurrentDraft]), the debounced inline edits and
+     * any other intent-driven update all pass through here.
+     *
+     * The draft write and the intent-driven updates (colour, icon, parent, ...) share
+     * this per-project queue. One reservation per write, taken at request time, so a
+     * late-arriving flush cannot overtake a newer edit and the draft write cannot
+     * interleave with a row rewrite. No in-VM mutex: holding a mutex while waiting for
+     * the queue would deadlock with a queue-held write that needs the mutex.
+     */
+    private val writeCoordinator: ProjectWriteCoordinator,
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<ProjectDetailUiState, ProjectDetailIntent.Domain, ProjectDetailUiEvent>(
         initialState = ProjectDetailUiState.Loading,
@@ -432,21 +457,48 @@ class ProjectDetailViewModel(
     private val _lastEditedAt = MutableStateFlow<Instant?>(null)
     val lastEditedAt: StateFlow<Instant?> = _lastEditedAt
 
-    /** Debouncer for silent inline edits (name, description). */
-    private val debouncer = Debouncer(scope, 300.milliseconds)
+    /**
+     * The draft's persistence: the debounced edit, the awaited flush and the
+     * disposal write.
+     *
+     * The write path is the part of this ViewModel that outlives it, and it is
+     * long enough to have needed a `LargeClass` suppression here. It lives in its
+     * own class now, and the boundaries stay where they were: the bridge owns the
+     * field's push, the write coordinator owns the order of the writes, the draft
+     * state owns the text.
+     */
+    private val draftPersistence =
+        ProjectDetailDraftPersistence(
+            projectId = projectId,
+            projectRepo = projectRepo,
+            draftState = draftState,
+            writeCoordinator = writeCoordinator,
+            clock = clock,
+            crashReporter = crashReporter,
+            scope = scope,
+            onWritten = { _lastEditedAt.value = clock.now() },
+            onFailure = { message -> emit(ProjectDetailUiEvent.ShowError(message)) },
+        )
 
-    init {
-        // Name and description edits. `mutate` re-reads the project through
-        // [UpdateProjectUseCase] inside its own launch, so neither debounce can write back
-        // a stale snapshot. The draft learns that its edits are persisted from the
-        // repository's own echo — see [ProjectDetailDraftState.seed].
-        debouncer.debounce(draftState.state.map { it.name.value }) { name ->
-            mutate { copy(name = name) }
-        }
-        debouncer.debounce(draftState.state.map { it.description.value }) { desc ->
-            mutate { copy(description = desc) }
-        }
-    }
+    /**
+     * Writes the pending draft and suspends until the write has landed.
+     *
+     * The screen awaits this before it navigates back: the write outlives the
+     * screen, but a navigation that does not wait for it leaves the user with an
+     * edit that may or may not have been saved. Awaiting it makes the outcome
+     * known — the caller gets the result and can stay on the screen when the write
+     * failed.
+     */
+    suspend fun flushDraft(): Result<Unit> = draftPersistence.flushDraft()
+
+    /**
+     * Starts the draft write without waiting for it.
+     *
+     * The disposal cannot wait: it is not a suspending context, and the screen it
+     * tears down is the thing that asked for the write. The write belongs to the
+     * writer, so it lands whether or not the screen is still there.
+     */
+    fun flushDraftOnDispose() = draftPersistence.flushDraftOnDispose()
 
     // ─── Intent dispatcher ─────────────────────────────────────────────────────
 
@@ -685,10 +737,19 @@ class ProjectDetailViewModel(
      *
      * [UpdateProjectUseCase] re-reads the entity inside its own call, so the transform
      * always runs against the current row — there is no cached snapshot to go stale here.
+     * The use case serializes through [writeCoordinator], so the draft write and any
+     * intent-driven update land one at a time instead of racing on the row.
+     *
+     * This is the path of the *intent-driven* updates — the colour, the icon, the parent.
+     * The two editable fields have their own path, [writeCurrentDraft], because they are
+     * written by the draft: the debounced edit and the explicit flush go through it, and
+     * it is the one that has to survive the screen.
      */
     private fun mutate(transform: Project.() -> Project) {
         emitError("Update project failed", ProjectDetailUiEvent::ShowError) {
-            updateProject(projectId, transform).also {
+            // User-intent mutations are serialized but not stale-dropped: dropping an
+            // explicit intent because another write won a race would lose user input.
+            updateProject(projectId, transform = transform).also {
                 if (it.isSuccess) _lastEditedAt.value = clock.now()
             }
         }

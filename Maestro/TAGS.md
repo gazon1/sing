@@ -301,7 +301,9 @@ non-alphanumeric characters with `_`.
 | Constant | Value | Where |
 |---|---|---|
 | `PROJECT_DETAIL_CHILDREN_CHIP` | `project_detail_children_chip` | |
+| `PROJECT_DETAIL_DESCRIPTION_INPUT` | `project_detail_description_input` | |
 | `PROJECT_DETAIL_EMPTY` | `project_detail_empty` | |
+| `PROJECT_DETAIL_NAME_INPUT` | `project_detail_name_input` | |
 | `PROJECT_DETAIL_OVERFLOW` | `project_detail_overflow` | |
 | `PROJECT_DETAIL_QUICK_ADD` | `project_detail_quick_add` | |
 | `PROJECT_DETAIL_TASKS_HEADER` | `project_detail_tasks_header` | |
@@ -459,6 +461,8 @@ non-alphanumeric characters with `_`.
 
 | Constant | Value | Where |
 |---|---|---|
+| `CalendarSync.GOOGLE_CLIENT_ID_INPUT` | `calendar_sync_google_client_id_input` | |
+| `CalendarSync.GOOGLE_CLIENT_ID_SAVE` | `calendar_sync_google_client_id_save` | |
 | `CalendarSync.GOOGLE_CONNECT_BUTTON` | `calendar_sync_google_connect_button` | |
 | `CalendarSync.GOOGLE_DISCONNECT_BUTTON` | `calendar_sync_google_disconnect_button` | |
 | `CalendarSync.GOOGLE_IMPORT_SWITCH` | `calendar_sync_google_import_switch` | |
@@ -504,6 +508,10 @@ non-alphanumeric characters with `_`.
 | `ATTACHMENTS_TITLE_INPUT` | `attachments_title_input` | |
 | `ATTACHMENTS_URL_INPUT` | `attachments_url_input` | |
 | `ATTENTION_NUDGES_MORE` | `attention_nudges_more` | |
+| `Annotation.END_INPUT` | `annotation_end_input` | |
+| `Annotation.NOTE_INPUT` | `annotation_note_input` | |
+| `Annotation.QUOTE_INPUT` | `annotation_quote_input` | |
+| `Annotation.START_INPUT` | `annotation_start_input` | |
 | `CHAT_INPUT` | `chat_input` | |
 | `CHAT_MESSAGES` | `chat_messages` | |
 | `Calendar.CANCEL_SELECTION` | `calendar_cancel_selection` | |

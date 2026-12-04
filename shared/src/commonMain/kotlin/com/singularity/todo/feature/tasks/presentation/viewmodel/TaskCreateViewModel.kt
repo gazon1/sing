@@ -72,6 +72,17 @@ class TaskCreateViewModel(
     ) {
     private val storageKey = taskDraftStorageKey(draftKey, initialProjectId, initialTagIds)
 
+    /**
+     * Whether the person threw this draft away.
+     *
+     * A discarded draft takes no more edits. The editor that delivered them has left,
+     * and an edit that arrives after the discard is a delivery that was already on its
+     * way: the field's push of the text the person threw away. The write that follows
+     * would put the thrown-away text back into the store, and the next editor would
+     * open it.
+     */
+    private var isDiscarded = false
+
     override fun validate(draft: TaskDraft): String? = TaskTitleValidation.error(draft.title.text)
 
     override suspend fun persist(draft: TaskDraft): Either<AppError, Unit> =
@@ -96,15 +107,19 @@ class TaskCreateViewModel(
     override fun onIntent(intent: TaskCreateIntent) {
         when (intent) {
             is TaskCreateIntent.TitleChanged -> {
-                updateDraft { it.copy(title = it.title.echoed(intent.title)) }
+                if (!isDiscarded) {
+                    updateDraft { it.copy(title = it.title.echoed(intent.title)) }
+                }
             }
 
             is TaskCreateIntent.DescriptionChanged -> {
-                updateDraft {
-                    it.copy(
-                        descriptionHtml = it.descriptionHtml.echoed(intent.description),
-                        description = it.description.echoed(TaskDescriptionHtml.plainText(intent.description)),
-                    )
+                if (!isDiscarded) {
+                    updateDraft {
+                        it.copy(
+                            descriptionHtml = it.descriptionHtml.echoed(intent.description),
+                            description = it.description.echoed(TaskDescriptionHtml.plainText(intent.description)),
+                        )
+                    }
                 }
             }
 
@@ -233,6 +248,11 @@ class TaskCreateViewModel(
             }
 
             TaskCreateIntent.Discard -> {
+                // The draft is closed from here: an edit that arrives after the discard
+                // is a delivery that was already on its way — the field's push of the
+                // text the person threw away — and accepting it would write that text
+                // back into the store, so the next editor would open it.
+                isDiscarded = true
                 // Captured before the launch: the value the pending autosave carries is the
                 // one the person threw away, not whatever the editor holds by the time the
                 // coroutine runs.

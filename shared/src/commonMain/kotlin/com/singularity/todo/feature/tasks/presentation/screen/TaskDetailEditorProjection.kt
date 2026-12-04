@@ -25,7 +25,6 @@ import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEdi
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorModel
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskOptionalProperty
 import com.singularity.todo.feature.tasks.presentation.components.detail.ToggleCallbacks
-import com.singularity.todo.feature.tasks.presentation.nav.LocalTasksNavigator
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -113,9 +112,9 @@ internal data class TaskDetailEditorBindings(
 internal fun taskDetailEditorCallbacks(
     state: TaskDetailEditorState,
     banner: (@Composable () -> Unit)?,
-): TaskEditorCallbacks {
-    val navigator = LocalTasksNavigator.current
-    return taskDetailEditorCallbacks(
+    onBack: () -> Unit,
+): TaskEditorCallbacks =
+    taskDetailEditorCallbacks(
         bindings =
             TaskDetailEditorBindings(
                 taskId = state.ui.task.id,
@@ -138,9 +137,8 @@ internal fun taskDetailEditorCallbacks(
             ),
         bannerSections = banner,
         extraSections = { TaskDetailSections(state.sectionsModel, state.sectionsActions) },
-        onBack = { navigator.back() },
+        onBack = onBack,
     )
-}
 
 /**
  * Pure callback projection for task-detail editor.

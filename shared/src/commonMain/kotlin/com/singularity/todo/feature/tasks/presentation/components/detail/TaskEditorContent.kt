@@ -59,6 +59,8 @@ import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.localizedDueDateWithTime
 import com.singularity.todo.core.ui.components.rememberDialogState
 import com.singularity.todo.core.ui.preview.PreviewThemed
+import com.singularity.todo.core.ui.textfields.FlushFieldsOnDispose
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -639,6 +641,12 @@ private fun StartDateRow(
  *   for a task still in work, and for a task whose completion date the caller does not have.
  * @param barTitle the task's title for the bar's collapsed state. The bar reads it once the
  *   hero has scrolled away; null means the caller does not want the bar to name the task.
+ * @param titleFlush the handle the title's push is asked through, when the caller owns it.
+ *   The bridge pushes the field's text upstream a beat after the keystroke, so a caller
+ *   that writes the draft on its way out asks for that push through the handle first.
+ *   Null — the editor makes its own handle and asks through it on disposal.
+ * @param descriptionFlush the handle the description's push is asked through. See
+ *   [titleFlush].
  */
 @Composable
 fun TaskEditorContent(
@@ -661,11 +669,29 @@ fun TaskEditorContent(
     heroExtra: (@Composable () -> Unit)? = null,
     /** Whether the title takes the focus when the editor opens. See [TaskTitleRow]. */
     autoFocusTitle: Boolean = false,
+    titleFlush: TextFieldFlush? = null,
+    descriptionFlush: TextFieldFlush? = null,
 ) {
+    // The handles the fields' push is asked through.
+    //
+    // The editor owns the fields, so the editor owns the ask: the bridge unbinds a
+    // handle when the field leaves, and Compose disposes the children before the
+    // parent — a screen that asked in its own disposal would be asking a handle that
+    // is already unbound, and the flush would do nothing.
+    //
+    // A caller that writes the draft on its way out needs the handle itself: it asks
+    // for the push *before* the write, and the write carries the last keystroke. The
+    // handle it passes in is bound to the same field, so the ask goes to the same
+    // place either way.
+    val ownTitleFlush = remember { TextFieldFlush() }
+    val ownDescriptionFlush = remember { TextFieldFlush() }
+    val titleHandle = titleFlush ?: ownTitleFlush
+    val descriptionHandle = descriptionFlush ?: ownDescriptionFlush
+
     TaskEditorScaffold(
         model = model,
         callbacks = callbacks,
-        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange),
+        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange, titleHandle),
         descriptionField = {
             TaskDescriptionField(
                 taskId = model.taskId?.value ?: "",
@@ -673,6 +699,7 @@ fun TaskEditorContent(
                 onDescriptionChange = onDescriptionChange,
                 alwaysEditable = false,
                 onSearchInternalLinks = callbacks.searchInternalLinks,
+                flush = descriptionHandle,
             )
         },
         isCompleted = isCompleted,
@@ -687,6 +714,12 @@ fun TaskEditorContent(
         heroExtra = heroExtra,
         autoFocusTitle = autoFocusTitle,
     )
+
+    // The title's flush is asked here: this effect is registered after the field's,
+    // so it is disposed before it and the handle is still bound. The description asks
+    // for its own flush — it is a child of this composable, and a child is disposed
+    // before its parent.
+    FlushFieldsOnDispose(titleHandle)
 }
 
 /**
@@ -729,11 +762,34 @@ fun TaskCreateEditorContent(
      * does not belong to a renderer.
      */
     autoFocusTitle: Boolean = false,
+    /**
+     * The flush for the bridged title field. The save writes the draft, and the
+     * draft is fed by the field's push, which lands a beat after the keystroke — so
+     * the save asks for the push through the handle before it writes.
+     */
+    titleFlush: TextFieldFlush? = null,
+    /**
+     * The flush for the description field. The save writes the draft, and the
+     * field's dispatch lands a beat after the change — so the save asks for the
+     * dispatch through the handle before it writes.
+     */
+    descriptionFlush: TextFieldFlush? = null,
 ) {
     TaskEditorScaffold(
         model = model,
         callbacks = callbacks,
-        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange),
+        // The create editor writes at a moment of its own choosing — the save — and
+        // never writes on the way out. The fields therefore do not push their text
+        // when they leave the composition: the push would hand the upstream the text
+        // of a draft the person threw away, and the draft the discard cleared would
+        // come back.
+        titleState =
+            rememberBridgedTextFieldState(
+                source = titleSource,
+                onTextChanged = onTitleChange,
+                flush = titleFlush,
+                flushOnDispose = false,
+            ),
         descriptionField = {
             TaskDescriptionField(
                 taskId = model.taskId?.value ?: "",
@@ -741,6 +797,8 @@ fun TaskCreateEditorContent(
                 onDescriptionChange = onDescriptionChange,
                 alwaysEditable = true,
                 onSearchInternalLinks = callbacks.searchInternalLinks,
+                flush = descriptionFlush,
+                flushOnDispose = false,
             )
         },
         isCompleted = false,

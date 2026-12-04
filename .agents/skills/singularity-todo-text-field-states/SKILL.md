@@ -210,6 +210,16 @@ but only when the upstream is *behind* (its value is one the field pushed). An u
 that changed from the outside — a discarded draft, a cleared query — is ahead, and the
 text on screen is the text that was discarded; pushing it back would resurrect it.
 
+**The on-demand flush is guarded the same way, with the same blind spot closed.** A screen that
+writes what the field holds (a save, a send, a close) asks the bridge to push *now*, and the
+bridge pushes only when the field is **ahead** — it holds what the upstream does not. A field
+that is **behind** (the upstream replaced the value and the field has not taken it yet) is not
+pushed: that would undo the replacement, and a cleared draft would come back. The upstream→field
+pull is an *effect*, so a screen's write can land in the window before it runs — the blind spot an
+owned source closes with its count, and a static source closes with the upstream's own movement
+(a value the upstream holds that it did not hold before, and that the field never pushed, is one
+it wrote itself).
+
 **The price of the flush is one character, in the rarest case, and it is accepted.** A
 field whose upstream has received *no* push at all — the user typed one character and left
 in the same frame — has an upstream value the field never pushed, so the flush declines and
@@ -218,6 +228,78 @@ user cleared a field and navigated away, which is a far larger loss. The behavio
 pinned by `flushDeclinesWhenTheUpstreamNeverReceivedAPush`; a change to it has to change
 that test on purpose.
 
+### Who asks for the flush, and who owns the write
+
+A flush asked for *on the way out* — in a disposal — is asked for by the component that
+**owns the field**, not by the screen around it:
+
+```kotlin
+// In the component that renders the field, after the field was created:
+DisposableEffect(nameFlush) {
+    onDispose { nameFlush.flush() }
+}
+```
+
+Compose disposes in the **reverse order of registration**, and the bridge unbinds the
+handle when the field leaves the composition. A parent that flushes in its own
+`onDispose` therefore flushes a handle that is *already unbound*, and the flush does
+nothing — the bug is silent, because the parent looks like it flushed. The effect above
+is registered *after* the field, so it is disposed *before* it, while the handle is still
+bound. Do not "fix" this by removing the bridge's `unbind()`: the unbind is what keeps a
+stale callback from outliving its field.
+
+A screen that **writes on the way out** (a draft flushed as the page is left) writes from
+a ViewModel that is being destroyed at that moment. A write on the ViewModel's own scope
+is cancelled with it and the last edit never reaches the database. Such a write runs on a
+scope that belongs to the **write** — `ProjectDetailDraftWriter`, `TaskDetailDraftWriter` —
+and reports its failure through the ViewModel's crash reporter, because the screen that
+would have shown the failure is gone by then.
+
+A flush that a **navigation** asks for is not the same flush. A disposal cannot wait, but
+a navigation can: the flush suspends until the write has landed and returns
+`Result<Unit>`, and the screen leaves on the result — so the user leaves knowing the edit
+is in the repository, and stays (with the failure told to them) when it is not. Awaiting
+the write does not make the caller its owner: the write still belongs to the write's own
+scope, so a caller that is cancelled while it waits does not cancel the write.
+
+**Whether the path can wait is a property of the path, not of who asked.** A button the
+person presses is still a path that may tear the screen down, and a system back is a path
+that cannot wait: the composition is gone, the ViewModel is destroyed, and there is no
+scope left to suspend in. Write the distinction as *can wait* vs *teardown*, and give the
+teardown path the write's own scope and the crash reporter.
+
+### The invariant of a flush
+
+A draft that is written by more than one trigger — a debounce after a keystroke, a flush
+asked for by a navigation, a flush asked for by a disposal — has one write mechanism and
+one record of the write it started. Four rules hold that together:
+
+- **A flush takes the running write into account.** A write that is already on its way
+  carries the draft; the flush waits for it instead of writing the same values a second
+  time. Two writes of the same row would let the one that lands last revert the other.
+- **A write has one authoritative outcome.** The record that the write started says
+  whether it landed, and every caller that awaits the write sees that outcome — never a
+  second write's outcome, never a guess. A write that was refused does not count as
+  written: the next flush tries again, because the disposal is the last chance the edit
+  has. The debounce does *not* try a refused value again — the user was told, and a
+  second attempt would only tell them twice. "The same value" means the same *edit*,
+  not the same text: words typed again after a refusal are a new edit, and they are
+  written. The count of the edits lives where the text lives — the task detail keeps
+  it in the slot that owns the write, the project detail in the draft state that owns
+  the text — and it travels with the values of a write, so a debounce that drops a
+  value it has already seen does not fold the new edit into the old one.
+- **Several observers may watch one write.** The navigation that awaits it, the disposal
+  that ignores it, and the debounce that wakes up afterwards are three observers of the
+  same write, not three writers. The record is what tells them apart.
+- **A newer revision asks for a follow-up write.** A write that carries revision *n* says
+  nothing about revision *n+1*: the later revision is a new write, and it is the only
+  thing that carries it.
+
+The consequence worth stating plainly: **the write must not live on the scope that asks
+for it.** The debounce's *timer* belongs to the screen — it is cancelled with it — but the
+write the timer starts belongs to the writer's scope, or the teardown that flushes the
+draft would cancel the write it asked for.
+
 ## 7. Testing
 
 | What | Where |
@@ -225,6 +307,9 @@ that test on purpose.
 | a filtering or validation rule | `shared/src/commonTest/kotlin/com/singularity/todo/core/ui/textfields/TextFieldTransformationsTest.kt` — pure functions |
 | a push/pull guard | `shared/src/commonTest/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridgeTest.kt` — pure functions |
 | the bridge as a composed field | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/textfields/TextFieldStateBridgeUiTest.kt` |
+| a flush asked for on the way out | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/projects/presentation/screen/ProjectHeroFlushTest.kt` |
+| a write that outlives its ViewModel | `shared/src/jvmTest/kotlin/com/singularity/todo/feature/projects/ProjectDetailViewModelTest.kt` |
+| the flush's own rules (one flush = one write) | `shared/src/jvmTest/kotlin/com/singularity/todo/feature/projects/ProjectDetailDraftFlushTest.kt` |
 | a screen's own field | `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/` |
 
 **`shared` has no Compose test capability.** Compose UI tests live in `desktopApp/src/jvmTest`.

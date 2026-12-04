@@ -51,6 +51,7 @@ import com.singularity.todo.core.ui.components.ResultDialog
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.BottomSheetHost
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.state.ProjectEditorIntent
@@ -129,6 +130,13 @@ fun ProjectEditorContent(
     val recentEmojis by viewModel.recentEmojis.collectAsStateWithLifecycle(persistentListOf())
     val overlay = rememberOverlayState<EditorSheet>()
 
+    // The editor's fields push their text upstream asynchronously — the push is
+    // observed, so it lands a beat after the keystroke. The save writes the project,
+    // so it has to ask for the pushes to happen now, or it writes the text from before
+    // the last keystroke.
+    val nameFlush = remember { TextFieldFlush() }
+    val descriptionFlush = remember { TextFieldFlush() }
+
     NotificationHost(
         events = viewModel.events,
         mapper = { it.toNotification() },
@@ -149,7 +157,11 @@ fun ProjectEditorContent(
                 canSave = state.name.text.isNotBlank() && !state.saving,
                 isSaving = state.saving,
                 onBack = onBack,
-                onSave = { viewModel.onIntent(ProjectEditorIntent.Save) },
+                onSave = {
+                    nameFlush.flush()
+                    descriptionFlush.flush()
+                    viewModel.onIntent(ProjectEditorIntent.Save)
+                },
             )
         },
     ) { padding ->
@@ -169,6 +181,8 @@ fun ProjectEditorContent(
                 errorMessage = state.errorMessage,
                 onNameChanged = { viewModel.onIntent(ProjectEditorIntent.NameChanged(it)) },
                 onDescriptionChanged = { viewModel.onIntent(ProjectEditorIntent.DescriptionChanged(it)) },
+                nameFlush = nameFlush,
+                descriptionFlush = descriptionFlush,
             )
 
             // ── Appearance: icon + color ─────────────────────────────────
@@ -341,16 +355,20 @@ private fun IdentitySection(
     errorMessage: String?,
     onNameChanged: (String) -> Unit,
     onDescriptionChanged: (String) -> Unit,
+    nameFlush: TextFieldFlush? = null,
+    descriptionFlush: TextFieldFlush? = null,
 ) {
     val nameState =
         rememberBridgedTextFieldState(
             source = nameSource,
             onTextChanged = onNameChanged,
+            flush = nameFlush,
         )
     val descriptionState =
         rememberBridgedTextFieldState(
             source = descriptionSource,
             onTextChanged = onDescriptionChanged,
+            flush = descriptionFlush,
         )
 
     OutlinedTextField(

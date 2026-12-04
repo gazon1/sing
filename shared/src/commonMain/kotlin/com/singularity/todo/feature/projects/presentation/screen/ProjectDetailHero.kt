@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Label
@@ -25,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +38,8 @@ import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.contrastingForeground
 import com.singularity.todo.core.ui.preview.PreviewThemed
+import com.singularity.todo.core.ui.textfields.FlushFieldsOnDispose
+import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.presentation.components.ProjectDetailActions
@@ -59,6 +63,14 @@ import kotlin.time.Instant
  *   it is what tells the field that the new text is a *replacement* rather than the
  *   echo of a keystroke the field itself produced.
  * @param descriptionSource the description, in the same shape.
+ * @param nameFlush the handle the hero asks the name field to push through before it is
+ *   written — the hero flushes it on the way out.
+ * @param descriptionFlush the handle the hero asks the description field to push through
+ *   before it is written — the hero flushes it on the way out.
+ *
+ * The two field states are created here, above the description field's visibility check:
+ * a state created inside the `if` would be thrown away the moment the field is
+ * re-composed.
  */
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -68,21 +80,26 @@ fun ProjectHeroSection(
     now: Instant,
     nameSource: OwnedText,
     descriptionSource: OwnedText,
+    nameFlush: TextFieldFlush,
+    descriptionFlush: TextFieldFlush,
     actions: ProjectDetailActions,
     modifier: Modifier = Modifier,
 ) {
-    // The state is created here, above the description field's visibility check: a state
-    // created inside the `if` would be thrown away the moment the field is re-composed.
     val nameState =
         rememberBridgedTextFieldState(
             source = nameSource,
             onTextChanged = actions::onUpdateName,
+            flush = nameFlush,
         )
     val descriptionState =
         rememberBridgedTextFieldState(
             source = descriptionSource,
             onTextChanged = actions::onUpdateDescription,
+            flush = descriptionFlush,
         )
+
+    // The last keystroke has to reach the upstream on the way out.
+    FlushFieldsOnDispose(nameFlush, descriptionFlush)
 
     val projectColor = Color(ui.project.color)
 
@@ -121,19 +138,14 @@ fun ProjectHeroSection(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(TestTags.PROJECT_DETAIL_NAME_INPUT),
                 )
                 if (descriptionSource.text.isNotEmpty() || ui.project.description != null) {
                     Spacer(Modifier.height(4.dp))
-                    BasicTextField(
-                        state = descriptionState,
-                        textStyle =
-                            MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    ProjectDescriptionField(state = descriptionState)
                 }
                 lastEditedAt?.let {
                     Spacer(Modifier.height(4.dp))
@@ -146,6 +158,28 @@ fun ProjectHeroSection(
             }
         }
     }
+}
+
+/**
+ * The description editor of the hero.
+ *
+ * Its own composable so the hero stays within the length the linter allows, and so the
+ * field's tag lives next to the field that carries it.
+ */
+@Composable
+private fun ProjectDescriptionField(state: TextFieldState) {
+    BasicTextField(
+        state = state,
+        textStyle =
+            MaterialTheme.typography.bodyMedium.copy(
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(TestTags.PROJECT_DETAIL_DESCRIPTION_INPUT),
+    )
 }
 
 /**
@@ -230,6 +264,8 @@ private fun ProjectHeroSectionPreview() =
             now = PreviewSamples.now,
             nameSource = OwnedText("Website redesign", 0),
             descriptionSource = OwnedText("Ship the new landing page by the end of the sprint.", 0),
+            nameFlush = remember { TextFieldFlush() },
+            descriptionFlush = remember { TextFieldFlush() },
             actions = ProjectDetailActions.Empty,
         )
     }

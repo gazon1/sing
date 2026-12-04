@@ -15,6 +15,7 @@ import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import com.singularity.todo.test.helpers.typeIntoTag
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * The chat input field, and the one direction a field-level test cannot reach.
@@ -45,7 +46,7 @@ class ChatInputFieldTest {
     @Test
     fun the_typed_text_reaches_the_view_model() =
         runIsolatedComposeTest {
-            setContent { ChatScreenUnderTest() }
+            setContent { ChatScreenUnderTest(chatViewModel()) }
 
             typeIntoTag(TestTags.CHAT_INPUT, "What is on my agenda?")
 
@@ -63,7 +64,7 @@ class ChatInputFieldTest {
     @Test
     fun sending_a_message_empties_the_field() =
         runIsolatedComposeTest {
-            setContent { ChatScreenUnderTest() }
+            setContent { ChatScreenUnderTest(chatViewModel()) }
 
             typeIntoTag(TestTags.CHAT_INPUT, "What is on my agenda?")
             assertTagTextEquals(TestTags.CHAT_INPUT, "What is on my agenda?")
@@ -77,25 +78,58 @@ class ChatInputFieldTest {
         }
 
     /**
+     * The last character typed reaches the *sent* message, not only the field.
+     *
+     * The bridge pushes the field's text upstream asynchronously, so the send button and
+     * the keystroke that came before it can be in the same frame. The screen flushes the
+     * field before it sends — that is what makes the turn carry the last character
+     * instead of the text from before it.
+     */
+    @Test
+    fun the_last_character_reaches_the_sent_message() =
+        runIsolatedComposeTest {
+            val viewModel = chatViewModel()
+            setContent { ChatScreenUnderTest(viewModel) }
+
+            typeIntoTag(TestTags.CHAT_INPUT, "What is on my agenda?")
+            clickContentDescription("Send")
+
+            waitUntil {
+                viewModel.stateFlow.value.messages
+                    .any { it.role == ChatRole.User }
+            }
+            val sent =
+                viewModel.stateFlow.value.messages
+                    .first { it.role == ChatRole.User }
+            assertEquals(
+                "What is on my agenda?",
+                sent.content,
+                "the sent message carries the text as it was typed, last character included",
+            )
+        }
+
+    /**
      * The chat screen with a local model behind it.
      *
-     * The ViewModel is constructed here rather than resolved from Koin: the screen's
+     * The ViewModel is constructed by the test rather than resolved from Koin: the screen's
      * public entry point is a Koin wrapper, and the content composable below it takes
      * the ViewModel as a parameter. The fake model is what keeps the test from reaching
      * for a provider.
      */
     @Composable
-    private fun ChatScreenUnderTest() {
-        val viewModel =
-            ChatViewModel(
-                log = Logger.withTag("ChatInputFieldTest"),
-                agent = FakeTextGen(success = REPLY),
-                idGen = FakeIdGenerator("msg"),
-            )
+    private fun ChatScreenUnderTest(viewModel: ChatViewModel) {
         ScreenWithOwners {
             ChatScreenContent(vm = viewModel)
         }
     }
+
+    /** The ViewModel under test: a local model behind it, no provider in reach. */
+    private fun chatViewModel(): ChatViewModel =
+        ChatViewModel(
+            log = Logger.withTag("ChatInputFieldTest"),
+            agent = FakeTextGen(success = REPLY),
+            idGen = FakeIdGenerator("msg"),
+        )
 
     private companion object {
         /** What the fake model answers. */
