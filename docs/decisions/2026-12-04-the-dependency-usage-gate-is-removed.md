@@ -106,7 +106,8 @@ answer, written to serve a check the issue asked to have replaced.
 - its verdicts are self-contradictory on this tree: it reports
   `org.jetbrains.compose.runtime:runtime` as unused in `:shared`'s commonMain and asks
   for `androidx.compose.runtime:runtime` to be declared directly, in the same report,
-  for the module that imports `androidx.compose.runtime.*` 808 times;
+  for the module that imports from the `androidx.compose.runtime` namespace in 815
+  import statements (the control's own count was 808);
 - it does not follow the aggregator relationship behind `kotlin-test-junit5` and
   `allure`, so it reports `kotlin.test.junit5` as unused where the tree is right to
   have no direct import;
