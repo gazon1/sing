@@ -245,6 +245,40 @@ object TaskSeriesDecisions {
     }
 
     /**
+     * The rule a generic write may not break: it may not change the repeat rule
+     * of the row it writes.
+     *
+     * The rule of a series is a shared field like the title: it says what the
+     * work is, and the occurrences of a recurring series are planned from it. A
+     * generic write edits one row; it cannot re-plan the series the row belongs
+     * to. So a row that kept its membership and changed its rule leaves the
+     * series saying one thing and its dates saying another: the rule is the new
+     * one, the occurrences are the old ones.
+     *
+     * Changing the rule of a series is the job of the series operation that
+     * re-plans the occurrences in the same transaction
+     * (see [com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskSeriesUseCase]).
+     *
+     * A row that stands alone carries no rule at all — the forbidden shape is
+     * refused on every write — so this rule refuses nothing a legitimate write
+     * needs to do.
+     *
+     * @param before the row as the database held it.
+     * @param after the row the caller wants to write.
+     */
+    fun requireSeriesRuleUnchanged(
+        before: Task,
+        after: Task,
+    ) {
+        require(before.recurrence == after.recurrence) {
+            "A task update cannot change the repeat rule of ${before.id.value}: " +
+                "${before.recurrence} -> ${after.recurrence}. " +
+                "A rule change is a series operation: the rule and the occurrences " +
+                "it describes are planned together."
+        }
+    }
+
+    /**
      * The rule a planned detach may not break: the row leaves the series it is
      * in, and it leaves it with nothing but the membership changed.
      *

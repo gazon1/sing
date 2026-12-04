@@ -134,6 +134,11 @@ internal class TaskWriterRepositoryImpl(
             taskDao.getByIdForUser(item.id.value, currentUser.scopedUserId.value.value)?.toTask()
                 ?: throw IllegalArgumentException("Task not found: ${item.id.value}")
         TaskSeriesDecisions.requireMembershipUnchanged(before, item)
+        // The rule of a series is a shared field too: a generic write edits one
+        // row and cannot re-plan the series the row belongs to. A row that kept
+        // its membership and changed its rule would leave the series with the
+        // new rule and the old occurrences.
+        TaskSeriesDecisions.requireSeriesRuleUnchanged(before, item)
         return writeTask(item)
     }
 
@@ -170,6 +175,10 @@ internal class TaskWriterRepositoryImpl(
                 // write would leave the rest of the series behind without a
                 // decision — a series of one that the database cannot explain.
                 TaskSeriesDecisions.requireMembershipUnchanged(current, updated)
+                // The rule of a series is a shared field too: the transform
+                // edits one row and cannot re-plan the series the row belongs
+                // to, so the rule may not change here.
+                TaskSeriesDecisions.requireSeriesRuleUnchanged(current, updated)
                 if (updated == current) return@write current
                 val written = writeTask(updated)
                 // The patch is enqueued here, in the transaction that wrote the row:

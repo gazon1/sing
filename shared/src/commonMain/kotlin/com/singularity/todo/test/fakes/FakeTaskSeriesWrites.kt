@@ -3,6 +3,7 @@ package com.singularity.todo.test.fakes
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tasks.data.normalizedDescription
+import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesInvariants
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -186,8 +187,27 @@ internal class FakeTaskSeriesWrites(
             }
         }
 
-    /** Writes a batch of members as one series write, inside one boundary. */
-    suspend fun updateAll(tasks: List<Task>): List<Task> = writeBoundary.write { writeBatch(tasks) }
+    /**
+     * Writes a batch of members as one series write, inside one boundary.
+     *
+     * A batch write is a generic write of several rows: it edits the rows, it
+     * does not move them between series and it does not change the rule of a
+     * series. The rows are read inside the boundary that writes them, so the
+     * comparison is against the rows as the store holds them now — the same
+     * refusal the production repository makes.
+     */
+    suspend fun updateAll(tasks: List<Task>): List<Task> =
+        writeBoundary.write {
+            val uid = currentUserId()
+            tasks.forEach { item ->
+                val stored =
+                    store[item.id.value]?.takeIf { it.userId == uid }
+                        ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
+                TaskSeriesDecisions.requireMembershipUnchanged(stored, item)
+                TaskSeriesDecisions.requireSeriesRuleUnchanged(stored, item)
+            }
+            writeBatch(tasks)
+        }
 
     /**
      * Archives the whole series inside one write boundary, as production archives it

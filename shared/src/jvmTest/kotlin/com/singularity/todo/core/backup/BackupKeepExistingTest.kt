@@ -176,6 +176,85 @@ class BackupKeepExistingTest {
             assertEquals(before, survivors(), "nothing was written and nothing was removed")
         }
 
+    /**
+     * A series is kept as a group, not row by row.
+     *
+     * The account holds one member of a series and the archive carries the whole
+     * series. A restore that keeps the rows the account has, member by member,
+     * would write the archive's member into a series that already says something
+     * else: two rows of one piece of work, one of them the account's and one of
+     * them the archive's. So the series is left alone as a whole — the member
+     * that is there keeps what it says, and the member that is missing is not
+     * written into a series that is not there.
+     */
+    @Test
+    fun `a restore that keeps existing rows leaves a series the account holds alone`() =
+        runTest {
+            val member =
+                TaskDto(
+                    id = "task-s1",
+                    title = "the account's member",
+                    seriesId = "series-1",
+                    recurrenceRule = "FREQ=WEEKLY",
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            restore(
+                writeArchive(
+                    BackupPayload(
+                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        tasks = listOf(member),
+                    ),
+                    "series.zip",
+                ),
+            )
+
+            val restored =
+                restore(
+                    writeArchive(
+                        BackupPayload(
+                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            tasks =
+                                listOf(
+                                    member.copy(title = "the archive's member"),
+                                    TaskDto(
+                                        id = "task-s2",
+                                        title = "the archive's other member",
+                                        seriesId = "series-1",
+                                        recurrenceRule = "FREQ=WEEKLY",
+                                        createdAt = now,
+                                        updatedAt = now,
+                                    ),
+                                    TaskDto(
+                                        id = "task-solo",
+                                        title = "only in the archive",
+                                        createdAt = now,
+                                        updatedAt = now,
+                                    ),
+                                ),
+                        ),
+                        "older.zip",
+                    ),
+                    keepExisting = true,
+                )
+
+            assertEquals(
+                "the account's member",
+                task("task-s1").title,
+                "the member the account has keeps the account's version",
+            )
+            assertTrue(
+                db.taskDao().listAllForUser(owner.value).none { it.id == "task-s2" },
+                "the archive's member is not written into a series the account holds",
+            )
+            assertEquals(
+                "only in the archive",
+                task("task-solo").title,
+                "a row that stands alone is still written",
+            )
+            assertEquals(1, restored.keptEntityCounts.tasks, "the row the account has is reported as kept")
+        }
+
     // ── the fixture ───────────────────────────────────────────────────────────
 
     /** One row of every kind, owned by the account under test. */

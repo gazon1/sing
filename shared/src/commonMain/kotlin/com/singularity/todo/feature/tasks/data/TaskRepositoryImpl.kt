@@ -410,6 +410,19 @@ class TaskRepositoryImpl(
     override suspend fun updateAll(tasks: List<Task>): Result<List<Task>> =
         runCatchingCancellable {
             unitOfWork.write {
+                // A batch write is a generic write of several rows: it edits the
+                // rows, it does not move them between series and it does not
+                // change the rule of a series. The rows are read inside the
+                // transaction that writes them, so the comparison is against
+                // the rows as the database holds them now.
+                val uid = currentUser.scopedUserId.value.value
+                tasks.forEach { item ->
+                    val stored =
+                        taskDao.getByIdForUser(item.id.value, uid)?.toTask()
+                            ?: throw IllegalArgumentException("Task not found: ${item.id.value}")
+                    TaskSeriesDecisions.requireMembershipUnchanged(stored, item)
+                    TaskSeriesDecisions.requireSeriesRuleUnchanged(stored, item)
+                }
                 val written = writer.writeSeriesBatch(tasks)
                 // The patches are enqueued in the transaction that wrote the rows:
                 // the rows and the patches that describe them commit together.
@@ -596,6 +609,10 @@ class TaskRepositoryImpl(
             // would leave the launch repair to clean up after the network.
             TaskSeriesShape.requireRuleLivesInSeries(task)
             if (task.userId == currentUser.scopedUserId.value) {
+                // The row as the database held it before the arrival: a remote
+                // membership change is told by the difference between the row
+                // that was there and the row that arrived.
+                val previous = taskDao.getByIdForUser(task.id.value, task.userId.value)?.toTask()
                 // The row that arrived.
                 taskDao.upsert(task.toEntity())
                 // The parts of the document that are not the row — and only the
@@ -611,6 +628,11 @@ class TaskRepositoryImpl(
                 // the arrival of a row with no claim about the tags says nothing about
                 // the tags of the other members either, so the repair leaves them be.
                 writer.realignSeries(task, tagsClaimed = document.tags != null)
+                // The series the row left behind is the other half of the
+                // change: a series that keeps one member is a series the
+                // database cannot explain, and the detach rule says the
+                // remaining member leaves with the one that went.
+                repairSeriesLeftBehind(previous, task)
             } else {
                 // A row of another account — the lost-race path writes the row's own
                 // shadow — is that account's business: this device stores it and does
@@ -625,6 +647,42 @@ class TaskRepositoryImpl(
             }
         }
         return task
+    }
+
+    /**
+     * Reconciles the series a remote row left behind.
+     *
+     * A remote document may change the membership of a row — that is what the
+     * other device decided, and the local write path is not what decides it.
+     * But the series the row left is the other half of that change, and the
+     * local database has to end up in a state it can explain: a series that
+     * keeps one member is a series the database cannot explain, and the detach
+     * rule says the remaining member leaves with the one that went.
+     *
+     * A series that keeps two or more members is still a series: there is
+     * nothing to reconcile. The member that is left is written and the patch
+     * that describes it is pushed, in the same transaction that applied the
+     * document.
+     *
+     * @param previous the row as the database held it before the arrival.
+     * @param incoming the row that arrived.
+     */
+    private suspend fun repairSeriesLeftBehind(
+        previous: Task?,
+        incoming: Task,
+    ) {
+        val left = previous?.seriesId ?: return
+        if (left == incoming.seriesId) return
+        val uid = currentUser.scopedUserId.value.value
+        val remaining = taskDao.getSeriesForUser(left.value, uid).filter { it.id != incoming.id.value }
+        // A series of two or more is still a series: nothing to reconcile.
+        if (remaining.size != 1) return
+        val member = remaining.single().toTask()
+        // The member leaves the way a planned detach leaves a row: it keeps the
+        // work and loses the series id and the rule that went with it.
+        val detached = member.copy(seriesId = null, recurrence = null)
+        writer.writeTask(detached)
+        writer.enqueueFresh(member.id)
     }
 
     override suspend fun softDelete(id: TaskId): Result<Unit> =

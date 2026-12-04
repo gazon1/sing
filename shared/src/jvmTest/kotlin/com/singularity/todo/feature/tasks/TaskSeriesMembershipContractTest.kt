@@ -13,6 +13,7 @@ import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
 import com.singularity.todo.feature.tasks.domain.logic.DependencyValidatorImpl
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
+import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
@@ -58,6 +59,19 @@ import kotlin.time.Clock
  * - a row that is not in the series is not detached, and the refusal leaves
  *   the series as it was.
  *
+ * The repeat rule is a shared field of a series, and the generic writes
+ * refuse it the same way they refuse the membership:
+ *
+ * - the generic [TaskRepository.update] refuses a row that changes the rule
+ *   of the series it belongs to;
+ * - the generic [TaskRepository.updateWith] refuses a transform that changes
+ *   it;
+ * - the generic [TaskRepository.updateAll] refuses a batch that changes it and
+ *   a batch that takes a member out of its series;
+ * - the remote write ([TaskRepository.upsert]) is the one path that may carry
+ *   a membership change, and it repairs the series the row left behind: a
+ *   series that keeps one member is a series the database cannot explain.
+ *
  * Both implementations run the scenarios: [FakeTaskSeriesMembershipContractTest]
  * and [RoomTaskSeriesMembershipContractTest].
  */
@@ -84,6 +98,9 @@ abstract class TaskSeriesMembershipContractTest {
 
     /** The rule the series repeats by: every week, counted from the due date. */
     private val rule = RecurrenceSpec.Interval(RecurrenceSpec.RecurrenceBase.FROM_DUE, 1, DateTimeUnit.WEEK)
+
+    /** Another rule of the same series — a rule a generic write may not swap in. */
+    private val otherRule = RecurrenceSpec.Interval(RecurrenceSpec.RecurrenceBase.FROM_DUE, 2, DateTimeUnit.MONTH)
 
     @Test
     fun `update refuses a row that leaves its series`() =
@@ -126,6 +143,138 @@ abstract class TaskSeriesMembershipContractTest {
             advanceUntilIdle()
             val after = repo.observeAll().first().first { it.id.value == "p3" }
             assertNull(after.seriesId, "the refused write left the row as it was")
+        }
+
+    @Test
+    fun `update refuses a row that changes the rule of its series`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-20")
+            repo.createSeries(
+                listOf(
+                    task("q1", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                    task("q2", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                ),
+            )
+            advanceUntilIdle()
+
+            val member = repo.observeSeries(seriesId).first().first { it.id.value == "q1" }
+            val result = repo.update(member.copy(recurrence = otherRule))
+
+            assertTrue(result.isFailure, "a generic update may not change the rule of a series")
+            advanceUntilIdle()
+            val stored = repo.observeSeries(seriesId).first()
+            assertTrue(
+                stored.all { it.recurrence != otherRule },
+                "the rule of the series stayed what it was",
+            )
+        }
+
+    @Test
+    fun `updateWith refuses a transform that changes the rule of the series`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-21")
+            repo.createSeries(
+                listOf(
+                    task("q2", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                    task("q3", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                ),
+            )
+            advanceUntilIdle()
+
+            val result = repo.updateWith(TaskId("q2")) { it.copy(recurrence = otherRule) }
+
+            assertTrue(result.isFailure, "a generic read-modify-write may not change the rule of a series")
+            advanceUntilIdle()
+            val stored = repo.observeSeries(seriesId).first()
+            assertTrue(
+                stored.all { it.recurrence != otherRule },
+                "the rule of the series stayed what it was",
+            )
+        }
+
+    @Test
+    fun `updateAll refuses a member that leaves its series`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-22")
+            repo.createSeries(
+                listOf(
+                    task("q4", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                    task("q5", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                ),
+            )
+            advanceUntilIdle()
+
+            val member = repo.observeSeries(seriesId).first().first { it.id.value == "q4" }
+            val result = repo.updateAll(listOf(member.copy(seriesId = null, recurrence = null)))
+
+            assertTrue(result.isFailure, "a batch write may not take a member out of its series")
+            advanceUntilIdle()
+            val stored = repo.observeSeries(seriesId).first()
+            assertEquals(2, stored.size, "the refused write left the series as it was")
+            assertTrue(stored.all { it.seriesId == seriesId })
+        }
+
+    @Test
+    fun `updateAll refuses a member that changes the rule of its series`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-23")
+            repo.createSeries(
+                listOf(
+                    task("q6", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                    task("q7", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                ),
+            )
+            advanceUntilIdle()
+
+            val member = repo.observeSeries(seriesId).first().first { it.id.value == "q6" }
+            val result = repo.updateAll(listOf(member.copy(recurrence = otherRule)))
+
+            assertTrue(result.isFailure, "a batch write may not change the rule of a series")
+            advanceUntilIdle()
+            val stored = repo.observeSeries(seriesId).first()
+            assertTrue(
+                stored.all { it.recurrence != otherRule },
+                "the rule of the series stayed what it was",
+            )
+        }
+
+    @Test
+    fun `upsert takes the member left behind out of the series the row left`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-24")
+            repo.createSeries(
+                listOf(
+                    task("q8", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                    task("q9", title = "Pay the rent").copy(seriesId = seriesId, recurrence = rule),
+                ),
+            )
+            advanceUntilIdle()
+
+            val member = repo.observeSeries(seriesId).first().first { it.id.value == "q8" }
+            // The other device took the row out of the series: the document says
+            // so, and the local write path is not what decides it.
+            repo.upsert(
+                TaskDocument(
+                    task = member.copy(seriesId = null, recurrence = null),
+                    tags = null,
+                    blockedBy = null,
+                ),
+            )
+            advanceUntilIdle()
+
+            val series = repo.observeSeries(seriesId).first()
+            assertTrue(series.isEmpty(), "the series kept no member: a series of one is not a series")
+            // The two rows of this series, and not the whole account: the
+            // database is shared by the tests of the class.
+            val rows = repo.observeAll().first().filter { it.id.value in setOf("q8", "q9") }
+            assertEquals(2, rows.size, "both rows of the series are there")
+            assertTrue(rows.all { it.seriesId == null }, "both rows stand alone now")
+            assertTrue(rows.all { it.recurrence == null }, "the rule went with the series")
         }
 
     @Test

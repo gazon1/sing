@@ -111,6 +111,10 @@ internal class FakeTaskWrites(
                 store[item.id.value]?.takeIf { it.userId == uid }
                     ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
             TaskSeriesDecisions.requireMembershipUnchanged(current, item)
+            // The rule of a series is a shared field too: a generic write edits
+            // one row and cannot re-plan the series the row belongs to. The
+            // same refusal the production repository makes.
+            TaskSeriesDecisions.requireSeriesRuleUnchanged(current, item)
             // Production re-stamps the row it writes with the current user
             // (`TaskWriterRepositoryImpl.writeTask`), and an anonymous row that
             // is written becomes the current user's row there. An upsert of the
@@ -157,6 +161,9 @@ internal class FakeTaskWrites(
             // the fake and not in production is a rule the tests do not hold the
             // production code to.
             TaskSeriesDecisions.requireMembershipUnchanged(current, updated)
+            // The rule of a series is a shared field too: the same refusal the
+            // production repository makes.
+            TaskSeriesDecisions.requireSeriesRuleUnchanged(current, updated)
             requireOwnedByCurrentUser(updated, uid)
             TaskSeriesShape.requireRuleLivesInSeries(updated)
             if (updated == current) return@write current
@@ -199,6 +206,20 @@ internal class FakeTaskWrites(
             )
         TaskSeriesShape.requireRuleLivesInSeries(task)
         store.upsert(task)
+        // The series the row left behind is the other half of a remote
+        // membership change: a series that keeps one member is a series the
+        // database cannot explain, and the detach rule says the remaining
+        // member leaves with the one that went. The same repair the
+        // production repository makes.
+        val left = stored?.seriesId
+        if (left != null && left != task.seriesId) {
+            val uid = currentUserId()
+            val remaining =
+                store.values().filter { it.userId == uid && it.seriesId == left && it.id != task.id }
+            if (remaining.size == 1) {
+                store.upsert(remaining.single().copy(seriesId = null, recurrence = null))
+            }
+        }
         return task
     }
 

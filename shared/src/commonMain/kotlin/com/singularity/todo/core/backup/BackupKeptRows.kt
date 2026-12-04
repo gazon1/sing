@@ -24,7 +24,7 @@ internal fun withoutExistingRows(
     kept: BackupKeptRows,
 ): BackupPayload =
     payload.copy(
-        tasks = keepNewRows(payload.tasks, BackupEntityKind.TASKS, existing, kept) { it.id },
+        tasks = keepTaskRows(payload.tasks, existing, kept),
         notes = keepNewRows(payload.notes, BackupEntityKind.NOTES, existing, kept) { it.id },
         projects = keepNewRows(payload.projects, BackupEntityKind.PROJECTS, existing, kept) { it.id },
         tags = keepNewRows(payload.tags, BackupEntityKind.TAGS, existing, kept) { it.id },
@@ -62,6 +62,61 @@ internal fun withoutExistingRows(
         profiles = keepNewRows(payload.profiles, BackupEntityKind.PROFILES, existing, kept) { it.id },
         removals = emptyMap(),
     )
+
+/**
+ * The task rows that travel, with a series kept or restored as a group.
+ *
+ * A series is not a row. The rows of a series say one thing about the work, and
+ * a series that is restored from half of itself says two things: the member the
+ * account already had says what the account has, and the member the archive
+ * carries says what the archive had. So the series is the unit here: when the
+ * account already holds one member of a series, the whole series is left alone —
+ * the members that are there keep the work they have, and the members that are
+ * missing are not restored into a series that is not there.
+ *
+ * A row that stands alone is kept on its own, the way every other kind is.
+ */
+internal fun keepTaskRows(
+    tasks: List<TaskDto>,
+    existing: Map<BackupEntityKind, Set<String>>,
+    kept: BackupKeptRows,
+): List<TaskDto> {
+    if (tasks.isEmpty()) return tasks
+    val present = existing[BackupEntityKind.TASKS].orEmpty()
+    // The series the account already holds a member of.
+    val keptSeries =
+        tasks
+            .mapNotNull { it.seriesId }
+            .filter { seriesId -> tasks.any { it.seriesId == seriesId && it.id in present } }
+            .toSet()
+    return tasks.filterNot { row ->
+        val rowKey = row.id
+        when {
+            // The account held it at restore start: leave it alone and count it once.
+            rowKey in present -> {
+                kept.add(BackupEntityKind.TASKS, rowKey)
+                true
+            }
+
+            // An earlier payload in this same restore wrote it (e.g. the base): do
+            // not re-insert — plain @Insert link rows would collide on their PK.
+            kept.wasWritten(BackupEntityKind.TASKS, rowKey) -> {
+                true
+            }
+
+            // The series is kept as a group: this member travels neither way. It
+            // is not counted as kept — the account never held it.
+            row.seriesId != null && row.seriesId in keptSeries -> {
+                true
+            }
+
+            else -> {
+                kept.markWritten(BackupEntityKind.TASKS, rowKey)
+                false
+            }
+        }
+    }
+}
 
 /** The rows of [rows] the account does not have, with each kept row recorded once. */
 internal fun <T> keepNewRows(
