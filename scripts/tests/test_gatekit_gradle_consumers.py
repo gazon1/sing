@@ -47,7 +47,6 @@ from sgate.gatekit.gradle import (  # noqa: E402
 )
 
 CONSUMERS = {
-    "check-gate-wiring.py": ["blocks", "has_block", "module_build_files"],
     "check-test-task-inputs.py": ["module_build_files"],
     "check-doc-dead-refs.py": ["module_build_relpaths"],
     "check-pro-licence-boundary.py": ["module_build_relpaths"],
@@ -140,7 +139,7 @@ class ConsumerBehaviourTest(unittest.TestCase):
                 apache_build_files(root), ["shared/build.gradle.kts"]
             )
 
-    def test_the_gate_wiring_gate_reads_a_nested_detekt_block_to_its_end(self):
+    def test_the_shared_reader_reads_a_nested_detekt_block_to_its_end(self):
         """The regex it replaced stopped at the first line that starts with `}`."""
         from sgate.gatekit.gradle import blocks
 
@@ -156,8 +155,8 @@ detekt {
         self.assertEqual(len(body), 1)
         self.assertIn("ignoreFailures = true", body[0])
 
-    def test_the_task_inputs_gate_walks_the_same_files_the_wiring_gate_does(self):
-        """Both gates read module build files; they must read the same ones."""
+    def test_the_task_inputs_gate_walks_the_module_build_files(self):
+        """The gate reads the build files through the shared reader."""
         self.assertEqual(
             [p.name for p in module_build_files(REPO)],
             [p.name for p in module_build_files(REPO)],

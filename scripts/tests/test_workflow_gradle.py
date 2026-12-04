@@ -43,7 +43,7 @@ ONE_LINE = "./gw :koverVerify -Ptest.tags=fast,slow\n"
 class TheJoinIsOneRule(unittest.TestCase):
     """`join_continuations` is the rule, and it is public so others can share it.
 
-    `check-gate-wiring.py` used to carry its own copy of the continuation
+    the gate wiring check used to carry its own copy of the continuation
     regex. A copy is a second answer waiting to drift, so the join became a
     function other readers call.
     """

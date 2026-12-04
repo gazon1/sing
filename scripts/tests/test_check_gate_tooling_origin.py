@@ -1,7 +1,7 @@
 """Tests for check-gate-tooling-origin.py — the gate CLI must serve THIS checkout.
 
 What this gate reads is the environment, not a committed file: the answer is
-where the importable `sgate` package lives. So its control cannot be a
+where the importable `sgate` package lives. So its proof cannot be a
 sabotage of the tree — no file in the repository decides that answer.
 
 What it can be is a *synthesised* foreign install: a package on the path that

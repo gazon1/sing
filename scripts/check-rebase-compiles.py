@@ -88,7 +88,7 @@ def changed_files_since_upstream(quiet: bool) -> list[str]:
     configured — the compile check still runs, it just covers the full
     DI surface rather than the rebase delta. A gate that skips when it
     cannot prove it needs to run is a gate that cannot fail on a
-    clean-tree sabotage, which is exactly the defect it was written to
+    clean tree, which is exactly the defect it was written to
     catch.
     """
     # Check if we have an upstream

@@ -195,8 +195,8 @@ CORPUS_KEYS: tuple[str, ...] = ("specs", "claimed_cells", "carriers")
     is_flag=True,
     help=(
         "report growth as a warning instead of a failure. This exists for the "
-        "commit that knowingly adds holes; the gate wiring in "
-        "scripts/check-gate-wiring.py asserts the flag is absent from the "
+        "commit that knowingly adds holes; the flag must be absent from the "
+        "registered invocation, because a permanently-passed escape hatch is "
         "registered invocation, because a permanently-passed escape hatch is "
         "not an escape hatch."
     ),

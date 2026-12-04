@@ -7,7 +7,7 @@
 # failed with `found duplicate key no-factory-viewmodel` — a duplicated YAML key
 # is a hard error, not a silent override.
 #
-# Three invariants, all cheap to check and expensive to discover in CI:
+# Five invariants, all cheap to check and expensive to discover in CI:
 #   1. No duplicate provider class in the ServiceLoader file.
 #   2. No duplicate rule-set block in detekt.yml.
 #   3. Every provider listed in the service file exists in the source, and every
@@ -21,6 +21,13 @@
 #      an earlier draft of this comment pointed at
 #      2026-10-04-vacuous-verification-gates, an ADR that was never written, which is
 #      the dead reference check-doc-dead-refs.py exists to catch.)
+#   5. (2026-12-04) No module's detekt task sets `ignoreFailures = true`. The flag
+#      IS the mechanism: a task that sets it reports success whatever it finds, and
+#      the workflow that invokes it still lists the command — so the step looks
+#      enforced while nothing can fail it. This check used to live in the gate
+#      wiring harness, which proved it by mutating the build file — reading the flag
+#      is the whole check, and mutating the tree to learn it was a mutation of
+#      the tree.
 #
 # Usage: ./scripts/check-detekt-registrations.sh
 set -euo pipefail
@@ -119,6 +126,19 @@ empty-blocks|exceptions|naming|performance|potential-bugs|style) continue ;;
         err "detekt.yml block '${key}' has no provider declaring that rule-set id"
     fi
 done < <(grep -oE '^[a-z][a-z0-9-]+:' "$YML" | sed 's/:$//' | sort -u)
+
+# 6. No module's detekt task sets `ignoreFailures = true`. The flag IS the
+#    mechanism: a task that sets it reports success whatever it finds, and the
+#    workflow that invokes it still lists the command — so the step looks
+#    enforced while nothing can fail it.
+#    A line that starts with the assignment is a declaration; a prose line that
+#    merely mentions the flag (androidApp, mcp-server) starts with a comment
+#    marker and is not one.
+while IFS= read -r build; do
+    while IFS= read -r hit; do
+        err "${build#"$ROOT"/}:${hit%%:*} sets \`ignoreFailures = true\`, so the task cannot fail a build — an invoked task that cannot fail is the same defect as a task nothing invokes"
+    done < <(grep -nE '^[[:space:]]*ignoreFailures[[:space:]]*=[[:space:]]*true' "$build" || true)
+done < <(find "$ROOT" -name build.gradle.kts -not -path '*/build/*' -not -path "$ROOT/build-investigation/*" | sort)
 
 total=$(grep -cvE '^\s*(#|$)' "$SERVICE" || true)
 

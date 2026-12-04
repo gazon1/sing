@@ -36,7 +36,7 @@ Improve GitHub Actions CI to reduce developer feedback loop time from 15–20 mi
 | §II ADR Before Code | **Not required** | Pure CI infrastructure, no architectural patterns introduced; qualifies as "purely additive, low-risk changes following existing patterns" |
 | §III Validate Early | **N/A** | No ADR changes |
 | §IV Immutable Historical Record | **N/A** | No ADR changes |
-| §V CI Gates | **Applies** | New gate step (JUnit XML → annotations) must be added to `check-gate-wiring.py` parity registry; preflight action must not conflict with existing gate registry |
+| §V CI Gates | **Applies** | New gate step (JUnit XML → annotations) must be added to the gate registry; preflight action must not conflict with existing gate registry |
 | §VI MVI ViewModels | **N/A** | No app code changes |
 | §VII Test Fakes | **N/A** | No app code changes |
 | §VIII OpenSpec Workflow | **N/A** | Bug fixes / CI-only changes may skip OpenSpec — this is CI infrastructure improvement following existing patterns |

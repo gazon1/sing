@@ -117,9 +117,9 @@ Exceptions are pinned to the current fingerprint and must be reissued after mate
 
 ## The gate's own proof
 
-A gate that cannot fail proves nothing, so this gate carries a positive control: the sgate registry declares the one input change that must make it refuse, and the wiring harness applies that change and expects a failure (`scripts/src/sgate/commands/_registry.py`, control `maestro-flow-qualification`).
+A gate that cannot fail proves nothing, so this gate ships a test that plants the defect it exists to catch: `scripts/tests/test_check_maestro_flow_qualification.py` writes a flow that nobody qualified into a blocking scope and asserts the gate refuses it.
 
-The control drops the `manual` tag from `Maestro/flows/capture/01-today.yaml`. That flow then leaves the manual scope and enters a blocking automated scope with nothing qualified it and nothing baselined it, and the gate has to refuse it. The control deliberately does **not** tamper with the baseline: the baseline is pinned by a digest and has unit tests of its own, so a control that broke it would only prove that the pin holds — a different property from the one the gate exists to enforce. The control has to exercise the admission rule, and the admission rule is what refuses a flow nobody qualified.
+The test drops the `manual` tag from `Maestro/flows/capture/01-today.yaml`. That flow then leaves the manual scope and enters a blocking automated scope with nothing qualified it and nothing baselined it, and the gate has to refuse it. The test deliberately does **not** tamper with the baseline: the baseline is pinned by a digest and has unit tests of its own, so breaking it would only prove that the pin holds — a different property from the one the gate exists to enforce. The test has to exercise the admission rule, and the admission rule is what refuses a flow nobody qualified.
 
 ## Constraints honored
 

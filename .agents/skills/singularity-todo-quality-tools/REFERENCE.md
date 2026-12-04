@@ -98,31 +98,30 @@ device that no longer existed. That reasoning is why `scripts/ci/e2e-shard.sh`
 was replaced rather than repaired: the whole lifecycle now lives in
 `scripts/run-maestro-e2e.py` over `scripts/src/emulator/`.
 
-**Where the meta-gate reaches.** `scripts/check-gate-wiring.py` has seven parts
-and a change to it is a change to the contract of every gate at once:
+**Where a gate's own proof lives.** A gate that cannot fail is a gate that
+reports success forever, so every gate ships a test that plants the defect
+it exists to catch and asserts the gate refuses it. That test lives beside
+the gate, in `scripts/tests/test_check_<name>.py`, and
+`scripts/run-gate-tests.py` runs them all and writes the report CI publishes.
 
-| Part | Question it answers |
-|---|---|
-| A | Is every configured Gradle check task named by a gate? |
-| B | Can each registered script gate actually fail? (sabotage + restore) |
-| C | Is a Gradle check task capable of failing (`ignoreFailures`)? |
-| D | Does every non-blocking step declare itself advisory? |
-| E | Is every CI/local asymmetry declared with a reason? |
-| F | Does every registered gate have a positive control? |
-| G | Is the shared registry itself invoked by **both** `ci.yml` and `check.sh`? |
+Two invariants that used to be checked by a separate meta-gate now live in
+the gates themselves:
 
-Part G exists because moving the gates into the registry left that file
-load-bearing and unchecked: renaming it, or deleting one caller, would drop the
-whole gate suite out of CI with nothing failing.
+- **A Gradle check task must be able to fail.**
+  `scripts/check-detekt-registrations.sh` refuses any module whose detekt
+  task sets `ignoreFailures = true`.
+- **A coverage floor must be declared where the build reads it.**
+  `scripts/check-coverage-floor-declaration.py` reads the floor from
+  `settings.gradle.kts` and refuses a bound that cannot resolve to it.
 
 **Two traps worth knowing before you touch a gate.**
 
-- A control that silently stops sabotaging is reported as a *passing* control.
-  `room-schema-integrity`'s control replaced `SCHEMA_VERSION = 37` by literal
-  while the tree had moved to 38; `replace` found nothing, the gate was handed
-  an untouched file, correctly passed, and the control reported "it cannot
-  detect this". Match by regex and `assert` the match count, as the
-  `test-runs` and `traceability-ratchet` controls do.
+- A test that plants a defect must fail loudly when the defect is not
+  planted. `room-schema-integrity`'s test replaced `SCHEMA_VERSION = 37` by
+  literal while the tree had moved to 38; the replace found nothing, the gate
+  was handed an untouched file, correctly passed, and the test reported "it
+  cannot detect this". Match by regex and assert the match count, as the
+  `test-runs` and `traceability-ratchet` tests do.
 - `openspec validate --all --strict` prints `Totals: N failed` and **exits 0**
   when those failures are WARNING-level (e.g. "requirement text is very long").
   Read the exit code, not the summary, when deciding whether a gate is green.

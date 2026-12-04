@@ -14,8 +14,8 @@
 #
 #   gate <blocking|advisory> <name> <command...>
 #
-# `advisory` is the only way to be non-blocking.  `|| true` is not an alternative:
-# Part D of scripts/check-gate-wiring.py rejects it.
+# `advisory` is the only way to be non-blocking, and the gate lines below are
+# rendered from the registry: a gate that must not block is declared `advisory` there.
 #
 # THE REGISTRY BELOW IS GENERATED. The gate lines, and the prose that explains
 # them, live in sgate/gate_manifest.py — one declaration of where every gate
@@ -270,7 +270,7 @@ gate blocking "settings read by a feature" sgate settings_read_by_a_feature
 # in it, the floor is declared where Kover reads it, and the timeout covers the
 # measured run. They were three shell rows for one subject, and the wrapper runs
 # all three and reports every failure rather than the first. The members keep
-# their own scripts, tests and controls.
+# their own scripts and tests.
 #
 gate blocking "the coverage contract holds" python3 scripts/check-coverage-contract.py
 # The prose a person cannot copy.
@@ -354,10 +354,10 @@ gate blocking "DI fixture matches the definitions" sgate di_fixture_matches_the_
 #
 # The other reference shape: a path inside backticks, and a dated ADR slug
 # cited without its `.md`. It was registered in the Python registry with a
-# positive control and a green run, and no gate line anywhere invoked it —
-# `check-gate-wiring.py` counted it as "wired" because a *comment* in this
-# file named the script, and a prose mention is not an invocation. A gate that
-# runs on no one reports success forever.
+# green run, and no gate line anywhere invoked it — the registry counted it as
+# "wired" because a *comment* in this file named the script, and a prose
+# mention is not an invocation. A gate that runs on no one reports success
+# forever.
 #
 # The script resolves against the repository root and falls back to matching on
 # basename alone, so a path written one directory too high is reported as
@@ -426,10 +426,9 @@ gate blocking "workflow env context resolves" sgate workflow_env_context_resolve
 # half had ever been checked by anything.
 gate blocking "releases describe themselves" sgate releases_describe_themselves
 #
-# Provenance and licensing. Both were registered in `_registry.py` with a positive
-# control and a sabotage that can fail, and neither had a line here — so `run-all`,
-# which reads this file, never ran them. A control for a gate that never executes
-# proves nothing about the gate.
+# Provenance and licensing. Both were registered in `_registry.py` and neither had
+# a line here — so `run-all`, which reads this file, never ran them. A gate that
+# never executes proves nothing about the gate.
 gate blocking "pro licence boundary" python3 scripts/check-pro-licence-boundary.py
 gate blocking "provenance" python3 scripts/check-provenance.py
 #
@@ -475,8 +474,8 @@ gate blocking "detekt rule registry" bash scripts/check-detekt-registrations.sh
 # The generated detekt config is the one detekt reads. A stale copy is
 # detekt enforcing rules the tree no longer declares.
 gate blocking "detekt rules config is current" python3 scripts/gen-detekt-rules-config.py --check
-# Every rule the build enforces has a positive control. A rule nobody
-# tests is a rule that cannot fire, and the inventory is where that shows.
+# Every rule the build enforces has a test. A rule nobody tests is a rule
+# that cannot fire, and the inventory is where that shows.
 gate blocking "detekt rule inventory is current" python3 scripts/gen-detekt-rule-table.py --check
 # A rule that reports findings must be a rule somebody chose.
 # A detekt rule that appears nowhere in detekt.yml runs on detekt's built-in

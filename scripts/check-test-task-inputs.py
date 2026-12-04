@@ -128,7 +128,7 @@ PATH_ARG_RE = re.compile(
 # Only top-level module build files. build-logic holds convention plugins, which
 # configure other projects' tasks and cannot be resolved to one module.
 # The walk itself is `sgate.gatekit.gradle.module_build_files`: the same tree
-# was walked by `check-gate-wiring.py` three times over, with its own copy of
+# was walked by three gates over, with their own copies of
 # this list of directories to skip.
 
 

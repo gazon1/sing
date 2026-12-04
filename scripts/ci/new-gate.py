@@ -8,9 +8,7 @@ Adding a gate used to mean five files and four names for one gate:
 
   * `scripts/check-<name>.py` — the gate itself;
   * `scripts/src/sgate/commands/_registry.py` — the `GateSpec` that says how it
-    is invoked, and the `Control` that says what change must make it fail;
-  * `scripts/src/sgate/gate_controls.py` — the `ScriptGate` the harness
-    sabotages;
+    is invoked;
   * `scripts/src/sgate/gate_manifest.py` — the `Placement` that says where it
     runs and the prose that explains it;
   * `scripts/tests/test_check_<name>.py` — the gate's own test.
@@ -19,10 +17,10 @@ And the four names: the display name ("the maestro flow catalogue is current"),
 the slug ("maestro-flow-catalogue"), the command
 ("maestro_flow_catalogue_is_current") and the file
 ("check-maestro-flow-catalogue.py"). A name mistyped in one of them is a gate
-that does not run, or a control that proves nothing.
+that does not run.
 
 This command takes the display name and the script, derives the other names,
-writes all five pieces, and verifies that the three modules still import.
+writes all four pieces, and verifies that the two modules still import.
 
 ADR `docs/decisions/2026-10-22-the-gate-suite-runs-this-checkout.md`.
 
@@ -32,8 +30,7 @@ Usage:
         --script scripts/check-maestro-flow-catalogue.py \\
         --why "a row that names a type the code does not name sends every agent the wrong way" \\
         --note "The doc is pointed at from the nav3 skill." \\
-        [--mode blocking|advisory] \\
-        [--sabotage-path docs/navigation.md --sabotage-old "OLD" --sabotage-new "NEW"]
+        [--mode blocking|advisory]
 
 The command closes the loop before it returns: it renders the two generated
 files (`scripts/ci/static-gates.sh` and `docs/scripts/gate-registry.md`) from
@@ -60,7 +57,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 
 REGISTRY_PY = ROOT / "scripts/src/sgate/commands/_registry.py"
-CONTROLS_PY = ROOT / "scripts/src/sgate/gate_controls.py"
 MANIFEST_PY = ROOT / "scripts/src/sgate/gate_manifest.py"
 
 #: Where each block is inserted: the file, the line the block follows, and the
@@ -68,8 +64,6 @@ MANIFEST_PY = ROOT / "scripts/src/sgate/gate_manifest.py"
 #: block is written directly after it, inside the literal it opens.
 ANCHORS = {
     "spec": (REGISTRY_PY, "_REGISTERED: tuple[GateSpec, ...] = ("),
-    "control": (REGISTRY_PY, "GATE_CONTROLS: dict[str, Control] = {"),
-    "script_gate": (CONTROLS_PY, "SCRIPT_GATES = ["),
     "placement": (MANIFEST_PY, "PLACEMENTS: dict[str, Placement] = {"),
 }
 
@@ -126,40 +120,6 @@ def spec_block(display: str, mode: str, script: str, note: str) -> str:
         cmd_type=CmdType.PYTHON3,
         script=Path("{script}"),
         script_args=("--check",),
-    ),"""
-
-
-def control_block(slug: str, script: str, why: str, path: str, old: str, new: str,
-                  argv: tuple[str, ...] = ()) -> str:
-    """The `Control` that says what change must make the gate fail."""
-    arguments = ", ".join(f"'{arg}'" for arg in ("{python}", script, *argv))
-    return f"""    # {why}
-    '{slug}': Control(
-        kind='sabotage',
-        proves='{script}',
-        argv=({arguments},),
-        path='{path}',
-        edit=Edit(
-            kind='replace',
-            old={old!r},
-            new={new!r},
-            count=1,
-        ),
-        why=(
-            {why!r}
-        ),
-    ),"""
-
-
-def script_gate_block(slug: str, script: str, why: str) -> str:
-    """The `ScriptGate` the harness sabotages."""
-    return f"""    # {why}
-    ScriptGate(
-        name="{slug}",
-        cmd=[sys.executable, "{script}", "--check"],
-        why=(
-            {why!r}
-        ),
     ),"""
 
 
@@ -225,18 +185,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--display-name", required=True, help="The name the gate is called in prose.")
     parser.add_argument("--script", required=True, help="The gate script, repo-relative.")
-    parser.add_argument("--why", default="", help="Why this gate exists (the reason the control records).")
+    parser.add_argument("--why", default="", help="Why this gate exists.")
     parser.add_argument("--note", default="", help="The prose rendered above the gate line.")
     parser.add_argument("--mode", default="blocking", choices=["blocking", "advisory"])
-    parser.add_argument("--sabotage-path", default="", help="The file the control changes.")
-    parser.add_argument("--sabotage-old", default="", help="The text the control replaces.")
-    parser.add_argument("--sabotage-new", default="", help="The text the control writes instead.")
-    parser.add_argument(
-        "--sabotage-arg",
-        action="append",
-        default=[],
-        help="An extra argument of the control-time command (repeatable).",
-    )
     parser.add_argument("--dry-run", action="store_true", help="Print what would be written, and write nothing.")
     args = parser.parse_args()
 
@@ -247,29 +198,12 @@ def main() -> int:
     # that is what `sgate` names the command after.
     slug = slugify(Path(script).stem.removeprefix("check-"))
     command = command_name(display)
-    why = args.why or f"{display} would go unnoticed"
-    note = args.note or display
+    note = args.note or args.why or display
 
     blocks = [
         ("spec", spec_block(display, args.mode, script, note)),
-        ("script_gate", script_gate_block(slug, script, why)),
         ("placement", placement_block(display, command, note)),
     ]
-    if args.sabotage_path:
-        blocks.append(
-            (
-                "control",
-                control_block(
-                    slug,
-                    script,
-                    why,
-                    args.sabotage_path,
-                    args.sabotage_old,
-                    args.sabotage_new,
-                    tuple(args.sabotage_arg),
-                ),
-            )
-        )
 
     if args.dry_run:
         for key, block in blocks:
@@ -288,10 +222,10 @@ def main() -> int:
     else:
         print(f"  (test file already exists: {test_path.relative_to(ROOT)})")
 
-    # The three modules must still import: a registry that does not parse is a
+    # The two modules must still import: a registry that does not parse is a
     # registry that takes the whole gate suite with it.
     check = subprocess.run(
-        [sys.executable, "-c", "import sgate.commands._registry, sgate.gate_controls, sgate.gate_manifest"],
+        [sys.executable, "-c", "import sgate.commands._registry, sgate.gate_manifest"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -319,9 +253,6 @@ def main() -> int:
     if not gate_passes(script):
         return 1
 
-    print()
-    print("Now prove the gate can fail:")
-    print("  python3 scripts/check-gate-wiring.py --can-fail")
     return 0
 
 

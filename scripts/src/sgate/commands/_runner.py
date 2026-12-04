@@ -53,7 +53,7 @@ def run(
         # was captured and discarded, no gate could ever show one: a gate that
         # raised was reported as `exit 1: violation` and judged alive.
         # The separate probe was not weak on one gate — it was blind on all of
-        # them, which is why its own sabotage control kept passing after the
+        # them, which is why its own proof kept passing after the
         # subject it aimed at had been retired.
         #
         # A finding is unaffected: gates report findings on stdout (`ERROR:` lines)

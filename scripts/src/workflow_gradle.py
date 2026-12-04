@@ -5,14 +5,14 @@
 Three gates answer questions about the same command line, and until 2026-10-17
 each had its own idea of what a Gradle invocation is:
 
-* ``scripts/check-gate-wiring.py`` — presence of a ``:module:task`` string
+* the gate wiring check — presence of a ``:module:task`` string
   anywhere in a surface, comments stripped (``named_gradle_tasks``)
 * ``scripts/check-gradle-test-population.py`` — a command that can run tests,
   plus the ``-Ptest.tags`` selector it carries
 * ``scripts/check-build-output-readers.py`` — the same, positioned by step
 
 The second and third disagreed, and the disagreement was silent until their own
-sabotage control found it. PR #690 rewrote ``ci.yml``'s main Gradle invocation
+own proof found it. PR #690 rewrote ``ci.yml``'s main Gradle invocation
 from a folded YAML scalar into a ``|`` block of backslash continuations::
 
     run: |
@@ -28,10 +28,10 @@ The readers gate fed this parser one line at a time, so ``./gradlew
 while every task sat on continuation lines it never saw. **The run that
 produces the results became invisible**, so the job looked like it had exactly
 one test-capable invocation and the "nothing can rewrite what nobody produced"
-shortcut skipped it whole. The control proved the point by passing a sabotaged
-workflow:
+shortcut skipped it whole. The proof showed the point by passing a
+doctored workflow:
 
-    ERROR: gate 'build-output-readers' PASSED a deliberately sabotaged input
+    ERROR: gate 'build-output-readers' accepted a deliberately doctored input
     (.github/workflows/ci.yml). It cannot detect.
 
 A derivation that quietly sees part of its input is the defect class this
@@ -48,7 +48,7 @@ whole-file regex. The other two answer "what does this command run", which needs
 shell and YAML structure. Sharing the *tokenizer* is worth doing; collapsing the
 two policies into one would make Part I report every `--tests`-style mention of
 a task as an invocation, which is the "the check invents a defect to look
-thorough" failure ``check_gradle-wiring.py`` warns about in its own docstring.
+thorough" failure the gate wiring check warns about in its own docstring.
 
 So this module owns the tokenizer, the continuation handling, the test-task
 predicate and the selector. Each gate keeps its own policy.
@@ -406,7 +406,7 @@ def join_continuations(text: str) -> str:
 
     This is the whole rule: a backslash at the end of a line, the newline,
     and the indentation that follows it become a single space. The regex is
-    the module's own; it used to be copied into `check-gate-wiring.py`, and a
+    the module's own; it used to be copied into the gate wiring check, and a
     copy is a second answer waiting to drift.
     """
     return _LINE_CONTINUATION.sub(" ", text)
