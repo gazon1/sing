@@ -25,7 +25,6 @@ components:
   androidApp: { in: androidApp }
   build-logic: { in: build-logic }
   core-base: { in: core-base }
-  dependency-usage: { in: tools/dependency-usage }
   desktopApp: { in: desktopApp }
   detekt-rules: { in: detekt-rules }
   infra: { in: infra }
@@ -41,6 +40,5 @@ rules:
   desktopApp: { may_depend_on: [shared], because: "desktop app composes shared" }
   pro: { may_depend_on: [shared], because: "pro builds on shared" }
   mvi: { may_depend_on: [], because: "the MVI runtime stands on coroutines and lifecycle alone — no project of the application's" }
-  shared: { may_depend_on: [mvi, adr-core, core-base, dependency-usage], because: "shared builds on the MVI runtime, adr-core and core-base; its test sources reach the one Kotlin lexer of the dependency-usage gate" }
-  dependency-usage: { may_depend_on: [], because: "the gate reads the tree; it builds on nothing of the project's" }
-  tests: { may_depend_on: [adr-cli, adr-core, androidApp, core-base, dependency-usage, desktopApp, mvi, pro, shared], because: "tests may reach any component" }
+  shared: { may_depend_on: [mvi, adr-core, core-base], because: "shared builds on the MVI runtime, adr-core and core-base" }
+  tests: { may_depend_on: [adr-cli, adr-core, androidApp, core-base, desktopApp, mvi, pro, shared], because: "tests may reach any component" }

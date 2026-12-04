@@ -473,10 +473,6 @@ kotlin {
             // its own instead of in the build's report. The launcher already sits on the
             // test runtime classpath — only the compile-time declaration is new.
             implementation(libs.junit.platform.launcher)
-            // The one Kotlin lexer (`KotlinText`) lives in `:tools:dependency-usage`,
-            // because the dependency-usage gate reads sources with it — and a second
-            // copy would be the thing that lexer exists to prevent.
-            implementation(project(":tools:dependency-usage"))
         }
     }
 }
@@ -1311,7 +1307,7 @@ dependencies {
     // - `compose-ui-test-junit4` (AndroidX, NOT the JetBrains multiplatform artifact —
     //   AndroidX is Robolectric-compatible, JetBrains is not) is deliberately NOT
     //   declared: a graph-resolution test composes no UI, and a dependency with no
-    //   consumer keeps upgrading while the dependency-usage gate flags it unused.
+    //   consumer keeps upgrading while nothing in the tree says it is unused.
     //
     // **A test landed here on 2026-10-08** — `AndroidNotifierTest`, which covers the
     // `POST_NOTIFICATIONS` matrix on `AndroidNotifier.isSupported`. It needs no Room and
@@ -1458,71 +1454,6 @@ afterEvaluate {
             // in androidMain, so the JVM lane cannot reach it.
             "com/singularity/todo/test/stubs/TestOnboardingModuleTest.class",
         )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// resolvedArtifacts — the mapping Gradle has and the catalog does not (#205)
-// ---------------------------------------------------------------------------
-// A Gradle coordinate does not determine an import package:
-// `org.jetbrains.compose.material3:material3` is imported as
-// `androidx.compose.material3`. So "is this dependency used?" cannot be answered
-// from libs.versions.toml — it needs the resolved files each configuration
-// actually contributes, next to the coordinate they came from. This task writes
-// exactly that, as `sourceSet<TAB>group:artifact<TAB>file`, and
-// `:tools:dependency-usage:verifyDependencyUsage` reads it.
-//
-// Writes rather than asserts: the comparison needs the package roots inside each
-// jar, which is not a Gradle concern, and the gate is where a finding becomes a
-// failure.
-tasks.register("exportDependencyUsageResolution") {
-    group = "verification"
-    description = "Writes the resolved artifacts of each source set with its coordinate."
-
-    // The configuration cache rejects a captured Project. A `doLast` closure that
-    // touches `configurations` captures one implicitly, and the failure is
-    // deferred: the task writes its output and *then* the build fails on store,
-    // so the first run looked fine and every run after it failed with
-    // "cannot serialize DefaultProject".
-    //
-    // The supported escape is to declare the Gradle model as an @Internal input
-    // and read it inside the action. Nothing here is a real input — the point of
-    // the task is to report resolution state, which by definition is not known
-    // until execution — so declaring it uncacheable is the honest description.
-    notCompatibleWithConfigurationCache("Reads dependency resolution state, which is only known at execution time.")
-
-    val manifest = rootProject.layout.buildDirectory.file("diagnostics/dependency-usage/resolved.tsv")
-    val sourceSets = listOf("commonMain", "jvmAndroidMain", "androidMain", "jvmMain")
-
-    // Looked up at configuration time and held as providers: reaching for
-    // `project.configurations` inside the action captures the Project, and the
-    // configuration cache refuses to serialize it.
-    val graphs = sourceSets.map { configurations.named("${it}ResolvableDependenciesMetadata") }
-
-    outputs.file(manifest)
-    // The resolution state is not an input this task can declare, so it cannot
-    // know whether the manifest it would write is the one already there.
-    outputs.upToDateWhen { false }
-
-    doLast {
-        val file = manifest.get().asFile
-        file.parentFile.mkdirs()
-        val lines = mutableListOf<String>()
-        sourceSets.forEachIndexed { index, name ->
-            // The `${sourceSet}Implementation` configuration is declared
-            // canBeResolved=false by the KMP plugin, so the resolved view comes
-            // from the `…ResolvableDependenciesMetadata` sibling. Resolving the
-            // metadata variant is also the right granularity for a *usage*
-            // question: it is what the compiler sees for that source set, before
-            // platform narrowing.
-            val configuration = graphs[index].get()
-            configuration.incoming.artifactView { lenient(true) }.artifacts.forEach { artifact ->
-                val id = artifact.id.componentIdentifier
-                val coordinate = if (id is ModuleComponentIdentifier) "${id.group}:${id.module}" else id.displayName
-                lines += "$name\t$coordinate\t${artifact.file.absolutePath}"
-            }
-        }
-        file.writeText(lines.joinToString("\n"))
     }
 }
 

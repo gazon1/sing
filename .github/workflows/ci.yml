@@ -227,18 +227,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      # This job needs no Gradle home. The one gate that resolved the build --
-      # `declared dependencies are used` -- moved to its own job (see below): it
-      # asks Gradle which files each configuration resolved and reads the jars to
-      # learn the package roots they contribute, which is minutes of work that
-      # answers a question about the tree as a whole, not about the change under
-      # review.
-      #
-      # Without a Gradle home to restore, that gate downloaded the distribution
-      # and resolved every configuration from scratch -- 113 s on a good day, and
-      # killed at the 300 s budget on a bad one, with the same tree and the same
-      # code. The cache is what made its cost stable, and the job that owns it
-      # keeps the cache.
+      # This job needs no Gradle home. Nothing here resolves the build:
+      # the dependency-usage gate that did is gone (ADR 2026-12-04), and the
+      # checks below are the ones that answer a question about the change
+      # under review.
 
       # uv manages the Python toolchain and project dependencies from pyproject.toml.
       # python-version is still declared so setup-python pins the interpreter;
@@ -461,46 +453,6 @@ jobs:
       # The detekt auto-correct step that used to sit HERE moved to the
       # `detekt` job: detekt's verdict belongs in one job, and two jobs that
       # analyse the same tree are two verdicts nobody reads.
-
-  # The dependency-usage gate resolves the build: it asks Gradle which files each
-  # configuration resolved and reads the jars to learn the package roots they
-  # contribute. That is minutes of work, and it answers a question about the tree
-  # as a whole -- a dependency that nothing imports is a slow release, not a broken
-  # build. So it has its own job, it runs on the schedule and on demand, and the
-  # fast static lane does not pay for it.
-  #
-  # It moved here from the static lane (#3350): the lane keeps the gates that
-  # answer a question about the change under review, and this one does not.
-  dependency-usage:
-    name: Dependency usage
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    permissions:
-      # A job-level block replaces the workflow-level one: everything it does
-      # not name becomes `none`. The checkout reads the tree, so `contents:
-      # read` is named here instead of being inherited.
-      contents: read
-      # The Gradle cache is read from the workflow cache, and reading it needs
-      # `actions: read`. Without it the cache restore is refused and the gate
-      # resolves every configuration from scratch.
-      actions: read
-    steps:
-      - uses: actions/checkout@v7
-
-      # The cache is what makes the gate's cost stable: the dependency cache is
-      # keyed on the Gradle files, not on the branch, so a scheduled run restores
-      # what the last run resolved. The action is read-only off main, so a run
-      # cannot evict or poison the cache main depends on.
-      #
-      # This is the same action the `tests` job uses -- one cache policy for
-      # every workflow (ADR 2026-10-05-ci-action-versions-and-runner-image-pin).
-      - uses: ./.github/actions/setup-jvm-gradle
-        with:
-          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-
-      - name: Declared dependencies are used
-        run: ./gradlew :tools:dependency-usage:verifyDependencyUsage
 
   # ── The detekt job ───────────────────────────────────────────────────────
   #
@@ -1027,7 +979,6 @@ jobs:
             :mvi-consumer:jvmTest \
             :mvi-consumer:testAndroidHostTest \
             :tools:unwritten-properties:test \
-            :tools:dependency-usage:test \
             -Ptest.population="$TEST_POPULATION" \
             -Pcoverage.enabled=false \
             -Dsingularity.test.steps=true -Dsingularity.test.a11y=fail \
