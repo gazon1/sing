@@ -178,7 +178,7 @@ def parse_argv(argv: list[str]) -> None:
             print(__doc__)
             sys.exit(0)
         print(f"refresh-decisions-digest: unknown argument {arg!r}\n"
-              "usage: refresh-decisions-digest.sh  (takes no arguments)", file=sys.stderr)
+              "usage: refresh-decisions-digest.py  (takes no arguments)", file=sys.stderr)
         sys.exit(2)
 
 

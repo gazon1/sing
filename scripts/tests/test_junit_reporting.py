@@ -35,7 +35,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 ANNOTATIONS = ROOT / "scripts" / "junit-annotations.py"
-PRINT_FAILURES = ROOT / "scripts" / "ci" / "print-test-failures.sh"
+PRINT_FAILURES = ROOT / "scripts" / "print-test-failures.py"
 SRC = ROOT / "scripts" / "src"
 
 SUITE = (
@@ -86,7 +86,7 @@ def run_annotations(directory: pathlib.Path) -> str:
 
 def run_print_failures(directory: pathlib.Path) -> str:
     proc = subprocess.run(
-        ["bash", str(PRINT_FAILURES), str(directory)],
+        [sys.executable, str(PRINT_FAILURES), str(directory)],
         capture_output=True,
         text=True,
         cwd=ROOT,

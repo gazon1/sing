@@ -93,7 +93,7 @@ with a control.
   (`config/detekt/detekt.yml:571`) and `NonTaggedMaestroElements` (`:742`). Their tests
   pass, but the rules never run in the build, so the tests prove code CI does not execute.
   `NonTaggedMaestroElements` is a deliberate deferral (`config/detekt/detekt.yml:731-741`);
-  `NoDirectClockSystem` is retired (`scripts/check-detekt-registrations.sh:37`).
+  `NoDirectClockSystem` is retired (`scripts/check-detekt-registrations.py:59`).
 
 ## 3. Konsist / architecture tests — 26 uncontrolled assertions
 
@@ -216,7 +216,7 @@ scope. Of the 12:
 
 | Script | Status |
 |---|---|
-| `scripts/check-detekt-registrations.sh`, `check-doc-dead-refs.py`, `check-doc-links.sh`, `check-flaky-tests.py`, `check-room-schema-integrity.py`, `check-selectable-text-coverage.py`, `check-test-runs.py`, `check-test-task-inputs.py` | registered gates with a control or a stated exemption — e.g. `check-selectable-text-coverage.py` is exempt with `SelectableTextConventionTest.kt` named as its proving (`_registry.py:1522`) |
+| `scripts/check-detekt-registrations.py`, `check-doc-dead-refs.py`, the doc-links step, `check-flaky-tests.py`, `check-room-schema-integrity.py`, `check-selectable-text-coverage.py`, `check-test-runs.py`, `check-test-task-inputs.py` | registered gates with a control or a stated exemption — e.g. `check-selectable-text-coverage.py` is exempt with `SelectableTextConventionTest.kt` named as its proving (`_registry.py:1522`) |
 | `scripts/check-gate-wiring.py` | exempt with a reason (`_registry.py:1534`) |
 | `scripts/check-openspec-stale.py` | has a control (`_registry.py:1196`) but **no `GateSpec`** — the control proves a script that no registered gate runs |
 | `scripts/check_adr_status.py` | no control, no `GateSpec` (see §4b) |

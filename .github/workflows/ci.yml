@@ -297,7 +297,7 @@ jobs:
       # preflight; the step below is a different preflight (the repo-tools
       # environment check), and the two names say which is which.
       - name: Preflight gate tooling
-        run: bash scripts/ci/preflight-gate-tools.sh
+        run: python3 scripts/ci/preflight-gate-tools.py
 
       # Path-gated preflight: only validate tools when the PR touches CI tooling.
       # Skipped for pure app-code PRs (shared/**, androidApp/**, desktopApp/**).
@@ -407,7 +407,7 @@ jobs:
       - name: detekt rule inventory is current
         run: python3 scripts/gen-detekt-rule-table.py --check
       - name: detekt rule registry
-        run: bash scripts/check-detekt-registrations.sh
+        run: python3 scripts/check-detekt-registrations.py
       - name: detekt baseline ratchet
         run: python3 scripts/check-baseline-ratchet.py
       - name: lint rules are declared decisions
@@ -443,14 +443,23 @@ jobs:
         run: python3 scripts/ci/check-profile-reset-inventory.py
       - name: doc dead refs
         run: python3 scripts/check-doc-dead-refs.py --strict
+      - name: shell entries have a disposition
+        run: python3 scripts/check-shell-inventory.py
       - name: doc links
-        run: bash scripts/check-doc-links.sh
+        run: |
+          set -o pipefail
+          command -v lychee >/dev/null || { echo 'lychee is not on PATH; the documentation link check would cover nothing and say nothing' >&2; exit 1; }
+          git ls-files -z -- '*.md' | xargs -0 -r lychee --offline --no-progress --root-dir "$PWD"
       - name: DI fixture matches the definitions
         run: python3 scripts/check-di-fixture-sync.py --check
       - name: GitHub workflows are valid
-        run: bash scripts/ci/check-actionlint.sh
+        run: |
+          command -v shellcheck >/dev/null || { echo 'shellcheck is not on PATH; actionlint would skip its shellcheck pass and lint less than CI does' >&2; exit 1; }
+          actionlint -shellcheck="$(command -v shellcheck)" .github/workflows/*.yml
       - name: YAML is structurally valid
-        run: bash scripts/ci/check-yaml-syntax.sh
+        run: |
+          set -o pipefail
+          git ls-files -z -- '*.yml' '*.yaml' | xargs -0 -r yamllint -c .yamllint.yml
       - name: pro licence boundary
         run: python3 scripts/check-pro-licence-boundary.py
       - name: provenance
@@ -875,8 +884,8 @@ jobs:
       # module scope.
       #
       # The YAML and actionlint linters are off here because the two checks
-      # that use them live in the static job (scripts/ci/check-yaml-syntax.sh
-      # and scripts/ci/check-actionlint.sh), and this job does not run them.
+      # that use them live in the static job (the yamllint and actionlint
+      # steps), and this job does not run them.
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
         with:

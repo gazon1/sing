@@ -46,6 +46,10 @@ JUnit 4, у них
 runs, а полный цикл по-прежнему гоняет CI. Floor прогонов к полосе не применяется — он
 описывает полный набор.
 
+Выборка остаётся своей: `docs/decisions/2026-12-04-affected-test-selection-stays-custom.md`
+сравнила её с выборкой по модулям и с Develocity PTS на одних и тех же изменениях и оставила
+собственную — с измерениями, а не с обещаниями.
+
 **Быстрая полоса — то, что агент гоняет на один issue.** `./check.sh --fast` компилирует
 приложение, запускает те классы, которые изменение может сломать, линтит только изменённые
 файлы и гоняет деревянные статические гейты. Пропускает она медленную половину: весь
@@ -213,7 +217,7 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
    `allure-junit5`, второй копии не добавляется.
 
 Диагностика падения — не только бандл: `scripts/src/traceability/junit_xml.py` читает JUnit
-отчёты, а `scripts/junit-annotations.py` и `scripts/ci/print-test-failures.sh` показывают
+отчёты, а `scripts/junit-annotations.py` и `scripts/print-test-failures.py` показывают
 одну и ту же сводку по ним. Формат отчёта задаёт `build.gradle.kts` (`mergeReruns`,
 `exceptionFormat = FULL`), поэтому читателю не нужно знать, какой модуль отчёт породил.
 

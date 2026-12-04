@@ -31,8 +31,8 @@ no `advisory` mode to soften it with.
 
 **Gates that need a binary.** Three gates shell out to a tool that is not part
 of the Python venv: `actionlint` and `yamllint` (through
-`scripts/ci/check-actionlint.sh` and `scripts/ci/check-yaml-syntax.sh`) and
-`lychee` (behind `scripts/check-doc-links.sh`). CI installs them through mise
+the actionlint and yamllint steps in `hk.pkl` and the `static` job) and
+`lychee` (the doc-links step). CI installs them through mise
 (see `mise.toml`, which holds the pinned versions); locally they must be on
 `PATH`, and a missing one is a **loud failure, not a skip** — a gate that cannot
 run looks exactly like a gate that has nothing to report.
@@ -44,7 +44,7 @@ same shape CI uses:
 mise install                                                 # the pinned binaries
 bash scripts/ci/setup-local-tools.sh                        # uv venv + the gate suite
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"   # the venv's bin
-bash scripts/ci/preflight-gate-tools.sh                     # what is still missing
+python3 scripts/ci/preflight-gate-tools.py                # what is still missing
 ```
 
 `mise.toml` is the one place the versions are written down: mise installs the
@@ -74,7 +74,7 @@ Two details that are not negotiable:
   installing something the interpreter could not import). A venv on `PATH`
   answers all four.
 
-`hk.pkl` runs `scripts/ci/preflight-gate-tools.sh` as its first step, so a missing
+`hk.pkl` runs `scripts/ci/preflight-gate-tools.py` as its first step, so a missing
 tool is named — with the fix command — instead of surfacing as a traceback from
 inside a gate.
 
@@ -116,7 +116,7 @@ Two invariants that used to be checked by a separate meta-gate now live in
 the gates themselves:
 
 - **A Gradle check task must be able to fail.**
-  `scripts/check-detekt-registrations.sh` refuses any module whose detekt
+  `scripts/check-detekt-registrations.py` refuses any module whose detekt
   task sets `ignoreFailures = true`.
 - **A coverage floor must be declared where the build reads it.**
   `scripts/check-coverage-floor-declaration.py` holds the minimum floor

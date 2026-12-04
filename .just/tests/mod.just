@@ -246,7 +246,7 @@ gate:
     banner "2/3 detekt"
     # `lint`, not a second copy of the task list. The inline version named two modules,
     # so :androidApp and :detekt-rules were never analysed by this gate — and it re-ran
-    # check-detekt-registrations.sh, which `lint` already runs. One authority.
+    # check-detekt-registrations.py, which `lint` already runs. One authority.
     just lint
 
     if [[ "${SKIP_MAESTRO:-0}" == "1" ]]; then
@@ -298,7 +298,7 @@ detekt:
     set -euo pipefail
     # Cheap, runs first. A duplicated rule registration fails the Gradle build
     # later with a YAML error pointing at the config rather than the real cause.
-    ./scripts/check-detekt-registrations.sh
+    python3 scripts/check-detekt-registrations.py
     # :detekt-rules is the module that enforces the project's rules, so it is
     # subject to them too — a `var` on a Rule instance had nothing checking it.
     # :androidApp is here because it was never linted at all: its source set

@@ -59,7 +59,7 @@ hooks {
         exclusive = true
         // Before the checks, not after: a check that cannot run looks exactly
         // like a check that has nothing to report.
-        check = "bash scripts/ci/preflight-gate-tools.sh"
+        check = "python3 scripts/ci/preflight-gate-tools.py"
       }
 
       ["gate: version catalog has no literals"] {
@@ -164,7 +164,7 @@ hooks {
 
       ["gate: detekt rule registry"] {
         exclusive = true
-        check = "bash scripts/check-detekt-registrations.sh"
+        check = "python3 scripts/check-detekt-registrations.py"
       }
 
       ["gate: detekt baseline ratchet"] {
@@ -237,9 +237,14 @@ hooks {
         check = "python3 scripts/check-doc-dead-refs.py --strict"
       }
 
+      ["gate: shell entries have a disposition"] {
+        exclusive = true
+        check = "python3 scripts/check-shell-inventory.py"
+      }
+
       ["gate: doc links"] {
         exclusive = true
-        check = "bash scripts/check-doc-links.sh"
+        check = "command -v lychee >/dev/null || { echo 'lychee is not on PATH; the documentation link check would cover nothing and say nothing' >&2; exit 1; }; git ls-files -z -- '*.md' | xargs -0 -r lychee --offline --no-progress --root-dir \"$PWD\" || exit 1"
       }
 
       ["gate: DI fixture matches the definitions"] {
@@ -249,12 +254,12 @@ hooks {
 
       ["gate: GitHub workflows are valid"] {
         exclusive = true
-        check = "bash scripts/ci/check-actionlint.sh"
+        check = "command -v shellcheck >/dev/null || { echo 'shellcheck is not on PATH; actionlint would skip its shellcheck pass and lint less than CI does' >&2; exit 1; }; actionlint -shellcheck=\"$(command -v shellcheck)\" .github/workflows/*.yml"
       }
 
       ["gate: YAML is structurally valid"] {
         exclusive = true
-        check = "bash scripts/ci/check-yaml-syntax.sh"
+        check = "git ls-files -z -- '*.yml' '*.yaml' | xargs -0 -r yamllint -c .yamllint.yml || exit 1"
       }
 
       ["gate: pro licence boundary"] {
@@ -332,7 +337,7 @@ hooks {
       ["shared:jvmTest"] {
         exclusive = true
         profiles = List("full")
-        check = "./gw :shared:jvmTest --quiet -Pcoverage.enabled=false || { bash scripts/ci/print-test-failures.sh shared/build/test-results; exit 1; }"
+        check = "./gw :shared:jvmTest --quiet -Pcoverage.enabled=false || { python3 scripts/print-test-failures.py shared/build/test-results; exit 1; }"
       }
 
       ["core-domain:jvmTest"] {
@@ -386,13 +391,13 @@ hooks {
       ["affected tests"] {
         exclusive = true
         profiles = List("!full")
-        check = "python3 scripts/test-impact-map.py --run --population fast --gradle ./gw || { bash scripts/ci/print-test-failures.sh shared/build/test-results; exit 1; }"
+        check = "python3 scripts/test-impact-map.py --run --population fast --gradle ./gw || { python3 scripts/print-test-failures.py shared/build/test-results; exit 1; }"
       }
 
       ["shared:archTest"] {
         exclusive = true
         profiles = List("!fast")
-        check = "./gw :shared:archTest --quiet -Pcoverage.enabled=false || { bash scripts/ci/print-test-failures.sh shared/build/test-results/archTest; exit 1; }"
+        check = "./gw :shared:archTest --quiet -Pcoverage.enabled=false || { python3 scripts/print-test-failures.py shared/build/test-results/archTest; exit 1; }"
       }
 
       ["shared:testAndroidHostTest"] {

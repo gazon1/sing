@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for check-detekt-registrations.sh's `ignoreFailures = true` invariant.
+"""Tests for check-detekt-registrations.py's `ignoreFailures = true` invariant.
 
 The invariant is the one that used to be proved by the gate-wiring harness:
 it mutated a build file and watched a Gradle task report success. The check
@@ -20,7 +20,7 @@ import tempfile
 import unittest
 
 SCRIPT = (
-    pathlib.Path(__file__).resolve().parent.parent / 'check-detekt-registrations.sh'
+    pathlib.Path(__file__).resolve().parent.parent / 'check-detekt-registrations.py'
 )
 
 PROVIDER = '''package com.example
@@ -75,7 +75,7 @@ class DetektRegistrationFixture:
 
     def run(self) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ['bash', str(self.root / 'scripts' / SCRIPT.name)],
+            ['python3', str(self.root / 'scripts' / SCRIPT.name)],
             capture_output=True, text=True, cwd=self.root,
         )
 

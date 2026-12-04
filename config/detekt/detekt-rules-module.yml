@@ -367,7 +367,7 @@ style:
 #   1. testTag = "" (empty string) — element permanently invisible to Maestro.
 #   2. Interactive composable with no testTag in feature/ source directories.
 # Wired 2026-10-13: implemented and registered in META-INF/services but had no
-# detekt.yml block, so check-detekt-registrations.sh would have caught it.
+# detekt.yml block, so check-detekt-registrations.py would have caught it.
 #
 # ACTIVE: false since 2026-10-14. The provider was never registered in
 # META-INF/services until then, so the rule had never actually run — the moment it

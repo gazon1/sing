@@ -148,7 +148,7 @@ green.
 
 `sgate` is an editable install of `scripts/src/`, so a venv installed for
 another worktree measures *that* worktree: the gate is green and it checked
-somebody else's code. `bash scripts/ci/preflight-gate-tools.sh` prints whose
+somebody else's code. `python3 scripts/ci/preflight-gate-tools.py` prints whose
 checkout it is (the `sgate` line; `FOREIGN` — not yours). Own venv per
 checkout:
 
