@@ -49,12 +49,21 @@ Owners name the surface that owns the file: *local loop*, *CI*, *tooling*, *rele
 | `scripts/ci/print-test-failures.sh` | 14 lines | DELETE | tooling | `hk.pkl` calls `scripts/print-test-failures.py` directly. |
 | `scripts/refresh-decisions-digest.sh` | 5 lines | DELETE | tooling | The Python script it wrapped was already the documented entry point. |
 
+## Resolved in the deferred follow-up (#3370)
+
+The rows that #3355 marked `MIGRATE (deferred)` and #3370 resolved. Each one is a
+shell file that either became a tested Python implementation or became a direct
+invocation of the tool it wrapped — a wrapper around a command is not worth a file.
+
+| Entrypoint | Was | Disposition | Owner | Where it went |
+|---|---|---|---|---|
+| `sg` | 55 lines of Bash | MIGRATE | tooling | `sg` is a Python entrypoint now: it binds the checkout and hands over to the gate CLI. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`, which the entrypoint loads by path. |
+
 ## Entrypoints that remain
 
 | Entrypoint | Lines | Disposition | Owner | Reason |
 |---|---|---|---|---|
 | `gw` | 97 | KEEP | local loop | Sets the worktree-private `GRADLE_USER_HOME` and execs Gradle. Environment glue with no policy in it. |
-| `sg` | 55 | MIGRATE (deferred) | tooling | The policy is a Python heredoc; it belongs in a `.py` file next to `scripts/checkout-entry.py`. |
 | `rm` | 92 | MIGRATE (deferred) | tooling | Same as `sg`: the routing is Python inside a bash heredoc. |
 | `wait-for` | 151 | MIGRATE (deferred) | tooling | A polling loop that parses a log for a pattern. |
 | `check.sh` | 96 | KEEP | local loop | The human entry point: it picks a profile and hands over to `hk`. Which steps run lives in `hk.pkl`, not here. |
