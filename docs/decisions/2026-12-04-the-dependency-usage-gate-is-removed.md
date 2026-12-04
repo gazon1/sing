@@ -23,7 +23,8 @@ What the check was, and what it claimed to be:
 - `scripts/dependency-usage-known-used.txt` was its positive control: eight
   coordinates that must be seen as used, each with a count of evidence;
 - `scripts/dependency-usage-allowlist.txt` and its `.ceiling` were the ratchet: ten
-  hand-checked findings, allowed to shrink and never to grow.
+  cases excluded from the automatic check, each with a note saying why it was
+  excluded, allowed to shrink and never to grow.
 
 Two replacements were tried on this tree before this decision, both of them measured:
 
@@ -83,13 +84,22 @@ That is the flaw the review found, and it is not a detail:
   spot into a green verdict.
 - **The findings could be false in the other direction.** A dependency whose classes
   are reached through a namespace another artifact also provides is reported as
-  unused, although the tree uses it. The ten allowlist entries were the hand-checked
-  record of that: each one is a false positive that a person found, not the scan.
+  unused, although the tree uses it. The ten allowlist entries are where a person
+  recorded that possibility by hand, and their notes do not say the same thing
+  about each of them. Nine of them claim the declaration is unused, each for a
+  different reason: wiring left over from another note format, plugins a client
+  never registers, a Koin binding the logger never needs, feature wiring that was
+  never written, a platform path the desktop does not take. The tenth says the
+  dependency is reached only through another library's API, so it is used although
+  no import names it. Every one of those notes is a claim about a consumer, not a
+  measurement: the file is a list of exempted cases whose status it does not make
+  uniform — not a measurement of the scan's accuracy, and not a list of ten proven
+  false positives.
 - **Nothing tested the attribution.** There was no test in which two artifacts
   contribute one package root and only one of them is used, so the central assumption
   was never under test. The positive control asserted the opposite of what it
-  measured, and the allowlist recorded the failures found by hand rather than the ones
-  the scanner would produce.
+  measured, and the allowlist exempted the scanner's own findings by hand — the
+  person reading the notes, not the scan, decided what each of them meant.
 
 Fixing this is possible — resolve each import to the class it names and credit only
 the artifacts that contain that class — but that is a third implementation of the
@@ -112,8 +122,11 @@ answer, written to serve a check the issue asked to have replaced.
   `allure`, so it reports `kotlin.test.junit5` as unused where the tree is right to
   have no direct import;
 - it costs 10 m 34 s on `:shared`, against ~12 s for the scanner on the same tree;
-- its true positives are worth having: five of the ten allowlist entries, and four
-  more in `:androidApp` that the scanner never reported.
+- its findings the tree's own sources corroborate are worth having: four in
+  `:androidApp` that no import in the tree reaches, and its agreement with the
+  old scan on five of the ten allowlist entries. That agreement is two tools
+  saying the same thing, not a proof: on one of the five the allowlist's own note
+  says the dependency is reached through another library's API.
 
 Those are the plugin's measured limits. They are not an argument that the custom
 scanner had none: the plugin's false positives and the scanner's false positives are
@@ -128,15 +141,23 @@ different measurements, and the scanner's were never counted at all.
   coordinate, so it could not have detected the flaw above;
 - there was no test for the case that would have exposed it: two artifacts with one
   package root, one of them used;
-- the ten allowlist entries were each hand-checked, and the comments in the file
-  record what the scan could not see: a fully-qualified reference with no import
-  statement, and a dependency reached only through another library's API.
+- the ten allowlist entries were each examined by a person, and the file records
+  what that examination found — which is not one thing. Nine of the notes conclude
+  that the declaration is unused, each about a different consumer; the tenth
+  concludes the opposite, that the dependency is reached through another library's
+  API. The file's own header records three dependencies it had to take back out
+  as the scan's mistakes: two it called dead that were alive, and one it called dead
+  because it could not see a reference with no import statement. Every one of those
+  notes states a conclusion about a consumer; none is backed by the scan. What the
+  scan cannot do is settle the question: it can neither produce those findings nor
+  refute them.
 
 So the scanner's own limits are known, and none of them was measured by a test. The
 earlier claim — that the custom scanner answered the question "without false
 positives" — was made from the plugin's failures, not from the scanner's own
-evidence. It is withdrawn here: the scanner's false-positive rate was never measured,
-and the ten allowlist entries are all that is known of it.
+evidence. It is withdrawn here: the scanner's false-positive rate was never measured.
+The ten exempt entries are all that is known of how it behaved on this tree, and
+they are not a rate either — their status is not uniform.
 
 ### Why nothing takes the gate's place
 
@@ -158,10 +179,16 @@ What the project does instead, for now:
 
 ## Consequences
 
-- The repository has no automated check for unused dependencies. The ten allowlisted
-  findings are no longer tracked anywhere: those dependencies are still declared and
-  still unused, and nothing says so. That is a known blind spot, and it is the price
-  of the decision.
+- The repository has no automated check for unused dependencies. The ten cases the
+  allowlist excluded are no longer tracked anywhere: the dependencies are still
+  declared, and nothing says whether each one is used. Their status was never
+  uniform — some looked genuinely unused, some were used in a way the scan could
+  not see, some needed a consumer read to tell — so this is neither ten confirmed
+  dead dependencies nor ten confirmed live ones. It is ten open questions that the
+  deleted scanner could not answer. Settling them, if anyone wants them settled,
+  is a separate manual audit, one dependency at a time; this decision does not
+  perform that audit and does not claim its result. That is a known blind spot, and
+  it is the price of the decision.
 - The gate's cost is gone: the scheduled job, its Gradle cache and the minutes it
   spent resolving the build no longer exist.
 - `2026-10-19-dependency-analysis-plugin-rejected.md` is superseded: its reason (the
