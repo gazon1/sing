@@ -190,6 +190,10 @@ jobs:
     # detekt auto-correct step, and that step now lives in the `detekt` job —
     # the one job that judges detekt. This job judges the gates.
     permissions:
+      # A job-level block replaces the workflow-level one: everything it does
+      # not name becomes `none`. The checkout reads the tree, so `contents:
+      # read` is named here instead of being inherited.
+      contents: read
       # The Gradle cache is read from the workflow cache, and reading it needs
       # `actions: read`. Without it the cache restore is refused and the gate
       # that resolves the build runs against a cold Gradle home again.
@@ -368,6 +372,10 @@ jobs:
     timeout-minutes: 20
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     permissions:
+      # A job-level block replaces the workflow-level one: everything it does
+      # not name becomes `none`. The checkout reads the tree, so `contents:
+      # read` is named here instead of being inherited.
+      contents: read
       # The Gradle cache is read from the workflow cache, and reading it needs
       # `actions: read`. Without it the cache restore is refused and the gate
       # resolves every configuration from scratch.
