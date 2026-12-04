@@ -1,151 +1,329 @@
-#!/usr/bin/env bash
-#
-# ./wait-for — wait for a pattern in a log, then print the tail once.
-#
-#   ./wait-for /tmp/build.log "BUILD SUCCESSFUL"
-#   ./wait-for /tmp/ci.log "##\[error\]" --timeout 3600 --lines 60
-#
-# WHY
-#
-# A long run is one background task, not a loop of "sleep 30 && tail". The loop
-# costs a round of context per poll, and it costs the same whether the run has
-# thirty seconds left or thirty minutes: the reader cannot tell the difference
-# between "nothing has happened yet" and "the run is stuck".
-#
-# This tool is the loop, in one place: it waits for the line that means the run
-# is over, and prints the tail exactly once — the tail, the matching lines, and
-# the verdict. The reader gets one output, at the moment the answer exists.
-#
-# THE DEFAULT TIMEOUT IS A MEASURED NUMBER
-#
-# 3600 seconds, because the longest run this repository measures is longer than
-# half an hour: the instrumented coverage run costs 37 min 25 s
-# (docs/testing/gate-costs.md), and the longest job of the recorded CI run cost
-# 26 min 52 s (config/docs/gate-benchmarks.json). A default shorter than the
-# longest run turns one run into two waits — the exact cost this tool exists to
-# remove. `--timeout 0` waits without a limit, for a run nobody has priced yet.
-#
-# EXIT CODES
-#
-#   0  the pattern appeared
-#   1  the timeout expired without it (the tail is printed anyway)
-#   2  the arguments do not make sense
-set -uo pipefail
+#!/usr/bin/env python3
+r"""wait-for — wait for a pattern in a log, then print the tail once.
 
-usage() {
-    cat <<'USAGE'
-usage: ./wait-for <log> <pattern> [--timeout SECONDS] [--interval SECONDS] [--lines N]
+    ./wait-for /tmp/build.log "BUILD SUCCESSFUL"
+    ./wait-for /tmp/ci.log "##\\[error\\]" --timeout 3600 --lines 60
+
+WHY
+
+A long run is one background task, not a loop of "sleep 30 && tail". The loop
+costs a round of context per poll, and it costs the same whether the run has
+thirty seconds left or thirty minutes: the reader cannot tell the difference
+between "nothing has happened yet" and "the run is stuck".
+
+This tool is the loop, in one place: it waits for the line that means the run
+is over, and prints the tail exactly once — the tail, the matching lines, and
+the verdict. The reader gets one output, at the moment the answer exists.
+
+THE DEFAULT TIMEOUT IS A MEASURED NUMBER
+
+3600 seconds, because the longest run this repository measures is longer than
+half an hour: the instrumented coverage run costs 37 min 25 s
+(docs/testing/gate-costs.md), and the longest job of the recorded CI run cost
+26 min 52 s (config/docs/gate-benchmarks.json). A default shorter than the
+longest run turns one run into two waits — the exact cost this tool exists to
+remove. `--timeout 0` waits without a limit, for a run nobody has priced yet.
+
+EXIT CODES
+
+  0  the pattern appeared
+  1  the timeout expired without it (the tail is printed anyway)
+  2  the arguments do not make sense
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+import sys
+import time
+from typing import Sequence
+
+#: The usage text, printed on `--help` and on an argument error.
+USAGE = """usage: ./wait-for <log> <pattern> [--timeout SECONDS] [--interval SECONDS] [--lines N]
 
   <log>       the file to watch; it may not exist yet
   <pattern>   an extended regular expression to wait for
   --timeout   how long to wait, in seconds (default 3600; 0 waits without a limit)
   --interval  how often to look, in seconds (default 5)
   --lines     how many lines of the tail to print (default 40)
-USAGE
-}
+"""
 
-log=""
-pattern=""
-timeout=3600
-interval=5
-lines=40
+#: The default timeout: the measured cost of the longest run in this repository.
+DEFAULT_TIMEOUT = 3600
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --timeout)
-            timeout="${2:-}"
-            shift 2
-            ;;
-        --interval)
-            interval="${2:-}"
-            shift 2
-            ;;
-        --lines)
-            lines="${2:-}"
-            shift 2
-            ;;
-        -h|--help)
-            usage
-            exit 0
-            ;;
-        --)
-            shift
-            break
-            ;;
-        -*)
-            echo "wait-for: unknown option '$1'" >&2
-            usage >&2
-            exit 2
-            ;;
-        *)
-            if [[ -z "$log" ]]; then
-                log="$1"
-            elif [[ -z "$pattern" ]]; then
-                pattern="$1"
-            else
-                echo "wait-for: too many arguments" >&2
-                usage >&2
-                exit 2
-            fi
-            shift
-            ;;
-    esac
-done
+#: The default poll interval, in seconds.
+DEFAULT_INTERVAL = 5
 
-if [[ -z "$log" || -z "$pattern" ]]; then
-    echo "wait-for: a log and a pattern are required" >&2
-    usage >&2
-    exit 2
-fi
+#: The default number of tail lines to print.
+DEFAULT_LINES = 40
 
-for value in "$timeout" "$interval" "$lines"; do
-    if ! [[ "$value" =~ ^[0-9]+$ ]]; then
-        echo "wait-for: the numbers must be whole numbers, got '$value'" >&2
-        exit 2
-    fi
-done
+#: How many matching lines are printed, counted from the end of the log.
+MATCHING_LINES_SHOWN = 20
 
-if [[ "$interval" -lt 1 ]]; then
-    echo "wait-for: the interval must be at least a second" >&2
-    exit 2
-fi
+#: A whole, non-negative number: the shape the three numeric options accept.
+WHOLE_NUMBER = re.compile(r"[0-9]+")
 
-waited=0
-found=0
 
-while true; do
-    if [[ -f "$log" ]]; then
-        if grep -Eq -- "$pattern" "$log"; then
-            found=1
-            break
-        fi
-    fi
+class ArgumentError(Exception):
+    """The arguments do not make sense.
 
-    # A timeout of 0 waits without a limit: the caller said so.
-    if [[ "$timeout" -gt 0 && "$waited" -ge "$timeout" ]]; then
-        break
-    fi
+    @param message the reason, without the tool's name.
+    @param with_usage whether the usage text belongs on stderr as well.
+    """
 
-    sleep "$interval"
-    waited=$((waited + interval))
-done
+    def __init__(self, message: str, *, with_usage: bool = False) -> None:
+        """Remember why the arguments were refused.
 
-echo "=== $(basename "$log") — waited ${waited}s, pattern: ${pattern} ==="
-if [[ "$found" -eq 1 ]]; then
-    echo "--- matching lines ---"
-    grep -En -- "$pattern" "$log" | tail -20
-else
-    echo "--- the pattern never appeared ---"
-fi
+        @param message the reason, without the tool's name.
+        @param with_usage whether the usage text belongs on stderr as well.
+        """
+        super().__init__(message)
+        self.message = message
+        self.with_usage = with_usage
 
-echo "--- last $lines lines ---"
-if [[ -f "$log" ]]; then
-    tail -n "$lines" "$log"
-else
-    echo "(the log '$log' does not exist)"
-fi
 
-if [[ "$found" -eq 1 ]]; then
-    exit 0
-fi
-exit 1
+class HelpRequested(Exception):
+    """The caller asked for the usage text; it is already on stdout."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Options:
+    """What the command line asked for.
+
+    @param log the file to watch; it may not exist yet.
+    @param pattern the regular expression to wait for.
+    @param timeout how long to wait, in seconds; 0 waits without a limit.
+    @param interval how often to look, in seconds.
+    @param lines how many lines of the tail to print.
+    """
+
+    log: str
+    pattern: str
+    timeout: int
+    interval: int
+    lines: int
+
+
+def parse_arguments(argv: Sequence[str]) -> Options:
+    """Read the command line.
+
+    @param argv the arguments, without the program name.
+    @return the options the arguments describe.
+    @raise HelpRequested when the caller asked for the usage text.
+    @raise ArgumentError when the arguments do not make sense.
+    """
+    log = ""
+    pattern = ""
+    raw_timeout = str(DEFAULT_TIMEOUT)
+    raw_interval = str(DEFAULT_INTERVAL)
+    raw_lines = str(DEFAULT_LINES)
+    positional_only = False
+    index = 0
+
+    while index < len(argv):
+        argument = argv[index]
+        index += 1
+
+        if not positional_only and argument == "--":
+            positional_only = True
+            continue
+
+        if not positional_only and argument in ("-h", "--help"):
+            print(USAGE, end="")
+            raise HelpRequested()
+
+        if not positional_only and argument.startswith("-"):
+            if argument not in ("--timeout", "--interval", "--lines"):
+                raise ArgumentError(f"unknown option '{argument}'", with_usage=True)
+            if index >= len(argv):
+                raise ArgumentError(f"{argument} needs a value", with_usage=True)
+            value = argv[index]
+            index += 1
+            if argument == "--timeout":
+                raw_timeout = value
+            elif argument == "--interval":
+                raw_interval = value
+            else:
+                raw_lines = value
+            continue
+
+        if not log:
+            log = argument
+        elif not pattern:
+            pattern = argument
+        else:
+            raise ArgumentError("too many arguments", with_usage=True)
+
+    if not log or not pattern:
+        raise ArgumentError("a log and a pattern are required", with_usage=True)
+
+    for value in (raw_timeout, raw_interval, raw_lines):
+        if not WHOLE_NUMBER.fullmatch(value):
+            raise ArgumentError(f"the numbers must be whole numbers, got '{value}'")
+
+    timeout = int(raw_timeout)
+    interval = int(raw_interval)
+    lines = int(raw_lines)
+
+    if interval < 1:
+        raise ArgumentError("the interval must be at least a second")
+
+    return Options(log=log, pattern=pattern, timeout=timeout, interval=interval, lines=lines)
+
+
+def compile_pattern(pattern: str) -> re.Pattern[str]:
+    r"""Compile the pattern the caller waits for.
+
+    Python's `re` is close to the extended regular expressions of `grep -E`,
+    but not the same dialect: POSIX character classes such as `[[:space:]]`
+    match in grep and are a plain character set here, and `grep -E` knows
+    neither `\d` nor a lazy quantifier. A pattern written for one dialect
+    may mean something else in the other.
+
+    @param pattern the regular expression to compile.
+    @return the compiled pattern.
+    @raise ArgumentError when the pattern is not a valid regular expression.
+    """
+    try:
+        return re.compile(pattern)
+    except re.error as error:
+        raise ArgumentError(f"the pattern is not a valid regular expression: {error}")
+
+
+def log_name(path: str) -> str:
+    """The name of the log, the way `basename` names it.
+
+    A trailing slash does not change the name: the name of "build/run.log/" is
+    "run.log", the way the shell's `basename` reads it.
+
+    @param path the path of the log.
+    @return the last component of the path.
+    """
+    stripped = path.rstrip("/")
+    if not stripped:
+        return path
+    return os.path.basename(stripped)
+
+
+def read_log(path: str) -> tuple[str, list[str]] | None:
+    """Read the log, if it is there.
+
+    The lines are split on the newline alone, the way `grep` and `tail` split
+    them: Python's `splitlines` also breaks on form feeds and other Unicode
+    separators, which would number the lines of a log differently from the
+    tool this one replaces.
+
+    @param path the file to read.
+    @return the text of the file and its lines, or None when it is not there.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return text, lines
+
+
+def tail_text(text: str, lines: list[str], count: int) -> str:
+    """The last lines of the log, the way `tail` prints them.
+
+    The tail of a file whose last line has no newline ends without one, and a
+    tail of no lines at all is empty.
+
+    @param text the whole text of the log.
+    @param lines the lines of the log.
+    @param count how many lines to print.
+    @return the tail, exactly as `tail -n` would print it.
+    """
+    if count <= 0 or not lines:
+        return ""
+    tail = "\n".join(lines[-count:])
+    return tail + "\n" if text.endswith("\n") else tail
+
+
+def wait_for(options: Options, pattern: re.Pattern[str]) -> tuple[bool, int]:
+    """Wait until the pattern appears in the log, or the timeout expires.
+
+    The poll is the tool: the caller runs one background task and reads one
+    output, at the moment the answer exists.
+
+    @param options what to wait for and for how long.
+    @param pattern the compiled pattern to look for.
+    @return whether the pattern was found, and how many seconds were waited.
+    """
+    waited = 0
+    while True:
+        # The pattern is searched per line, as grep -E searches it; the dialects
+        # differ (POSIX classes such as [[:space:]] match in grep, not in re).
+        log = read_log(options.log)
+        if log is not None and any(pattern.search(line) for line in log[1]):
+            return True, waited
+        if options.timeout > 0 and waited >= options.timeout:
+            return False, waited
+        time.sleep(options.interval)
+        waited += options.interval
+
+
+def render_report(options: Options, pattern: re.Pattern[str], found: bool, waited: int) -> str:
+    """Compose the one output the tool prints.
+
+    @param options what was waited for.
+    @param pattern the compiled pattern the matching lines are found with.
+    @param found whether the pattern appeared.
+    @param waited how many seconds were waited.
+    @return the report, ending in a newline.
+    """
+    log = read_log(options.log)
+    content = log[1] if log is not None else None
+
+    report = [f"=== {log_name(options.log)} — waited {waited}s, pattern: {options.pattern} ===\n"]
+
+    if found:
+        report.append("--- matching lines ---\n")
+        matches = [
+            (number, line)
+            for number, line in enumerate(content or [], start=1)
+            if pattern.search(line)
+        ]
+        report.append("".join(f"{number}:{line}\n" for number, line in matches[-MATCHING_LINES_SHOWN:]))
+    else:
+        report.append("--- the pattern never appeared ---\n")
+
+    report.append(f"--- last {options.lines} lines ---\n")
+    if log is None:
+        report.append(f"(the log '{options.log}' does not exist)\n")
+    else:
+        report.append(tail_text(log[0], content or [], options.lines))
+
+    return "".join(report)
+
+
+def main(argv: Sequence[str]) -> int:
+    """Run the tool.
+
+    @param argv the arguments, without the program name.
+    @return the exit code: 0 found, 1 timed out, 2 bad arguments.
+    """
+    try:
+        options = parse_arguments(argv)
+        pattern = compile_pattern(options.pattern)
+    except HelpRequested:
+        return 0
+    except ArgumentError as error:
+        print(f"wait-for: {error.message}", file=sys.stderr)
+        if error.with_usage:
+            print(USAGE, end="", file=sys.stderr)
+        return 2
+
+    found, waited = wait_for(options, pattern)
+    sys.stdout.write(render_report(options, pattern, found, waited))
+    return 0 if found else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
