@@ -74,6 +74,13 @@ payload of the chain obeys that decision.
   `task_tags`, `task_dependencies` (both ends of the edge),
   `task_reminders`, `time_entries` and `checklist_items`. The rows of the
   kinds that do not hang off a task keep their own, row-level behaviour.
+- The parent link of a task that travels is resolved against the tasks the
+  restore actually writes, not against the tasks the chain carries: the ids
+  the plan leaves out are subtracted from the set of known task ids before the
+  payload is applied. A child of a task that was left out comes back as a
+  top-level task, the same way a child of a task the archive never carried
+  comes back as a top-level task. A dangling parent id would hide the child
+  from every list that asks for top-level tasks.
 
 ## Rationale
 
@@ -111,6 +118,9 @@ payload of the chain obeys that decision.
   decides for the task: if one of those payloads places it in a series the
   account holds, the task stays out of every payload of the chain, including
   the one that carried it before the series was named.
+- A child of a task that was left out is restored as a top-level task, not as
+  the child of a task that is not there. The hierarchy the restore cannot
+  prove is not restored.
 
 ## Links
 

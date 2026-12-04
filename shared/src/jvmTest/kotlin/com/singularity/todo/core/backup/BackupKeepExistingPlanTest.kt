@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Tag
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
@@ -256,6 +257,48 @@ class BackupKeepExistingPlanTest {
             )
         }
 
+    /**
+     * A child that travels does not keep a link to a task that does not.
+     *
+     * The parent belongs to a series the account holds, so the chain leaves it
+     * out. The child stands on its own, so it travels — and it must not keep a
+     * link to a task the restore did not write: a dangling parent id hides
+     * the child from every list that asks for top-level tasks.
+     */
+    @Test
+    fun `a child of a task the chain leaves out does not keep the parent link`() =
+        runTest {
+            seedAccount()
+
+            val base =
+                writeArchive(
+                    BackupPayload(
+                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        tasks =
+                            listOf(
+                                member("task-s2", "the archive's other member", "series-1"),
+                                child("task-child", "a child of its own", "task-s2"),
+                            ),
+                    ),
+                    "base.zip",
+                )
+
+            restore(base)
+
+            val rows = db.taskDao().listAllForUser(owner.value)
+            assertTrue(
+                rows.none { it.id == "task-s2" },
+                "the chain leaves the parent out, so the parent is not written",
+            )
+            val childRow = rows.firstOrNull { it.id == "task-child" }
+            assertNotNull(childRow, "the child travels: it stands on its own")
+            assertEquals(
+                null,
+                childRow.parentTaskId,
+                "a child must not keep a link to a task the restore did not write",
+            )
+        }
+
     // ── the account ───────────────────────────────────────────────────────────
 
     /** The account, holding one member of the series the archive talks about. */
@@ -282,6 +325,24 @@ class BackupKeepExistingPlanTest {
         title = title,
         seriesId = seriesId,
         recurrenceRule = if (seriesId == null) null else "FREQ=WEEKLY",
+        createdAt = now,
+        updatedAt = now,
+    )
+
+    /**
+     * A task row of the archive that is a child of [parentTaskId].
+     *
+     * The child stands on its own as far as a series is concerned — it names no
+     * series — so it travels even when its parent does not.
+     */
+    private fun child(
+        id: String,
+        title: String,
+        parentTaskId: String,
+    ) = TaskDto(
+        id = id,
+        title = title,
+        parentTaskId = parentTaskId,
         createdAt = now,
         updatedAt = now,
     )

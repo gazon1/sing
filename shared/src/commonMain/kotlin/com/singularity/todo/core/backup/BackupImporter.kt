@@ -154,6 +154,12 @@ class BackupImporter(
                             null
                         }
                     planChainExclusions(migrated, decodedChanges, existing, kept)
+                    // The tasks this restore writes, not the tasks the chain
+                    // carries: a task the plan leaves out is not written, and a
+                    // child that keeps a link to it points at a task that is
+                    // not there. A dangling parent id hides the child from
+                    // every list that asks for top-level tasks.
+                    val writtenTaskIds = knownTaskIds - kept.excludedTasks()
                     val outcome =
                         applyPayload(
                             migrated,
@@ -161,7 +167,7 @@ class BackupImporter(
                             ownerId,
                             now,
                             read.attachments,
-                            knownTaskIds,
+                            writtenTaskIds,
                             existing,
                             kept,
                         )
@@ -172,7 +178,7 @@ class BackupImporter(
                             ownerId,
                             now,
                             emptyMap(),
-                            knownTaskIds,
+                            writtenTaskIds,
                             existing,
                             kept,
                         )
