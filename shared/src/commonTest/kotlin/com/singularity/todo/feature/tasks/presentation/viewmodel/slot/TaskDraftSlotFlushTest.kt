@@ -337,6 +337,116 @@ class TaskDraftSlotFlushTest {
             assertEquals(2, harness.counting.updateCalls, "the flush tries the draft again")
             assertEquals(2, harness.reporter.reports.size, "one report per attempt")
         }
+
+    /**
+     * A refused flush is not written again by the debounce that wakes up later.
+     *
+     * The edit was emitted before the collector handled it, so the collector's debounce
+     * wakes up *after* the flush. The flush's write was refused, and a value that was
+     * already tried is not tried again behind the user's back — the user was told. The
+     * explicit flush is the one that tries again: it is the last chance the edit has.
+     */
+    @Test
+    fun `a refused flush is not written again by the debounce that wakes up later`() =
+        runTest {
+            val harness = harness(backgroundScope, testScheduler)
+            harness.fakes.taskRepo.updateOverride = Result.failure(IllegalStateException("store is down"))
+            harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
+            // The edit is emitted, but the collector has not handled it yet.
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
+
+            val result = harness.slot.flush().await()
+
+            assertTrue(result.isFailure)
+            assertEquals(1, harness.counting.updateCalls, "the flush wrote the draft")
+            assertEquals(1, harness.reporter.reports.size, "one refused write is one report")
+
+            // The collector handles the emission now, and the debounce wakes up.
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(
+                1,
+                harness.counting.updateCalls,
+                "the debounce must not try the refused value again",
+            )
+            assertEquals(1, harness.reporter.reports.size, "one refused write is one report")
+
+            // The explicit flush tries again.
+            val retry = harness.slot.flush().await()
+
+            assertTrue(retry.isFailure)
+            assertEquals(2, harness.counting.updateCalls, "the explicit flush tries the draft again")
+            assertEquals(2, harness.reporter.reports.size, "one report per attempt")
+        }
+
+    /**
+     * Two flushes after a refusal are one attempt and one report.
+     *
+     * The navigation asks for the flush and the disposal asks for it again. The retry is
+     * one write: the second ask finds it on its way and waits for it instead of starting
+     * a second attempt. Both callers see the same outcome, and the attempt is reported
+     * once.
+     */
+    @Test
+    fun `two flushes after a refusal are one attempt and one report`() =
+        runTest {
+            val harness = harness(backgroundScope, testScheduler)
+            harness.fakes.taskRepo.updateOverride = Result.failure(IllegalStateException("store is down"))
+            harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(1, harness.counting.updateCalls, "the debounced write was refused")
+            assertEquals(1, harness.reporter.reports.size, "one refused write is one report")
+
+            harness.holdWrites()
+            val first = harness.slot.flush()
+            val second = harness.slot.flush()
+            assertSame(first, second, "the second ask is the retry the first one started")
+
+            harness.releaseWrites()
+            val firstResult = first.await()
+            val secondResult = second.await()
+
+            assertTrue(firstResult.isFailure)
+            assertTrue(secondResult.isFailure)
+            assertEquals(2, harness.counting.updateCalls, "the retry is one attempt")
+            assertEquals(2, harness.reporter.reports.size, "one report per attempt")
+        }
+
+    /**
+     * A value the person types again after a refusal is a new edit, and it is written.
+     *
+     * The debounce does not try a refused value again — the user was told. But the
+     * person who types the same words again has made a new edit, and that edit belongs
+     * in the repository.
+     */
+    @Test
+    fun `a value the person types again after a refusal is written`() =
+        runTest {
+            val harness = harness(backgroundScope, testScheduler)
+            harness.fakes.taskRepo.updateOverride = Result.failure(IllegalStateException("store is down"))
+            harness.slot.seed(ORIGINAL_TITLE, BODY_HTML)
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(1, harness.counting.updateCalls, "the debounced write was refused")
+
+            // The person types the same words again.
+            harness.slot.onIntent(TaskDetailIntent.Domain.TitleChanged("Edited"))
+            runCurrent()
+            testScheduler.advanceTimeBy(DEBOUNCE_PLUS_SETTLE)
+            runCurrent()
+
+            assertEquals(2, harness.counting.updateCalls, "the new edit is written")
+            assertEquals(2, harness.reporter.reports.size, "one report per attempt")
+        }
 }
 
 /**
