@@ -57,6 +57,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
+| `rm` | 92 lines of Bash | MIGRATE | tooling | `rm` is a Python entrypoint now: it binds the checkout, refuses a package that resolves elsewhere and hands over to the Maestro, emulator or traceability entry point. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`. |
 | `sg` | 55 lines of Bash | MIGRATE | tooling | `sg` is a Python entrypoint now: it binds the checkout and hands over to the gate CLI. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`, which the entrypoint loads by path. |
 
 ## Entrypoints that remain
@@ -64,7 +65,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | Entrypoint | Lines | Disposition | Owner | Reason |
 |---|---|---|---|---|
 | `gw` | 97 | KEEP | local loop | Sets the worktree-private `GRADLE_USER_HOME` and execs Gradle. Environment glue with no policy in it. |
-| `rm` | 92 | MIGRATE (deferred) | tooling | Same as `sg`: the routing is Python inside a bash heredoc. |
 | `wait-for` | 151 | MIGRATE (deferred) | tooling | A polling loop that parses a log for a pattern. |
 | `check.sh` | 96 | KEEP | local loop | The human entry point: it picks a profile and hands over to `hk`. Which steps run lives in `hk.pkl`, not here. |
 | `.githooks/pre-commit` | 26 | KEEP | local loop | Delegates to `hk`; the steps live in `hk.pkl`. |
