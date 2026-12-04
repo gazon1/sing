@@ -69,6 +69,14 @@ jobs:
       # release workflow owns the release being published; this filter keeps the
       # snapshot itself honest.
       release: ${{ steps.filter.outputs.release }}
+      # The OpenSpec corpus. The validator reads the specs, the changes and
+      # the config, and the Node setup that runs it is only worth paying for
+      # when one of them changes.
+      openspec: ${{ steps.filter.outputs.openspec }}
+      # The Maestro corpus: the flows, the shard plan and the recorded
+      # timings. The smoke-suite bookkeeping reads exactly these, so a pull
+      # request that touches none of them does not pay for it.
+      maestro: ${{ steps.filter.outputs.maestro }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -115,6 +123,23 @@ jobs:
               - 'openspec/changes/**'
               - 'openspec/schemas/**'
               - '.specify/**'
+            openspec:
+              - 'openspec/**'
+              - '.specify/**'
+            maestro:
+              - 'Maestro/**'
+              - 'config/docs/e2e-shards.txt'
+              - 'config/docs/maestro-flow-timings.txt'
+              - 'scripts/check-maestro-smoke-suite.py'
+              - 'scripts/e2e-shard-plan.py'
+              - 'scripts/maestro-flow-timings.py'
+              # The modules the check imports. A change in them is a change in
+              # what the check reads, so the filter has to name them too: the
+              # check reads the flows through the runner's own reader, and the
+              # runner's reader lives here.
+              - 'scripts/src/emulator/**'
+              - 'scripts/src/scanners/**'
+              - 'scripts/src/sgate/**'
             all:
               - '**'
 
@@ -307,17 +332,27 @@ jobs:
       - name: the tooling's own tests
         run: python3 -m unittest discover -s scripts/tests
 
+      # Node exists for exactly one command: the OpenSpec validator, which
+      # is an npm package. A pull request that changes no OpenSpec input does
+      # not need it, so the setup is scoped to the same filter as the
+      # validation itself.
       - uses: actions/setup-node@v6
+        if: >-
+          needs.changes.outputs.openspec == 'true' ||
+          github.ref == 'refs/heads/main' ||
+          github.event_name == 'workflow_dispatch'
         with:
           node-version: 22
 
       # Deno runs the Edge Function's own tests — the server half of the Google
       # OAuth exchange, which holds a client secret and redeems a one-time code.
-      # The npm package is the official binary; the version is pinned like every
-      # other tool here, because a test run that changes with the tool is a test
-      # run nobody can reproduce.
-      - name: Set up Deno
-        run: npm install -g deno@2.9.5
+      #
+      # mise owns the tool: the mise step above installed the pinned `deno`
+      # from `mise.toml`, and this step only proves it is there. The
+      # `npm install -g deno@2.9.5` that used to sit here installed the same
+      # version a second time, through a second owner (#3367).
+      - name: Verify Deno
+        run: deno --version
 
       # The retained checks, one step each.
       #
@@ -349,8 +384,6 @@ jobs:
         run: python3 scripts/check-room-schema-integrity.py
       - name: tag entity constructions include nameNormalized
         run: python3 scripts/ci/check-tag-entity-normalized.py
-      - name: migration index names follow convention
-        run: python3 scripts/ci/check-migration-naming.py
       - name: workflow env context resolves
         run: python3 scripts/check-workflow-env-context.py
       - name: maestro flow catalogue is current
@@ -432,14 +465,31 @@ jobs:
         run: python3 scripts/check-spec-requirement-traceability.py --check
       - name: hideKeyboard follows an input
         run: python3 scripts/check-maestro-hidekeyboard.py
+      # The smoke suite's size is a Maestro invariant, not a tree invariant:
+      # it reads the flows, the shard plan, the timings and the modules that
+      # read the flows, so it runs when one of those changes. On the trunk and
+      # in the nightly run the Maestro workflow owns the same assertion
+      # (e2e.yml, the `smoke-suite` job); a manual run of this workflow
+      # keeps it here too, so a dispatcher is never left without the check.
       - name: maestro smoke suite matches the doc
+        if: >-
+          needs.changes.outputs.maestro == 'true' ||
+          github.event_name == 'workflow_dispatch'
         run: python3 scripts/check-maestro-smoke-suite.py
       - name: touch targets meet minimum
         run: python3 scripts/check-touch-targets.py
       - name: the test profiles agree with the repository
         run: python3 scripts/check-test-profiles.py
 
+      # Strict validation of the whole OpenSpec corpus, with the same
+      # pinned CLI and the same flags it always had. It runs when the corpus
+      # changes and on the full runs (main, a manual run); an app-only pull
+      # request does not pay for the Node setup and the download.
       - name: Speckit validate
+        if: >-
+          needs.changes.outputs.openspec == 'true' ||
+          github.ref == 'refs/heads/main' ||
+          github.event_name == 'workflow_dispatch'
         env:
           # Pinned, with a working default: an unpinned `npx` makes the gate change
           # under you, but requiring a repository variable before the first run

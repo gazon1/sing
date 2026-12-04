@@ -478,7 +478,9 @@ The `smoke` tag marks the suite a pull request runs. The tag is the
 selection, not a directory: every flow that declares `smoke` is in the suite,
 wherever the flow lives. `scripts/src/emulator/maestro/_flow.py` reads the
 tag, `scripts/ci/check-maestro-results.py` measures the same set, and
-`scripts/check-maestro-smoke-suite.py` holds this number to the tag.
+`scripts/check-maestro-smoke-suite.py` holds this number to the tag. The last
+one is not a static gate: it runs when the Maestro corpus changes, and on the
+nightly Maestro run (`e2e.yml`, the `smoke-suite` job).
 
 Current smoke flows (30):
 
