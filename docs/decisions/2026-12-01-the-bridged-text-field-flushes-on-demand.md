@@ -158,9 +158,12 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   (`flushDraft()`/back) and disposal are different: the user asked, or disposal is the
   last chance the edit has, so both try again. `flushDraft()` returns the write
   outcome; UI back navigates only on success.
-  "The same value" means the same *edit*, not the same text: the task detail counts the
-  edits the person made, so words typed again after a refusal are a new edit and are
-  written, while the refused edit of those words is not tried again.
+  "The same value" means the same *edit*, not the same text: the count of the edits
+  the person made is part of what identifies a write, so words typed again after a
+  refusal are a new edit and are written, while the refused edit of those words is not
+  tried again. The count lives where the text lives: the task detail keeps it in the
+  slot that owns the write, the project detail keeps it in the draft state that owns
+  the text.
 - **The screen says which fields take part in its submit.** The attachment annotation
   edits its offsets only while the note is created, and shows the quoted words only
   while it is created. A submit therefore flushes the fields that take part in it:
@@ -189,6 +192,13 @@ between the field, the draft and the repository.
 - **Who is responsible for the write completing.** The writer's scope. The ViewModel
   starts the write and remembers it; the writer owns it; only the writer's scope can
   cancel it.
+- **The draft counts the edits the person made.** The count of the replacements — the
+  revision of the name and of the description — says how often the text was rewritten
+  from outside; the count of the edits says how often the person touched the field. A
+  write is identified by the edit it carries, so the same text typed again after a
+  refused write is a new edit, and it is written. The count travels with the values of
+  a write, so the debounce — which drops a value it has already seen — does not fold
+  the new edit into the refused one.
 
 ## Consequences
 
@@ -235,6 +245,8 @@ between the field, the draft and the repository.
 - A refused write is reported once and is not reported as a saved draft. The debounce
   does not try the same value again; the explicit save and the disposal do. A value the
   person typed again after the refusal is a new edit, and the debounce writes it.
+  `a new edit of a refused value is written` pins it for the project detail, and
+  `a value the person types again after a refusal is written` for the task detail.
 - Project writes going through `UpdateProjectUseCase` can be coordinated by an
   app-scoped `ProjectWriteCoordinator` (per-project lock). The coordinator
   serializes writes; it does not stale-drop a write on a generation barrier,

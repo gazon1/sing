@@ -284,7 +284,10 @@ one record of the write it started. Four rules hold that together:
   has. The debounce does *not* try a refused value again — the user was told, and a
   second attempt would only tell them twice. "The same value" means the same *edit*,
   not the same text: words typed again after a refusal are a new edit, and they are
-  written.
+  written. The count of the edits lives where the text lives — the task detail keeps
+  it in the slot that owns the write, the project detail in the draft state that owns
+  the text — and it travels with the values of a write, so a debounce that drops a
+  value it has already seen does not fold the new edit into the old one.
 - **Several observers may watch one write.** The navigation that awaits it, the disposal
   that ignores it, and the debounce that wakes up afterwards are three observers of the
   same write, not three writers. The record is what tells them apart.
