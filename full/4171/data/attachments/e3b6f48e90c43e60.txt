@@ -1,0 +1,665 @@
+Printing with useUnmergedTree = 'true'
+Node #33116 at (l=0.0, t=0.0, r=1024.0, b=768.0)px
+ |-Node #33117 at (l=0.0, t=0.0, r=1024.0, b=768.0)px
+   BackgroundColor = 'Color(0.99607843, 0.96862745, 1.0, 1.0, sRGB IEC61966-2.1)'
+   IsContainer = 'true'
+   Shape = 'RectangleShape'
+    |-Node #33124 at (l=0.0, t=0.0, r=1024.0, b=768.0)px
+    | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    | IsContainer = 'true'
+    | Shape = 'RectangleShape'
+    |  |-Node #33306 at (l=0.0, t=48.0, r=1024.0, b=768.0)px
+    |  |  |-Node #33308 at (l=0.0, t=48.0, r=1024.0, b=768.0)px
+    |  |     |-Node #33309 at (l=0.0, t=48.0, r=1024.0, b=768.0)px
+    |  |       BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |       IsContainer = 'true'
+    |  |       Shape = 'RectangleShape'
+    |  |        |-Node #33327 at (l=0.0, t=112.0, r=80.0, b=768.0)px, Tag: 'settings_nav_rail_scroll'
+    |  |        | IsTraversalGroup = 'true'
+    |  |        | Shape = 'androidx.compose.foundation.VerticalScrollableClipShape@156250e7'
+    |  |        | VerticalScrollAxisRange = 'ScrollAxisRange(value=218.0, maxValue=706.0, reverseScrolling=false)'
+    |  |        | Actions = [ScrollBy, ScrollByOffset]
+    |  |        |  |-Node #33328 at (l=8.0, t=-94.0, r=72.0, b=-67.0)px, Tag: 'settings_group_appearance'
+    |  |        |  | Text = '[Appearance]'
+    |  |        |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33329 at (l=0.0, t=-63.0, r=66.0, b=26.0)px, Tag: 'settings_tab_interface'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33330 at (l=9.0, t=-51.0, r=57.0, b=-3.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33331 at (l=21.0, t=-39.0, r=45.0, b=-15.0)px
+    |  |        |  |  |    ContentDescription = '[Interface]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33332 at (l=8.0, t=1.0, r=58.0, b=14.0)px
+    |  |        |  |    Text = '[Interface]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33333 at (l=8.0, t=30.0, r=72.0, b=57.0)px, Tag: 'settings_group_productivity'
+    |  |        |  | Text = '[Productivity]'
+    |  |        |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33334 at (l=0.0, t=61.0, r=64.0, b=150.0)px, Tag: 'settings_tab_agenda'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33335 at (l=8.0, t=73.0, r=56.0, b=121.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33336 at (l=20.0, t=85.0, r=44.0, b=109.0)px
+    |  |        |  |  |    ContentDescription = '[Agenda]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33337 at (l=11.0, t=125.0, r=53.0, b=138.0)px
+    |  |        |  |    Text = '[Agenda]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33338 at (l=0.0, t=150.0, r=80.0, b=253.0)px, Tag: 'settings_tab_workschedule'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33339 at (l=16.0, t=162.0, r=64.0, b=210.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33340 at (l=28.0, t=174.0, r=52.0, b=198.0)px
+    |  |        |  |  |    ContentDescription = '[Work Schedule]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33341 at (l=8.0, t=214.0, r=72.0, b=241.0)px
+    |  |        |  |    Text = '[Work Schedule]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33342 at (l=0.0, t=253.0, r=64.0, b=342.0)px, Tag: 'settings_tab_tasks'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33343 at (l=8.0, t=265.0, r=56.0, b=313.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33344 at (l=20.0, t=277.0, r=44.0, b=301.0)px
+    |  |        |  |  |    ContentDescription = '[Tasks]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33345 at (l=17.0, t=317.0, r=47.0, b=330.0)px
+    |  |        |  |    Text = '[Tasks]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33346 at (l=8.0, t=346.0, r=72.0, b=373.0)px, Tag: 'settings_group_notifications'
+    |  |        |  | Text = '[Notifications]'
+    |  |        |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33347 at (l=0.0, t=377.0, r=80.0, b=480.0)px, Tag: 'settings_tab_notifications'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33348 at (l=16.0, t=389.0, r=64.0, b=437.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33349 at (l=28.0, t=401.0, r=52.0, b=425.0)px
+    |  |        |  |  |    ContentDescription = '[Notifications]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33350 at (l=8.0, t=441.0, r=72.0, b=468.0)px
+    |  |        |  |    Text = '[Notifications]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33351 at (l=8.0, t=484.0, r=35.0, b=497.0)px, Tag: 'settings_group_data'
+    |  |        |  | Text = '[Data]'
+    |  |        |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33352 at (l=0.0, t=501.0, r=64.0, b=590.0)px, Tag: 'settings_tab_files'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33353 at (l=8.0, t=513.0, r=56.0, b=561.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33354 at (l=20.0, t=525.0, r=44.0, b=549.0)px
+    |  |        |  |  |    ContentDescription = '[Files]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33355 at (l=20.0, t=565.0, r=45.0, b=578.0)px
+    |  |        |  |    Text = '[Files]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33356 at (l=0.0, t=590.0, r=64.0, b=679.0)px, Tag: 'settings_tab_backup'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33357 at (l=8.0, t=602.0, r=56.0, b=650.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33358 at (l=20.0, t=614.0, r=44.0, b=638.0)px
+    |  |        |  |  |    ContentDescription = '[Backup]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33359 at (l=12.0, t=654.0, r=53.0, b=667.0)px
+    |  |        |  |    Text = '[Backup]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33360 at (l=0.0, t=679.0, r=64.0, b=768.0)px, Tag: 'settings_tab_sync'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'true'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33361 at (l=8.0, t=691.0, r=56.0, b=739.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.27450982, 0.4392157, 0.61960787, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33362 at (l=20.0, t=703.0, r=44.0, b=727.0)px
+    |  |        |  |  |    ContentDescription = '[Sync]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33363 at (l=19.0, t=743.0, r=46.0, b=756.0)px
+    |  |        |  |    Text = '[Sync]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33364 at (l=0.0, t=768.0, r=66.0, b=857.0)px, Tag: 'settings_tab_calendar'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33365 at (l=9.0, t=780.0, r=57.0, b=828.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33366 at (l=21.0, t=792.0, r=45.0, b=816.0)px
+    |  |        |  |  |    ContentDescription = '[Calendar]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33367 at (l=8.0, t=832.0, r=58.0, b=845.0)px
+    |  |        |  |    Text = '[Calendar]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33368 at (l=0.0, t=857.0, r=64.0, b=946.0)px, Tag: 'settings_tab_tags'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33369 at (l=8.0, t=869.0, r=56.0, b=917.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33370 at (l=20.0, t=881.0, r=44.0, b=905.0)px
+    |  |        |  |  |    ContentDescription = '[Tags]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33371 at (l=20.0, t=921.0, r=45.0, b=934.0)px
+    |  |        |  |    Text = '[Tags]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33372 at (l=0.0, t=946.0, r=78.0, b=1035.0)px, Tag: 'settings_tab_taggroups'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33373 at (l=15.0, t=958.0, r=63.0, b=1006.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33374 at (l=27.0, t=970.0, r=51.0, b=994.0)px
+    |  |        |  |  |    ContentDescription = '[Tag Groups]'
+    |  |        |  |  |    Role = 'Image'
+    |  |        |  |  |-Node #33375 at (l=8.0, t=1010.0, r=70.0, b=1023.0)px
+    |  |        |  |    Text = '[Tag Groups]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33376 at (l=8.0, t=1039.0, r=72.0, b=1066.0)px, Tag: 'settings_group_ai_account'
+    |  |        |  | Text = '[AI & Account]'
+    |  |        |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33377 at (l=0.0, t=1070.0, r=76.0, b=1159.0)px, Tag: 'settings_tab_aiprovider'
+    |  |        |  | Focused = 'false'
+    |  |        |  | Role = 'Tab'
+    |  |        |  | Selected = 'false'
+    |  |        |  | Actions = [OnClick, RequestFocus]
+    |  |        |  | MergeDescendants = 'true'
+    |  |        |  |  |-Node #33378 at (l=14.0, t=1082.0, r=62.0, b=1130.0)px
+    |  |        |  |  | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |  |-Node #33379 at (l=26.0, t=1094.0, r=50.0, b=1118.0)px
+    |  |        |  |  |  | ContentDescription = '[AI Provider]'
+    |  |        |  |  |  | Role = 'Image'
+    |  |        |  |  |  |-Node #33380 at (l=56.0, t=1080.0, r=64.0, b=1088.0)px
+    |  |        |  |  |    BackgroundColor = 'Color(0.61960787, 0.61960787, 0.61960787, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  |    Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |-Node #33381 at (l=8.0, t=1134.0, r=68.0, b=1147.0)px
+    |  |        |  |    Text = '[AI Provider]'
+    |  |        |  |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33382 at (l=0.0, t=1159.0, r=64.0, b=1248.0)px, Tag: 'settings_tab_account'
+    |  |        |    Focused = 'false'
+    |  |        |    Role = 'Tab'
+    |  |        |    Selected = 'false'
+    |  |        |    Actions = [OnClick, RequestFocus]
+    |  |        |    MergeDescendants = 'true'
+    |  |        |     |-Node #33383 at (l=8.0, t=1171.0, r=56.0, b=1219.0)px
+    |  |        |     | BackgroundColor = 'Color(0.972549, 0.9764706, 1.0, 1.0, sRGB IEC61966-2.1)'
+    |  |        |     | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |     |  |-Node #33384 at (l=20.0, t=1183.0, r=44.0, b=1207.0)px
+    |  |        |     |    ContentDescription = '[Account]'
+    |  |        |     |    Role = 'Image'
+    |  |        |     |-Node #33385 at (l=10.0, t=1223.0, r=55.0, b=1236.0)px
+    |  |        |       Text = '[Account]'
+    |  |        |       Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |-Node #33497 at (l=97.0, t=128.0, r=1008.0, b=670.0)px, Tag: 'settings_content_sync'
+    |  |        | IsTraversalGroup = 'true'
+    |  |        | Shape = 'androidx.compose.foundation.VerticalScrollableClipShape@156250e7'
+    |  |        | VerticalScrollAxisRange = 'ScrollAxisRange(value=0.0, maxValue=0.0, reverseScrolling=false)'
+    |  |        | Actions = [ScrollBy, ScrollByOffset]
+    |  |        |  |-Node #33498 at (l=97.0, t=128.0, r=1008.0, b=227.0)px
+    |  |        |  | BackgroundColor = 'Color(0.8156863, 0.81960785, 0.84313726, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  | IsContainer = 'true'
+    |  |        |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 12.0.dp), topEnd = CornerSize(size = 12.0.dp), bottomEnd = CornerSize(size = 12.0.dp), bottomStart = CornerSize(size = 12.0.dp))'
+    |  |        |  |  |-Node #33501 at (l=113.0, t=144.0, r=158.0, b=160.0)px
+    |  |        |  |  | Text = '[Status]'
+    |  |        |  |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |  |-Node #33502 at (l=113.0, t=168.0, r=992.0, b=211.0)px, Tag: 'sync_now_row'
+    |  |        |  |    Focused = 'false'
+    |  |        |  |    Role = 'Button'
+    |  |        |  |    Actions = [OnClick, RequestFocus]
+    |  |        |  |    MergeDescendants = 'true'
+    |  |        |  |     |-Node #33504 at (l=113.0, t=180.0, r=190.0, b=199.0)px
+    |  |        |  |     | Text = '[Sync now]'
+    |  |        |  |     | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |     |-Node #33505 at (l=966.0, t=182.0, r=992.0, b=198.0)px
+    |  |        |  |       Text = '[Idle]'
+    |  |        |  |       Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33506 at (l=97.0, t=243.0, r=1008.0, b=421.0)px
+    |  |        |  | BackgroundColor = 'Color(0.8156863, 0.81960785, 0.84313726, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  | IsContainer = 'true'
+    |  |        |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 12.0.dp), topEnd = CornerSize(size = 12.0.dp), bottomEnd = CornerSize(size = 12.0.dp), bottomStart = CornerSize(size = 12.0.dp))'
+    |  |        |  |  |-Node #33509 at (l=113.0, t=259.0, r=223.0, b=275.0)px
+    |  |        |  |  | Text = '[Automatic Sync]'
+    |  |        |  |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |  |-Node #33510 at (l=113.0, t=283.0, r=992.0, b=340.0)px, Tag: 'sync_auto_sync_switch'
+    |  |        |  |  | Focused = 'false'
+    |  |        |  |  | Role = 'Button'
+    |  |        |  |  | Actions = [OnClick, RequestFocus]
+    |  |        |  |  | MergeDescendants = 'true'
+    |  |        |  |  |  |-Node #33512 at (l=113.0, t=295.0, r=266.0, b=314.0)px
+    |  |        |  |  |  | Text = '[Sync automatically]'
+    |  |        |  |  |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |  |  |-Node #33513 at (l=113.0, t=314.0, r=280.0, b=328.0)px
+    |  |        |  |  |  | Text = '[Run a sync cycle on a timer]'
+    |  |        |  |  |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |  |  |-Node #33514 at (l=940.0, t=296.0, r=992.0, b=328.0)px
+    |  |        |  |  |    BackgroundColor = 'Color(0.8156863, 0.81960785, 0.84313726, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  |    Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |     |-Node #33515 at (l=948.0, t=304.0, r=964.0, b=320.0)px
+    |  |        |  |  |       BackgroundColor = 'Color(0.30588236, 0.3254902, 0.3529412, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |  |       Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |  |-Node #33516 at (l=113.0, t=348.0, r=992.0, b=405.0)px, Tag: 'sync_interval_row'
+    |  |        |  |    Focused = 'true'
+    |  |        |  |    Role = 'Button'
+    |  |        |  |    Actions = [OnClick, RequestFocus]
+    |  |        |  |    MergeDescendants = 'true'
+    |  |        |  |     |-Node #33518 at (l=113.0, t=360.0, r=175.0, b=379.0)px
+    |  |        |  |     | Text = '[Interval]'
+    |  |        |  |     | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |     |-Node #33519 at (l=113.0, t=379.0, r=332.0, b=393.0)px
+    |  |        |  |     | Text = '[Turn on automatic sync to apply this]'
+    |  |        |  |     | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |     |-Node #33520 at (l=969.0, t=369.0, r=992.0, b=385.0)px
+    |  |        |  |       Text = '[1 h]'
+    |  |        |  |       Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |-Node #33521 at (l=97.0, t=437.0, r=1008.0, b=550.0)px
+    |  |        |  | BackgroundColor = 'Color(0.8156863, 0.81960785, 0.84313726, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  | IsContainer = 'true'
+    |  |        |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 12.0.dp), topEnd = CornerSize(size = 12.0.dp), bottomEnd = CornerSize(size = 12.0.dp), bottomStart = CornerSize(size = 12.0.dp))'
+    |  |        |  |  |-Node #33524 at (l=113.0, t=453.0, r=203.0, b=469.0)px
+    |  |        |  |  | Text = '[Attachments]'
+    |  |        |  |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |  |-Node #33525 at (l=113.0, t=477.0, r=992.0, b=534.0)px, Tag: 'sync_attachments_switch'
+    |  |        |  |     |-Node #33527 at (l=113.0, t=489.0, r=258.0, b=508.0)px
+    |  |        |  |     | Text = '[Sync attachments]'
+    |  |        |  |     | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |     |-Node #33528 at (l=113.0, t=508.0, r=472.0, b=522.0)px
+    |  |        |  |     | Text = '[Not yet supported: the server has no attachment transport.]'
+    |  |        |  |     | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |  |     |-Node #33529 at (l=940.0, t=490.0, r=992.0, b=522.0)px
+    |  |        |  |       BackgroundColor = 'Color(0.9529412, 0.95686275, 0.98039216, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |       Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |        |-Node #33530 at (l=948.0, t=498.0, r=964.0, b=514.0)px
+    |  |        |  |          BackgroundColor = 'Color(0.62352943, 0.6313726, 0.6509804, 1.0, sRGB IEC61966-2.1)'
+    |  |        |  |          Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  |        |  |-Node #33531 at (l=97.0, t=566.0, r=1008.0, b=670.0)px
+    |  |        |    BackgroundColor = 'Color(0.8156863, 0.81960785, 0.84313726, 1.0, sRGB IEC61966-2.1)'
+    |  |        |    IsContainer = 'true'
+    |  |        |    Shape = 'RoundedCornerShape(topStart = CornerSize(size = 12.0.dp), topEnd = CornerSize(size = 12.0.dp), bottomEnd = CornerSize(size = 12.0.dp), bottomStart = CornerSize(size = 12.0.dp))'
+    |  |        |     |-Node #33534 at (l=113.0, t=582.0, r=195.0, b=598.0)px
+    |  |        |     | Text = '[Diagnostics]'
+    |  |        |     | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |     |-Node #33535 at (l=113.0, t=606.0, r=992.0, b=654.0)px, Tag: 'sync_test_connection_row'
+    |  |        |       Focused = 'false'
+    |  |        |       Role = 'Button'
+    |  |        |       Actions = [OnClick, RequestFocus]
+    |  |        |       MergeDescendants = 'true'
+    |  |        |        |-Node #33537 at (l=113.0, t=621.0, r=238.0, b=640.0)px
+    |  |        |          Text = '[Test connection]'
+    |  |        |          Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |        |-Node #33312 at (l=0.0, t=48.0, r=1024.0, b=112.0)px
+    |  |          IsTraversalGroup = 'true'
+    |  |           |-Node #33313 at (l=0.0, t=48.0, r=1024.0, b=112.0)px
+    |  |             Shape = 'RectangleShape'
+    |  |              |-Node #33315 at (l=16.0, t=66.0, r=107.0, b=94.0)px
+    |  |                 |-Node #33316 at (l=16.0, t=66.0, r=107.0, b=94.0)px
+    |  |                   Text = '[Settings]'
+    |  |                   Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |  |-Node #33230 at (l=4.0, t=4.0, r=44.0, b=44.0)px, Tag: 'nav_menu_button'
+    |  | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+    |  | Focused = 'false'
+    |  | Role = 'Button'
+    |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  | Actions = [OnClick, RequestFocus]
+    |  | MergeDescendants = 'true'
+    |  |  |-Node #33231 at (l=12.0, t=12.0, r=36.0, b=36.0)px
+    |  |    ContentDescription = '[Menu]'
+    |  |    Role = 'Image'
+    |  |-Node #33304 at (l=52.0, t=4.0, r=92.0, b=44.0)px, Tag: 'shell_back_button'
+    |  | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+    |  | Focused = 'false'
+    |  | Role = 'Button'
+    |  | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+    |  | Actions = [OnClick, RequestFocus]
+    |  | MergeDescendants = 'true'
+    |  |  |-Node #33305 at (l=60.0, t=12.0, r=84.0, b=36.0)px
+    |  |    ContentDescription = '[Back]'
+    |  |    Role = 'Image'
+    |  |-Node #33232 at (l=96.0, t=6.0, r=1024.0, b=42.0)px
+    |    BackgroundColor = 'Color(0.93333334, 0.94509804, 0.9764706, 1.0, sRGB IEC61966-2.1)'
+    |    IsContainer = 'true'
+    |    Shape = 'RectangleShape'
+    |     |-Node #33233 at (l=96.0, t=6.0, r=1024.0, b=42.0)px
+    |       HorizontalScrollAxisRange = 'ScrollAxisRange(value=0.0, maxValue=0.0, reverseScrolling=false)'
+    |       IsTraversalGroup = 'true'
+    |       Shape = 'androidx.compose.foundation.HorizontalScrollableClipShape@1c082a9'
+    |       Actions = [ScrollBy, ScrollByOffset]
+    |        |-Node #33234 at (l=100.0, t=10.0, r=148.0, b=38.0)px
+    |        | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+    |        | Focused = 'false'
+    |        | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 4.0.dp), topEnd = CornerSize(size = 4.0.dp), bottomEnd = CornerSize(size = 4.0.dp), bottomStart = CornerSize(size = 4.0.dp))'
+    |        | Actions = [OnClick, RequestFocus]
+    |        | MergeDescendants = 'true'
+    |        |  |-Node #33235 at (l=112.0, t=16.0, r=136.0, b=32.0)px
+    |        |    Text = '[File]'
+    |        |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |        |-Node #33236 at (l=148.0, t=10.0, r=200.0, b=38.0)px
+    |        | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+    |        | Focused = 'false'
+    |        | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 4.0.dp), topEnd = CornerSize(size = 4.0.dp), bottomEnd = CornerSize(size = 4.0.dp), bottomStart = CornerSize(size = 4.0.dp))'
+    |        | Actions = [OnClick, RequestFocus]
+    |        | MergeDescendants = 'true'
+    |        |  |-Node #33237 at (l=160.0, t=16.0, r=188.0, b=32.0)px
+    |        |    Text = '[Edit]'
+    |        |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |        |-Node #33238 at (l=200.0, t=10.0, r=266.0, b=38.0)px
+    |        | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+    |        | Focused = 'false'
+    |        | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 4.0.dp), topEnd = CornerSize(size = 4.0.dp), bottomEnd = CornerSize(size = 4.0.dp), bottomStart = CornerSize(size = 4.0.dp))'
+    |        | Actions = [OnClick, RequestFocus]
+    |        | MergeDescendants = 'true'
+    |        |  |-Node #33239 at (l=212.0, t=16.0, r=254.0, b=32.0)px
+    |        |    Text = '[Agent]'
+    |        |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |        |-Node #33240 at (l=266.0, t=10.0, r=324.0, b=38.0)px
+    |        | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+    |        | Focused = 'false'
+    |        | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 4.0.dp), topEnd = CornerSize(size = 4.0.dp), bottomEnd = CornerSize(size = 4.0.dp), bottomStart = CornerSize(size = 4.0.dp))'
+    |        | Actions = [OnClick, RequestFocus]
+    |        | MergeDescendants = 'true'
+    |        |  |-Node #33241 at (l=278.0, t=16.0, r=312.0, b=32.0)px
+    |        |    Text = '[View]'
+    |        |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |        |-Node #33242 at (l=324.0, t=10.0, r=380.0, b=38.0)px
+    |          BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+    |          Focused = 'false'
+    |          Shape = 'RoundedCornerShape(topStart = CornerSize(size = 4.0.dp), topEnd = CornerSize(size = 4.0.dp), bottomEnd = CornerSize(size = 4.0.dp), bottomStart = CornerSize(size = 4.0.dp))'
+    |          Actions = [OnClick, RequestFocus]
+    |          MergeDescendants = 'true'
+    |           |-Node #33243 at (l=336.0, t=16.0, r=368.0, b=32.0)px
+    |             Text = '[Help]'
+    |             Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+    |-Node #33127 at (l=-1024.0, t=0.0, r=0.0, b=768.0)px
+      PaneTitle = 'Navigation menu'
+       |-Node #33128 at (l=-1024.0, t=0.0, r=0.0, b=768.0)px, Tag: 'desktop_drawer'
+         BackgroundColor = 'Color(0.9490196, 0.9529412, 0.98039216, 1.0, sRGB IEC61966-2.1)'
+         IsContainer = 'true'
+         Shape = 'RoundedCornerShape(topStart = CornerSize(size = 0.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 0.0.dp))'
+          |-Node #33129 at (l=-1024.0, t=0.0, r=0.0, b=768.0)px
+             |-Node #33130 at (l=-1024.0, t=0.0, r=0.0, b=768.0)px
+               IsTraversalGroup = 'true'
+               Shape = 'androidx.compose.foundation.VerticalScrollableClipShape@156250e7'
+               VerticalScrollAxisRange = 'ScrollAxisRange(value=15.0, maxValue=264.0, reverseScrolling=false)'
+               Actions = [ScrollBy, ScrollByOffset]
+                |-Node #33131 at (l=-1008.0, t=-3.0, r=-943.0, b=11.0)px
+                | Text = '[Navigation]'
+                | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33132 at (l=-1012.0, t=23.0, r=-12.0, b=79.0)px
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33134 at (l=-996.0, t=39.0, r=-972.0, b=63.0)px
+                |  | ContentDescription = '[Inbox]'
+                |  | Role = 'Image'
+                |  |-Node #33137 at (l=-960.0, t=39.0, r=-916.0, b=63.0)px
+                |    Text = '[Inbox]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33138 at (l=-1012.0, t=79.0, r=-12.0, b=135.0)px
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33140 at (l=-996.0, t=95.0, r=-972.0, b=119.0)px
+                |  | ContentDescription = '[Today]'
+                |  | Role = 'Image'
+                |  |-Node #33143 at (l=-960.0, t=95.0, r=-913.0, b=119.0)px
+                |    Text = '[Today]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33144 at (l=-1012.0, t=135.0, r=-12.0, b=191.0)px
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33146 at (l=-996.0, t=151.0, r=-972.0, b=175.0)px
+                |  | ContentDescription = '[Upcoming]'
+                |  | Role = 'Image'
+                |  |-Node #33149 at (l=-960.0, t=151.0, r=-879.0, b=175.0)px
+                |    Text = '[Upcoming]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33150 at (l=-1012.0, t=191.0, r=-12.0, b=247.0)px
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33152 at (l=-996.0, t=207.0, r=-972.0, b=231.0)px
+                |  | ContentDescription = '[Calendar]'
+                |  | Role = 'Image'
+                |  |-Node #33155 at (l=-960.0, t=207.0, r=-888.0, b=231.0)px
+                |    Text = '[Calendar]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33157 at (l=-1012.0, t=264.0, r=-12.0, b=320.0)px, Tag: 'menu_statistics'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33159 at (l=-996.0, t=280.0, r=-972.0, b=304.0)px
+                |  | ContentDescription = '[Statistics]'
+                |  | Role = 'Image'
+                |  |-Node #33162 at (l=-960.0, t=280.0, r=-886.0, b=304.0)px
+                |    Text = '[Statistics]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33163 at (l=-1012.0, t=320.0, r=-12.0, b=376.0)px, Tag: 'menu_notes'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33165 at (l=-996.0, t=336.0, r=-972.0, b=360.0)px
+                |  | ContentDescription = '[Notes]'
+                |  | Role = 'Image'
+                |  |-Node #33168 at (l=-960.0, t=336.0, r=-913.0, b=360.0)px
+                |    Text = '[Notes]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33169 at (l=-1012.0, t=376.0, r=-12.0, b=432.0)px, Tag: 'menu_aichat'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33171 at (l=-996.0, t=392.0, r=-972.0, b=416.0)px
+                |  | ContentDescription = '[AI Chat]'
+                |  | Role = 'Image'
+                |  |-Node #33174 at (l=-960.0, t=392.0, r=-901.0, b=416.0)px
+                |    Text = '[AI Chat]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33175 at (l=-1012.0, t=432.0, r=-12.0, b=488.0)px, Tag: 'menu_proposals'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33177 at (l=-996.0, t=448.0, r=-972.0, b=472.0)px
+                |  | ContentDescription = '[Proposals]'
+                |  | Role = 'Image'
+                |  |-Node #33180 at (l=-960.0, t=448.0, r=-883.0, b=472.0)px
+                |    Text = '[Proposals]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33181 at (l=-1012.0, t=488.0, r=-12.0, b=544.0)px, Tag: 'menu_search'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33183 at (l=-996.0, t=504.0, r=-972.0, b=528.0)px
+                |  | ContentDescription = '[Search]'
+                |  | Role = 'Image'
+                |  |-Node #33186 at (l=-960.0, t=504.0, r=-905.0, b=528.0)px
+                |    Text = '[Search]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33187 at (l=-1012.0, t=544.0, r=-12.0, b=600.0)px, Tag: 'menu_archive'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33189 at (l=-996.0, t=560.0, r=-972.0, b=584.0)px
+                |  | ContentDescription = '[Archive]'
+                |  | Role = 'Image'
+                |  |-Node #33192 at (l=-960.0, t=560.0, r=-900.0, b=584.0)px
+                |    Text = '[Archive]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33193 at (l=-1012.0, t=600.0, r=-12.0, b=656.0)px, Tag: 'menu_pomodoro'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33195 at (l=-996.0, t=616.0, r=-972.0, b=640.0)px
+                |  | ContentDescription = '[Pomodoro]'
+                |  | Role = 'Image'
+                |  |-Node #33198 at (l=-960.0, t=616.0, r=-879.0, b=640.0)px
+                |    Text = '[Pomodoro]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33199 at (l=-1012.0, t=656.0, r=-12.0, b=712.0)px, Tag: 'menu_profiles'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33201 at (l=-996.0, t=672.0, r=-972.0, b=696.0)px
+                |  | ContentDescription = '[Profiles]'
+                |  | Role = 'Image'
+                |  |-Node #33204 at (l=-960.0, t=672.0, r=-901.0, b=696.0)px
+                |    Text = '[Profiles]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33205 at (l=-1012.0, t=712.0, r=-12.0, b=768.0)px, Tag: 'menu_settings'
+                | BackgroundColor = 'Color(0.38039216, 0.43137255, 0.49803922, 1.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'true'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33207 at (l=-996.0, t=728.0, r=-972.0, b=752.0)px
+                |  | ContentDescription = '[Settings]'
+                |  | Role = 'Image'
+                |  |-Node #33210 at (l=-960.0, t=728.0, r=-894.0, b=752.0)px
+                |    Text = '[Settings]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33211 at (l=-1012.0, t=768.0, r=-12.0, b=824.0)px, Tag: 'menu_ai_usage'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33213 at (l=-996.0, t=784.0, r=-972.0, b=808.0)px
+                |  | ContentDescription = '[AI Usage]'
+                |  | Role = 'Image'
+                |  |-Node #33216 at (l=-960.0, t=784.0, r=-889.0, b=808.0)px
+                |    Text = '[AI Usage]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33255 at (l=-1012.0, t=824.0, r=-12.0, b=880.0)px, Tag: 'menu_attach_account'
+                | BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                | Focused = 'false'
+                | Role = 'Tab'
+                | Selected = 'false'
+                | Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                | Actions = [OnClick, RequestFocus]
+                | MergeDescendants = 'true'
+                |  |-Node #33257 at (l=-996.0, t=840.0, r=-972.0, b=864.0)px
+                |  | ContentDescription = '[Attach Account]'
+                |  | Role = 'Image'
+                |  |-Node #33260 at (l=-960.0, t=840.0, r=-838.0, b=864.0)px
+                |    Text = '[Attach Account]'
+                |    Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |-Node #33218 at (l=-1008.0, t=905.0, r=-16.0, b=953.0)px, Tag: 'menu_projects_header'
+                |  |-Node #33219 at (l=-1008.0, t=922.0, r=-960.0, b=936.0)px
+                |  | Text = '[Projects]'
+                |  | Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]
+                |  |-Node #33220 at (l=-956.0, t=909.0, r=-916.0, b=949.0)px, Tag: 'menu_projects_expand'
+                |    BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                |    Focused = 'false'
+                |    Role = 'Button'
+                |    Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                |    Actions = [OnClick, RequestFocus]
+                |    MergeDescendants = 'true'
+                |     |-Node #33221 at (l=-948.0, t=917.0, r=-924.0, b=941.0)px
+                |       ContentDescription = '[Expand projects]'
+                |       Role = 'Image'
+                |-Node #33222 at (l=-1012.0, t=961.0, r=-12.0, b=1017.0)px, Tag: 'menu_all_projects'
+                  BackgroundColor = 'Color(0.0, 0.0, 0.0, 0.0, sRGB IEC61966-2.1)'
+                  Focused = 'false'
+                  Role = 'Tab'
+                  Selected = 'false'
+                  Shape = 'RoundedCornerShape(topStart = CornerSize(size = 50.0%), topEnd = CornerSize(size = 50.0%), bottomEnd = CornerSize(size = 50.0%), bottomStart = CornerSize(size = 50.0%))'
+                  Actions = [OnClick, RequestFocus]
+                  MergeDescendants = 'true'
+                   |-Node #33224 at (l=-996.0, t=977.0, r=-972.0, b=1001.0)px
+                   | ContentDescription = '[All projects]'
+                   | Role = 'Image'
+                   |-Node #33227 at (l=-960.0, t=977.0, r=-871.0, b=1001.0)px
+                     Text = '[All projects]'
+                     Actions = [ClearTextSubstitution, GetTextLayoutResult, SetTextSubstitution, ShowTextSubstitution]

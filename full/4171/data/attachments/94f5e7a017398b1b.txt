@@ -1,0 +1,7 @@
++0.00s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++0.20s  openDrawer    OK    0.20s
++0.20s  awaitContentDescription(Settings)    OK    0.00s
++0.44s  awaitTag(settings_tab_sync)    OK    0.13s
++0.55s  awaitTag(sync_interval_row)    OK    0.05s
++0.55s  assertTagDisplayed(sync_interval_row)    OK    0.05s
++0.55s  awaitTag(sync_interval_row)    OK    0.00s
