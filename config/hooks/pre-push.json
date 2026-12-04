@@ -1,5 +1,5 @@
 {
-  "purpose": "What the pre-push hook judges, and what only CI judges. The hook is a fast local gate over the tree that is being pushed; CI is the authority over the whole tree. This file is the record of the difference — and scripts/check-hook-gates.py checks that the code still matches it, in both directions.",
+  "purpose": "What the pre-push hook judges, and what only CI judges. The hook is a fast local gate over the tree that is being pushed; CI is the authority over the whole tree. This file is the record of the difference.",
   "hook_scripts": {
     "declared_in": "scripts/src/sgate/commands/_registry.py",
     "declaration": "PRE_PUSH_STEPS in scripts/src/sgate/gatekit/pre_push.py, and PRE_PUSH_SCRIPTS derived from it in scripts/src/sgate/commands/_registry.py",

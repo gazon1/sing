@@ -237,7 +237,7 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
 | `maestro-evidence-<suite>-<shard>-<run_id>-<run_attempt>` | индекс доказательств шарда | человек |
 | `maestro-failures-<shard>-<run_id>-<run_attempt>` | скриншоты и логи Maestro при падении | человек |
 | `maestro-allure-results-<suite>-<run_id>-<run_attempt>` | результаты Allure из JUnit-отчётов шардов и манифест прогона | будущая публикация; человек |
-| `gate-junit-results-<run_id>-<run_attempt>` | JUnit XML гейтов | человек, `check-review-verdicts.py` |
+| `gate-junit-results-<run_id>-<run_attempt>` | JUnit XML гейтов | человек |
 
 Имя артефакта несёт `run_id` **и `run_attempt`**, а в E2E — ещё и шард: два шарда одной сюиты в
 одном прогоне это два артефакта, а не один, записанный дважды. `run_id` при повторном запуске
@@ -439,9 +439,9 @@ warn`): шаг с `always()` выполняется и тогда, когда о
 
 Исключение одно — пометка `# no-sgate:` в шапке, и она у тех скриптов, которые
 не импортируют `sgate` вовсе: спросить, откуда взялся пакет, нельзя,
-импортировав его. Проверяет правило `scripts/check-script-conventions.py`
-(находка R2.5) — и привязку **после** импорта он находит так же, как её
-отсутствие.
+импортировав его. Правило R2.5 (привязка **после** импорта — столько же
+нарушение, сколько её отсутствие) проверял `scripts/check-script-conventions.py`;
+теперь это читает ревьюер.
 
 ### BAN list
 
@@ -496,9 +496,8 @@ recompiles and re-executes; `--rerun-tasks` — только отладочна�
 ./gradlew :shared:jvmTest -PupdateGoldens=true   # переписывает сгенерированную часть TAGS.md
 ```
 
-`scripts/check-test-tags-catalog.py` делает ту же сверку за секунды, без JVM, —
-он и стоит в гейтах; полный прогон нужен, чтобы *переписать* файл, а не чтобы
-*узнать*, что он устарел.
+Полный прогон нужен, чтобы *переписать* файл, а не чтобы *узнать*, что он
+устарел: сверку делает `TestTagsCatalogJvmTest`, и он стоит в гейтах.
 
 Тесты пишутся в `shared/src/{jvmTest,commonTest}`, двойники — в `test/fakes/`
 (fake, не моки). Скилл

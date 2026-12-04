@@ -114,9 +114,9 @@ detekt:
     set -euo pipefail
     # Mirrors the `detekt` job (`.github/workflows/ci.yml`, step "Gradle
     # (detekt)"). The eight modules are the ones
-    # `config/hooks/pre-push.json` names, and the gate
-    # `scripts/check-hook-gates.py` compares that record with
-    # `.github/workflows/ci.yml` in both directions — NOT with this recipe:
+    # `config/hooks/pre-push.json` names. Nothing compares that record with
+    # the workflow any more — the gate that did is gone (#3350) — and nothing
+    # reads this recipe either:
     # nothing reads a `.just` file, so a module added here and not to the
     # workflow stays green. This recipe is a mirror, not a source of truth,
     # and it says so.

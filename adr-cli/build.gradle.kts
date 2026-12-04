@@ -214,11 +214,10 @@ dependencies {
 // generateDocs — write the "ADR tools" section of the agent skills (#526)
 //
 // This is a thin wrapper, and deliberately so. The rendering lives in
-// `scripts/render-adr-tools-section.py` because `scripts/check-skill-drift.py` has to
-// run the *same* rendering to compare, and the gate registry runs without a JVM. If
-// the task rendered the section itself, the writer and the checker would be two
-// implementations of one document — and the checker would be the one nobody notices
-// when they disagree, because it is the one that reports green.
+// `scripts/render-adr-tools-section.py` because it parses the Kotlin sources
+// without a JVM, and the documentation pipeline runs without one either. The task is
+// a wrapper so that the renderer stays the single implementation of the document:
+// a second writer would be a second thing to keep in step.
 val generateDocs by tasks.registering(Exec::class) {
     group = "documentation"
     description = "Regenerate the generated 'ADR tools' block in the agent skills."

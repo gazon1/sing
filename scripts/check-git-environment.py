@@ -127,7 +127,7 @@ import click
 # The sgate package lives in this checkout's own `scripts/src`, and the answer
 # this script takes from it — the list of the variables git exports to a hook —
 # is about this checkout. The bootstrap puts that root on the path before the
-# import, the way `scripts/check-hook-gates.py` does: an import that happens
+# import, the way every script that imports the package does: an import that happens
 # first is already bound to another tree's package under the same name.
 _scripts_src = str(pathlib.Path(__file__).resolve().parent / 'src')
 if _scripts_src not in sys.path:

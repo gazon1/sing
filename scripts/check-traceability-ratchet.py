@@ -2,7 +2,7 @@
 """check-traceability-ratchet.py — scenario coverage holes may shrink, never grow.
 
 ## Migration note
-Migrated 2026-10-17 from argparse to Click (R2.1 of check-script-conventions.py).
+Migrated 2026-10-17 from argparse to Click (R2.1 of the script conventions).
 Uses sgate.commands.base.CLEAN and VALIDATION_FAILURE for exit codes.
 
 Why this exists (2026-10-05): the scenario layer reached 19 specs, 34 claimed

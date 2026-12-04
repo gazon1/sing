@@ -86,34 +86,22 @@ Recorded on 2026-11-03T15:13:39Z — cpus=16, javaHome=/usr/lib/jvm/java-25-open
 | Gate: GitHub workflows are valid | 307 ms |
 | Gate: YAML is structurally valid | 4.0 s |
 | Gate: adr references are valid | 558 ms |
-| Gate: ci workflow shape is declared | 2.2 s |
 | Gate: coverage holes did not grow | 1.4 s |
-| Gate: coverage matrix current | 912 ms |
 | Gate: declared dependencies are used | 8.5 s |
-| Gate: detekt governance is consistent | 3.5 s |
 | Gate: doc dead refs | 1.6 s |
 | Gate: doc links | 573 ms |
-| Gate: gate registries agree | 300 ms |
-| Gate: gate registry is current | 710 ms |
-| Gate: git hooks path is per-worktree | 674 ms |
 | Gate: maestro flow catalogue is current | 880 ms |
 | Gate: maestro selectors valid | 809 ms |
 | Gate: pro licence boundary | 558 ms |
 | Gate: provenance | 2.0 s |
 | Gate: releases describe themselves | 839 ms |
 | Gate: room schema integrity | 752 ms |
-| Gate: scenario specs valid | 1.0 s |
-| Gate: script conventions | 682 ms |
 | Gate: settings read by a feature | 2.0 s |
 | Gate: supabase schema is self-consistent | 915 ms |
 | Gate: sync allowlist seed matches contract | 991 ms |
-| Gate: the published gate costs are current | 521 ms |
-| Gate: the shell registry is current | 512 ms |
-| Gate: the toolbox surface is declared once | 481 ms |
 | Gate: ui wait budgets are consistent | 1.3 s |
 | Gate: unwired surfaces | 26.1 s |
 | Gate: version catalog has no literals | 990 ms |
-| Gate: waiver references resolve | 1.3 s |
 | Gate: workflow env context resolves | 920 ms |
 | Gate: workflow steps keep their exit status | 1.1 s |
 
@@ -132,7 +120,7 @@ The uninstrumented `:shared:jvmTest` in the table above is a different run: the 
 
 The CI loop is the one that blocks merges, so it is priced too — 2026-10-28T19:07:23Z — https://github.com/gazon1/sing/actions/runs/40751424731.
 
-The record need not be the newest run: it is the run it names. It is stale when the workflow's jobs change: a job renamed, added or removed turns it into a price of a loop that no longer exists. It is not stale when `main` moves — a later run with the same jobs is another sample of the same loop, so re-recording it would move the numbers without making the page truer. A gate says so when it happens: `scripts/check-recorded-ci-jobs.py` names the recorded job the workflow no longer declares — a rename or a removal. An addition is not visible to it: a job the record does not name is indistinguishable from a job the run did not run.
+The record need not be the newest run: it is the run it names. It is stale when the workflow's jobs change: a job renamed, added or removed turns it into a price of a loop that no longer exists. It is not stale when `main` moves — a later run with the same jobs is another sample of the same loop, so re-recording it would move the numbers without making the page truer. Nothing on the page hides that: a recorded job the workflow no longer declares — a rename or a removal — makes the record a history of a loop that no longer runs. An addition is not visible to it: a job the record does not name is indistinguishable from a job the run did not run.
 
 | Job | Duration |
 |------|----------|

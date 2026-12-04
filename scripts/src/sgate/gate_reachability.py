@@ -4,8 +4,6 @@ The question this answers is "does this gate run?", and it is asked twice:
 
 - by `check-gate-wiring.py`, over every surface a gate may be named from — the
   shell registry, the workflows, `check.sh`, the `just` recipes;
-- by `scripts/check-gate-registries.py`, over the gate lines of the shell
-  registry alone, to tell a registered gate that runs from one that only exists.
 
 Both need the same three things: a scan that reads a surface without reading
 its prose, a resolution of `sgate <name>` to the script that command runs, and
@@ -182,8 +180,8 @@ def covered_scripts(
     mentions. The inference was a silent failure: renaming a line inside a
     wrapper dropped a gate from the covered set, and nothing failed, because a
     gate that is not known to run is a gate nobody looks for. The declaration
-    is checked against the wrapper's own member list by
-    `scripts/check-gate-registries.py`, so the two cannot disagree quietly.
+    is checked against the wrapper's own member list, so the two cannot
+    disagree quietly.
     """
     covered: set[str] = set()
     for _mode, _name, command in shell_gates:

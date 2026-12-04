@@ -52,9 +52,9 @@ What counts as a review
 
 The second place a verdict is written down
 ----------------------------------------
-`main` carries a second mechanism: `scripts/check-review-verdicts.py` wants a
-verdict **file** for every change under `openspec/changes/` — the record of
-what the review said about the change's contract.
+`main` carried a second mechanism: a verdict **file** for every change under
+`openspec/changes/` — the record of what the review said about the change's
+contract. That mechanism is gone; what is left is this check.
 
 The two verdicts have different scopes, and a gate that said they had to be
 equal would demand a state this repository does not have:
@@ -76,9 +76,9 @@ request, and a pointer that does not point at anything is a finding:
   that names **this** pull request — a contract that moves is re-issued, not
   re-read, and the re-issue names the pull request where the contract moved.
 
-The second half is what the check is for. `scripts/check-review-verdicts.py`
-catches a contract that moved and nobody re-issued the verdict; this one
-catches a verdict that was re-issued for the wrong pull request, and a
+The second half is what the check is for. A contract that moved and nobody
+re-issued the verdict was one thing; this one catches a verdict that was re-issued
+for the wrong pull request, and a
 verdict that points at a pull request that carries no such change.
 
 The format of a verdict file — its frontmatter, the two verdicts it may

@@ -38,16 +38,15 @@ import kotlinx.coroutines.flow.map
  *
  * The suppression carried no reason, so it switched the rule off for a whole
  * file over the one line that had been written in the codebase's own injectable
- * idiom. `scripts/check-suppression-intent.py` is what makes that shape
- * impossible to add back silently.
+ * idiom. The script that used to make that shape impossible to add back silently
+ * is gone (#3350); the reason is recorded here, which is what a reviewer reads.
  *
  * The prose here deliberately avoids spelling the rule id or the system-clock
  * expression. This comment has to *name* what was removed, and the rule matches
  * inside KDoc as readily as in code — a note explaining a removal re-registers
  * it, which is a gate that punishes writing things down. Recorded as a known
  * false positive on the rule rather than worked around here; see
- * `TestKDocIsNotASuppression` in `scripts/tests/test_check_suppression_intent.py`
- * for the same shape on the gate's side.
+ * the rule's own documentation for the same shape.
  */
 class SavedSearchRepositoryImpl(
     private val savedSearchDao: SavedSearchDao,

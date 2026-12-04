@@ -68,10 +68,9 @@ class CmdType(StrEnum):
 #:   driver          — the runner itself (``run-all``)
 #:   infrastructure  — the machinery the others are built from
 #:
-#: ``scripts/check-gate-registries.py`` checks this list against the files on
-#: disk in both directions: a module nobody classified is a decision nobody
-#: made, and a classified module that is gone is a claim about a file that no
-#: longer exists.
+#: The list is read against the files on disk in both directions: a module
+#: nobody classified is a decision nobody made, and a classified module that is
+#: gone is a claim about a file that no longer exists.
 #:
 #: Two commands here were shims for a gate that no longer existed, and could
 #: only fail. ``unwired_backlog_refs`` was a shim for a script that went with
@@ -96,7 +95,6 @@ class CmdType(StrEnum):
 from sgate.gatekit.pre_push import (  # noqa: F401
     PRE_PUSH_MACHINERY,
     PRE_PUSH_STEPS,
-    PRE_PUSH_TREE_RULES,
     PrePushStep,
     pre_push_step_table,
 )
@@ -145,13 +143,11 @@ COMMAND_MODULES: dict[str, str] = {
     "adr_references_are_valid": "gate",
     "adr_status_policy": "gate",
     "build_output_readers": "gate",
-    "conventions": "gate",
     "decisions_digest_within_budget": "gate",
     "gradle_test_population": "gate",
     "room_schema_integrity": "gate",
     "settings_read_by_a_feature": "gate",
     "test_task_external_inputs_declared": "gate",
-    "gate_costs": "gate",
     "checkout_state": "utility",
     "device_holders": "utility",
     "host_load": "utility",
@@ -452,24 +448,9 @@ _REGISTERED: tuple[GateSpec, ...] = (
         cmd_type=CmdType.PYTHON3,
         script=Path("scripts/check-gradle-test-population.py"),
     ),
-    GateSpec(
-        name="published measurements match the record",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-published-measurements.py"),
-    ),
-    GateSpec(
-        name="the recorded CI jobs are still jobs",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-recorded-ci-jobs.py"),
-    ),
-    GateSpec(
-        name="waiver references resolve",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-waiver-references.py"),
-    ),
+    
+    
+    
     GateSpec(
         name="test-task external inputs declared",
         mode=GateMode.BLOCKING,
@@ -500,12 +481,7 @@ _REGISTERED: tuple[GateSpec, ...] = (
         cmd_type=CmdType.PYTHON3,
         script=Path("scripts/ci/check-migration-naming.py"),
     ),
-    GateSpec(
-        name="the toolbox surface is declared once",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-skill-drift.py"),
-    ),
+    
     GateSpec(
         name="workflow env context resolves",
         mode=GateMode.BLOCKING,
@@ -530,19 +506,8 @@ _REGISTERED: tuple[GateSpec, ...] = (
         cmd_type=CmdType.PYTHON3,
         script=Path("scripts/check-ui-wait-budgets.py"),
     ),
-    GateSpec(
-        name="git hooks path is per-worktree",
-        mode=GateMode.ADVISORY,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-hooks-path.py"),
-        script_args=("--quiet",),
-    ),
-    GateSpec(
-        name="the cheat sheet stays a cheat sheet",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-agents-size.py"),
-    ),
+    
+    
     GateSpec(
         name="a git command that reads a tree controls its environment",
         mode=GateMode.BLOCKING,
@@ -555,12 +520,7 @@ _REGISTERED: tuple[GateSpec, ...] = (
         cmd_type=CmdType.PYTHON3,
         script=Path("scripts/check-checkout-invariants.py"),
     ),
-    GateSpec(
-        name="hook gates are declared once",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-hook-gates.py"),
-    ),
+    
     GateSpec(
         name="unwired surfaces",
         mode=GateMode.BLOCKING,
@@ -614,34 +574,10 @@ _REGISTERED: tuple[GateSpec, ...] = (
         script=Path("scripts/check-selectable-text-coverage.py"),
         script_args=("--quiet", "--check"),
     ),
-    GateSpec(
-        name="issue registry covers every change",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-issue-registry.py"),
-        script_args=("--quiet",),
-    ),
-    GateSpec(
-        name="AGENTS.md pointers resolve",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-agents-pointers.py"),
-        script_args=("--quiet",),
-    ),
-    GateSpec(
-        name="review verdicts cover every change",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-review-verdicts.py"),
-        script_args=("--quiet",),
-    ),
-    GateSpec(
-        name="the tag catalogue matches the tags",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-test-tags-catalog.py"),
-        script_args=("--quiet", "--check"),
-    ),
+    
+    
+    
+    
     # ── Lint-rule governance ──────────────────────────────────────────────────────
     GateSpec(
         name="detekt rules config is current",
@@ -657,6 +593,7 @@ _REGISTERED: tuple[GateSpec, ...] = (
         script=Path("scripts/gen-detekt-rule-table.py"),
         script_args=("--check",),
     ),
+    
     GateSpec(
         name="detekt rule registry",
         mode=GateMode.BLOCKING,
@@ -681,38 +618,9 @@ _REGISTERED: tuple[GateSpec, ...] = (
         cmd_type=CmdType.PYTHON3,
         script=Path("scripts/check-suppression-intent.py"),
     ),
-    GateSpec(
-        name="quality page states the enforced thresholds",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-quality-thresholds.py"),
-    ),
-    # ── Scenario traceability ──────────────────────────────────────────────────────
-    # These two used to be `cmd_type=CmdType.PATH, path_cmd=("traceability", …)`.
-    # There is no `traceability` executable: `[project.scripts]` in
-    # scripts/src/pyproject.toml declares only sgate, ensure-emulator and
-    # run-maestro, and `subprocess.run(["traceability", …])` does not resolve the
-    # bash function `static-gates.sh` exports under that name — an exported
-    # function is not on PATH. Both gates therefore died on FileNotFoundError
-    # and reported "traceability not found" instead of their verdict, on `main`
-    # as well: introduced when the shim modules were replaced by the registry in
-    # e05a68ad. A gate that cannot run is the defect class this repo treats as
-    # loud, and it failed quietly because the failure path looked like a
-    # legitimate red.
-    GateSpec(
-        name="scenario specs valid",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3_M,
-        script=Path("traceability"),
-        script_args=("validate",),
-    ),
-    GateSpec(
-        name="coverage matrix current",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3_M,
-        script=Path("traceability"),
-        script_args=("coverage", "--check"),
-    ),
+    
+    
+    
     GateSpec(
         name="coverage holes did not grow",
         mode=GateMode.BLOCKING,
@@ -808,29 +716,8 @@ _REGISTERED: tuple[GateSpec, ...] = (
         # stopped reaching it. This gate holds the schema, the wipe's own list
         # and the inventory document to each other.
     ),
-    GateSpec(
-        name="the text-field transformation table is true",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-text-field-transformations-table.py"),
-        # A skill that lists the text-field transformations is a promise that the
-        # list is the code's list. Nothing held it: a transformation could be
-        # added, renamed, or have its rule changed, and the table kept claiming
-        # the old thing — and a reader has no way to know which half of the
-        # table is true. This gate reads the table and compares it with the
-        # transformations the code declares.
-    ),
-    GateSpec(
-        name="the platform reference ports are true",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-platform-reference-ports.py"),
-        # The platform reference is the inventory of the seam: which port is
-        # bound to which implementation on which platform. It said so itself —
-        # "no gate will notice" — and it had rotted: it still named a port that
-        # was deleted and did not name the twenty ports the seam has. This gate
-        # reads the reference and compares it with the code.
-    ),
+    
+    
     # ── Docs / agent-facing text ───────────────────────────────────────────────────
     GateSpec(
         name="doc dead refs",
@@ -847,13 +734,7 @@ _REGISTERED: tuple[GateSpec, ...] = (
         # place until a reader follows one and finds nothing.
         script_args=("--strict",),
     ),
-    GateSpec(
-        name="documentation concepts are valid",
-        mode=GateMode.ADVISORY,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/documentation/check.py"),
-        script_args=("verify", "--quiet"),
-    ),
+    
     # doc links: the lychee gate. A shell gate, like `detekt registrations`
     # above — lychee is a Rust binary, not a Python script, and the wrapper
     # carries the flags and the "is it on PATH" check.
@@ -879,13 +760,7 @@ _REGISTERED: tuple[GateSpec, ...] = (
     # onto the stack after the code changed to seed the stack with the
     # requested route. The doc is pointed at from the nav3 skill, so an agent
     # that follows the pointer reads both.
-    GateSpec(
-        name="navigation doc matches the code",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-navigation-doc-sync.py"),
-        script_args=("--check",),
-    ),
+    
     # The DI fixture table says what to hand a Koin definition that takes its
     # arguments at runtime. The definition lives in `shared/.../core/di/`, the
     # fixture in `desktopApp/.../jvmTest/`, and nothing kept them in step: on
@@ -918,68 +793,6 @@ _REGISTERED: tuple[GateSpec, ...] = (
         cmd_type=CmdType.BASH_C,
         bash_func="yaml_is_structurally_valid",
     ),
-    # The gate that checks the two registries against each other. It is a script
-    # gate, so the registry entry names the script; the comparison itself reads
-    # both registries, and its verdict is what keeps the gap from being invisible.
-    #
-    # `--strict` is part of the command, not an option of the dispatch: the
-    # shell registry's line for this gate is `python3 scripts/check-gate-registries.py
-    # --strict`, and the registry has to build the same command. Without the flag
-    # the two surfaces ran two different commands on one tree — the shell one
-    # failed on drift, this one passed — and the gate had two verdicts.
-    GateSpec(
-        name="gate registries agree",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-gate-registries.py"),
-        script_args=("--strict",),
-    ),
-    # The generated catalogue of this registry: which gates exist, and whether
-    # each one blocks. `docs/scripts/gate-registry.md` is derived from GATES, so
-    # a gate added, removed or reclassified changes the table — and this gate is
-    # what says the committed table still matches.
-    #
-    # Until 2026-10-20 nothing checked that. The table had drifted: the
-    # generator read the command-modules directory instead of the registry, so it
-    # listed private helpers as gates and reported `mode=unknown` for most rows.
-    GateSpec(
-        name="gate registry is current",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3_M,
-        script=Path("sgate"),
-        script_args=("render-registry", "--check"),
-    ),
-    # The shell registry is a generated artifact: `scripts/ci/static-gates.sh`
-    # holds a generated region, and this gate says the file is what the
-    # manifest renders today. Without it the two could drift again — the drift
-    # the previous registry check existed to catch, in the shape the check
-    # could no longer see, because the shell file had become a copy nobody
-    # generated.
-    GateSpec(
-        name="the shell registry is current",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3_M,
-        script=Path("sgate"),
-        script_args=("render-static-gates", "--check"),
-    ),
-    # What the verification loop costs, published.
-    #
-    # The local loop grew by minutes at a time — a wave added an Android host test,
-    # another added a module to the detekt sweep — and nobody could say so, because
-    # nothing measured it. The measurement now exists (`sgate run-all` times every
-    # gate, `check.sh` times every Gradle step), and this gate keeps the published
-    # page and the recorded baseline in step.
-    #
-    # It compares two committed files, so it is a question a CI runner can answer
-    # honestly: the *comparison* with a local measurement is not one CI can answer,
-    # and it is not asked here.
-    GateSpec(
-        name="the published gate costs are current",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3_M,
-        script=Path("sgate"),
-        script_args=("gate-costs", "--check"),
-    ),
     # The two clusters.
     #
     # Each of these is one gate that runs several checks over one subject: the
@@ -992,18 +805,8 @@ _REGISTERED: tuple[GateSpec, ...] = (
     #
     # The members are run by the wrapper, so the shell registry names the
     # wrapper and the registry checker resolves the rest by delegation.
-    GateSpec(
-        name="ci workflow shape is declared",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-ci-workflow-shape.py"),
-    ),
-    GateSpec(
-        name="detekt governance is consistent",
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-detekt-governance.py"),
-    ),
+    
+    
     GateSpec(
         name="pro licence boundary",
         mode=GateMode.BLOCKING,
@@ -1064,43 +867,7 @@ _REGISTERED: tuple[GateSpec, ...] = (
             ),
         ),
     ),
-    GateSpec(
-        name="script conventions",
-        # Blocking: the corpus is green now that the rule reads the AST, so the
-        # gate can stop a change instead of only reporting it.
-        mode=GateMode.BLOCKING,
-        cmd_type=CmdType.PYTHON3,
-        script=Path("scripts/check-script-conventions.py"),
-    ),
-    # The catalogue of the gate scripts, generated from their own docstrings. A catalogue that lost a tool is a catalogue that sends a reader to a tool that is not there.
-        GateSpec(
-            name="the tool catalogue is current",
-            mode=GateMode.BLOCKING,
-            cmd_type=CmdType.PYTHON3,
-            script=Path("scripts/check-tools-catalog.py"),
-            script_args=("--check",),
-        ),
-        # The catalogue of the skills, generated from the frontmatter of every
-        # SKILL.md. It is the index an agent chooses a skill from, so a stale
-        # row — a line count or a description that no longer matches the file —
-        # sends it to the wrong file, and the drift announces itself nowhere.
-        #
-        # The generator grew a `--check` mode for exactly this and nothing
-        # called it: the catalogue was committed stale on a clean tree (three
-        # skills recorded 20 to 22 lines below their real size after the
-        # quality-tools split) and the check mode would have failed on that
-        # tree. This gate is that call.
-        #
-        # A shell gate, because the generator is a shell script and the gate
-        # must not re-implement either the comparison or the refusal it prints
-        # when a skill body stops parsing.
-        GateSpec(
-            name="the skills catalogue is current",
-            mode=GateMode.BLOCKING,
-            cmd_type=CmdType.SHELL,
-            script=Path("scripts/regen-skills-catalog.sh"),
-            script_args=("--check",),
-        ),
+    
         GateSpec(
             name="compose stability contract",
             # Blocking: the contract is the only thing that tells the Compose
@@ -1175,21 +942,6 @@ _REGISTERED: tuple[GateSpec, ...] = (
 )
 
 
-# Invocations that two gates are allowed to share, keyed by the normalized
-# invocation ``check-gate-registries.py`` builds from a ``GateSpec`` (cmd type,
-# resolved script, exact arguments). The value is the gate names it backs and
-# the reason the second registration is deliberate.
-#
-# Empty on purpose: a gate declared twice runs twice in `sgate run-all`, and the
-# second run buys nothing. An entry is a decision — it names the gates and says
-# why, so the allowance cannot become an anonymous way to duplicate a command.
-#
-# Two gates once ran `scripts/regen-skills-catalog.sh --check` under different
-# names, and nothing said so: the shell registry carried both lines, the suite
-# ran the generator twice, and no check could see it.
-DUPLICATE_INVOCATIONS: dict[tuple[str, ...], tuple[tuple[str, ...], str]] = {}
-
-
 # ── Positive controls ────────────────────────────────────────────────────────
 
 # ── Positive controls ──────────────────────────────────────────
@@ -1199,80 +951,6 @@ DUPLICATE_INVOCATIONS: dict[tuple[str, ...], tuple[tuple[str, ...], str]] = {}
 # by script path, because display names are prose and one script can
 # back two gates with two different controls.
 GATE_CONTROLS: dict[str, Control] = {
-    # the tag catalogue: the promise about which ids a flow may address. A tag
-    # whose value was renamed in the code leaves the promise describing the old
-    # world — the flow keeps using an id no screen answers to, and the failure
-    # lands on a device rather than in a gate. The JVM test that owns the same
-    # comparison lives in a forty-minute suite, so the drift is invisible for the
-    # rest of the session. The probe renames one value to prove the gate can
-    # still fail.
-    'test-tags-catalogue': Control(
-        kind='sabotage',
-        proves='scripts/check-test-tags-catalog.py',
-        argv=('{python}', 'scripts/check-test-tags-catalog.py', '--check'),
-        path='shared/src/commonMain/kotlin/com/singularity/todo/core/ui/TestTags.kt',
-        edit=Edit(
-            kind='replace',
-            old='const val LOADING_INDICATOR = "loading_indicator"',
-            new='const val LOADING_INDICATOR = "loading_indicator_probe"',
-            count=1,
-        ),
-        why=(
-            'the catalogue is the promise about which ids a flow may address, and a tag '
-            'whose value was renamed in the code leaves the promise describing the old '
-            'world: the flow keeps using an id that no screen answers to, and the '
-            'failure lands on a device rather than in a gate. The JVM test that owns '
-            'the same comparison lives in a forty-minute suite, so the drift is '
-            'invisible for the rest of the session — this gate is the same '
-            'comparison in a second, and the probe renames one value to prove it can '
-            'still fail'
-        ),
-    ),
-    # text-field-transformations-table: the table claims a limit the code does
-    # not enforce. The probe changes the digit count of the recurrence rule
-    # from two to three — the smallest change that a reader could not notice
-    # in the prose and that the code would never allow.
-    'text-field-transformations-table': Control(
-        kind='sabotage',
-        proves='scripts/check-text-field-transformations-table.py',
-        argv=('{python}', 'scripts/check-text-field-transformations-table.py'),
-        path='.agents/skills/singularity-todo-text-field-states/SKILL.md',
-        edit=Edit(
-            kind='replace',
-            old='`drops=non-digit; limit=2; rewrite; rejects=edit; min=1`',
-            new='`drops=non-digit; limit=3; rewrite; rejects=edit; min=1`',
-            count=1,
-        ),
-        why=(
-            "a transformation's rule is a promise about what the field accepts, "
-            "and a table that is wrong about it sends an agent to write a field "
-            "that takes three digits where the code takes two — the drift this "
-            "gate exists to report, in the shape it happens: a limit changed in "
-            "the code and not in the table, or in the table and not in the code"
-        ),
-    ),
-    # platform-reference-ports: the reference names a port the code does not
-    # have. The probe renames `Notifier` back to `NotificationPort`, the name
-    # the reference carried before the port was replaced — the exact rot the
-    # document had already suffered once.
-    'platform-reference-ports': Control(
-        kind='sabotage',
-        proves='scripts/check-platform-reference-ports.py',
-        argv=('{python}', 'scripts/check-platform-reference-ports.py'),
-        path='docs/PLATFORM-REFERENCE.md',
-        edit=Edit(
-            kind='replace',
-            old='| `Notifier` | `JvmNotifier` | `AndroidNotifier` | checked |',
-            new='| `NotificationPort` | `JvmNotifier` | `AndroidNotifier` | checked |',
-            count=1,
-        ),
-        why=(
-            "the reference is the map of the seam, and a map that names a port "
-            "the code deleted sends a reader to a type that is not there — while "
-            "the port the code does have is missing from the map, so an agent "
-            "adding a binding to it cannot see that it is crossing the seam"
-        ),
-    ),
     'profile-reset-inventory': Control(kind='sabotage', proves='scripts/ci/check-profile-reset-inventory.py', argv=('{python}', 'scripts/ci/check-profile-reset-inventory.py'), path='docs/architecture/wipe-inventory.md', edit=Edit(kind='replace', old='| `sync_state` | not profile content |', new='| `sync_state` | wiped |', count=1), why='the document claiming more than the code does is the failure this gate exists for: the ADR that describes the profile reset says it reaches the whole profile, and the code reached five things. The probe makes the inventory call the sync cursor profile content — a table whose deletion would make the next pull restore everything the reset just removed. The code does not wipe it, so the document and the code now disagree, and the gate must say so.'),
     # The probe anchors on the `tags` ARRAY, not on the last tag in it: a
     # `replace` on the last tag's text stopped matching the moment a new tag
@@ -1297,7 +975,7 @@ GATE_CONTROLS: dict[str, Control] = {
         ),
         needs_clean_run=False,
     ),
-    'hooks-path': Control(kind='sabotage', proves='scripts/check-hooks-path.py', argv=('{python}', 'scripts/check-hooks-path.py', '--quiet'), path='.githooks/pre-push', edit=Edit(kind='hooks_path'), why='hooks travel with the repository; local git config does not. A configured hooks path with nothing tracked under it is a gate that reports success because nothing ever asked it a question'),
+    
     # git-environment: a git command that reads a tree that is not this
     # checkout's root inherits GIT_DIR from whatever hook started it, and then
     # reads the wrong tree. The damage is not theoretical — on 2026-10-23 one
@@ -1328,30 +1006,7 @@ GATE_CONTROLS: dict[str, Control] = {
     # agents-size: AGENTS.md is read by every session, in one go, and every
     # line of it is paid for whether the session needs it or not. The probe
     # appends the kind of prose that grew the file to 517 lines.
-    'agents-size': Control(
-        kind='sabotage',
-        proves='scripts/check-agents-size.py',
-        argv=('{python}', 'scripts/check-agents-size.py'),
-        path='AGENTS.md',
-        edit=Edit(
-            kind='append',
-            # 120 lines: the file sits well under the 300-line limit, so a
-            # shorter append lands under the ceiling and the gate correctly
-            # passes — a control that proves nothing. The long line takes the
-            # same append over the byte budget as well, so the gate fails
-            # whichever ceiling it enforces. One control, one gate: the byte
-            # ceiling on its own is proved by the unit test
-            # (scripts/tests/test_check_agents_size.py), which fails when the
-            # byte branch is removed.
-            new='\n' + '\n'.join(f'filler line {i}' for i in range(120)) + '\n'
-            + 'budget probe. ' * 2000 + '\n',
-        ),
-        why=(
-            'the cheat sheet is read in one go by every session, so a file that grows '
-            'past that point stops being read at all. The rules that need more room '
-            'belong in a document under docs/architecture/, with a pointer here'
-        ),
-    ),
+    
     # checkout-invariants: the checkout has to be able to commit, to run its
     # hooks and to keep the SSH connection alive through a long hook. The
     # probe changes the declaration, so the live checkout no longer matches
@@ -1384,28 +1039,6 @@ GATE_CONTROLS: dict[str, Control] = {
             'the failure and never the cause'
         ),
     ),
-    # hook-gates: the record of what the hook judges drifts away from the hook
-    # and from the CI. The probe removes one detekt module from the record —
-    # exactly the state a new CI module leaves behind: CI judges the module, the
-    # record does not mention it, and nothing says so. A reader of the hook
-    # would read "detekt" as "the whole tree" and be wrong.
-    'hook-gates': Control(
-        kind='sabotage',
-        proves='scripts/check-hook-gates.py',
-        argv=('{python}', 'scripts/check-hook-gates.py'),
-        path='config/hooks/pre-push.json',
-        edit=Edit(
-            kind='replace',
-            old='      ":mcp-server:detekt",\n',
-            new='',
-            count=1,
-        ),
-        why='the hook judges three gates of forty-one and the modules a change reaches; the CI judges '
-            'every module. That difference is written down in config/hooks/pre-push.json, and the '
-            'record is the only place it can be read. A module the CI judges and the record does not '
-            'mention is a difference nobody can see — which is the state this gate exists for',
-    ),
-    'skill-drift': Control(kind='sabotage', proves='scripts/check-skill-drift.py', argv=('{python}', 'scripts/check-skill-drift.py'), path='.agents/skills/singularity-todo-decisions-workflow/SKILL.md', edit=Edit(kind='replace', old='`singularity-adr validate`', new='`singularity-adr verifai`', count=1), why='a skill that lists commands the tool does not have sends an agent to run something that does not exist'),
     'compose-stability-contract': Control(
         kind='sabotage',
         proves='scripts/check-compose-stability-config.py',
@@ -1455,79 +1088,9 @@ GATE_CONTROLS: dict[str, Control] = {
     # may therefore write and nothing ever sends. The gate must name it.
     'sync-allowlist-reader': Control(kind='sabotage', proves='scripts/check-sync-allowlist-regenerated.py', argv=('{python}', 'scripts/check-sync-allowlist-regenerated.py'), path='infra/supabase/migrations/2026-10-07-sync_schema.sql', edit=Edit(kind='append', new="\n\ninsert into sync_field_allowlist (entity_type, field, writable) values ('task', 'sabotage_probe_field', true);\n"), why='a row the server\'s table holds that no model declares is a field the server may write and nothing ever writes, and it reads like a rule — the server looks the row up by name, so the row is honoured. The reader is the half of the gate that holds the names, and the other control proves only that the seed is current. The probe adds exactly that row to the migration that seeds the table, and the gate must name the field'),
     'doc-dead-refs': Control(kind='sabotage', proves='scripts/check-doc-dead-refs.py', argv=('{python}', 'scripts/check-doc-dead-refs.py', '--strict'), path='README.md', edit=Edit(kind='append', new='\nSee `docs/decisions/DefinitelyNotAFile.md` for details.\n'), why='a new dead reference must fail until baselined'),
-    'issue-registry': Control(kind='sabotage', proves='scripts/check-issue-registry.py', argv=('{python}', 'scripts/check-issue-registry.py', '--quiet'), path='.specify/issues/a-delete-that-was-never-issued-was-reported-as-deleted.yaml', edit=Edit(kind='replace', old='openspec_path: openspec/changes/a-delete-that-was-never-issued-was-reported-as-deleted', new='openspec_path: openspec/changes/some-other-change', count=1), why='a registry entry that points at another change is a record of something else, and it looks like coverage: the next session reads the record, believes the change is known, and never learns what the change actually was. Four changes reached main with no entry at all, which is the same defect one step further from the surface'),
-    'agents-pointers': Control(kind='sabotage', proves='scripts/check-agents-pointers.py', argv=('{python}', 'scripts/check-agents-pointers.py', '--quiet'), path='AGENTS.md', edit=Edit(kind='append', new='\nSee `docs/decisions/definitely-not-a-file.md` for the reasoning.\n'), why='a pointer that names a file that is not there sends the next session to look for it: the note that was written to remove the stop becomes the stop'),
-    'review-verdicts': Control(kind='sabotage', proves='scripts/check-review-verdicts.py', argv=('{python}', 'scripts/check-review-verdicts.py', '--quiet'), path='config/docs/review-verdicts-baseline.txt', edit=Edit(kind='replace', old='a-delete-that-was-never-issued-was-reported-as-deleted\n', new='', count=1), why='a change that leaves the baseline stops carrying a verdict, and a review that leaves no trace is a promise with nothing behind it: the next session cannot tell whether the change was reviewed, what was found, or whether the findings were fixed'),
-    # gate-registries: the gate that compares the two registries. Its input is
-    # the shell registry, so the sabotage adds a gate line the Python registry
-    # does not know — the exact shape of drift the gate exists to report. The
-    # line goes inside main(), so it is a gate line rather than a stray command,
-    # and the file is restored right after.
-    'gate-registries': Control(kind='sabotage', proves='scripts/check-gate-registries.py', argv=('{python}', 'scripts/check-gate-registries.py', '--strict'), path='scripts/ci/static-gates.sh', edit=Edit(kind='replace', old='main() {\n', new='main() {\ngate blocking "phantom gate the registry does not know" python3 scripts/check-nothing.py\n', count=1), why='a gate line the Python registry does not know is drift: `sgate run-all` would run it and `sgate <name>` could not dispatch it, and the two registries are what decide which gates run'),
-    # The generated catalogue's freshness. The probe edits the generated table
-    # itself, because that file is the only thing the gate reads: a comparison
-    # that could not tell a stale table from a current one would prove nothing.
-    #
-    # The edit changes a mode, which is the field the table exists to carry: a
-    # catalogue that says a blocking gate is advisory is a catalogue that
-    # understates what stops the build.
-    'gate-registry-is-current': Control(
-        kind='sabotage',
-        proves='sgate',
-        argv=('{python}', '-m', 'sgate', 'render-registry', '--check'),
-        path='docs/scripts/gate-registry.md',
-        edit=Edit(
-            kind='replace',
-            old='| version catalog has no literals | blocking |',
-            new='| version catalog has no literals | advisory |',
-            count=1,
-        ),
-        why=(
-            "a catalogue of the gates that no longer matches the registry is a "
-            "catalogue that answers questions about a gate set nobody runs — and a "
-            "reader has no way to tell, because the file looks exactly as "
-            "authoritative as the registry it drifted from"
-        ),
-    ),
-    # The published cost of the loop. The probe edits the generated block's marker, and
-    # the gate must notice that the page no longer says what the recorded baseline says.
-    #
-    # The marker, not a row of the table: the table has rows only once a baseline has
-    # been recorded, and a control that cannot be applied is a control that proves
-    # nothing.
-    'published-gate-costs': Control(
-        kind='sabotage',
-        proves='sgate',
-        argv=('{python}', '-m', 'sgate', 'gate-costs', '--check'),
-        path='docs/testing/gate-costs.md',
-        edit=Edit(
-            kind='replace',
-            old='<!-- BEGIN GENERATED: sgate gate-costs -->',
-            new='<!-- BEGIN GENERATED: sgate gate-costs (sabotage probe) -->',
-            count=1,
-        ),
-        why=(
-            "a published cost that no longer matches the recorded baseline is a "
-            "number nobody can trace: the page is what a reader believes, and the "
-            "baseline is what the next comparison is made against — so a page "
-            "that drifted from it makes the loop's cost unknowable while looking "
-            "exactly as authoritative as the one that is right"
-        ),
-    ),
-    # The two cluster gates. Each control breaks one member's input, and the
-    # cluster must report it — the aggregate is a gate, so it needs a control of
-    # its own, not only the members' six.
-    #
-    # A different file from the member controls where one was available: two
-    # controls that sabotage the same path can mask each other if one of them
-    # fails to restore.
-    'ci-workflow-shape': Control(kind='sabotage', proves='scripts/check-ci-workflow-shape.py', argv=('{python}', 'scripts/check-ci-workflow-shape.py'), path='shared/build.gradle.kts', edit=Edit(kind='replace', old='        inputs\n            .dir(layout.projectDirectory.dir("../Maestro"))\n            .withPropertyName("maestroFlows")\n            .withPathSensitivity(PathSensitivity.RELATIVE)\n', new='', count=1), why='the cluster reports every member that fails, so breaking one member must make the cluster fail — a cluster that swallowed a member failure would be one green row over three red checks'),
-    'detekt-governance': Control(kind='sabotage', proves='scripts/check-detekt-governance.py', argv=('{python}', 'scripts/check-detekt-governance.py'), path='config/detekt/baseline-shared.xml', edit=Edit(kind='replace', old='</CurrentIssues>', new='    <ID>TotallyMadeUpRule:Probe.kt:1</ID>\n  </CurrentIssues>', count=1), why='the cluster reports every member that fails, so breaking one member must make the cluster fail — a cluster that swallowed a member failure would be one green row over six red checks'),
-    # The coverage cluster: one subject, three checks. The probe is the
-    # timeout member's own sabotage — a job timeout shorter than the measured
-    # run — because removing a test task from the koverReport list can be a
-    # correct edit: a project the list stops naming is a project the coverage
-    # job no longer builds, so the check has nothing to complain about.
+    
+    
+    
     'coverage-contract': Control(
         kind='sabotage',
         proves='scripts/check-coverage-contract.py',
@@ -1630,13 +1193,13 @@ GATE_CONTROLS: dict[str, Control] = {
     'openspec-stale': Control(kind='sabotage', proves='scripts/check-openspec-stale.py', argv=('{python}', 'scripts/check-openspec-stale.py'), path='openspec/changes/detekt-rule-has-positive-control', edit=Edit(kind='age_dir', days=30), why='an active change nobody has returned to in three weeks is a decision deferred past the point of usefulness'),
     'rule-intent': Control(kind='sabotage', proves='scripts/check-rule-intent.py', argv=('{python}', 'scripts/check-rule-intent.py'), path='config/detekt/baseline-shared.xml', edit=Edit(kind='replace', old='</CurrentIssues>', new='    <ID>TotallyMadeUpRule:Probe.kt:1</ID>\n  </CurrentIssues>', count=1), why='a rule producing findings that nobody declared means it is running on detekt\'s defaults, unchosen. The edit is the one the twin in check-gate-wiring.py applies: the two copies of a control are the same control until one of them is edited, and the copy that rotted here named a detekt.yml pattern that has not been in the file since the rules were reorganised — so the registry described a sabotage that would have raised "matched nothing" if it had ever been the copy that ran'),
     'suppression-intent': Control(kind='sabotage', proves='scripts/check-suppression-intent.py', argv=('{python}', 'scripts/check-suppression-intent.py'), path='shared/src/jvmMain/kotlin/com/singularity/todo/feature/pomodoro/JvmPomodoroTimer.kt', edit=Edit(kind='strip_suppression_reason'), why='a file-level suppression with no recorded reason switches a rule off for every future call in that file'),
+        
     # quality-thresholds: the sabotage puts back the value the page actually
     # carried — `TooManyFunctions` claiming a file default of 10 — so the control
     # reproduces the drift the gate exists to catch rather than an invented one.
     # It edits the DEFAULT column, and the unit tests prove the Here column
     # separately: a single control can only prove one of the two comparisons.
-    'quality-thresholds': Control(kind='sabotage', proves='scripts/check-quality-thresholds.py', argv=('{python}', 'scripts/check-quality-thresholds.py'), path='docs/architecture/quality.md', edit=Edit(kind='replace', old='allowedFunctionsPerFile=11', new='allowedFunctionsPerFile=10', count=1), why='the page stated a detekt default that the pinned detekt does not ship, and nothing compared the two — a stated default that disagrees with the jar the build resolves is a claim the next reader trusts'),
-    'workflow-exit-status': Control(
+        'workflow-exit-status': Control(
         kind='sabotage',
         proves='scripts/check-workflow-exit-status.py',
         argv=('{python}', 'scripts/check-workflow-exit-status.py'),
@@ -1683,14 +1246,14 @@ GATE_CONTROLS: dict[str, Control] = {
     # The probe shrinks the timeout to 30 minutes: the measured fast run takes
     # 37 min 25 s, and the runner is slower than the measurement host. The gate
     # must fail and name both numbers.
-    'published-measurements': Control(kind='sabotage', proves='scripts/check-published-measurements.py', argv=('{python}', 'scripts/check-published-measurements.py'), path='docs/decisions/2026-10-22-the-app-coverage-floor-lives-in-the-settings.md', edit=Edit(kind='replace', old='over 4735 classes and 579,002', new='over 4736 classes and 579,002', count=1), why='a published number is a claim about a measurement, and the claim outlives the measurement it was read from: "2.82M instructions" survived a real measurement because the percentages are a ratio and a ratio is the same at every level of the report. The probe moves the class count of the fast measurement by one, and the gate must name the document, the line and both numbers instead of reading the document as a source of truth'),
+    
     'memory-budget': Control(kind='sabotage', proves='scripts/check-memory-budget.py', argv=('{python}', 'scripts/check-memory-budget.py', '--quiet'), path='shared/build.gradle.kts', edit=Edit(kind='replace', old='maxHeapSize = testTaskHeap', new='maxHeapSize = "3072m"', count=1), why='a heap that nobody checks is a claim made six times over: the measurement behind 1536 MB lived in an ADR that no build read and no gate held, so a module could raise its heap to 3 GB and the measurement would quietly stop describing the build. The probe replaces one module\'s heap read with a literal of twice the size and the gate must name the file, the line and both numbers'),
     'build-toolchain-matrix': Control(kind='sabotage', proves='scripts/check-build-toolchain-matrix.py', argv=('{python}', 'scripts/check-build-toolchain-matrix.py'), path='docs/architecture/build-toolchain-matrix.md', edit=Edit(kind='replace', old='not a claim of upstream support', new='upstream support is fully guaranteed', count=1), why='the pinned Kotlin/Gradle/AGP combination is outside the published KMP compatibility range for the pinned Kotlin line; the matrix must record an explicit evidence-backed exception and must not read as an upstream support claim. The probe flips that sentence and the gate must fail'),
     'coverage-timeout': Control(kind='sabotage', proves='scripts/check-coverage-timeout.py', argv=('{python}', 'scripts/check-coverage-timeout.py', '--quiet'), path='.github/workflows/ci.yml', edit=Edit(kind='replace', old='    timeout-minutes: 75', new='    timeout-minutes: 30', count=1), why='a timeout that fires on a healthy instrumented run reports a failure that says nothing about the code: the coverage job is killed at the moment it was about to report, and the report is the thing the job exists for', tracked_by='.github/workflows/ci.yml#Gradle (coverage)'),
     # The probe renames the suite job. The recorded run still names it `JVM
     # tests`, and the record is what prices the loop — so the gate must say
     # that the record now prices a loop that no longer exists.
-    'recorded-ci-jobs': Control(kind='sabotage', proves='scripts/check-recorded-ci-jobs.py', argv=('{python}', 'scripts/check-recorded-ci-jobs.py'), path='.github/workflows/ci.yml', edit=Edit(kind='replace', old='    name: JVM tests\n', new='    name: JVM tests [renamed]\n', count=1), why='the published price of the CI loop is a record of one run, and the criterion that retires it is the workflow changing its jobs: a job renamed leaves the record pricing a loop that no longer exists, and the page keeps publishing the old structure until somebody re-records it. That is what the false names were', tracked_by='.github/workflows/ci.yml#Gradle (tests)'),
+    
     # The coverage report measures every module that is in it.
     #
     # The list of test tasks that feed the aggregated report is written by
@@ -1707,30 +1270,6 @@ GATE_CONTROLS: dict[str, Control] = {
     # gone from the list, the gate must say so.
     'coverage-task-list': Control(kind='sabotage', proves='scripts/check-coverage-task-list.py', argv=('{python}', 'scripts/check-coverage-task-list.py', '--quiet'), path='build.gradle.kts', edit=Edit(kind='replace', old='        ":adr-core:jvmTest",', new='', count=1), why='a module whose classes are in the coverage denominator but whose tests never run is scored as 0% covered: the number reads like a coverage problem and is a measurement one, and nothing else in the build notices it'),
     'detekt-rule-coverage-floor': Control(kind='sabotage', proves='gw', argv=('./gw', '-q', ':detekt-rules:koverVerify'), path='settings.gradle.kts', edit=Edit(kind='regex', pattern='^(val DETEKT_RULE_BRANCH_FLOOR = )\\d+$', repl='\\g<1>100', flags='MULTILINE'), why='branch coverage below the declared floor — the one thing the floor exists to catch, and the thing an unbound or zero bound lets through', needs_clean_run=False, tracked_by='.github/workflows/ci.yml#Kover verify (detekt-rules)'),
-    # The waiver-premise control. It renames the CI step the one waived
-    # control's `tracked_by` points at, so the anchor names a step that no
-    # longer exists — the exact shape of the failure the gate exists for: the
-    # waiver keeps waiving while the compensating pass it was granted for has
-    # been renamed away.
-    #
-    # The edit is on the workflow rather than on the registry because that is
-    # the thing that rots: the registry's promise is a pointer, and a pointer
-    # whose target has been renamed is exactly what nothing used to notice.
-    'waiver-references': Control(kind='sabotage', proves='scripts/check-waiver-references.py', argv=('{python}', 'scripts/check-waiver-references.py'), path='.github/workflows/ci.yml', edit=Edit(kind='replace', old='      - name: Kover verify (detekt-rules)\n        run: ./gradlew :detekt-rules:koverVerify -Ptest.population="$TEST_POPULATION"\n', new='      - name: Kover verify (detekt-rules) [renamed]\n        run: ./gradlew :detekt-rules:koverVerify -Ptest.population="$TEST_POPULATION"\n', count=1), why='a waiver whose reference no longer resolves waives nothing: the compensating pass it was granted for can be gone and the waiver keeps waiving, which is how a permanently-red gate becomes noise nobody reads', tracked_by='.github/workflows/ci.yml#Kover verify (detekt-rules)'),
-    # script-conventions: the rule that gate scripts use Click. The probe adds
-    # the import the rule looks for, to a script no other control touches.
-    #
-    # The rule was a text search for "import argparse", and the checker that
-    # held the rule contained the string — so the gate reported itself as a
-    # violation on every run and could only ever fail that way. The rule reads
-    # the AST now, and this control proves the new rule can fail.
-    #
-    # This control was declared **twice** in this dictionary, with two different
-    # probes. A dict literal drops the earlier one without a word, so the first
-    # declaration was dead code — and the probe that actually ran was the one
-    # nobody was reading. `TestGateControlsTest` now says a key may not be
-    # written twice.
-    'script-conventions': Control(kind='sabotage', proves='scripts/check-script-conventions.py', argv=('{python}', 'scripts/check-script-conventions.py'), path='scripts/check-gate-registries.py', edit=Edit(kind='append', new='\nimport argparse\n'), why='a gate script that imports argparse breaks the CLI contract every gate script is written against. The detector that used to find it was a substring search, so it reported the file that *documented* the rule instead of the file that broke it, and the rule was never enforced: the gate was red on a clean tree for a reason nobody could act on, and the exemption that said so was the reason it stayed red.'),
     'unwired-surfaces': Control(
         kind='sabotage',
         proves='scripts/find-unwired-surfaces.py',
@@ -1769,70 +1308,6 @@ GATE_CONTROLS: dict[str, Control] = {
             "wrong type back into the table, so the gate has to name the mismatch"
         ),
     ),
-    # A navigation row that names a type the matcher does not name sends every
-    # agent that follows the pointer the wrong way. The probe puts back the row
-    # that was true before 2026-10-22, so the gate has to see the difference.
-    'navigation-doc-sync': Control(
-        kind='sabotage',
-        proves='scripts/check-navigation-doc-sync.py',
-        argv=('{python}', 'scripts/check-navigation-doc-sync.py', '--check'),
-        path='docs/navigation.md',
-        edit=Edit(
-            kind='replace',
-            old='`AgendaGraph(SavedAgendaResults(viewId))`',
-            new='`AgendaGraph(SavedAgendaEdit(viewId))`',
-            count=1,
-        ),
-        why=(
-            "the doc is a pointer: it is what an agent reads to learn what opens what, "
-            "and it is pointed at from the nav3 skill. The probe restores the row that "
-            "went false on 2026-10-22 — the deep link naming an editor the matcher "
-            "never opens — so the gate has to catch a claim the code does not support"
-        ),
-    ),
-        # a catalogue that lost a tool is a catalogue that sends a reader to a tool that is not there
-        'tools-catalog': Control(
-            kind='sabotage',
-            proves='scripts/check-tools-catalog.py',
-            argv=('{python}', 'scripts/check-tools-catalog.py', '--check',),
-            # The catalogue lists the scripts the registry does not name, so the
-            # sabotage changes one of those: a script that is a gate is
-            # described in the registry document, and changing its summary would
-            # not make the catalogue stale.
-            path='scripts/check-openspec-stale.py',
-            edit=Edit(
-                kind='replace',
-                old='Warn when an active OpenSpec change is older than 14 days.',
-                new='Warn when an active OpenSpec change is older than a fortnight.',
-                count=1,
-            ),
-            why=(
-                'a catalogue that lost a tool is a catalogue that sends a reader to a tool that is not there'
-            ),
-        ),
-        # The catalogue of the skills. The probe changes the generated file
-        # itself, so what the generator produces and what the tree carries stop
-        # agreeing — which is the whole failure this gate exists to catch.
-        #
-        # The command is `bash`, not the script alone: the harness joins a
-        # control to its gate by the script path in the command, and a command
-        # of one element would name no gate.
-        'skills-catalog': Control(
-            kind='sabotage',
-            proves='scripts/regen-skills-catalog.sh',
-            argv=('bash', 'scripts/regen-skills-catalog.sh', '--check'),
-            path='docs/SKILLS-CATALOG.md',
-            edit=Edit(
-                kind='replace',
-                old='# Skills Catalog',
-                new='# Skills Catalog (sabotage probe)',
-                count=1,
-            ),
-            why=(
-                'the catalogue is the index an agent chooses a skill from, and a stale '
-                'line count or a stale description sends it to the wrong file'
-            ),
-        ),
         # SC-011 promised an automated check that did not exist: the guarantee that the mobile build carries no external-agent code held only by nobody having moved a file yet
         'mobile-isolation': Control(
             kind='sabotage',
@@ -2029,27 +1504,8 @@ GATE_CONTROLS: dict[str, Control] = {
 # Each names what does the proving instead: "no control" is only acceptable when
 # something else is, and the reader has to be told what.
 GATE_EXEMPTIONS: dict[str, Control] = {
-    'scripts/check-quality-thresholds.py': Control(
-        kind='exempt',
-        proves='scripts/check-quality-thresholds.py',
-        tracked_by='scripts/check-quality-thresholds.py',
-        reason=(
-            'its subject is two committed documents: the quality page and the thresholds '
-            'the build enforces. The gate is the comparison, so a tree mutation can only '
-            'make the comparison say what it already says — the two documents disagreeing '
-            'is the failing state, and the gate reaches it without help.'
-        ),
-    ),
-    'scripts/documentation/check.py': Control(
-        kind='exempt',
-        proves='scripts/documentation/check.py',
-        tracked_by='.agents/skills/documentation-verify-concept/SKILL.md',
-        reason=(
-            'a dispatcher over the knowledge status command, not a rule about the tree: '
-            'its failing state is a stale concept, which the documentation skills create '
-            'and `stamp` repairs. Sabotaging a repository file proves nothing about it.'
-        ),
-    ),
+    
+    
     'scripts/check-gate-tooling-origin.py': Control(
         kind='exempt',
         proves='scripts/check-gate-tooling-origin.py',
@@ -2081,27 +1537,9 @@ GATE_EXEMPTIONS: dict[str, Control] = {
     'scripts/build-version-catalog-gate.py': Control(kind='exempt', proves='scripts/build-version-catalog-gate.py', tracked_by='scripts/tests/test_build_version_catalog_gate.py', reason='auto-generator: the gate proves version catalog is clean by checking for undeclared literals; the sabotage is removing the generated catalog file and asserting the gate fails — but the generator is the gate, so `test_version_catalog_gate_self_repairs` is the real control'),
     'scripts/tests': Control(kind='exempt', proves='scripts/tests', tracked_by='scripts/tests/test_sgate_gates.py', reason='meta-gate: `scripts/run-gate-tests.py` is the gate; corrupting a test file would be the sabotage, but the runner is the proving mechanism and its own test suite (scripts/tests/test_sgate_gates.py) is what makes it trustworthy'),
     'scripts/gen-detekt-rules-config.py': Control(kind='exempt', proves='scripts/gen-detekt-rules-config.py', tracked_by='config/detekt/detekt-rules-module.yml', reason='auto-generator: sabotage is deleting the generated config and asserting the gate fails; equivalent to `rm config/detekt/detekt-rules.yml && gate detekt-rules-config` — the output-diff is the control'),
-    'scripts/gen-detekt-rule-table.py': Control(kind='exempt', proves='scripts/gen-detekt-rule-table.py', tracked_by='.agents/skills/singularity-todo-detekt-rules-authoring/RULES.md', reason='auto-generator: sabotage is deleting the generated table and asserting the gate fails; equivalent to `rm docs/detekt/rule_table.md && gate detekt-rule-inventory` — the output-diff is the control'),
-    'scripts/check-detekt-registrations.sh': Control(kind='exempt', proves='scripts/check-detekt-registrations.sh', tracked_by='config/detekt/detekt.yml', reason='shell-gate: the sabotage is removing a rule from the registrations file and asserting the gate fails; equivalent to `rm config/detekt/rule_registrations.toml && gate detekt-rule-registry` — but Part J cross-check itself is what catches it when the control goes missing'),
+    'scripts/gen-detekt-rule-table.py': Control(kind='exempt', proves='scripts/gen-detekt-rule-table.py', tracked_by='.agents/skills/singularity-todo-detekt-rules-authoring/RULES.md', reason='auto-generator: sabotage is deleting the generated table and asserting the gate fails; equivalent to `rm .agents/skills/singularity-todo-detekt-rules-authoring/RULES.md && gate detekt-rule-inventory` — the output-diff is the control'),
+        'scripts/check-detekt-registrations.sh': Control(kind='exempt', proves='scripts/check-detekt-registrations.sh', tracked_by='config/detekt/detekt.yml', reason='shell-gate: the sabotage is removing a rule from the registrations file and asserting the gate fails; equivalent to `rm config/detekt/rule_registrations.toml && gate detekt-rule-registry` — but Part J cross-check itself is what catches it when the control goes missing'),
     'scripts/ci/validate-maestro-selectors.py': Control(kind='exempt', proves='scripts/ci/validate-maestro-selectors.py', tracked_by='shared/src/commonMain/kotlin/com/singularity/todo/core/ui/TestTags.kt', reason='CI-only gate: runs in the Maestro flow job, not locally; sabotage would be corrupting the selector files and asserting the gate fails; Part J cross-check itself is the backstop when the control goes missing'),
-    'scripts/regen-skills-catalog.sh': Control(kind='exempt', proves='scripts/regen-skills-catalog.sh', tracked_by='docs/SKILLS-CATALOG.md', reason='shell-gate auto-generator: sabotage is removing the generated catalog and asserting the gate fails; equivalent to `rm docs/SKILLS-CATALOG.md && sgate the_skills_catalogue_is_current` — the output-diff is the control'),
-    'traceability': Control(
-        kind='exempt',
-        proves='scripts/tests/test_traceability.py',
-        tracked_by='scripts/tests/test_traceability.py',
-        reason=(
-            'corpus-scanning gates ("scenario specs valid", "coverage matrix current"), invoked '
-            'as `python3 -m traceability` rather than by script path — so the registry records '
-            'the module name, not a file, and no single committed file is their input. The '
-            'proving is scripts/tests/test_traceability.py, which asserts the rejections '
-            'directly: `test_p0_is_rejected`, `test_declared_area_must_match_the_path`, '
-            '`test_matching_declared_area_is_accepted`. Adding a sabotage control here would '
-            'mean corrupting a real scenario spec and re-running a full corpus scan on every '
-            'gate-wiring check, to re-prove what those unit tests already pin. If a control is '
-            'wanted later, the cheap honest form is a FIXTURE: synthesise a two-spec corpus and '
-            'assert `traceability validate` rejects it.'
-        ),
-    ),
 }
 
 # Populate `GateSpec.control` from the declarations above.

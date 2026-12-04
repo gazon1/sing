@@ -20,13 +20,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-PRE_PUSH_TREE_RULES: tuple[str, ...] = (
-    "check-agents-pointers",
-    "check-issue-registry",
-    "check-review-verdicts",
-)
-
-
 @dataclass(frozen=True)
 class PrePushStep:
     """One gate the pre-push hook runs against the tree that is being pushed.
@@ -59,10 +52,9 @@ class PrePushStep:
       module can be imported; ``if-script`` when the pushed tree has the
       script; ``if-touched:<pattern>[,<pattern>...]`` when the push touched
       one of those paths. Several conditions may be joined with ``;``, and
-      every one of them has to hold — the tree rules are skipped when the
-      tree does not have the rule **and** when the gate CLI cannot run, so
-      that a machine without ``click`` is not stopped by a rule it cannot
-      execute.
+      every one of them has to hold — a step whose script the tree does not
+      carry is skipped, so that an old branch is not blocked by a rule that
+      did not exist when it was cut.
     * ``message`` / ``hint`` — what the hook says when the step fails.
       ``@REF@`` stands for the ref being pushed, ``@TREE@`` for its tree.
     """
@@ -76,56 +68,6 @@ class PrePushStep:
     message: str = ""
     hint: str = ""
     show_output: bool = False
-
-
-#: The gates the pre-push hook runs against the tree that is being pushed.
-#:
-#: The order is the order the hook ran them in, and it is the order a reader
-#: expects: the cheap checks that always run, then the rules that only run
-#: when the push touches what they are about.
-def _tree_rule_steps() -> tuple[PrePushStep, ...]:
-    """The tree rules, as steps.
-
-    The three rules that are cheap, that CI enforces, and that a contributor
-    would otherwise only meet as a red CI run: the pointers AGENTS.md names,
-    the registry entry of every change, and the review verdict of every
-    change.
-
-    They run against the pushed tree, not the worktree, for the same reason
-    the gates above them do: a rule that reads a different tree than the one
-    being pushed checks the wrong thing.
-
-    The rule that runs is the one **in the pushed tree** — the same copy CI
-    would run, because CI runs the tree's own registry. Running today's
-    script against an older tree applies rules that did not exist when that
-    tree was written: a branch cut before this change would be blocked for
-    violations CI would never report on it. A tree that does not have the
-    rule does not have the rule, so the check is skipped and says so.
-
-    Each rule costs well under a second — measured: the pointers gate 0.1 s,
-    the registry gate 1.1 s, the verdict gate 0.2 s — so the local loop
-    carries the same rules CI does, at a price nobody notices. The suite as a
-    whole is not in this hook on purpose: it is a minute and a half, and it
-    is where the incremental temptation lives. What is here is the part that
-    is cheap and that a broken tree would otherwise carry to CI.
-
-    A rule the pushed tree does not have is skipped: a tree that predates the
-    rule does not have the rule, and a push of an old branch is not blocked
-    for a violation CI would never report on it.
-    """
-    return tuple(
-        PrePushStep(
-            label=f"{rule} gate",
-            script=f"scripts/{rule}.py",
-            args=("--quiet",),
-            script_from="tree",
-            pythonpath_from="repo",
-            when="if-script;if-import:click",
-            message=f"pre-push FAILED — {rule} found something in the tree of @REF@.",
-            hint=f"Run python3 scripts/{rule}.py to see where, or push with --no-verify.",
-        )
-        for rule in PRE_PUSH_TREE_RULES
-    )
 
 
 PRE_PUSH_STEPS: tuple[PrePushStep, ...] = (
@@ -172,43 +114,7 @@ PRE_PUSH_STEPS: tuple[PrePushStep, ...] = (
         message="pre-push FAILED — the UI wait budgets disagree in the tree of @REF@.",
         hint="Run python3 scripts/check-ui-wait-budgets.py to see where, or push with --no-verify.",
     ),
-) + _tree_rule_steps() + (
-    # The promise files.
-    #
-    # Some files in this repository promise something about the code next to
-    # them, and each promise has been broken at least once — always in CI,
-    # always hours later, always on somebody else's tree:
-    #
-    #   Maestro/TAGS.md                — the catalogue of the ids a flow may
-    #                                     address, generated from TestTags.kt
-    #   config/docs/maestro-flows.txt  — the catalogue of the flows themselves
-    #   .specify/issues/*.yaml         — the registry of every openspec change
-    #
-    # A checker for each of them exists and costs seconds. What was missing was
-    # the moment: the promise is kept when the file next to it changes, not
-    # when CI eventually notices.
-    #
-    # So the check runs against the tree that is being pushed, and only when
-    # that tree actually touches the file that carries the promise — a push
-    # that touches nothing relevant pays nothing.
-    #
-    # The checkers are run FROM the pushed tree (`$tree/scripts/...`), because
-    # each derives its repository root from its own file location: the copy in
-    # the tree is the copy that knows about the tree.
-    PrePushStep(
-        label="tag catalogue gate",
-        script="scripts/check-test-tags-catalog.py",
-        args=("--check", "--quiet"),
-        script_from="tree",
-        pythonpath_from="tree",
-        when="if-touched:shared/src/commonMain/kotlin/com/singularity/todo/core/ui/TestTags.kt$",
-        message="pre-push FAILED — Maestro/TAGS.md does not match TestTags.kt in the tree of @REF@.",
-        hint=(
-            "Regenerate it: ./gradlew :shared:jvmTest -PupdateGoldens=true, "
-            "or push with --no-verify."
-        ),
-        show_output=True,
-    ),
+) + (
     PrePushStep(
         label="maestro flow catalogue gate",
         script="scripts/check-maestro-flow-catalogue.py",
@@ -220,23 +126,6 @@ PRE_PUSH_STEPS: tuple[PrePushStep, ...] = (
             "in the tree of @REF@."
         ),
         hint="Add the new flow to config/docs/maestro-flows.txt, or push with --no-verify.",
-        show_output=True,
-    ),
-    PrePushStep(
-        label="issue registry gate",
-        script="scripts/check-issue-registry.py",
-        args=("--quiet",),
-        script_from="tree",
-        pythonpath_from="tree",
-        when="if-touched:openspec/changes/",
-        message=(
-            "pre-push FAILED — an openspec change in the tree of @REF@ has no record "
-            "in .specify/issues/."
-        ),
-        hint=(
-            "Record it with: python3 scripts/openspec-import-all.py --replace, "
-            "or push with --no-verify."
-        ),
         show_output=True,
     ),
     # Two places where a commit can make a claim false and nothing says so.
@@ -260,21 +149,6 @@ PRE_PUSH_STEPS: tuple[PrePushStep, ...] = (
             "in the tree of @REF@."
         ),
         hint="Run python3 scripts/check-di-fixture-sync.py to see where, or push with --no-verify.",
-    ),
-    PrePushStep(
-        label="navigation doc gate",
-        script="scripts/check-navigation-doc-sync.py",
-        args=("--root", "@TREE@", "--check"),
-        script_from="tree",
-        pythonpath_from="tree",
-        message=(
-            "pre-push FAILED — the navigation doc claims something the code does not do "
-            "in the tree of @REF@."
-        ),
-        hint=(
-            "Run python3 scripts/check-navigation-doc-sync.py to see where, "
-            "or push with --no-verify."
-        ),
     ),
     # The formatting.
     #

@@ -122,7 +122,7 @@ import click
 # interpreter finds may be an editable install of *another* checkout. This
 # repository's own `scripts/src` goes in front of it, so the helper the
 # generator uses is this checkout's. The same block
-# `scripts/check-tools-catalog.py` uses.
+# the other scripts that import the package use.
 _SCRIPTS_SRC = str(Path(__file__).resolve().parent / "src")
 if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)

@@ -491,8 +491,7 @@ SABOTAGE_ONLY_GATES = [
         sabotage_requires_clean_tree=True,
         # The clean run of this gate needs the JUnit XML a test run produces, so
         # it cannot be green on a tree where no test has run — locally, before
-        # any Gradle invocation. The registry carries the same waiver, and
-        # check-waiver-references.py is what says the two copies agree.
+        # any Gradle invocation. The registry carries the same waiver.
         needs_clean_run=False,
     ),
     ScriptGate(
@@ -520,17 +519,17 @@ SABOTAGE_ONLY_GATES = [
         why="a prose reference to a dated-ADR slug carries no path, so a moved or deleted ADR leaves a dangling claim nothing else sees",
     ),
     ScriptGate(
-        name="rule-intent",
-        cmd=[sys.executable, "scripts/check-rule-intent.py"],
-        why="a rule producing findings that nobody declared means it is running on detekt's defaults, unchosen",
-    ),
-    ScriptGate(
         name="openspec-stale",
         cmd=[sys.executable, "scripts/check-openspec-stale.py"],
         # A directory, not a file, and the mutation is its mtime: the gate reads
         # staleness from `stat().st_mtime`, so no file content would move it.
         why="an active change nobody has returned to in three weeks is a decision deferred past the point of usefulness",
         target_is_dir=True,
+    ),
+    ScriptGate(
+        name="rule-intent",
+        cmd=[sys.executable, "scripts/check-rule-intent.py"],
+        why="a rule producing findings that nobody declared means it is running on detekt's defaults, unchosen",
     ),
     ScriptGate(
         name="suppression-intent",
@@ -574,30 +573,6 @@ SABOTAGE_ONLY_GATES = [
         cmd=[sys.executable, "scripts/check-gradle-test-population.py"],
         why="two Gradle invocations in one job can disagree about which tests \"the tests\" are, and the gate that reads build/test-results/ afterwards is then measuring a population nobody ran",
     ),
-    # The waiver-premise control. It renames the CI step the one waived
-    # control's `tracked_by` points at, so the anchor names a step that no
-    # longer exists — the exact shape of the failure this gate exists for: the
-    # waiver keeps waiving while the compensating pass it was granted for has
-    # been renamed away.
-    ScriptGate(
-        name="waiver-references",
-        cmd=[sys.executable, "scripts/check-waiver-references.py"],
-        why="a waiver whose reference no longer resolves waives nothing: the compensating "
-            "pass it was granted for can be gone and the waiver keeps waiving, which is "
-            "how a permanently-red gate becomes noise nobody reads",
-    ),
-    # The gate that was red on a clean tree, until its detector stopped
-    # reporting the file that documented the rule instead of the file that broke
-    # it. The sabotage is the mutation the rule is about: an `import argparse`
-    # in a gate script. Appending it is enough — the rule is "no gate script
-    # imports argparse", and the appended import is that violation, in the
-    # smallest form that cannot be mistaken for something else.
-    ScriptGate(
-        name="script-conventions",
-        cmd=[sys.executable, "scripts/check-script-conventions.py"],
-        why="a gate script that imports argparse breaks the CLI contract every gate "
-            "script is written against",
-    ),
     ScriptGate(
         name="test-task-inputs",
         cmd=[sys.executable, "scripts/check-test-task-inputs.py"],
@@ -635,12 +610,7 @@ SABOTAGE_ONLY_GATES = [
         why="branch coverage below the declared floor — the one thing the floor exists to catch, and the thing an unbound or zero bound lets through",
         needs_clean_run=False,
     ),
-    # The two gates that were advisory because their corpus was red.
-    #
-    # "script conventions" was advisory while 35 gate scripts still used argparse:
-    # a control could not tell "caught the mutation" from "still failing the known
-    # violations". The corpus is migrated, the gate is green, and the two controls
-    # below are what it takes to make a gate blocking — one that can fail.
+    # A gate that was advisory because its corpus was red.
     #
     # "unwired surfaces" was advisory with a floor above zero and an exemption
     # instead of a control. The three findings it held were false positives: the
@@ -2404,7 +2374,7 @@ def reachable_gate_scripts() -> set[str]:
     """Gate scripts named by a surface, plus everything those shims delegate to.
 
     The scan itself lives in `sgate.gate_reachability`: the same question is
-    asked by `scripts/check-gate-registries.py` over the gate lines alone, and
+    asked by the gate registry over the gate lines alone, and
     the two copies of the delegation walk were free to disagree about what
     "reachable" means.
     """

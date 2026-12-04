@@ -95,16 +95,14 @@ class TestGateRegistryHasExpectedGates(unittest.TestCase):
         """The traceability bridge gate is registered.
 
         `speckit scenarios current` was removed with the rest of the speckit group
-        on 2026-10-15. The three gates that actually carry spec-to-test traceability
-        remain, and this asserts on those rather than on the removed one -- kover
-        measures line coverage and cannot tell whether a specified scenario has a
-        test, so these three are the only coverage of that question.
+        on 2026-10-15. The gate that carries spec-to-test traceability remains, and
+        this asserts on it rather than on the removed one -- kover measures line
+        coverage and cannot tell whether a specified scenario has a test, so this one
+        is the only coverage of that question.
         """
         gates = sgate.gates.load_gates()
         names = [g.name for g in gates]
         for required in (
-            "scenario specs valid",
-            "coverage matrix current",
             "coverage holes did not grow",
         ):
             self.assertIn(required, names)
@@ -136,18 +134,54 @@ class TestGateRegistryHasExpectedGates(unittest.TestCase):
             "README claims", "README claims self-test",
             # YAML — yamllint's key-duplicates rule covers the same property
             "YAML has no duplicate keys",
+            # 2026-12-03 -- the governance and catalogue gates (#3350). Each one
+            # kept two documents in step with each other; the invariants they
+            # protected that were worth keeping moved to a test or to a job with
+            # an owner.
+            "published measurements match the record",
+            "the recorded CI jobs are still jobs",
+            "waiver references resolve",
+            "the toolbox surface is declared once",
+            "git hooks path is per-worktree",
+            "the cheat sheet stays a cheat sheet",
+            "hook gates are declared once",
+            "issue registry covers every change",
+            "AGENTS.md pointers resolve",
+            "review verdicts cover every change",
+            "the tag catalogue matches the tags",
+                                    "quality page states the enforced thresholds",
+            "scenario specs valid",
+            "coverage matrix current",
+            "the text-field transformation table is true",
+            "the platform reference ports are true",
+            "documentation concepts are valid",
+            "navigation doc matches the code",
+            "gate registries agree",
+            "gate registry is current",
+            "the shell registry is current",
+            "the published gate costs are current",
+            "ci workflow shape is declared",
+            "detekt governance is consistent",
+            "script conventions",
+            "the tool catalogue is current",
+            "the skills catalogue is current",
         }
         self.assertEqual(
             removed & names, set(),
             f"gates removed on 2026-10-15 are back: {sorted(removed & names)}",
         )
 
-    def test_blocking_and_advisory_gates_both_present(self):
-        """Registry has at least one blocking and one advisory gate."""
+    def test_every_gate_blocks(self):
+        """Every registered gate is a blocking one.
+
+        The advisory class went with the governance gates (#3350): an advisory gate
+        reported a drift between two documents and nobody acted on it, so it cost CI
+        minutes and bought nothing. What is left protects a build, data, security or
+        release invariant, and a gate that protects one of those blocks.
+        """
         gates = sgate.gates.load_gates()
         modes = {g.mode for g in gates}
-        self.assertIn("blocking", modes)
-        self.assertIn("advisory", modes)
+        self.assertEqual(modes, {"blocking"})
 
 
 class TestTheGateBudget(unittest.TestCase):

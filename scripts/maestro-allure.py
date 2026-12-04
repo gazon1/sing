@@ -56,7 +56,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 # This checkout's packages, not an installed distribution's — the same rule
-# every script that imports the package root follows (check-script-conventions).
+# every script that imports the package root follows.
 _SRC = pathlib.Path(__file__).resolve().parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))

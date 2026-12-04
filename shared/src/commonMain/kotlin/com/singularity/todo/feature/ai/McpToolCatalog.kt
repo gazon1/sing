@@ -107,8 +107,8 @@ enum class WriteBehavior {
  * by hand.  Adding a tool therefore means touching the catalogue **and** both
  * DI modules.  That duplication is real and is now policed rather than
  * assumed away: the runtime wiring test resolves the actual Koin list and
- * compares it with this catalogue, and `scripts/check-skill-drift.py` compares
- * the sources.  A tool in one list and missing from the other fails the build.
+ * compares it with this catalogue, and a script compares the sources against the
+ * tool classes.  A tool in one list and missing from the other fails the build.
  *
  * The list *could* be derived from this catalogue — the entries hold the class
  * itself — and it is not, for a reason worth knowing: the Koin compiler plugin

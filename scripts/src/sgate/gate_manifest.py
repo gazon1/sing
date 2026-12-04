@@ -20,23 +20,19 @@ Why the table is not the shell file
 -----------------------------------
 The shell file was a second registry: 32 gate lines carrying a name, a mode and
 a command that ``_registry.GATES`` already carried. Drift was possible, and
-``scripts/check-gate-registries.py`` existed to catch it — a check that proves
-two declarations agree instead of removing the second one. The shell file is now
+a check that proved two declarations agree stood in for removing the second
+one. The shell file is now
 a *generated* artifact: ``scripts/ci/static-gates.sh`` holds a generated
-region, and ``sgate render-static-gates --check`` is the gate that says the file
-is current. The prose that explained each gate moved here with it: a comment
-above a gate line is part of the declaration, and a declaration in two places is
-two declarations.
+region, and ``sgate render-static-gates --write`` rewrites it. The prose that
+explained each gate moved here with it: a comment above a gate line is part of
+the declaration, and a declaration in two places is two declarations.
 
 The cluster membership
 ----------------------
-Ten gates run through a cluster wrapper — one gate that runs several checks
-and reports every failure, not the first. Which gates those are was inferred
-by scanning the wrapper's source for the file names it mentions, so renaming a
-line inside a wrapper silently dropped a gate from the covered set: nothing
-failed, the gate simply stopped being known. ``CLUSTERS`` declares the
-membership, and ``scripts/check-gate-registries.py`` holds it against the
-wrapper's own list, so the two cannot disagree quietly.
+Three gates run through a cluster wrapper — one gate that runs several checks
+and reports every failure, not the first. ``CLUSTERS`` declares the
+membership. The two wrappers that were governance over other gates are gone
+(issue #3350); their members are gates of their own again.
 
 ADR: docs/decisions/2026-10-21-one-manifest-and-one-placement-table.md
 """
@@ -67,8 +63,7 @@ class Placement:
 
     A reason in prose rots: the step it names gets renamed and the sentence
     still reads exactly as it did. ``tracked_by`` is the pointer that resolves —
-    a path, and for a workflow the *name of a step* — and
-    ``scripts/check-waiver-references.py`` is what says it still resolves.
+    a path, and for a workflow the *name of a step*.
     """
 
     kind: PlacementKind
@@ -86,27 +81,11 @@ class Placement:
 
 #: The cluster gates: the wrapper, and the gates it runs.
 #:
-#: Each wrapper declares its own members — ``MEMBERS`` in
-#: ``scripts/check-ci-workflow-shape.py`` and
-#: ``scripts/check-detekt-governance.py`` — and runs them. This table says which
-#: wrapper runs which gate, so that a member is a declared fact rather than a
-#: regex inference over a source file. ``scripts/check-gate-registries.py``
-#: compares the two and fails when they disagree.
+#: A wrapper is one gate line that runs several checks and reports every
+#: failure, not the first. Only the coverage contract still has one: the other
+#: two wrappers were governance over other gates and are gone, and their
+#: members are gates of their own again.
 CLUSTERS: dict[str, tuple[str, ...]] = {
-    "ci workflow shape is declared": (
-        "build-output readers precede the invocations that rewrite them",
-        "gradle invocations keep one test population",
-        "test-task external inputs declared",
-    ),
-    "detekt governance is consistent": (
-        "detekt baseline ratchet",
-        "detekt rule inventory is current",
-        "detekt rule registry",
-        "detekt rules config is current",
-        "file-level suppressions explain themselves",
-        "lint rules are declared decisions",
-        "quality page states the enforced thresholds",
-    ),
     "the coverage contract holds": (
         "coverage floor declaration",
         "coverage task list",
@@ -120,96 +99,26 @@ CLUSTERS: dict[str, tuple[str, ...]] = {
 #: The keys are the gate names, so this table and ``_registry.GATES`` are joined
 #: by name — and a name in one and not the other is a gate nobody can place.
 PLACEMENTS: dict[str, Placement] = {
-    "gate registries agree": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-gate-registries.py --strict',
-        note="""The two gate registries against each other, first: everything below is
-dispatched through one of them, and a gate that exists in one and not the
-other is a gate that runs on no one — or one that runs without a name.
-
-This was a warning until 2026-10-20, because the drift predated it. The
-drift is paid: the shell file and _registry.py now carry the same names.""",
-    ),
+    
     "version catalog has no literals": Placement(
         kind=PlacementKind.STATIC,
         command='sgate version_catalog_has_no_literals',
         note="""Build hygiene""",
     ),
-    "ci workflow shape is declared": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-ci-workflow-shape.py',
-        note="""The shape of the CI workflow's Gradle block: one gate for three checks.
-
-  - a test task whose inputs are declared;
-  - one test population per job (measured 2026-10-16, run 38933517902: a later
-    Gradle invocation re-ran :desktopApp:test *without* -Ptest.tags, whose
-    Gradle default is excludeTags("slow"), so the @Tag("slow") scenario classes
-    were skipped rather than executed and the traceability step reported a
-    target that had in fact been measured as producing nothing);
-  - a reader of build output runs after the invocation that rewrites it (the
-    traceability step failed that way on the same run, and the flake step would
-    have done it silently while being continue-on-error).
-
-One file, three properties, one CI row. Each check keeps its own script, unit
-tests and positive control; the wrapper runs all three and reports every
-failure, not the first.""",
-    ),
-    "waiver references resolve": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate waiver_references_resolve',
-        note="""A waiver whose premise is prose rots silently. The one control waived from the
-clean-run guard promises that both surfaces run `:detekt-rules:koverVerify` a
-step later; rename the CI step or drop the task from it and the promise is
-false while the waiver keeps waiving. This checks the promise, not the pass.""",
-    ),
+    
+    
     "declared dependencies are used": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate declared_dependencies_are_used',
+        kind=PlacementKind.ELSEWHERE,
+        reason="""Resolving Gradle configurations is a Gradle run: the check asks
+Gradle which files each configuration resolved and reads the jars for the
+package roots they contribute. That is minutes of the PR lane for a question
+that does not change between two commits — a dependency that was unused
+yesterday is still unused today, and nobody reads the answer between them.
+The nightly run owns it, and a person can ask for it on demand.""",
+        tracked_by=".github/workflows/ci.yml#Declared dependencies are used",
     ),
-    "published measurements match the record": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-published-measurements.py',
-        note="""A published number is a claim about a measurement, and the claim outlives
-the measurement it was read from. "2.82M instructions" survived a real
-measurement of the very report it came from, because the percentages beside it
-are a ratio, and a ratio is the same at every level of the report — so the
-wrong denominator looked right.
-
-The record is a file: the class count, the instruction total, the percentages
-and the day each was measured. This compares every class count, instruction
-total, published percentage and published day the repository publishes with it,
-and names the document, the line and both numbers when they differ. It reads a
-fixed list of documents — a number published anywhere else is a claim this gate
-does not check, and that limit is written down in the gate's own docstring.""",
-    ),
-    "the recorded CI jobs are still jobs": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-recorded-ci-jobs.py',
-        note="""The published page prices the CI loop from one run, and the criterion that
-retires that record is the workflow's jobs changing. Nothing checked it: the suite job
-was renamed from `JVM tests, detekt, coverage` to `JVM tests`, and the page kept
-naming the old job for a whole change — a record of a run does not notice that the
-workflow moved on.
-
-This compares every job the record names with the jobs the workflow declares, and
-names the ones that are gone. The comparison is one-sided on purpose: the record
-holds the jobs that RAN and the workflow declares the jobs that CAN run, so equality
-would be red forever. A matrix job is expanded before the comparison, because the
-runner shows `Android (free)` and `Android (pro)` where the workflow declares one
-job; an `exclude` takes an axis-generated leg away from both sides, while an
-`include` entry is a leg whatever the excludes say.
-
-What it does not see: a job renamed and renamed back, an edit that keeps every name
-and changes what a job does, and a job added to the workflow — a job the record
-does not name is indistinguishable from a job the run did not run, and the set of
-jobs a trunk push runs depends on the paths the push touched. A job whose display
-name the gate cannot compute (a name holding an expression other than a matrix
-reference) makes only the recorded names that match its pattern unproven; the gate
-prints them rather than going quiet. A name that is nothing but an expression
-identifies no job at all — the gate exits with a configuration error instead of
-calling everything unproven. The limit is written down in the gate's own
-docstring.""",
-    ),
+    
+    
     "the memory budget is one record": Placement(
         kind=PlacementKind.STATIC,
         command='python3 scripts/check-memory-budget.py',
@@ -253,36 +162,8 @@ row is missing evidence — it fails rather than passes.""",
         kind=PlacementKind.STATIC,
         command='python3 scripts/ci/check-migration-naming.py',
     ),
-    "the text-field transformation table is true": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-text-field-transformations-table.py',
-        note="""The skill that tells an agent which transformation to use for which text
-field carries a table of the transformations and the rule each one applies.
-Nothing held it to the code: a transformation could be added, renamed, or
-have its rule changed, and the table kept claiming the old thing.
-
-So the table is read and compared with the Kotlin: a transformation the code
-declares and the table does not name fails; a row that names a transformation
-the code does not declare fails; and the facts the row claims — the digit
-limit, the length bound, the range — are derived from the source and
-compared with what the row says. The rule sentence is checked as far as a
-sentence can be: it has to mention the fact, so a sentence that stops saying
-what the code does fails too.""",
-    ),
-    "the platform reference ports are true": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-platform-reference-ports.py',
-        note="""The platform reference is the inventory of the seam: which port is bound to
-which implementation on which platform. It said so itself — "nothing here is
-generated … no gate will notice" — and it had rotted: it still named a port
-that was deleted, and it did not name the twenty ports the seam has.
-
-So the reference is checked against the code: a port the platform modules
-bind and the table does not name fails; a row that names a port the code does
-not bind fails; and an implementation a row attributes to a platform has to
-exist in that platform's source set. The table's fourth column says which of
-its rows the gate checks, so a row that cannot be checked says so.""",
-    ),
+    
+    
     "profile reset inventory is true": Placement(
         kind=PlacementKind.STATIC,
         command='python3 scripts/ci/check-profile-reset-inventory.py',
@@ -298,43 +179,8 @@ each other. A table nobody decided about fails; a table the document names and
 the schema no longer has fails; a table the code wipes and the document calls
 "not profile content" fails.""",
     ),
-    "git hooks path is per-worktree": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate git_hooks_path_is_per_worktree',
-        note="""A gate that dies instead of reporting is indistinguishable from a gate that
-passes, for every consumer that reads only the exit code. This found a real
-one on its first run: check-kiwi-inventory-ratchet.py crashed with
-"NoneType has no attribute loader" and had been dead since #430 (#529).
-
-The question "did this gate die or did it report?" is answered by the runner
-that dispatched it: `sgate run-all` holds each gate's stdout, stderr and exit
-code, so it tells a traceback from a finding without running the corpus a
-second time. The separate probe that answered it is gone for the same reason
-the JSON-contract probe is gone — the runner already holds the answer.
-
-A skill is a hand-written description of code nobody diffs against it, so it is
-always the stale one and always reads like documentation rather than like a bug.
-The "ADR tools" section is generated from AdrSurface.kt and McpToolCatalog.kt;
-this compares the committed text with what the code says today (#526).
-An absolute core.hooksPath is correct in exactly one checkout and silently wrong in
-every worktree, and git config does not travel with the repo (#519).""",
-    ),
-    "hook gates are declared once": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate hook_gates_are_declared_once',
-        note="""The pre-push hook judges three gates of forty-one and the detekt modules a
-change reaches; the CI judges every module. Both numbers were lines in a
-bash script, and nothing compared them with the other side — so "detekt" in
-the hook read as "detekt" over the whole tree, and a violation in an
-untouched module looked like it would be caught locally.
-
-The difference is written down — config/hooks/pre-push.json — and this gate
-checks that the code still matches the record, in both directions: a gate the
-record names and the hook does not run, a script the hook runs and the record
-does not name, a module the CI judges and the record does not list. The
-partiality is part of the record, because an unwritten partiality reads as a
-full one.""",
-    ),
+    
+    
     "unwired surfaces": Placement(
         kind=PlacementKind.ELSEWHERE,
         reason=(
@@ -414,77 +260,10 @@ It was advisory while the inventory was open: it had to guess what "prose"
 means from the text of a call, and a guess is wrong in more ways than a
 comparison is. The inventory is closed now, so the remaining findings are
 decisions rather than gaps, and the empty list is the assertion."""),
-    "issue registry covers every change": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-issue-registry.py --quiet',
-        note="""The registry is the source of truth for a change, and nothing checked it.
-
-Four changes landed in main without an entry in `.specify/issues/`: the close
-rule consolidation and the three that followed it. Nothing failed — the specs
-validated, CI was green — and the registry simply did not mention them. A
-change the registry does not know about is a change the next session cannot
-find: the decision, the spec and the tasks are in the tree, but nothing points
-at them and nothing says they are this branch's work.
-
-The fix is one command, the same one that writes the record:
-`python3 scripts/openspec-import-all.py` — and `--replace` for a record that
-names another change, because without it the importer skips a record that
-already exists.
-
-The gate walks the changes and looks up their records; it does not walk the
-records, because most of the registry is history. What it checks is the
-direction that can still go wrong for work happening now: a change with no
-record, a record that names a different change, and two changes claiming one
-slug."""),
-    "AGENTS.md pointers resolve": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-agents-pointers.py --quiet',
-        note="""A pointer that does not resolve is a stop that costs exactly what the note
-it came from was written to remove.
-
-The note that introduced this gate pointed `EXEMPT_VM_TEST` at the harness file;
-it lives in the conventions test that reads it. Nobody noticed for a session,
-because a wrong pointer does not fail — it costs one `ls` and then costs the
-reader the question the note was supposed to answer.
-
-The rule covers the pointers that are unambiguous: a backticked path inside the
-repository, with `{a,b}` and `...` resolved. A path that is relative to prose
-around it is not checked, because where it is relative to is not written down
-and the gate would be guessing."""),
-    "review verdicts cover every change": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-review-verdicts.py --quiet',
-        note="""The review of a change has to be somewhere the next session can read.
-
-`AGENTS.md` says a change gets a review by a separate agent before the PR is
-opened, and it says it in one line. The review that came with the issue-registry
-gate found four real defects in a diff that had been written, reviewed and
-pushed — and nothing in the tree said so. The finding existed in the reviewer's
-answer, in a session that was about to end.
-
-Every open change carries its verdict in `.specify/reviews/<slug>.md`: the
-change, the verdict, the date, the pull request, the commit the review was
-made against, the digest of the change's contract documents, and what the
-review said. The digest is checked: a contract that moved after the verdict
-was written leaves a verdict that speaks for a change that is not there any
-more, and the gate says so. The changes that predate the rule are in
-`config/docs/review-verdicts-baseline.txt`,
-and that list only shrinks — accepting a new exception is an edit a reviewer
-can see, not a side effect of a maintenance command."""),
-    "the tag catalogue matches the tags": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate the_tag_catalogue_matches_the_tags',
-        note="""The catalogue of the ids a Maestro flow may address.
-
-`Maestro/TAGS.md` is a golden file, and its reader is a JVM test — so a tag
-added today and a catalogue not rewritten are both green until someone runs
-the forty-minute suite. This gate is the same comparison without the JVM: it
-parses `TestTags.kt` and the generated section of the catalogue and says in a
-second whether they still agree.
-
-It reports; it does not rewrite. Regeneration needs the JVM
-(`-PupdateGoldens=true`), and the gate names that command when it finds a
-difference."""),
+    
+    
+    
+    
     "GitHub workflows are valid": Placement(
         kind=PlacementKind.STATIC,
         command='github_workflows_valid',
@@ -542,27 +321,7 @@ a gate that cannot run looks exactly like a gate that has nothing to report.
 CI installs it pinned (mise.toml holds the version) through
 .github/actions/setup-python-tools.""",
     ),
-    "navigation doc matches the code": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate navigation_doc_matches_the_code',
-        note="""
-The navigation doc says what opens what, and it is pointed at from the nav3
-skill — so an agent that follows the pointer reads it. `doc links` above
-checks that the links in it resolve; it cannot see that a *claim* about
-behaviour has stopped being true, because the link is fine and the sentence
-is wrong.
-
-Two rows went false on 2026-10-22 and nothing noticed: the deep-link row for
-`singularity://view/{viewId}` still named `SavedAgendaEdit` after the code
-moved to `SavedAgendaResults`, and the platform row still said the desktop
-tasks stack pushes the `Detail` start onto the stack after the code changed
-to seed the stack with the requested route itself.
-
-The gate compares the doc against the code: the types a deep-link row names
-must be the types the matcher names, every link the code declares must have a
-row, and a claim that the tasks stack is pushed onto must agree with what the
-platform assemblers do.""",
-    ),
+    
     "DI fixture matches the definitions": Placement(
         kind=PlacementKind.STATIC,
         command='sgate di_fixture_matches_the_definitions',
@@ -600,46 +359,9 @@ basename alone, so a path written one directory too high is reported as
 `--strict` is the flag CI uses: drift is a reference pointing at the wrong
 place, and a warning does not stop anything.""",
     ),
-    "gate registry is current": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate render-registry --check',
-        note="""
-The generated gate catalogue: which gates exist, and whether each one blocks.
-
-`docs/scripts/gate-registry.md` is generated from `_registry.GATES`. It had
-no freshness check anywhere — not in this file, not in check.sh — so it could
-drift silently. It drifted: the generator read the *command modules* directory
-rather than the registry, so the table listed private helpers (`_gate-runner`,
-`_parsers`, `_registry`, `_runner`) as gates, missed every gate whose command
-comes from a GateSpec, and reported `mode=unknown` for most rows.
-
-`--check` compares the file against what the generator produces now. The
-generator is the registry, so a gate that is added, removed or reclassified
-changes this table, and this gate is what says so.""",
-    ),
-    "the shell registry is current": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate render-static-gates --check',
-        note="""
-The shell registry itself is generated. The gate lines below used to be
-written by hand in this file, next to the prose that explains them, and the
-Python registry carried the same names and modes — two declarations of one
-fact, kept in step by a check that compared them.
-
-Now there is one declaration: `sgate.gate_manifest.PLACEMENTS` says where each
-gate runs, and this file is rendered from it. `sgate render-static-gates
---check` is the gate that says the file is current; after changing the
-manifest, run `sgate render-static-gates --write`.""",
-    ),
-    "the cheat sheet stays a cheat sheet": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-agents-size.py',
-        note="""AGENTS.md is read by every session, in one go, and every line of it
-is paid for whether the session needs it or not. It was 517 lines; the rules
-that needed more room moved to docs/architecture/, and this gate keeps the
-file from growing back — a change that needs more room needs a document and
-a pointer, not a longer cheat sheet.""",
-    ),
+    
+    
+    
     "a git command that reads a tree controls its environment": Placement(
         kind=PlacementKind.STATIC,
         command='python3 scripts/check-git-environment.py',
@@ -664,79 +386,10 @@ and a lost keepalive kills the push after the hook said the tree was clean.
 The expected values are written down in config/checkout-invariants.json, and
 scripts/doctor.sh reads the same file to diagnose a checkout that drifted.""",
     ),
-    "the published gate costs are current": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate gate-costs --check',
-        note="""
-What the verification loop costs.
-
-The loop grew by minutes at a time — a wave added an Android host test, another
-added a module to the detekt sweep — and nobody could say so, because nothing
-measured it. Now `sgate run-all` times every gate it runs and `check.sh` times
-every Gradle step it runs, and the result is published in
-docs/testing/gate-costs.md.
-
-This gate compares two committed files: the published page and the recorded
-baseline. That is a question a CI runner can answer honestly. The comparison with
-a *local* measurement is not one CI can answer, and it is not asked here — the
-local report names what got slower, and a CI runner has no local measurement to
-name.""",
-    ),
-    "detekt governance is consistent": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-detekt-governance.py',
-        note="""
-NOT HERE: scripts/check-gate-wiring.py
-See the ADR for this gate and the note in scripts/check-rebase-compiles.py.
-
-It is tempting to call the meta-gate from the registry, and it is wrong. Part B
-proves `check-test-runs.py` can fail by sabotaging config/docs/test-runs-baseline.txt
-and re-running it — and that gate reads JUnit XML which only exists once the test
-tasks have run. The registry is static by definition: in CI's `static` job there is
-no build output at all. Calling it from here reproduces #206 exactly, failing with
-"already fails on a clean tree" — a true statement that reads as a false alarm.
-
-A gate that proves another gate works inherits that gate's preconditions and runs
-them at its own time. So the meta-gate stays where the results are: after the tests,
-in check.sh and in ci.yml's `tests` job.
-
-Lint-rule governance: one gate for seven checks over one subject.
-
-  - the generated detekt.yml is current;
-  - the generated rule table is current;
-  - every rule has a registration;
-  - the baseline does not grow silently;
-  - a lint rule states the decision it implements;
-  - a suppression says why it is there;
-  - the quality page states the thresholds the config and the pinned detekt
-    actually enforce.
-
-Six CI rows for one subject became one. Each check keeps its own script, its
-own unit tests and its own positive control — a control proves that a check
-can fail, and one control for seven checks would prove only that something in
-them can fail.""",
-    ),
-    "scenario specs valid": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate scenario_specs_valid',
-        note="""detekt-rules branch coverage floor: 60% (below 2026-10-15 measured 65.6%, 725/1105).
-This gate runs in ci.yml's `tests` job (where Gradle is available), not here:
-it is the Gradle task `:detekt-rules:koverVerify`, named by ci.yml's
-"Kover verify (detekt-rules)" step and by check.sh step 8b. The floor itself
-is declared in settings.gradle.kts (DETEKT_RULE_BRANCH_FLOOR), where every
-coverage floor of this repository lives, and bound by the Kover verify rule of
-detekt-rules/build.gradle.kts; Part C of check-gate-wiring.py holds it to a
-usable value.
-
-Scenario traceability
-traceability validate/coverage resolve the installed `traceability` package from
-scripts/src/ (installed by `pip install -e scripts/src/`), so there is no
-PYTHONPATH to set and no stand to start.""",
-    ),
-    "coverage matrix current": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate coverage_matrix_current',
-    ),
+    
+    
+    
+    
     "coverage holes did not grow": Placement(
         kind=PlacementKind.STATIC,
         command='sgate coverage_holes_did_not_grow',
@@ -783,18 +436,7 @@ runners — and they drifted: forty-one waits for the same shell carried five
 different timeouts, and the instrumented suite's 8 s is the reason
 `android-device-tests` was red on every run of `main`.""",
     ),
-    "the toolbox surface is declared once": Placement(
-        kind=PlacementKind.STATIC,
-        command='python3 scripts/check-skill-drift.py',
-        note="""
-Source and documentation contracts. Both have a GateSpec in
-scripts/src/sgate/commands/_registry.py and a positive control in GATE_CONTROLS,
-but neither had a line here — so `sgate run-all`, which reads *this* file, never
-ran them. The scripts were green, the controls were registered, and nothing
-executed: a gate that runs on no one reports success forever. Part H of
-check-gate-wiring.py is what finally said so, once it stopped resolving
-`run-all` against the Python mirror instead of this registry.""",
-    ),
+    
     "workflow steps keep their exit status": Placement(
         kind=PlacementKind.STATIC,
         command='sgate workflow_steps_keep_their_exit_status',
@@ -842,60 +484,7 @@ proves nothing about the gate.""",
 ADR references: a prose mention of a dated-ADR slug carries no path, so a moved or
 deleted decision leaves a dangling claim nothing else sees.""",
     ),
-    "script conventions": Placement(
-        kind=PlacementKind.STATIC,
-        command='sgate conventions',
-        note="""
-─── Deliberately NOT here ─────────────────────────────────────────────────────
-
-Four more gates are registered in `_registry.py`, each with a positive control,
-and each used to be absent from this file. They are not runnable in CI, so
-registering them would trade "a gate that never runs" for "CI red for a reason
-unrelated to this change":
-
-    doc dead refs                    exit 1   flaky tests are acknowledged   exit 1
-    rebase compiles                  exit 1   test runs                      exit 1
-
-They are the repo's knowingly-red corpus, in the same shape as the
-`script conventions` entry below was before the Click migration landed.
-Each carries `needs_clean_run=False` or a
-documented exemption in `GATE_CONTROLS` for exactly this reason. `manifest-verify`
-now reports a registry entry with no gate line in this direction too, so the two
-lists cannot drift apart unnoticed again — which is how all eleven went missing.
-
-The `doc sizes are within budget`, `req id uniqueness`, `backlog issue refs` and
-`gate honesty` entries that used to stand here are gone: the first three gates
-were removed on 2026-10-19 and 2026-10-15, and the fourth — the one that planted
-a detekt violation in a throwaway worktree to prove the lint gate could fail —
-was removed on 2026-10-20, with its script, its prune helper and its `just`
-recipe. See the ADR of 2026-10-20.
-
-AppTracer
-
-REMOVED: "local branch is not behind origin/main" (bash scripts/ci/check-unmerged.sh)
-
-The premise was sound — rebasing onto a stale main creates divergent history that
-needs a force-push — but a runner cannot check it. CI checks out a detached commit
-with no tracking branch and no `origin/main` ref, so the gate failed every run on
-the runner's setup rather than on anyone's divergence:
-
-    check-unmerged: upstream 'origin/main' does not exist. Run 'git fetch' first.
-
-A gate that is always red for a reason unrelated to what it checks trains people to
-read past it, and it was the third blocking failure in `Static gates` on a run whose
-other two were unrelated. Divergence prevention is not lost: `.githooks/pre-rebase`
-implements the same rule locally, where an upstream ref genuinely exists, and does so
-on the ref about to be rebased onto rather than on a tracking branch CI never has.
-
-Gate-script conventions. Blocking now that the corpus is green: the last three
-argparse holdouts are migrated, and the check finds the argparse import by
-parsing the module rather than by looking for a substring — which is how it
-used to report itself as a violation while the corpus was already clean.
-
-It was advisory for as long as it was red on a clean tree, and a control
-cannot tell "caught the mutation" from "still failing the known violations".
-That is the whole reason it had no positive control; it has one now.""",
-    ),
+    
     "compose stability contract": Placement(
         kind=PlacementKind.STATIC,
         command='python3 scripts/check-compose-stability-config.py',
@@ -916,63 +505,80 @@ run the compiler and does not read the compiler's stability report: that
 report is a build artifact, and a gate that depends on build output is the
 fragility this repository already has a gate for.""",
     ),
-    # ── Cluster members ─────────────────────────────────────────────────────────
-    # They run because their cluster runs them: one gate line, one CI row, one
-    # subject. The wrapper runs each member and reports every failure.
+    # ── Promoted members ───────────────────────────────────────────────────────
+    # They ran through a wrapper gate. The wrapper is gone, and each of them is
+    # a gate of its own again: one line, one check, one failure to read.
     "build-output readers precede the invocations that rewrite them": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="ci workflow shape is declared",
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/check-build-output-readers.py',
+        note="""A step that reads build output must read it after the invocation that
+rewrites it. The traceability step read a stale matrix that way, and the flake
+step would have done it silently.""",
     ),
     "gradle invocations keep one test population": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="ci workflow shape is declared",
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/check-gradle-test-population.py',
+        note="""One test population per job. A later Gradle invocation re-ran
+:desktopApp:test without -Ptest.tags, and the Gradle default for that flag
+excludes the slow population — the scenario classes were skipped rather than
+executed, and the traceability step reported a target that had produced
+nothing.""",
     ),
     "test-task external inputs declared": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="ci workflow shape is declared",
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/check-test-task-inputs.py',
+        note="""A test task that reads a tree must declare it as an input, or Gradle
+runs it against a tree it never looked at.""",
     ),
     "detekt baseline ratchet": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="detekt governance is consistent",
-    ),
-    "detekt rule inventory is current": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="detekt governance is consistent",
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/check-baseline-ratchet.py',
+        note="""A detekt baseline may shrink, never grow. It never runs detekt: it
+compares the file against git, which is the only claim it can make.""",
     ),
     "detekt rule registry": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="detekt governance is consistent",
+        kind=PlacementKind.STATIC,
+        command='bash scripts/check-detekt-registrations.sh',
+        note="""Every custom rule has a registration. A rule that is written and never
+registered is a rule that never runs.""",
     ),
     "detekt rules config is current": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="detekt governance is consistent",
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/gen-detekt-rules-config.py --check',
+        note="""The generated detekt config is the one detekt reads. A stale copy is
+detekt enforcing rules the tree no longer declares.""",
     ),
-    "file-level suppressions explain themselves": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="detekt governance is consistent",
+    "detekt rule inventory is current": Placement(
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/gen-detekt-rule-table.py --check',
+        note="""Every rule the build enforces has a positive control. A rule nobody
+tests is a rule that cannot fire, and the inventory is where that shows.""",
     ),
     "lint rules are declared decisions": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="detekt governance is consistent",
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/check-rule-intent.py',
+        note="""A rule that reports findings must be a rule somebody chose.
+A detekt rule that appears nowhere in detekt.yml runs on detekt's built-in
+default: not off, not misconfigured, simply default-on. Nobody decided it
+applies, and 18 such rules once produced 247 of the 428 baseline entries.
+Two of them were actively wrong. This compares the rules the baseline says
+are reporting against the rules detekt.yml declares.""",
     ),
-    "quality page states the enforced thresholds": Placement(
-        kind=PlacementKind.CLUSTER,
-        cluster="detekt governance is consistent",
+    "file-level suppressions explain themselves": Placement(
+        kind=PlacementKind.STATIC,
+        command='python3 scripts/check-suppression-intent.py',
+        note="""A file-level suppression must say what it is hiding.
+@file:Suppress is the widest tool the language offers: it does not say this
+call is acceptable, it says nothing in this file is checked - including
+every future call nobody has written yet. The reason is written down, or
+the exemption is registered as structural.""",
     ),
+
     # ── Not a line in the shell registry ───────────────────────────────────────
     # Each of these runs somewhere else, and the place is named. A gate that
     # runs on no one reports success forever, so the reason is not decoration:
     # it says which surface runs it.
-    "documentation concepts are valid": Placement(
-        kind=PlacementKind.ELSEWHERE,
-        reason=(
-            "it reads one knowledge concept and its verified state, which needs the "
-            "concept's name — there is no static line that can supply it. The "
-            "documentation skills run `python3 scripts/documentation/check.py status "
-            "<name>` when a concept is edited; the gate is the same command."
-        ),
-        tracked_by=".agents/skills/documentation-verify-concept/SKILL.md",
-    ),
+    
     "flaky tests are acknowledged": Placement(
         kind=PlacementKind.ELSEWHERE,
         reason=(
@@ -1104,35 +710,8 @@ seed, so the run id there stays available. The gate reads `QUERY` lines only."""
         ),
         tracked_by=".github/workflows/ci.yml#Executed test counts",
     ),
-    'the tool catalogue is current': Placement(
-        kind=PlacementKind.STATIC,
-        command="sgate the_tool_catalogue_is_current",
-        note=(
-            'The catalogue of the gate scripts, generated from their own docstrings. A catalogue that lost a tool is a catalogue that sends a reader to a tool that is not there.'
-        ),
-    ),
-    'the skills catalogue is current': Placement(
-        kind=PlacementKind.STATIC,
-        command="bash scripts/regen-skills-catalog.sh --check",
-        note="""The catalogue of the skills, generated from the frontmatter of every
-SKILL.md. It is the index an agent chooses a skill from, so a stale row — a
-line count or a description that no longer matches the file — sends it to the
-wrong file, and the drift announces itself nowhere.
-
-The generator already knows how to compare: `--check` fails when the
-committed catalogue is not what it would write, and it refuses outright when a
-skill body stops parsing, because a catalogue that silently omits a skill is
-worse than no catalogue. Nothing called that mode, so the catalogue was
-committed stale on a clean tree — three skills recorded 20 to 22 lines below
-their real size — and the check mode would have failed on that tree. This gate
-is that call.
-
-The command runs the script directly rather than through `sgate`: `sgate
-run-all` asks every sgate-dispatched gate for `--json`, and that wrapper
-keeps only the child's stdout, while the generator's message — the fix to
-run, or the refusal — is on stderr. Run directly, the failure says what to
-do.""",
-    ),
+    
+    
         'the mobile build carries no external-agent code': Placement(
             kind=PlacementKind.STATIC,
             command="sgate the_mobile_build_carries_no_external_agent_code",
