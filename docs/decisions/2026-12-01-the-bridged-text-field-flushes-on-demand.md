@@ -113,17 +113,20 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   The task detail answers with the write itself rather than with a suspended call:
   `flushDraft()` hands back the `Deferred<Result<Unit>>` it started, so the disposal
   can ask without waiting and the navigation can await it.
-- **The navigation the person asked for awaits the write; the navigation they did
-  not ask for does not.** The task detail's back button is a decision: the person
-  asks to leave, and the edit is written first. The button asks the fields for their
-  push — the bridge pushes a beat after the keystroke — then awaits the write and
-  navigates only when it landed; a refused write keeps the person on the screen with
-  the failure told to them. The system back and the predictive gesture are not
-  decisions: they come from the system, the composition is torn down before a
-  suspending write could be awaited, and all the screen can do is ask for the write
-  in its disposal. That path is best-effort: the write rides the writer's scope and
-  lands on its own, and a failure is reported to the crash reporter, because the
-  screen that would have shown it is gone.
+- **A path that can wait awaits the write; a teardown cannot.** The distinction is
+  not *who* asked — the person and the system both leave the screen — but *what the
+  path is*. A path that is still alive while the write runs can wait for it: the task
+  detail's back button asks the fields for their push — the bridge pushes a beat
+  after the keystroke — then awaits the write and navigates only when it landed; a
+  refused write keeps the person on the screen with the failure told to them. A
+  teardown cannot wait: the composition is torn down, the ViewModel is destroyed,
+  and there is no scope left to suspend in. The system back and the predictive
+  gesture are teardowns rather than decisions — they arrive as one, and the screen
+  is gone before a suspending write could be awaited. That path is best-effort: the
+  write rides the writer's scope and lands on its own, and a failure is reported to
+  the crash reporter, because the screen that would have shown it is gone. A screen
+  that *can* wait and does not is a different bug: the edit is written twice, or
+  written after the screen is gone.
 - **One write mechanism.** The debounced edit and the explicit flush write through the
   same path. A flush is one write — it waits for the write that is already running
   instead of writing the same draft a second time, and the debounce that wakes up
@@ -133,6 +136,16 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   the writer's scope runs on a background dispatcher, so two writes can reach the
   lock in an order that is not the order they were started in, and a snapshot taken
   before the lock could land after a newer write and undo it.
+  The task detail keeps the same mechanism, and keeps it with **one authoritative
+  record of the write it started**: the record holds the values the write carried and
+  whether it landed. Both triggers start their write on the writer's scope —
+  the debounce's *timer* belongs to the screen and is cancelled with it, but the write
+  the timer starts belongs to the writer, because the teardown that flushes the draft
+  is one of the callers of that write. A flush that meets a running write of the same values waits for
+  that write instead of writing the draft again; a debounce that wakes up after the
+  flush finds the values already written and writes nothing; a write that was refused
+  does not count as written, and the next flush tries again. One write has one
+  outcome, and every caller that awaits it sees that outcome.
 - **The draft write is narrow.** A project draft flush updates the name and
   description it owns, not the whole project row. A full-row read-modify-write can
   carry a stale close, colour, or parent back over a change that landed in the

@@ -262,6 +262,38 @@ is in the repository, and stays (with the failure told to them) when it is not. 
 the write does not make the caller its owner: the write still belongs to the write's own
 scope, so a caller that is cancelled while it waits does not cancel the write.
 
+**Whether the path can wait is a property of the path, not of who asked.** A button the
+person presses is still a path that may tear the screen down, and a system back is a path
+that cannot wait: the composition is gone, the ViewModel is destroyed, and there is no
+scope left to suspend in. Write the distinction as *can wait* vs *teardown*, and give the
+teardown path the write's own scope and the crash reporter.
+
+### The invariant of a flush
+
+A draft that is written by more than one trigger — a debounce after a keystroke, a flush
+asked for by a navigation, a flush asked for by a disposal — has one write mechanism and
+one record of the write it started. Four rules hold that together:
+
+- **A flush takes the running write into account.** A write that is already on its way
+  carries the draft; the flush waits for it instead of writing the same values a second
+  time. Two writes of the same row would let the one that lands last revert the other.
+- **A write has one authoritative outcome.** The record that the write started says
+  whether it landed, and every caller that awaits the write sees that outcome — never a
+  second write's outcome, never a guess. A write that was refused does not count as
+  written: the next flush tries again, because the disposal is the last chance the edit
+  has.
+- **Several observers may watch one write.** The navigation that awaits it, the disposal
+  that ignores it, and the debounce that wakes up afterwards are three observers of the
+  same write, not three writers. The record is what tells them apart.
+- **A newer revision asks for a follow-up write.** A write that carries revision *n* says
+  nothing about revision *n+1*: the later revision is a new write, and it is the only
+  thing that carries it.
+
+The consequence worth stating plainly: **the write must not live on the scope that asks
+for it.** The debounce's *timer* belongs to the screen — it is cancelled with it — but the
+write the timer starts belongs to the writer's scope, or the teardown that flushes the
+draft would cancel the write it asked for.
+
 ## 7. Testing
 
 | What | Where |
