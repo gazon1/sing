@@ -78,7 +78,7 @@ high-traffic rules against reality:
   `config/detekt/detekt.yml`? A rule can be implemented, packaged and listed in the
   service file and still never execute, because detekt only loads rule sets present in
   the config. Two rules (`no-direct-dispatchers`, `user-scoped-repository`) were dormant
-  this way until 2026-10-05. `./scripts/check-detekt-registrations.sh` now asserts every
+  this way until 2026-10-05. `python3 scripts/check-detekt-registrations.py` now asserts every
   `ruleSetId` in source has a config block.
 - Does the script that backs it still run in `check.sh`, and does that step still fail on
   a violation? `check.sh` used to swallow detekt failures with a `|| echo` and no

@@ -35,8 +35,8 @@ Click, not argparse; a `--quiet` flag; distinct exit codes (0 clean, 1 findings,
 
 The `static` job is the CI declaration: one readable step per retained check,
 and no step calls a runner. A step that needs a binary (actionlint, yamllint,
-lychee) calls the script that wraps it — `scripts/ci/check-actionlint.sh`,
-`scripts/ci/check-yaml-syntax.sh`, `scripts/check-doc-links.sh`.
+lychee) calls it directly — the actionlint step passes the shellcheck binary
+explicitly, because actionlint disables that pass without saying so.
 
 ## 3. The local step — `hk.pkl`
 

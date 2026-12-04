@@ -43,7 +43,7 @@ export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
 sgate whereami                                 # the path must match this clone
 ```
 
-`bash scripts/ci/preflight-gate-tools.sh` checks this and says what to fix. A
+`python3 scripts/ci/preflight-gate-tools.py` checks this and says what to fix. A
 manual `PYTHONPATH` inside a script is not a path: the gate unit tests run
 the scripts with a minimal environment (`env={'PATH': ...}`), and a package
 visible only through `PYTHONPATH` is invisible to them. The gate steps bind

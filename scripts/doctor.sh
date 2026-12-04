@@ -405,7 +405,7 @@ fi
 #
 # The `sgate` on PATH is reported, but not judged: it is the shell's business,
 # and a checkout is not broken because a different shell points elsewhere. The
-# preflight (`scripts/ci/preflight-gate-tools.sh`) is what fails on a foreign
+# preflight (`scripts/ci/preflight-gate-tools.py`) is what fails on a foreign
 # install; the doctor says whose tooling this checkout has.
 gate_venv="${SINGULARITY_TOOLS_VENV:-$HOME/.venvs/singularity-todo-$(basename "$repo_root")}"
 gate_sgate="$gate_venv/bin/sgate"

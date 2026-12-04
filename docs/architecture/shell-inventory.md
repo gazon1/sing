@@ -1,0 +1,120 @@
+# Shell inventory
+
+Every tracked shell entrypoint in this repository, with its disposition and its owner.
+
+Why this file exists: issue #3355 asked for the shell surface to be reduced and for
+every remaining shell file to have a documented reason it cannot be deleted. A reason
+that lives only in a reviewer's head does not survive the next change; this file is
+where the reason lives, and `scripts/check-shell-inventory.py` is the gate that
+keeps it true — a new tracked shell file that is not listed here fails that gate.
+
+## The policy this file applies
+
+From #3355:
+
+- Bash is allowed only for genuinely tiny glue that cannot be expressed more simply by
+  a direct executable invocation or native tooling.
+- No business rules, policy decisions, registries, argument parsing, filesystem
+  traversal, retries, rollback or multi-step orchestration in Bash.
+- GitHub Actions YAML owns CI orchestration; Gradle owns build and test tasks; hk owns
+  the local check profiles; mise owns tool installation and version pinning.
+- Python is the default for repository-specific automation that needs logic,
+  diagnostics and unit tests.
+- Every retained shell file states why it cannot be deleted or replaced by a direct
+  command.
+
+## Dispositions
+
+| Disposition | Meaning |
+|---|---|
+| `DELETE` | Removed; its callers call the tool it wrapped directly. |
+| `DIRECT` | Removed; its callers invoke the underlying tool directly. |
+| `MIGRATE` | Its logic moves to a focused, tested implementation. `deferred` means the migration is tracked, not done. |
+| `KEEP` | Retained. The reason column says why the shell is the smallest form. |
+| `OUT OF SCOPE` | Not repository-owned tooling: vendored or throwaway material. |
+
+Owners name the surface that owns the file: *local loop*, *CI*, *tooling*, *release*,
+*emulator*, *skills*, *vendored*.
+
+## Resolved in this change (2026-12-04)
+
+| Entrypoint | Was | Disposition | Owner | Where it went |
+|---|---|---|---|---|
+| `.githooks/pre-push` | 1561 lines of Bash | MIGRATE | tooling | `scripts/pre-push-hook.py`; the hook file is now a 43-line Python entrypoint. Unit-tested for argument handling, environment isolation, touched-file selection, gate-suite scope and error propagation. |
+| `scripts/check-detekt-registrations.sh` | 164 lines | MIGRATE | tooling | `scripts/check-detekt-registrations.py`. Six registry invariants, now unit-tested. |
+| `scripts/ci/preflight-gate-tools.sh` | 192 lines | MIGRATE | tooling | `scripts/ci/preflight-gate-tools.py`. Tool presence, foreign-install detection and the hk/mise version lockstep, now unit-tested. |
+| `scripts/check-doc-links.sh` | 60 lines | DIRECT | docs | The lychee invocation is now the doc-links step in `hk.pkl` and the `static` job. |
+| `scripts/ci/check-actionlint.sh` | 22 lines | DIRECT | CI | The actionlint step calls actionlint directly and passes the shellcheck binary explicitly — actionlint disables that pass silently when the binary is absent, so the step refuses to run without it. |
+| `scripts/ci/check-yaml-syntax.sh` | 13 lines | DIRECT | CI | The yamllint step calls yamllint directly over the tracked YAML files. |
+| `scripts/ci/print-test-failures.sh` | 14 lines | DELETE | tooling | `hk.pkl` calls `scripts/print-test-failures.py` directly. |
+| `scripts/refresh-decisions-digest.sh` | 5 lines | DELETE | tooling | The Python script it wrapped was already the documented entry point. |
+
+## Entrypoints that remain
+
+| Entrypoint | Lines | Disposition | Owner | Reason |
+|---|---|---|---|---|
+| `gw` | 97 | KEEP | local loop | Sets the worktree-private `GRADLE_USER_HOME` and execs Gradle. Environment glue with no policy in it. |
+| `sg` | 55 | MIGRATE (deferred) | tooling | The policy is a Python heredoc; it belongs in a `.py` file next to `scripts/checkout-entry.py`. |
+| `rm` | 92 | MIGRATE (deferred) | tooling | Same as `sg`: the routing is Python inside a bash heredoc. |
+| `wait-for` | 151 | MIGRATE (deferred) | tooling | A polling loop that parses a log for a pattern. |
+| `check.sh` | 96 | KEEP | local loop | The human entry point: it picks a profile and hands over to `hk`. Which steps run lives in `hk.pkl`, not here. |
+| `.githooks/pre-commit` | 26 | KEEP | local loop | Delegates to `hk`; the steps live in `hk.pkl`. |
+| `.githooks/post-checkout` | 13 | KEEP | local loop | Delegates to the hk lifecycle hook. |
+| `.githooks/post-merge` | 20 | KEEP | local loop | Delegates to the hk lifecycle hook. |
+| `.githooks/pre-rebase` | 165 | MIGRATE (deferred) | tooling | Two guard rules (unpushed commits, stale main) with branches and parsing. |
+| `.githooks/singularity-adr` | 62 | MIGRATE (deferred) | tooling | Wraps the ADR CLI for this checkout. |
+| `scripts/hooks/post-checkout-tasks.sh` | 31 | KEEP | local loop | Two guarded calls — the digest rebuild and the Gradle home — with a failure message. |
+| `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
+| `scripts/session-start-check.sh` | 17 | MIGRATE (deferred) | tooling | Fetches, asks `sgate` for the checkout state and reports the divergence. |
+| `scripts/git-env.sh` | 32 | KEEP | tooling | The sanctioned way to drop the git environment a hook exports. `scripts/check-git-environment.py` enforces its use; the hooks are Python now, so this stays only for shell that still needs it. |
+| `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
+| `scripts/doctor.sh` | 464 | MIGRATE (deferred) | tooling | The largest remaining file: a diagnosis report with a data model, not a shell script. |
+| `scripts/setup-worktree.sh` | 338 | MIGRATE (deferred) | tooling | Worktree setup with branches and error recovery. |
+| `config/git-layout.sh` | 244 | MIGRATE (deferred) | tooling | Path policy for the checkout. |
+| `scripts/setup-gradle-home.sh` | 203 | MIGRATE (deferred) | tooling | Creates the private Gradle home and links shared entries. |
+| `scripts/gradle-slot.sh` | 246 | MIGRATE (deferred) | local loop | A slot machine: locking, waiting, reporting. |
+| `scripts/gradle-stop-all.sh` | 153 | MIGRATE (deferred) | local loop | Finds and stops daemons across worktrees. |
+| `scripts/gradle-daemons.sh` | 62 | MIGRATE (deferred) | local loop | Reports running daemons. |
+| `scripts/gw-progress.sh` | 36 | MIGRATE (deferred) | local loop | Parses Gradle output for a progress line. |
+| `scripts/generate-hk-pkl.sh` | 40 | MIGRATE (deferred) | tooling | Parses `mise.toml` and rewrites `hk.pkl`; the generator and the file are compared by a test. |
+| `scripts/probe-packaged-tool-server.sh` | 314 | MIGRATE (deferred) | tooling | Probes how a packaged build launches the MCP server. |
+| `scripts/acp-bridge-probe.sh` | 91 | MIGRATE (deferred) | tooling | Starts a bridge and runs the client against it. |
+| `scripts/ram-bench.sh` | 89 | MIGRATE (deferred) | tooling | Measures and parses memory. |
+| `scripts/setup-local-supabase.sh` | 93 | MIGRATE (deferred) | tooling | Orchestrates the local Supabase stack. |
+| `scripts/fetch-ci-failures.sh` | 132 | MIGRATE (deferred) | CI | Downloads artifacts and parses JUnit XML — the repository already has a JUnit reader. |
+| `scripts/lint-autofix.sh` | 182 | MIGRATE (deferred) | CI | Applies the auto-fixes and reports. |
+| `scripts/ci/detekt-auto-fix.sh` | 97 | MIGRATE (deferred) | CI | Runs detekt --auto-correct, commits and pushes. |
+| `scripts/ci/provision-avd.sh` | 209 | MIGRATE (deferred) | emulator | Creates a system image and an AVD, idempotently. |
+| `scripts/ci/setup-local-tools.sh` | 59 | DIRECT (deferred) | tooling | It installs the gate package and the external binaries — that is mise's job. |
+| `scripts/ci/install-ktlint.sh` | 55 | DIRECT (deferred) | tooling | It installs a pinned jar — that is mise's job. |
+| `scripts/release/install-and-smoke.sh` | 101 | MIGRATE (deferred) | release | Installs a packaged build and runs it. |
+| `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
+| `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
+| `build-investigation/**/*.sh` (7 files) | 408 | OUT OF SCOPE | — | Investigation artifacts, not tooling anyone runs. |
+| `docs/research/task-detail-ux/.tools/shot.sh` | 13 | OUT OF SCOPE | — | A research artifact kept with its write-up. |
+| `gradlew` | 250 | OUT OF SCOPE | vendored | Generated by the Gradle wrapper; not repository-owned source. |
+
+## The deferred migrations
+
+The rows marked `MIGRATE (deferred)` are not finished work. They are the honest
+remainder of #3355: each one is a shell file whose logic belongs in Python, and each
+one is tracked in [#3370](https://github.com/gazon1/sing/issues/3370). The decision
+that created this inventory is
+`docs/decisions/2026-12-04-the-shell-surface-has-a-disposition.md`.
+
+The rule for the follow-up: one file per change, each with its own tests, and no
+mechanical translation — several of these files shrink to a direct CLI invocation
+rather than to a Python file.
+
+## What was deliberately not done
+
+- **No mechanical translation.** `check-detekt-registrations.sh` and
+  `preflight-gate-tools.sh` became Python because they were policy. The four
+  thin wrappers became direct invocations instead, because a wrapper around a
+  command is not worth a file.
+- **No new orchestration framework.** The gate registry, the verdict writer and the
+  ratchet were already Python (`scripts/src/sgate/`); the Bash layers duplicated
+  their policy, and the duplication is gone rather than re-implemented.
+- **The selection contract of the pre-push hook did not change.** Which files a push
+  validates is unchanged; only the implementation moved. #3286 is the place where
+  the selection itself is discussed.

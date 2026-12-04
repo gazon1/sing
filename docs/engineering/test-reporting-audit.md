@@ -20,7 +20,7 @@ Measured on the checkout at `a6feb0062`:
 | Surface | Result |
 |---|---|
 | JUnit-XML parsers under `scripts/` | 15 (13 Python + 2 shell) |
-| Independent reporters with own failure semantics | 3 (`junit-annotations.py`, `print-test-failures.sh`, `traceability/junit_xml.py`) |
+| Independent reporters with own failure semantics | 3 (`junit-annotations.py`, `print-test-failures.py`, `traceability/junit_xml.py`) |
 | `FailureBundle` implementations | 3 (desktop, android, shared-JVM extensions) |
 | `build/diagnostics/` roots | 4 |
 | Test tasks in the build | 11 |
@@ -34,11 +34,11 @@ Measured on the checkout at `a6feb0062`:
 
 | Producer | Artifact | Consumer | Current limitations | Supported tool can replace it? |
 |---|---|---|---|---|
-| Gradle test tasks (11) | `<module>/build/test-results/<task>/*.xml` | `check-test-runs.py`, `junit-annotations.py` (CI), `print-test-failures.sh` (hk), `traceability/junit_xml.py`, `fetch-ci-failures.sh` | 15 parsers, 3 divergent failure semantics; `<error>` invisible to CI annotations | No — the shared reader `scripts/src/traceability/junit_xml.py` already exists and is the candidate; `junitparser` was rejected on evidence |
+| Gradle test tasks (11) | `<module>/build/test-results/<task>/*.xml` | `check-test-runs.py`, `junit-annotations.py` (CI), `print-test-failures.py` (hk), `traceability/junit_xml.py`, `fetch-ci-failures.sh` | 15 parsers, 3 divergent failure semantics; `<error>` invisible to CI annotations | No — the shared reader `scripts/src/traceability/junit_xml.py` already exists and is the candidate; `junitparser` was rejected on evidence |
 | Gradle test tasks | `<module>/build/reports/tests/<task>/index.html` | humans only; CI uploads only `desktopApp` HTML | never configured, never read by a script, 10 of 11 modules' HTML discarded | Yes — Gradle's own HTML report is enough for humans; stop pretending it is evidence |
 | Gradle test tasks | `allure-results/` (`shared`, `desktopApp`, `mcp-server`) | CI upload step only (`ci.yml:1286`) | results are collected but **no report is ever generated**; two different mechanisms used to point Allure at the directory | Yes — `allureGenerate` + `allure-report`; the missing piece is generation, not the results |
 | `scripts/junit-annotations.py` | GitHub `::error` / `::notice` annotations | GitHub PR UI | `<error>` testcases counted as clean passes; terminal failure of a retried test dropped; always exits 0 | No — but it should be rewritten on top of the shared reader, not kept as a third parser |
-| `scripts/ci/print-test-failures.sh` | console output | `hk.pkl` only (never CI) | parses `failure|error` only, body truncated to 500 chars, swallows parse errors, exits 0 | No — same fix as above, shared reader |
+| `scripts/print-test-failures.py` | console output | `hk.pkl` only (never CI) | parses `failure|error` only, body truncated to 500 chars, swallows parse errors, exits 0 | No — same fix as above, shared reader |
 | `scripts/src/traceability/junit_xml.py` | parsed test records | traceability matrix | correct precedence `failure > error > skipped > passed`, keeps `file` attribute; truncates messages at 2000 chars for a consumer (Kiwi TCMS) that no longer exists | Keep — it is the canonical reader |
 | `scripts/check-test-runs.py` | exit code + floor report | `hk.pkl:125`, `ci.yml:969-1000` | floors apply only to `--require`d source sets; baseline file format documented as 3-column but is 2-column; the floor file and the measurement file did not say which kind of number each held (see F5) | No — the floor logic is a repository rule and stays custom |
 | `config/test-populations.properties` | population names → tag filters | `build.gradle.kts:88-96`, `settings.gradle.kts:151` | uses `population=tags` + `population.property: value`, so Java's `Properties` parser advertises 4 population names, 2 of them phantom | No — but the format must be fixed; see Findings |
@@ -71,7 +71,7 @@ errored testcase was counted as a pass.
 
 `scripts/junit-annotations.py:100-108` `continue`s on the first `<flakyFailure>` child. A
 testcase with `<flakyFailure>` **and** a terminal `<failure>` is reported as "passed on
-retry" with `0 failure(s)`, while `print-test-failures.sh` prints the terminal failure.
+retry" with `0 failure(s)`, while `print-test-failures.py` prints the terminal failure.
 The two reporters never agree on the same file.
 
 ### F3 — the only copy of a traceback is truncated for a consumer that no longer exists
@@ -126,7 +126,7 @@ Exactly one `testLogging` block exists in the repository
 (`pro/build.gradle.kts:241-243`), in a module that only exists with `-PwithPro=true`.
 No `exceptionFormat`, no `showStandardStreams`, no `maxStackTraceLines`, no
 `shortStackTrace`, and no `junit-platform.properties` anywhere. The only truncation in
-the system is `body[:500]` in `print-test-failures.sh` and `MESSAGE_LIMIT = 2000`.
+the system is `body[:500]` in `print-test-failures.py` and `MESSAGE_LIMIT = 2000`.
 
 ### F9 — the Gradle log is not an artifact
 
@@ -145,7 +145,7 @@ populations exist. The error message would name a population that does not exist
 
 ### F11 — CI never calls the console reporter
 
-`scripts/ci/print-test-failures.sh` is invoked only from `hk.pkl:77,89,95`. CI uses
+`scripts/print-test-failures.py` is invoked only from `hk.pkl:77,89,95`. CI uses
 `junit-annotations.py` instead, with `continue-on-error: true`
 (`ci.yml:947`). The reporter that gets the failure semantics right
 (`failure|error`, and the terminal failure of a retried test) is the one that never
@@ -239,8 +239,8 @@ Concretely:
   uses `continue-on-error: true`, so the exit code is not load-bearing today; keep the
   behaviour but make it explicit.
 
-Consequence: `scripts/ci/print-test-failures.sh` and `junit-annotations.py` stop
-disagreeing. Decide which one survives. Since `print-test-failures.sh` is the one used
+Consequence: `scripts/print-test-failures.py` and `junit-annotations.py` stop
+disagreeing. Decide which one survives. Since `print-test-failures.py` is the one used
 locally by `hk.pkl` and gets `failure|error` right, and `junit-annotations.py` is the
 one that emits GitHub annotations, neither can be deleted outright — but both should
 call the same reader. That is one shared reader, two presentation shells.

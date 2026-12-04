@@ -59,6 +59,10 @@ from sgate.gatekit.gitenv import (  # noqa: E402
 
 HOOK = REPO_ROOT / '.githooks' / 'pre-push'
 
+#: The logic the entrypoint loads. The fixture carries it, the way it
+#: carries every other file the hook reads.
+HOOK_MODULE = REPO_ROOT / 'scripts' / 'pre-push-hook.py'
+
 #: The verdict script the hook calls, and the module graph it reads to decide
 #: which modules to judge. Both travel with the repository — the hook calls the
 #: script, and the script computes the modules from the graph.
@@ -490,6 +494,9 @@ class PrePushHookTest(unittest.TestCase):
 
     def _install_hook(self) -> None:
         self._write('.githooks/pre-push', HOOK.read_text(encoding='utf-8'), executable=True)
+        # The entrypoint loads the logic from this file, so the fixture
+        # carries it: a hook without it has nothing to run.
+        self._write('scripts/pre-push-hook.py', HOOK_MODULE.read_text(encoding='utf-8'))
         _git('config', 'core.hooksPath', '.githooks', cwd=self.repo)
 
     def _install_stubs(self, *, with_runner: bool = True) -> None:
@@ -682,11 +689,11 @@ class PrePushHookTest(unittest.TestCase):
         self._install_hook()
         self._install_stubs()
         self._commit_source(CLEAN_SOURCE, 'a clean file')
-        hook = self.repo / '.githooks' / 'pre-push'
+        hook = self.repo / 'scripts' / 'pre-push-hook.py'
         hook.write_text(
             hook.read_text(encoding='utf-8').replace(
-                '            [ -n "$step_label" ] || continue\n',
-                '            [ -n "$step_label" ] || continue\n            continue\n',
+                '            if not label:\n                continue\n',
+                '            if not label or True:\n                continue\n',
             ),
             encoding='utf-8',
         )
@@ -994,7 +1001,7 @@ class PrePushHookTest(unittest.TestCase):
         hook changing would turn every empty module back into a blocked push.
         """
         hook_code = re.search(
-            r'^NO_TESTS_RAN=(\d+)$', HOOK.read_text(encoding='utf-8'), re.MULTILINE,
+            r'^NO_TESTS_RAN = (\d+)$', HOOK_MODULE.read_text(encoding='utf-8'), re.MULTILINE,
         )
         runner_code = re.search(
             r'^NO_TESTS_RAN = (\d+)$', GATE_TEST_RUNNER.read_text(encoding='utf-8'), re.MULTILINE,
@@ -1863,12 +1870,16 @@ class HookGitEnvironmentTest(unittest.TestCase):
         names breaks in a way nobody sees — the tree is read through the wrong
         index, and the command reports about a tree nobody pushed.
         """
-        source = HOOK.read_text(encoding='utf-8')
+        # The hook is Python now, so the sanctioned helper is the function the
+        # canon exports: `tree_env()`. The shell helper stays for the shell
+        # scripts that still need it — the gate that checks the rule knows
+        # both.
+        source = HOOK_MODULE.read_text(encoding='utf-8')
         self.assertIn(
-            SHELL_HELPER,
+            'tree_env',
             source,
-            'the hook does not call the sanctioned helper — the environment is '
-            'dropped somewhere else, and nobody can see where',
+            'the hook does not take the environment from the canon — the '
+            'environment is dropped somewhere else, and nobody can see where',
         )
         self.assertNotIn(
             'env -u GIT_DIR',

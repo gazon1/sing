@@ -158,7 +158,7 @@ It happened here on 2026-09-28: `NoFactoryViewModel` was wired independently in 
 So, before committing a registration:
 
 ```bash
-./scripts/check-detekt-registrations.sh
+python3 scripts/check-detekt-registrations.py
 ```
 
 It fails on a duplicated provider, a duplicated `detekt.yml` key, a provider listed but
@@ -438,7 +438,7 @@ one; they have one now.
 points at `config/detekt/detekt.yml` and says nothing about the cause. Happens when the
 rule was wired in two branches in parallel: the diff shows the same line added twice in
 different places, which reads as harmless.
-**Fix:** `./scripts/check-detekt-registrations.sh`, then keep one registration and move
+**Fix:** `python3 scripts/check-detekt-registrations.py`, then keep one registration and move
 any explanatory comment onto it. See *Registering the same rule twice* above.
 
 ### 2. Wrong PSI class for the node type

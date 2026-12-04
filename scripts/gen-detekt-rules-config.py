@@ -87,7 +87,7 @@ def _drop_rule_block(lines: list[str], rule: str) -> list[str]:
     """Remove an existing `  <rule>:` block from a section, so the override replaces it.
 
     Emitting a second block with the same name is a duplicate YAML key, which detekt
-    rejects outright — the same failure mode check-detekt-registrations.sh exists to catch.
+    rejects outright — the same failure mode check-detekt-registrations.py exists to catch.
 
     A block is its own line plus the lines indented deeper than the two spaces that place
     a rule name inside a section. A blank line belongs to it only when the block carries
@@ -184,7 +184,7 @@ def apply_overrides(body: str) -> str:
     """Merge each override into its existing top-level section, or append the section.
 
     Appending verbatim would produce a duplicate YAML key, which detekt rejects — the same
-    'duplicated key' failure mode check-detekt-registrations.sh was written to catch.
+    'duplicated key' failure mode check-detekt-registrations.py was written to catch.
     """
     lines = body.splitlines(keepends=True)
     for section, block in OVERRIDES:

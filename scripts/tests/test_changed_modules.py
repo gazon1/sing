@@ -110,7 +110,7 @@ class PlanTest(unittest.TestCase):
         )
 
     def test_a_change_in_the_gates_runs_the_gate_suite(self):
-        tasks, _reasons = changed.plan(['scripts/check-detekt-registrations.sh'])
+        tasks, _reasons = changed.plan(['scripts/check-detekt-registrations.py'])
 
         self.assertIn(changed.GATE_LANE, tasks)
 

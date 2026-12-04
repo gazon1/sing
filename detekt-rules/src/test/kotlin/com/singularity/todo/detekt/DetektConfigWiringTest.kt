@@ -21,7 +21,7 @@ import kotlin.test.fail
  *    `user-scoped-repository` stayed dormant until 2026-10-05 — both were implemented,
  *    packaged and registered, and neither had ever run.
  *
- * `scripts/check-detekt-registrations.sh` covers the *source* side (every `ruleSetId` has
+ * `scripts/check-detekt-registrations.py` covers the *source* side (every `ruleSetId` has
  * a block). This covers the *config* side, from the other direction and with the actual
  * rule names rather than the rule set ids.
  *

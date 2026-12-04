@@ -32,7 +32,7 @@ verdict.
 
 What this does NOT check
 ------------------------
-Whether the tools are *installed*. That is `scripts/ci/preflight-gate-tools.sh`,
+Whether the tools are *installed*. That is `scripts/ci/preflight-gate-tools.py`,
 which names the fix for a missing tool. This check is about a tool that is
 installed and points somewhere else — a case a presence check cannot see.
 
@@ -126,7 +126,7 @@ def cli(quiet: bool) -> None:
     click.echo("The installer names the venv after this checkout and refuses to take over a")
     click.echo("venv that serves another one — if it refuses, it says what to do instead.")
     click.echo("")
-    click.echo("Then `bash scripts/ci/preflight-gate-tools.sh` reports 'sgate ok'.")
+    click.echo("Then `python3 scripts/ci/preflight-gate-tools.py` reports 'sgate ok'.")
     raise SystemExit(VALIDATION_FAILURE)
 
 
