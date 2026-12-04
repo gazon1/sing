@@ -110,6 +110,20 @@ the last keystroke, and a keystroke inside the debounce window was dropped.
   failure is told to the user. The write still belongs to the writer — awaiting it
   does not make the caller its owner, and a caller that is cancelled while it waits
   does not cancel the write.
+  The task detail answers with the write itself rather than with a suspended call:
+  `flushDraft()` hands back the `Deferred<Result<Unit>>` it started, so the disposal
+  can ask without waiting and the navigation can await it.
+- **The navigation the person asked for awaits the write; the navigation they did
+  not ask for does not.** The task detail's back button is a decision: the person
+  asks to leave, and the edit is written first. The button asks the fields for their
+  push — the bridge pushes a beat after the keystroke — then awaits the write and
+  navigates only when it landed; a refused write keeps the person on the screen with
+  the failure told to them. The system back and the predictive gesture are not
+  decisions: they come from the system, the composition is torn down before a
+  suspending write could be awaited, and all the screen can do is ask for the write
+  in its disposal. That path is best-effort: the write rides the writer's scope and
+  lands on its own, and a failure is reported to the crash reporter, because the
+  screen that would have shown it is gone.
 - **One write mechanism.** The debounced edit and the explicit flush write through the
   same path. A flush is one write — it waits for the write that is already running
   instead of writing the same draft a second time, and the debounce that wakes up
@@ -193,6 +207,9 @@ between the field, the draft and the repository.
 - The project detail's flush is awaited, and the screen's back button navigates on the
   result: the write lands before the screen goes, and a refused write keeps the user
   on the screen with the failure told to them.
+- The task detail's back button waits for the write the same way; the system back and
+  the predictive gesture do not, because they are the system's decision and not the
+  person's — their disposal asks for the write and lets it land on the writer's scope.
 - One flush is one write. The flush waits for the write that is already running, the
   debounce that wakes up after it does not write the same draft again, and the
   disposal that follows a flush does not write it a second time. The rules of the

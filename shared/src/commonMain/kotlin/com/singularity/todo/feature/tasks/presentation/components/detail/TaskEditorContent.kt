@@ -641,6 +641,12 @@ private fun StartDateRow(
  *   for a task still in work, and for a task whose completion date the caller does not have.
  * @param barTitle the task's title for the bar's collapsed state. The bar reads it once the
  *   hero has scrolled away; null means the caller does not want the bar to name the task.
+ * @param titleFlush the handle the title's push is asked through, when the caller owns it.
+ *   The bridge pushes the field's text upstream a beat after the keystroke, so a caller
+ *   that writes the draft on its way out asks for that push through the handle first.
+ *   Null — the editor makes its own handle and asks through it on disposal.
+ * @param descriptionFlush the handle the description's push is asked through. See
+ *   [titleFlush].
  */
 @Composable
 fun TaskEditorContent(
@@ -663,6 +669,8 @@ fun TaskEditorContent(
     heroExtra: (@Composable () -> Unit)? = null,
     /** Whether the title takes the focus when the editor opens. See [TaskTitleRow]. */
     autoFocusTitle: Boolean = false,
+    titleFlush: TextFieldFlush? = null,
+    descriptionFlush: TextFieldFlush? = null,
 ) {
     // The handles the fields' push is asked through.
     //
@@ -670,13 +678,20 @@ fun TaskEditorContent(
     // handle when the field leaves, and Compose disposes the children before the
     // parent — a screen that asked in its own disposal would be asking a handle that
     // is already unbound, and the flush would do nothing.
-    val titleFlush = remember { TextFieldFlush() }
-    val descriptionFlush = remember { TextFieldFlush() }
+    //
+    // A caller that writes the draft on its way out needs the handle itself: it asks
+    // for the push *before* the write, and the write carries the last keystroke. The
+    // handle it passes in is bound to the same field, so the ask goes to the same
+    // place either way.
+    val ownTitleFlush = remember { TextFieldFlush() }
+    val ownDescriptionFlush = remember { TextFieldFlush() }
+    val titleHandle = titleFlush ?: ownTitleFlush
+    val descriptionHandle = descriptionFlush ?: ownDescriptionFlush
 
     TaskEditorScaffold(
         model = model,
         callbacks = callbacks,
-        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange, titleFlush),
+        titleState = rememberBridgedTextFieldState(titleSource, onTitleChange, titleHandle),
         descriptionField = {
             TaskDescriptionField(
                 taskId = model.taskId?.value ?: "",
@@ -684,7 +699,7 @@ fun TaskEditorContent(
                 onDescriptionChange = onDescriptionChange,
                 alwaysEditable = false,
                 onSearchInternalLinks = callbacks.searchInternalLinks,
-                flush = descriptionFlush,
+                flush = descriptionHandle,
             )
         },
         isCompleted = isCompleted,
@@ -704,7 +719,7 @@ fun TaskEditorContent(
     // so it is disposed before it and the handle is still bound. The description asks
     // for its own flush — it is a child of this composable, and a child is disposed
     // before its parent.
-    FlushFieldsOnDispose(titleFlush)
+    FlushFieldsOnDispose(titleHandle)
 }
 
 /**
