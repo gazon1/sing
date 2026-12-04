@@ -41,6 +41,12 @@ came out of that:
   dangling parent id hides the child from every list that asks for top-level
   tasks. The children the account already holds are in the same case: the
   restore is what took their parent away.
+- The set the parent links are resolved against was built from the chain
+  alone, and the account's own task rows were not in it. A restore is
+  additive everywhere but the removals, so a task the account holds is there
+  afterwards — and a child the archive brings may name that task as its
+  parent. The archive does not have to repeat the parent, and the child must
+  not be pushed to the top level because the archive did not mention it.
 
 The rule of the row still stands for everything else: a task that is kept
 because the account holds it keeps its own links, and the archive's links for
@@ -84,18 +90,32 @@ payload of the chain obeys that decision.
   kinds that do not hang off a task keep their own, row-level behaviour.
 - The parent link of a task that travels is resolved against the tasks
   that are still there when the chain has run, not against the tasks the chain
-  carries. The set is folded over the whole chain, in the order the chain is
-  applied: a payload's tasks are written first and the removals of that
-  payload go after them, so a task that is taken out and written again further
-  down the chain is there at the end, and the answer keeps it. The ids the
-  plan leaves out are subtracted from that set, because a task that was left
-  out is not written either. A restore that keeps the rows the account holds
-  drops the removals whole — it was asked to leave what is there alone — so
-  nothing is taken out of the set there.
+  carries. The set starts from the task rows the account holds before the
+  restore and folds the chain into it, in the order the chain is applied: a
+  payload's tasks are written first and the removals of that payload go after
+  them, so a task that is taken out and written again further down the chain
+  is there at the end, and the answer keeps it. The ids the plan leaves out
+  are subtracted from that set, because a task that was left out is not
+  written either. A restore that keeps the rows the account holds drops the
+  removals whole — it was asked to leave what is there alone — so nothing is
+  taken out of the set there.
   A child of a task that is not there comes back as a top-level task: a task
-  that was left out because its series is held, a task the archive never
-  carried, and a task the chain took out are one case. A dangling parent id
-  would hide the child from every list that asks for top-level tasks.
+  that was left out because its series is held and a task the chain took out
+  are one case. A dangling parent id would hide the child from every list that
+  asks for top-level tasks.
+- The rows the account holds are part of that set, and they are part of it for
+  a reason: a restore is additive everywhere but the removals, so a task the
+  account holds is there afterwards, and a task that is there is a parent a
+  child can point at. The archive does not have to repeat the parent — a
+  child whose parent the account already holds keeps its link.
+- The set is the importer's answer to one question: which tasks are there
+  when the restore has run. It is not a reading of the database after the
+  fact: it covers the profile being restored and the chain behind the
+  archive, and it is computed before the first write. Two things are worth
+  keeping apart — the tasks present in the database after the restore, and
+  the tasks considered valid parents. A parent link is kept only when the
+  parent is in the set, so the second is the first, narrowed by the plan and
+  by the removals of the chain.
 - A task the chain takes out takes the children that point at it with it: the
   link is taken away when the row goes. The children the restore writes are
   covered by the resolution above, and the children the account already holds
@@ -141,8 +161,9 @@ payload of the chain obeys that decision.
   written nor counted as kept — the account never held them.
 - The rows that hang off a task that was left out are not written, so a restore
   that keeps a series leaves no link to a task it did not restore.
-- The importer reads the task rows of the account once more, next to the ids it
-  already read: one more statement per restore that keeps the rows.
+- The importer reads the task rows of the account once more, next to the ids
+  it already read: one more statement per restore. A restore that keeps the
+  rows the account holds has read those ids already, so it reuses them.
 - The plan is computed over the payload rows the chain carries, in memory: no
   statement of its own.
 - A task the chain carries in more than one payload is one task, and the plan
@@ -157,8 +178,14 @@ payload of the chain obeys that decision.
   resolved against, and a task that is taken out and written again further
   down the chain keeps its children.
 - A restore that keeps the rows the account holds drops the removals whole,
-  so the parent links there are resolved against the tasks the chain carries
-  without a removal — nothing is taken out of that account.
+  so the parent links there are resolved against the account's own task rows
+  plus the tasks the chain carries, without a removal — nothing is taken out
+  of that account.
+- A child of a task the account already holds keeps its link: the archive
+  does not have to repeat the parent, because the parent is there after the
+  restore either way. The set of the tasks that are there is the account's own
+  task rows plus the chain — and it is the same set the parent links are
+  resolved against.
 - The restore leaves no task pointing at a task that is not there: a child of
   a task the chain took out comes back as a top-level task, and a child the
   account already held loses its link to a task that is gone.
@@ -177,6 +204,8 @@ payload of the chain obeys that decision.
   carries for a task the change behind it leaves out.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupRemovalParentLinkTest.kt` —
   the parent link of a child whose parent the chain takes out.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupExistingParentLinkTest.kt` —
+  the parent link of a child whose parent is a row the account already holds.
 - `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/Daos.kt` —
   the statement that detaches the children of a task that is gone.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupKeepExistingTest.kt` —

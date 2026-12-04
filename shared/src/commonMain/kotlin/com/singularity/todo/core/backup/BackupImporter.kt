@@ -170,10 +170,19 @@ class BackupImporter(
                     // A restore that keeps the rows the account holds drops the
                     // removals whole — it was asked to leave what is there
                     // alone — so nothing is taken out of the set there.
+                    //
+                    // The set starts from the task rows the account already
+                    // holds: a restore that does not take a row out leaves it
+                    // alone, so a task the account holds is there at the end
+                    // and is a parent a child can point at. The child of a
+                    // parent that is right there in the account must not be
+                    // pushed to the top level because the archive did not
+                    // repeat the parent.
                     val survivingIds =
                         survivingTaskIds(
                             payloads = listOf(migrated) + decodedChanges,
                             removalsApply = existing == null,
+                            accountTaskIds = accountTaskIds(taskDao, options.targetUserId, existing),
                         ) - kept.excludedTasks()
                     val outcome =
                         applyPayload(
@@ -847,6 +856,25 @@ private suspend fun existingRows(
                 .mapNotNull { row -> row.seriesId?.let { row.id to it } }
                 .toMap(),
     )
+
+/**
+ * The task rows the account holds before the restore writes anything.
+ *
+ * These rows are there when the restore has run: a restore is additive
+ * everywhere but the removals, so a task the account holds is a parent a
+ * child can point at — the archive does not have to repeat it.
+ *
+ * The snapshot the restore already took is reused when it took one: a restore
+ * that keeps the rows the account holds has read the ids already, and reading
+ * them again would say the same thing twice.
+ */
+private suspend fun accountTaskIds(
+    taskDao: TaskDao,
+    userId: UserId,
+    existing: BackupExistingRows?,
+): Set<String> =
+    existing?.ids?.get(BackupEntityKind.TASKS)?.toSet()
+        ?: taskDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id }
 
 /**
  * The task rows the whole chain leaves out, planned before the first write.

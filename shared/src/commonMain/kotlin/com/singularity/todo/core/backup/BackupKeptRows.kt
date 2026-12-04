@@ -183,25 +183,33 @@ internal fun planExcludedTasks(
 /**
  * The tasks that are still there when the chain has run.
  *
- * A parent link is resolved against the tasks the restore leaves behind, not
- * against the tasks the chain carries: a task the chain takes out is not there
- * any more, and a child that keeps a link to it points at a task that is not
- * there — the same dangling link a task left out of a kept series would leave.
+ * A parent link is resolved against the tasks that are there when the
+ * restore has run, not against the tasks the archive happens to carry: a task
+ * that is not there any more must not keep a child pointing at it — the same
+ * dangling link a task left out of a kept series would leave.
  *
- * The chain is folded in the order it is applied: a payload's tasks are
- * written first, and the removals of that payload go after them. So a task
- * that is removed and written again further down the chain is there at the
- * end, and the answer keeps it.
+ * The set is the account's own task rows plus the chain, folded in the order
+ * the chain is applied. Two things make it up:
+ *
+ * - The rows the account holds before the restore. A restore is additive
+ *   everywhere but the removals, so those rows are there afterwards too — and
+ *   a task that is there is a parent a child can point at. A child whose
+ *   parent is right there in the account must not be pushed to the top level
+ *   because the archive did not repeat the parent.
+ * - The chain. A payload's tasks are written first, and the removals of that
+ *   payload go after them, so a task that is removed and written again further
+ *   down the chain is there at the end, and the answer keeps it.
  *
  * A restore that keeps the rows the account holds drops the removals whole —
  * it was asked to leave what is there alone — so nothing is taken out of the
- * answer.
+ * answer there.
  */
 internal fun survivingTaskIds(
     payloads: List<BackupPayload>,
     removalsApply: Boolean,
+    accountTaskIds: Set<String> = emptySet(),
 ): Set<String> {
-    val surviving = HashSet<String>()
+    val surviving = HashSet<String>(accountTaskIds)
     for (payload in payloads) {
         payload.tasks.forEach { surviving.add(it.id) }
         if (removalsApply) {
