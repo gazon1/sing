@@ -39,8 +39,6 @@ git_changed = importlib.util.module_from_spec(_spec)
 sys.modules["git_changed_states"] = git_changed
 _spec.loader.exec_module(git_changed)
 
-from sgate import control_scope  # noqa: E402 — the path entry above is the reason
-
 
 def _git(repo: pathlib.Path, *args: str) -> str:
     """A git command that must succeed, and its output."""
@@ -101,11 +99,6 @@ class DetachedHeadTest(unittest.TestCase):
             _git(root, "checkout", "--detach", base)
             out = git_changed.changed_paths(base, pathspec=("*.md",), root=root, cwd=root)
         self.assertEqual(out, ["a.md"])
-
-    def test_a_base_that_does_not_exist_names_no_merge_base(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = _init_repo(pathlib.Path(td))
-            self.assertIsNone(control_scope._merge_base(control_scope.Repo(root), "no-such-ref"))
 
 
 class MissingBranchTest(unittest.TestCase):
@@ -208,37 +201,6 @@ class InheritedGitDirTest(unittest.TestCase):
                 self.assertIn("GIT_DIR", os.environ)
             finally:
                 os.environ.pop("GIT_DIR", None)
-
-
-class ControlScopeBaseRefTest(unittest.TestCase):
-    """The ref the control phase measures the change against."""
-
-    def test_an_explicit_ref_wins_over_the_candidates(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = _init_repo(pathlib.Path(td))
-            _git(root, "branch", "release")
-            saved = os.environ.get("SGATE_BASE_REF")
-            os.environ["SGATE_BASE_REF"] = "release"
-            try:
-                self.assertEqual(control_scope._base_ref(control_scope.Repo(root)), "release")
-            finally:
-                if saved is None:
-                    os.environ.pop("SGATE_BASE_REF", None)
-                else:
-                    os.environ["SGATE_BASE_REF"] = saved
-
-    def test_a_ref_that_does_not_exist_is_not_a_base(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = _init_repo(pathlib.Path(td))
-            saved = os.environ.get("SGATE_BASE_REF")
-            os.environ["SGATE_BASE_REF"] = "no-such-ref"
-            try:
-                self.assertIsNone(control_scope._base_ref(control_scope.Repo(root)))
-            finally:
-                if saved is None:
-                    os.environ.pop("SGATE_BASE_REF", None)
-                else:
-                    os.environ["SGATE_BASE_REF"] = saved
 
 
 if __name__ == "__main__":

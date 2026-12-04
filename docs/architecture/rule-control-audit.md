@@ -5,6 +5,11 @@ custom detekt rules, Konsist architecture tests, other rule-like checks. Read-on
 was run. Method: enumerate rule sources → map each rule to a test that *proves it can fail* →
 classify the gap.
 
+> **Historical.** This audit describes the state on 2026-10-22. The gate-wiring
+> harness it cites (`scripts/check-gate-wiring.py` and the registry's
+> `GATE_CONTROLS`) was retired on 2026-12-04; the gates it measured now prove
+> themselves with the tests that live beside them.
+
 ---
 
 ## 1. Summary

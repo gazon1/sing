@@ -5,6 +5,11 @@ status: accepted
 tags: ["ci", "gates", "gradle", "kover", "registry"]
 ---
 
+> **Superseded in part (2026-12-04).** The registry-as-data half of this decision
+> survives. The controls half — the control registry, the `Control`/`Edit`
+> declarations and the harness that applied them — was retired; see
+> `docs/decisions/2026-12-04-remove-the-destructive-gate-wiring-harness.md`.
+
 ## Context
 
 Two problems in the same area, found while planning a simplification of

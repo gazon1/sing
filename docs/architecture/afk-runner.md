@@ -187,7 +187,7 @@ which kind of change it is making.
   branch prefix is the guard that keeps a successful injection from reaching further than one
   pull request a human reviews.
 - **Change a gate.** The runner is not a check that runs on every commit, so it is not registered in
-  the gate registry and does not need a positive control. It does not modify
+  the gate registry and does not need a test that breaks it. It does not modify
   `.github/workflows/ci.yml`, the gate scripts, or the review gate's own rules.
 - **Run two builds at once.** `./gw` gives each worktree a private `GRADLE_USER_HOME`
   (`gw:84-85`), and the detekt verdict in the pre-push hook takes about nine minutes for a

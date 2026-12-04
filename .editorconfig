@@ -68,9 +68,9 @@ ktlint_standard_filename = disabled
 ktlint_standard_package-name = disabled
 
 # The coverage floors are a contract with the governance scripts, not free
-# identifiers: `scripts/check-coverage-floor-declaration.py` and the
-# `detekt-rule-coverage-floor` gate in the registry parse them by name, and
-# the gate's sabotage control rewrites `val DETEKT_RULE_BRANCH_FLOOR = N`.
+# identifiers: `scripts/check-coverage-floor-declaration.py` parses them by
+# name, and its own test rewrites `val DETEKT_RULE_BRANCH_FLOOR = N` to prove
+# the gate still catches a broken declaration.
 # Renaming them would break the gate that watches them.
 [settings.gradle.kts]
 ktlint_standard_property-naming = disabled

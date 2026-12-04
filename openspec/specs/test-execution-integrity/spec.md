@@ -1111,7 +1111,7 @@ that owns it then cannot be proven to fail — which is how a rule stops being
 enforced while the build stays green.
 
 A gate that is exempt because it "is red on a clean tree" SHALL have that
-exemption **replaced by a control** once the gate is green, so that the claim
+exemption **replaced by a test** once the gate is green, so that the claim
 becomes "breaking this makes it fail".
 
 #### Scenario: The proving file is renamed
@@ -1131,8 +1131,8 @@ becomes "breaking this makes it fail".
 #### Scenario: A gate that was exempt because it was red
 
 - **Given** a gate is green on a clean tree
-- **And** it has a sabotage control
-- **When** the control's mutation is applied
+- **And** it has a test that breaks it
+- **When** the test plants the defect the gate exists to catch
 - **Then** the gate fails
 
 ### Requirement: REQ-30 A test double lives with the other test doubles

@@ -48,7 +48,7 @@ class Member:
 
     def run(self) -> tuple[int, str]:
         # The command is spelled out in full — `python3 scripts/check-x.py` —
-        # so the wiring gate's delegation scan can see that this gate runs that
+        # so the reachability scan can see that this gate runs that
         # script. A member list written as bare paths would hide the calls from
         # the very scan that exists to prove a gate is reachable.
         argv = shlex.split(self.command)

@@ -1,5 +1,9 @@
 # AFK issue→PR pipeline — investigation of the plan against this repository
 
+> **Note (2026-12-04).** The requirement quoted below — that every registered gate
+> script carries a positive control — was retired with the gate-wiring harness.
+> A gate's proof is now a test that breaks it.
+
 ## Request
 
 The request is the plan at `docs/plans/2026-10-30-afk-issue-agent-pipeline.md`: build a queue

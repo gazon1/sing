@@ -123,9 +123,8 @@ jobs:
 # test run as a `|` block of backslash continuations (since PR #690), so only the
 # first line carries `./gradlew` and a parser that splits on newlines sees
 # `--continue` with no task at all — not a test-capable invocation. With the run
-# invisible, the sabotage control passed a sabotaged workflow and the gate could
-# not detect its own premise. Found by the control itself: "gate
-# 'build-output-readers' PASSED a deliberately sabotaged input" on run 38961950540.
+# invisible, the gate could not detect its own premise: a fixture in that shape
+# passed while the violation it exists for was in the file.
 CONTINUATION_SHAPED_SABOTAGE = '''
 name: ci
 on: [push]
@@ -246,30 +245,5 @@ class TheGateStillSees(unittest.TestCase):
         self.assertIn('is a test-capable Gradle invocation that runs before it', out)
 
 
-
-class TheControlReproducesTheDefect(unittest.TestCase):
-    """The probe must land where the rule bites.
-
-    The previous control appended a bare `./gradlew :koverVerify` to the end of
-    ci.yml, which lands in `nightly-alert`: one test-capable invocation, no
-    reader. The gate ignores such a job by design, so the probe passed a
-    sabotaged input and certified nothing. Applying the control to the real
-    workflow and seeing the gate fail is what pins that.
-    """
-
-    def test_the_control_edit_reproduces_the_violation_in_the_real_workflow(self):
-        sys.path.insert(0, str(ROOT / 'src'))
-        from sgate.commands._registry import GATE_CONTROLS
-
-        control = GATE_CONTROLS['build-output-readers']
-        real = (ROOT.parent / control.path).read_text()
-        self.assertEqual(
-            real.count(control.edit.old),
-            1,
-            f'control anchor {control.edit.old!r} no longer occurs exactly once in {control.path}',
-        )
-        code, out = run_gate({control.path: real.replace(control.edit.old, control.edit.new)})
-        self.assertEqual(code, 1, out)
-        self.assertIn('reads build/test-results', out)
 if __name__ == '__main__':
     unittest.main()

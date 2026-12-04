@@ -1,14 +1,14 @@
 """sgate.gate_reachability — which gate scripts a surface can actually reach.
 
-The question this answers is "does this gate run?", and it is asked twice:
-
-- by `check-gate-wiring.py`, over every surface a gate may be named from — the
+The question this answers is "does this gate run?", and it is asked by the
+tools that register and check a gate:
+- by `scripts/ci/new-gate.py`, over every surface a gate may be named from —
   shell registry, the workflows, `check.sh`, the `just` recipes;
 
-Both need the same three things: a scan that reads a surface without reading
+They need the same three things: a scan that reads a surface without reading
 its prose, a resolution of `sgate <name>` to the script that command runs, and
 a bounded walk of the delegation a gate script performs on another. The walk
-was written twice — once in each place — and the two copies were free to
+was written twice, and the two copies were free to
 disagree about what "reachable" means. They live here now.
 
 The walk is bounded because a cycle must terminate: two shims that exec each

@@ -61,16 +61,16 @@ A reviewing agent holds this line even where the test cannot:
 
 ## A gate that cannot fail is a gate that reports success forever
 
-Every gate in this repository has a **positive control**: a mutation that makes
-it fail, checked by `scripts/check-gate-wiring.py`. A gate nobody has tried to
-break is a gate nobody knows can fail.
+Every gate in this repository has a **test that breaks it**: a case that plants
+the defect the gate exists to catch and asserts the gate refuses it. A gate
+nobody has tried to break is a gate nobody knows can fail.
 
 A reviewing agent applies the same standard to the diff it is reading:
 
-- **A new gate needs a control.** A gate whose input is a committed file gets a
-  sabotage of that file; a gate whose input is synthesised gets a fixture. If
-  the diff adds a gate and no control, the gate is a green light wired to
-  nothing.
+- **A new gate needs a test that breaks it.** A gate whose input is a committed
+  file gets a fixture copy of that file with the defect planted; a gate whose
+  input is synthesised gets a fixture. If the diff adds a gate and no such test,
+  the gate is a green light wired to nothing.
 - **A gate must be able to say no.** A gate that reports success on an empty
   input, or that swallows its own findings, is worse than no gate: it converts
   "not checked" into "checked and green".

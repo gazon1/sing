@@ -67,12 +67,6 @@ class TestParseGateLine(unittest.TestCase):
         )
         self.assertIsInstance(g.kiwi_required, bool)
 
-    def test_sabotage_test_default_is_name(self):
-        """sabotage_test defaults to the gate name when not specified."""
-        gates = sgate.gates.load_gates()
-        for g in gates:
-            self.assertEqual(g.sabotage_test, g.name)
-
 
 class TestGateRegistryHasExpectedGates(unittest.TestCase):
     """Sanity-check that specific important gates are present."""
@@ -229,7 +223,7 @@ class TestTheGateBudget(unittest.TestCase):
         control phase and the two have to move together — a hard-coded number
         in the test is a number that goes stale the moment the job changes.
         """
-        from sgate.commands.run_all import CONTROLS_PHASE_TIMEOUT, GATE_TIMEOUTS
+        from sgate.commands.run_all import GATE_TIMEOUTS
 
         workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         text = workflow.read_text(encoding="utf-8")
@@ -240,11 +234,6 @@ class TestTheGateBudget(unittest.TestCase):
                 budget, cap * 60,
                 f"the budget for {name!r} exceeds the static job's own cap",
             )
-        self.assertLess(
-            CONTROLS_PHASE_TIMEOUT, cap * 60,
-            "the control phase's budget exceeds the static job's own cap — the job "
-            "would be killed mid-phase, leaving a sabotaged checkout behind",
-        )
 
     @staticmethod
     def _static_job_timeout(text: str) -> int | None:
@@ -386,32 +375,3 @@ class TestTheRunnerAsksTheGateForItsContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class TheControlPhase(unittest.TestCase):
-    """`sgate run-all --with-controls` — the proof that the gates can fail.
-
-    Every gate has a control: a change that must make it fail. The harness
-    applies the change, runs the gate, and puts the file back. It runs after
-    the parallel pass, because it edits the tree the gates read — a gate
-    reading the tree while the sabotage holds it reads a tree that is not
-    there.
-    """
-
-    def test_the_option_exists_and_is_off_by_default(self):
-        from sgate.commands.run_all import run_all
-
-        options = {param.name: param for param in run_all.params}
-        self.assertIn("with_controls", options)
-        self.assertTrue(options["with_controls"].is_flag)
-
-    def test_the_phase_has_a_budget_of_its_own(self):
-        """A phase that runs a gate twice per control needs more room."""
-        from sgate.commands.run_all import CONTROLS_PHASE_TIMEOUT, DEFAULT_GATE_TIMEOUT
-
-        self.assertGreater(CONTROLS_PHASE_TIMEOUT, DEFAULT_GATE_TIMEOUT)
-
-    def test_the_phase_is_reported_as_a_blocking_gate(self):
-        from sgate.commands.run_all import CONTROLS_PHASE_NAME
-
-        self.assertTrue(CONTROLS_PHASE_NAME)

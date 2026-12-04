@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """check-rule-intent.py — a rule that reports findings must be a rule you chose.
 
-Why this exists (2026-10-04): `check-gate-wiring.py` proved every *gate* is
+Why this exists (2026-10-04): the gate suite proved every *gate* is
 reachable and can fail. This is the same question one level down, for *lint
 rules*.
 

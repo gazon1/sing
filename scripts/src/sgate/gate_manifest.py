@@ -242,7 +242,7 @@ Three checks read the coverage configuration: the report measures every module
 in it, the floor is declared where Kover reads it, and the timeout covers the
 measured run. They were three shell rows for one subject, and the wrapper runs
 all three and reports every failure rather than the first. The members keep
-their own scripts, tests and controls.
+their own scripts and tests.
 """,
     ),
     "selectable text coverage": Placement(
@@ -348,10 +348,10 @@ about, and leaves a value built by a factory function to the runtime test.""",
         note="""
 The other reference shape: a path inside backticks, and a dated ADR slug
 cited without its `.md`. It was registered in the Python registry with a
-positive control and a green run, and no gate line anywhere invoked it —
-`check-gate-wiring.py` counted it as "wired" because a *comment* in this
-file named the script, and a prose mention is not an invocation. A gate that
-runs on no one reports success forever.
+green run, and no gate line anywhere invoked it — the registry counted it as
+"wired" because a *comment* in this file named the script, and a prose
+mention is not an invocation. A gate that runs on no one reports success
+forever.
 
 The script resolves against the repository root and falls back to matching on
 basename alone, so a path written one directory too high is reported as
@@ -468,10 +468,9 @@ half had ever been checked by anything.""",
         kind=PlacementKind.STATIC,
         command='python3 scripts/check-pro-licence-boundary.py',
         note="""
-Provenance and licensing. Both were registered in `_registry.py` with a positive
-control and a sabotage that can fail, and neither had a line here — so `run-all`,
-which reads this file, never ran them. A control for a gate that never executes
-proves nothing about the gate.""",
+Provenance and licensing. Both were registered in `_registry.py` and neither had
+a line here — so `run-all`, which reads this file, never ran them. A gate that
+never executes proves nothing about the gate.""",
     ),
     "provenance": Placement(
         kind=PlacementKind.STATIC,
@@ -551,8 +550,8 @@ detekt enforcing rules the tree no longer declares.""",
     "detekt rule inventory is current": Placement(
         kind=PlacementKind.STATIC,
         command='python3 scripts/gen-detekt-rule-table.py --check',
-        note="""Every rule the build enforces has a positive control. A rule nobody
-tests is a rule that cannot fire, and the inventory is where that shows.""",
+        note="""Every rule the build enforces has a test. A rule nobody tests is a rule
+that cannot fire, and the inventory is where that shows.""",
     ),
     "lint rules are declared decisions": Placement(
         kind=PlacementKind.STATIC,

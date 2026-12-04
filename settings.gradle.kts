@@ -340,7 +340,7 @@ require(FAST_LINE_COVERAGE_FLOOR >= 31) {
 val DETEKT_RULE_BRANCH_FLOOR = 60
 
 // The floor's minimum lives HERE, not in a gate script that reads it back out of
-// this file. It was `_KOVER_MIN_FLOOR = 60` in scripts/check-gate-wiring.py until
+// this file. It was `_KOVER_MIN_FLOOR = 60` in the gate wiring script until
 // 2026-10-15, and that copy was a second home for one number — the exact "three
 // copies of a floor" defect ADR 2026-10-15-kover-floor-lives-in-the-build-file
 // exists to end.
