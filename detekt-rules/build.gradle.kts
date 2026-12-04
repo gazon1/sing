@@ -111,16 +111,14 @@ tasks.withType<Test>().configureEach {
 // its copy of the floor are gone:
 // docs/decisions/2026-10-15-kover-floor-lives-in-the-build-file.md
 //
-// Two controls hold the declaration instead of a second copy of the number. Part C of
-// check-gate-wiring.py (kover_verify_rules_without_usable_floor) reads the
+// One gate holds the declaration instead of a second copy of the number.
+// scripts/check-coverage-floor-declaration.py reads the
 // *declaration*: a bound it cannot resolve to at least _KOVER_MIN_FLOOR, or a
 // `minValue` that lives outside the `kover { }` block below, is a finding — the same
-// way a detekt block with ignoreFailures = true is one. The SABOTAGE control
-// `detekt-rule-coverage-floor` in that same file raises the constant in
-// settings.gradle.kts to 100 and requires koverVerify to fail, because nothing
-// Python-side reads the bound at run time and therefore nothing Python-side can show
-// the task honours it. It is the only control there that runs Gradle, and the module's
-// tests run before it in both surfaces that call that script.
+// way a detekt block with ignoreFailures = true is one. The same gate binds the
+// other end of the contract: the `minValue` below must name the constant
+// declared in settings.gradle.kts, so the build cannot quietly honour a
+// different number.
 //
 // Branch coverage, not line: a guard that never fires is the failure this measures,
 // and `just tkr` (`:detekt-rules:koverXmlReport :detekt-rules:koverLog`) prints

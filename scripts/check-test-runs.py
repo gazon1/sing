@@ -1033,8 +1033,8 @@ def cli(
             # nothing has: `./gw :shared:jvmTest --tests 'OneClass'` is an ordinary
             # development command, it rewrites the XML directory with one class's results,
             # and every gate that reads that directory inherits the damage. Observed twice
-            # in one session, including as `check-gate-wiring` refusing to trust the
-            # `test-runs` control because the gate was "already failing on a clean tree" —
+            # in one session, including a gate-proof run refusing to trust the
+            # `test-runs` proof because the gate was "already failing on a clean tree" —
             # a true sentence that sends the next person to the wrong tree.
             #
             # So: the counts were never evidence, and the fix is to re-run, not to

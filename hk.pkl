@@ -167,19 +167,13 @@ hooks {
         check = "python3 scripts/check-test-runs.py --require shared:jvmTest,shared:archTest,desktopApp:test --max-age 21600"
       }
 
-      ["gate wiring"] {
-        exclusive = true
-        profiles = List("!fast")
-        check = "env GATE_WIRING_GRADLE=1 python3 scripts/check-gate-wiring.py"
-      }
-
       ["gate script tests"] {
         exclusive = true
         profiles = List("!fast")
         // INSPECTOR_RELEASE_BOUNDARY_GRADLE arms the Gradle-backed release-boundary
-        // control: whether a packaging build with the inspector host compiled in is
+        // test: whether a packaging build with the inspector host compiled in is
         // actually refused. Static assertions cannot prove a guard's condition, and this
-        // hook is where a warm daemon already exists (see "gate wiring" above).
+        // hook is where a warm daemon already exists.
         check = "env INSPECTOR_RELEASE_BOUNDARY_GRADLE=1 python3 -m unittest discover -s scripts/tests"
       }
 

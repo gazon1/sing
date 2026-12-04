@@ -1,9 +1,8 @@
 # The tool surface
 
 The repository is checked by more than forty gate scripts, and the surface
-around them — the registry, the controls, the sabotage harness — is larger
-than the gates themselves. This page says what the parts are and how to work
-with them. The full list of gates is generated:
+around them — the registry and the placement table — is larger than the gates
+themselves. This page says what the parts are and how to work with them. The full list of gates is generated:
 [`../scripts/gate-registry.md`](../scripts/gate-registry.md).
 
 ## The three commands
@@ -11,7 +10,6 @@ with them. The full list of gates is generated:
 ```bash
 sgate run-all                 # every gate, in parallel, with the verdicts
 bash scripts/ci/static-gates.sh   # the same registry, run as a shell script
-python3 scripts/check-gate-wiring.py --dry-run   # what the sabotage phase would touch
 ```
 
 `sgate run-all` reads `scripts/ci/static-gates.sh` and dispatches each gate to
@@ -42,13 +40,12 @@ invisible to them.
 
 ## The pieces of a gate
 
-A gate is five things, and they used to be five files and four names:
+A gate is four things, and they used to be four files and three names:
 
 | Piece | Where | What it says |
 |---|---|---|
 | the script | `scripts/check-<name>.py` | what the gate checks |
-| the spec | `_registry.py` | how it is invoked, and the change that must make it fail |
-| the control | `gate_controls.py` | which file the harness sabotages, and why that change |
+| the spec | `_registry.py` | how it is invoked |
 | the placement | `gate_manifest.py` | where it runs, and the prose above its line |
 | the test | `scripts/tests/test_check_<name>.py` | that the gate is a gate |
 
@@ -87,20 +84,6 @@ A finding is either **blocking** (a fact the code contradicts) or
 **advisory** (a claim read out of prose). Only a blocking finding fails a
 `--check` run — a gate that blocks on a guess about a sentence blocks on the
 wrong thing.
-
-## The sabotage harness
-
-`scripts/check-gate-wiring.py` proves that a gate *can fail*: it changes one
-input and requires the gate to notice. The phase edits files in the working
-tree and puts them back — the restore is atomic, the original is kept until
-the restore succeeded, and an interrupted run is repaired by the next one.
-
-```bash
-python3 scripts/check-gate-wiring.py --dry-run   # what it would touch
-python3 scripts/check-gate-wiring.py --can-fail  # the mutating phase
-```
-
-Do not edit the tree while the phase runs.
 
 ## The reports
 

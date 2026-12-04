@@ -21,7 +21,6 @@ Gate = NamedTuple with fields:
     mode: GateMode      — blocking or advisory
     command: str        — full command string (reconstructed from GateSpec)
     comment: str|None   — always None (registry has no inline-comment field)
-    sabotage_test: str|None — probe name in check-gate-wiring.py (defaults to name)
     kiwi_required: bool  — from GateSpec.kiwi_required
 """
 from __future__ import annotations
@@ -40,7 +39,6 @@ class Gate(NamedTuple):
     mode: GateMode
     command: str
     comment: str | None
-    sabotage_test: str | None
     kiwi_required: bool = False
 
 
@@ -84,7 +82,6 @@ def load_gates() -> list[Gate]:
             mode=spec.mode,
             command=_build_command(spec),
             comment=None,
-            sabotage_test=spec.name,
             kiwi_required=spec.kiwi_required,
         ))
     return gates

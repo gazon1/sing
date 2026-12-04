@@ -110,12 +110,12 @@ class PlanTest(unittest.TestCase):
         )
 
     def test_a_change_in_the_gates_runs_the_gate_suite(self):
-        tasks, _reasons = changed.plan(['scripts/check-gate-wiring.py'])
+        tasks, _reasons = changed.plan(['scripts/check-detekt-registrations.sh'])
 
         self.assertIn('scripts/ci/static-gates.sh', tasks)
 
     def test_a_change_under_the_gate_tests_runs_them(self):
-        tasks, _reasons = changed.plan(['scripts/tests/test_check_gate_wiring.py'])
+        tasks, _reasons = changed.plan(['scripts/tests/test_sgate_gates.py'])
 
         self.assertIn('scripts/tests', tasks)
 

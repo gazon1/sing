@@ -1,5 +1,9 @@
 # detekt-rule-has-positive-control
 
+> **Note (2026-12-04).** The proposal's last step — registering the new check with
+> the gate-wiring harness so its sabotage covers it — was retired with that
+> harness. The check itself would prove itself with a test that breaks it.
+
 Issues: #135, #139 · Backlog entry: `detekt-rules-test-was-never-run-by-any-gate`
 
 ## What

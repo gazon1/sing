@@ -1,5 +1,10 @@
 # detekt-rule-coverage-floor
 
+> **Note (2026-12-04).** The Part C mechanism this proposal relied on was retired
+> with the gate-wiring harness. The floor is held by
+> `scripts/check-coverage-floor-declaration.py`, which reads the declaration and
+> the floor's minimum and refuses a bound that cannot resolve to it.
+
 Issue: #98 · Backlog entry: `detekt-rule-branch-coverage-owed`
 
 ## What

@@ -35,7 +35,7 @@ practice and is not what this gate is about; detekt's own defaults are not a
 decision this repository made, so silencing one is a local call. The ids are
 **derived** from the rules themselves (`RuleName("…")` in the provider sources),
 not from a list, so a rule registered tomorrow is covered the moment it exists.
-That is the same derivation `check-gate-wiring.py` Part F applies to gates, and
+That is the same derivation the gate registry applies to gates, and
 the reason this file is not a fourth copy of the predicate.
 
 Two escapes, both explicit:

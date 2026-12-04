@@ -76,17 +76,10 @@ Three facts about them are not obvious from the file:
   because the property defaults to ON. The agent is a property of the
   CONFIGURATION, so dropping a coverage task from an invocation does not drop
   the cost.
-- **The control phase is conditional.** The harness that proves each gate can
-  fail runs when the gate corpus changed (`scripts/**`, `config/**`,
-  `.github/**`) or on the schedule — the `changes` job computes that and the
-  `static` job reads the answer. A change to the app cannot make a gate stop
-  working.
-- **A control's anchor names the step its sabotage lands in.** The registry's
-  controls resolve their target by the FIRST match in the file, so an anchor
-  that also occurs earlier lands in that earlier step. Each control carries a
-  `tracked_by` naming the step it hits, and
-  `scripts/tests/test_sgate_controls.py::TestTheControlThatMustBeAbleToFail::test_every_control_still_hits_the_line_it_claims_to_prove`
-  is the gate for that.
+- **The gate suite's own tests are conditional.** They run when the gate
+  corpus changed (`scripts/**`, `config/**`, `.github/**`) or on the schedule —
+  the `changes` job computes that and the `meta` job reads the answer. A
+  change to the app cannot make a gate stop working.
 
 The decision is ADR
 `2026-10-23-ci-fast-signal-and-coverage-off-the-pr-path.md`.

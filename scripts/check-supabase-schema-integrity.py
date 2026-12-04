@@ -27,8 +27,8 @@ the part a reader trusts.
 It cannot tell you the fingerprints are *correct*. Those are md5 of `pg_proc.prosrc` in a live
 database, and reading them requires credentials. This gate proves the claim and its subject
 still refer to the same set of functions — which is what makes a stale one visible — and no
-more. Claiming otherwise would be the `check-gate-wiring` defect class: a gate that reports
-success where it has no evidence.
+more. Claiming otherwise would be the defect class this repository measures itself
+against: a gate that reports success where it has no evidence.
 
 Usage:
     python3 scripts/check-supabase-schema-integrity.py [--dir infra/supabase/migrations]

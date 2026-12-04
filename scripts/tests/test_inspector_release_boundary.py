@@ -25,7 +25,7 @@ Two kinds of assertion follow, and both are needed:
 * the **behavioral** one actually asks Gradle to package with the property
   enabled and requires the build to fail. That is the only assertion that proves
   the refusal, and it is gated behind ``INSPECTOR_RELEASE_BOUNDARY_GRADLE=1``
-  for the reason ``check-gate-wiring.py`` gives for its own Gradle controls: a
+  for the reason the gate suite gives for its own Gradle-backed checks: a
   casual local run must not cold-boot a daemon and hold the shared cache lock.
   ``hk.pkl`` sets it, so the hook and CI do run it.
 """
@@ -43,7 +43,7 @@ MCP_SERVER_BUILD = ROOT / "mcp-server" / "build.gradle.kts"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 
 #: The behavioral control is skipped unless this is set to `1` — the same
-#: trade-off `check-gate-wiring.py` documents for its Gradle-backed controls.
+#: trade-off the gate suite documents for its Gradle-backed checks.
 GRADLE_ENV = "INSPECTOR_RELEASE_BOUNDARY_GRADLE"
 
 #: One guarded packaging task per module. The behavioral control runs each one in

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 # no-sgate: this script runs the gate scripts' own tests and writes a report.
-# It is not a gate — nothing about the tree it sits in is judged by it, and
-# the gate that judges the gate scripts' wiring lives in
-# `scripts/check-gate-wiring.py`.
+# It is not a gate — nothing about the tree it sits in is judged by it. The
+# gate scripts' own tests are what judge them.
 """run-gate-tests.py — the gate scripts' own tests, and a report a reader can open.
 
 What went wrong
 ---------------
 The gate scripts have their own unit tests — the regression tests for the
-wiring gate, the controls and the verdict registry. They
+registry, the manifest and the verdict format. They
 run in the `Gate tooling` job of `ci.yml`, and until now they ran as a plain
 `python3 -m unittest discover`: the console of the job step.
 

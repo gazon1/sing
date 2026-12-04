@@ -74,13 +74,13 @@ a right answer. (The `createSql` of an export is compared with that export's
 own column list, by a separate rule: an export that disagrees with itself is
 broken, whatever the entities say.)
 
-## The positive control
+## The self-test
 
 Every rule here is a pattern over text, and a pattern that quietly stops
 matching reports success having checked nothing. So `--self-test` plants each
 defect in a temp tree and asserts it is caught, and plants a compliant tree and
-asserts it is not. `--self-test` is registered in `SCRIPT_GATES`, so a rule
-that stops firing is itself caught by `check-gate-wiring.py`.
+asserts it is not. Each rule is also covered by a unit test beside it, so
+a rule that stops firing is caught by the test suite.
 
 ## Vacuity
 

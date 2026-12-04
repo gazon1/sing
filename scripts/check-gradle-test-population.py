@@ -109,8 +109,8 @@ up-to-date check's job.
 
 What "an invocation" means is defined once, in `scripts/src/workflow_gradle.py`.
 This file used to define it privately, and the sibling readers gate defined it
-differently; the disagreement was silent until the readers gate's own sabotage
-control passed a sabotaged workflow. See that module for the incident.
+differently; the disagreement was silent until the readers gate was handed a
+doctored workflow and accepted it. See that module for the incident.
 
 Usage:
   python3 scripts/check-gradle-test-population.py [--verbose]

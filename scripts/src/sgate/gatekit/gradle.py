@@ -9,11 +9,11 @@ own way:
     somebody remembered to type its name in two places, and the lists had
     already drifted apart from each other.
 
-  * *where is a module's build file?* — `check-gate-wiring.py` walked
+  * *where is a module's build file?* — the gate wiring check walked
     `*/build.gradle.kts` three times over, and `check-test-task-inputs.py`
     walked the same tree with its own copy of the walk.
 
-  * *what is inside a named block?* — `check-gate-wiring.py` read `kover { }`
+  * *what is inside a named block?* — the gate wiring check read `kover { }`
     with a brace matcher and `detekt { }` with a regex that cannot balance
     braces, so the two answers to the same question could disagree. The regex
     stops at the first line that starts with `}`; a nested block inside `detekt`

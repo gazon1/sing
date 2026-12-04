@@ -65,12 +65,12 @@ for a ViewModel — it leaks. Bindings live in the per-domain `*DiModule.kt`, no
 
 ## Gates
 
-Every script in `scripts/` has a **positive control** that plants the defect it
-exists to catch, and `check-gate-wiring.py` runs those controls on every commit.
-A gate that cannot fail is treated as worse than no gate.
+Every gate in `scripts/` ships a **test** that plants the defect it exists to
+catch, so a gate that cannot fail fails its own test. A gate that cannot fail is
+treated as worse than no gate.
 
-If you add a gate, it needs a control, and if you add a rule to a gate, that rule
-needs its own control. The project's standing rule is that **a noisy gate is
+If you add a gate, it needs a test, and if you add a rule to a gate, that rule
+needs its own test. The project's standing rule is that **a noisy gate is
 worse than no gate** — if yours produces a finding you cannot justify, narrow the
 pattern rather than suppressing the finding.
 

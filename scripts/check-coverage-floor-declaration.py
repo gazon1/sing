@@ -82,7 +82,7 @@ Six halves, and all are needed:
    visible.
 7. The minimum is a MINIMUM, not a formula. `require(FLOOR >= 0)` is written
    like a minimum and lets the floor go to zero; a floor a module checks is
-   held to the minimum the wiring gate holds every kover verify rule to
+   held to the minimum this gate holds every kover verify rule to
    (`_KOVER_MIN_FLOOR`, read from the gate registry of THIS checkout), so the
    two gates cannot disagree about what a usable floor is.
 8. A bound is the declared constant, not an expression of it. `minValue =
@@ -142,7 +142,7 @@ VALIDATION_FAILURE = 1
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-#: The gate registry of THIS checkout — the file the wiring gate reads its own
+#: The gate registry of THIS checkout — the file this gate reads its own
 #: minimum from. It is read by path and never imported through the installed
 #: `sgate` package; see `_registry_minimum`.
 REGISTRY_FILE = (
@@ -610,7 +610,7 @@ def outside_settings_findings(
 
 
 def _registry_minimum() -> tuple[int | None, str | None]:
-    """The minimum the wiring gate holds every kover verify rule to.
+    """The minimum this gate holds every kover verify rule to.
 
     The number is a policy constant of the gate registry, and it is read from
     the registry of THIS checkout — by path and by AST, never through the
@@ -663,7 +663,7 @@ def require_minimum_findings(
     And the minimum has to BE a minimum. `require(FLOOR >= 0)` is written like
     one and is not one: it lets the floor go to zero, and the presence check
     cannot tell the difference. So the threshold is read, and it is held to
-    the minimum the wiring gate holds every kover verify rule to (for a floor
+    the minimum this gate holds every kover verify rule to (for a floor
     a MODULE checks) — the two gates cannot disagree about what a usable
     floor is.
 
@@ -708,7 +708,7 @@ def require_minimum_findings(
             findings.append(
                 f"{DECLARATION_FILE}:{line}: the floor {name} is checked by a module, "
                 f"and its minimum require({name} >= {threshold}) is below the "
-                f"{minimum} that the wiring gate holds every kover verify rule "
+                f"{minimum} that this gate holds every kover verify rule "
                 f"to. A module's floor may not have a smaller minimum than the gate that "
                 f"watches it."
             )
@@ -821,7 +821,7 @@ def check() -> list[str]:
             )
 
     # The minimum is read after the modules are known: a floor a module checks
-    # is held to the minimum the wiring gate holds it to, and that is a fact
+    # is held to the minimum this gate holds it to, and that is a fact
     # about the modules. The minimum itself comes from the registry of this
     # checkout — and a registry this gate cannot read is a finding, not a
     # reason to check less: "checked nothing" must not look like "checked and
@@ -831,7 +831,7 @@ def check() -> list[str]:
         errors.append(
             f"the minimum every kover verify rule is held to is unknown: {problem}. "
             f"Without it this gate cannot tell whether the minimum a floor carries is "
-            f"the one the wiring gate holds rules to, so that half of the check does "
+            f"the one this gate holds rules to, so that half of the check does "
             f"not run — and a check that does not run is indistinguishable from a check "
             f"that passed."
         )

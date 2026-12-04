@@ -295,8 +295,7 @@ jobs:
       # The smoke tier: one class, and it never blocks a merge.
       #
       # `continue-on-error: true` is what makes it advisory, and the name says so
-      # where a reader looks — Part D of scripts/check-gate-wiring.py requires a
-      # soft step to declare itself, in its name or in a comment on it.
+      # where a reader looks.
       #
       # The class filter is the standard instrumentation-runner argument, so the
       # same Gradle task runs and only the named class is instrumented. If a

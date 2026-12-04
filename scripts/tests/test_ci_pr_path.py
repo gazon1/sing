@@ -17,8 +17,8 @@ pins the shape of that path:
 * the affected-test job runs BESIDE the suite job, and names one population in
   one spelling;
 * the merge gate waits for the jobs that carry verdicts;
-* the control phase — the harness that proves each gate can fail — runs when
-  the gate corpus changed or on the schedule, and not otherwise.
+* the gate tooling job — the gate scripts' own unit tests — runs when the gate
+  corpus changed or on the schedule, and not otherwise.
 
 Every assertion is about the file as it is, not about a fixture. A test that
 asserts a synthetic workflow proves that the parser reads what it claims to
@@ -618,31 +618,28 @@ class MergeGateRequiresTheNewJobs(unittest.TestCase):
         self.assertIn("success|skipped", _job_text(_jobs()["ci-gate"]))
 
 
-class ControlHarnessPlacement(unittest.TestCase):
-    """The control phase runs where it is worth running."""
+class GateToolingPlacement(unittest.TestCase):
+    """The gate tooling job runs where it is worth running."""
 
-    def test_the_control_phase_runs_on_a_gate_change_and_not_otherwise(self):
-        """The control phase runs when the gate corpus changed, or on the schedule.
+    def test_the_gate_suite_runs_in_the_static_job(self):
+        jobs = _jobs()
 
-        The phase proves that each gate can still fail: it sabotages the
-        gate's own input and runs it. A change to the app cannot make a gate
-        stop working, so proving it on every pull request is minutes spent on
-        a question the change did not raise. A change to the GATES is exactly
-        that question.
+        self.assertIn("sgate run-all", _job_text(jobs["static"]))
+
+    def test_the_gate_tooling_job_runs_on_a_gate_change_and_not_otherwise(self):
+        """The gate tooling job runs when the gate corpus changed, or on the schedule.
+
+        The job runs the gate scripts' own unit tests. A change to the app
+        cannot make a gate script stop working, so running them on every pull
+        request is minutes spent on a question the change did not raise. A
+        change to the GATES is exactly that question.
         """
         jobs = _jobs()
-        text = _job_text(jobs["static"])
 
-        self.assertIn("sgate run-all --with-controls", text)
-        self.assertIn("sgate run-all", text)
-
-        # The condition is CARRIED IN, not recomputed: the corpus is declared
-        # once, in the job that computes it, and the shell asks for the answer
-        # instead of keeping a second copy of the corpus.
-        env = _step_env(jobs["static"])
-        self.assertIn("WITH_CONTROLS", env)
-        self.assertIn("needs.changes.outputs.gates", env["WITH_CONTROLS"])
-        self.assertIn("github.event_name == 'schedule'", env["WITH_CONTROLS"])
+        condition = str(jobs["meta"].get("if", ""))
+        self.assertIn("needs.changes.outputs.gates", condition)
+        self.assertIn("github.ref == 'refs/heads/main'", condition)
+        self.assertIn("github.event_name == 'workflow_dispatch'", condition)
 
         # And the corpus is the gates' own declarations, the configuration they
         # read, the workflow they read, and the hook that runs them: the
