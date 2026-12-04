@@ -21,18 +21,25 @@ checked that the manifest names the files that were actually attached, or that t
 checksums cover them. The manifest step once wrote shell source into the file and left
 `files=` empty (it had never run); nothing would have said so.
 
-Why a snapshot rather than live GitHub queries: the gate has to run locally in
-`static-gates.sh`, on a developer machine with no token, and in CI. Same arrangement
-as `check-backlog-issue-refs.py`, for the same reason.
+Why a snapshot rather than live GitHub queries: the gate has to run locally, on
+a developer machine with no token, and in CI. Same arrangement as
+`check-backlog-issue-refs.py`, for the same reason.
 
 What this gate deliberately does NOT do: download and hash the binaries. That is
 380 MB per release and the hashes were computed at build time from the same files;
 verifying them again proves the upload, not the release. What it verifies is the
 claim each release makes about itself, which is the part that is written by hand.
 
+Where it runs: the snapshot mode is release bookkeeping, so it does not belong
+in every pull request -- an application change has no release to describe. It runs in
+the local lane (cheap: one committed JSON file) and in CI exactly when the snapshot
+itself changes. The mode that validates a release being published belongs to the
+release workflow, and runs there against the files the release is made of.
+
 Usage:
     python3 scripts/check-release-tags.py --snapshot config/docs/releases-snapshot.json
     python3 scripts/check-release-tags.py --snapshot ... --refresh   # via gh, needs auth
+    python3 scripts/check-release-tags.py --dist dist --tag v1.2.3    # the release being published
 """
 
 from __future__ import annotations
@@ -140,6 +147,35 @@ def _findings_for_release(release: dict) -> list[str]:
                 f"{tag}: MANIFEST.txt names {len(named)} file(s), {len(artifacts)} artifact(s) are attached"
             )
     return findings
+
+
+def describe_dist(dist: Path, tag: str, prerelease: bool | None) -> dict:
+    """Describe the release staged in `dist/`, in the snapshot's own shape.
+
+    The release workflow stages in `dist/` exactly the files it is about to attach,
+    writes `MANIFEST.txt` and `SHA256SUMS.txt` beside them, and uploads the lot. That
+    directory IS the release, described by the release's own files -- so it can be put
+    through the same rules the snapshot's releases are put through.
+    """
+    def read(name: str) -> str:
+        path = dist / name
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    if prerelease is None:
+        try:
+            prerelease = rv.parse(tag).prerelease
+        except rv.ReleaseVersionError:
+            # A tag this pipeline could not build is reported by the rules
+            # themselves; the flag is only needed to reach them.
+            prerelease = False
+
+    return {
+        "tag": tag,
+        "prerelease": prerelease,
+        "assets": [{"name": f.name} for f in sorted(dist.iterdir()) if f.is_file()],
+        "sha256sums": read("SHA256SUMS.txt"),
+        "manifest": read("MANIFEST.txt"),
+    }
 
 
 def check(snapshot: dict) -> list[str]:
@@ -253,20 +289,49 @@ def refresh(path: Path) -> None:
               help="path to the releases snapshot (default: config/docs/releases-snapshot.json)")
 @click.option("--refresh", "do_refresh", is_flag=True,
               help="refetch snapshot from GitHub (needs auth)")
+@click.option("--dist", "dist", type=click.Path(exists=True, file_okay=False, path_type=Path),
+              help="validate the release staged in this directory, instead of the snapshot")
+@click.option("--tag", help="the tag being published (required with --dist)")
+@click.option("--prerelease/--no-prerelease", "prerelease", default=None,
+              help="the prerelease flag of the release (default: derived from the tag)")
 @click.pass_context
-def cli(ctx: click.Context, snapshot: Path, do_refresh: bool) -> None:
+def cli(ctx: click.Context, snapshot: Path, do_refresh: bool, dist: Path | None,
+        tag: str | None, prerelease: bool | None) -> None:
     if do_refresh:
         refresh(snapshot)
         raise ctx.exit(CLEAN)
 
+    if dist is not None:
+        # The release being published, described by the files it is made of. The
+        # release workflow owns this: the release exists there, and nowhere else.
+        if not tag:
+            click.echo("ERROR: --dist needs --tag: a release is described by its tag.", err=True)
+            raise ctx.exit(IO_ERROR)
+        release = describe_dist(dist, tag, prerelease)
+        findings = _findings_for_release(release)
+        if not findings:
+            click.echo(
+                f"check-release-tags.py: OK — {tag} describes itself "
+                f"({len(release['assets'])} file(s) in {dist})"
+            )
+            raise ctx.exit(CLEAN)
+        for finding in findings:
+            click.echo(f"::error::{finding}")
+        click.echo(f"{len(findings)} release problem(s)", err=True)
+        raise ctx.exit(VALIDATION_FAILURE)
+
     if not snapshot.is_file():
         click.echo(f"ERROR: snapshot not found: {snapshot}", err=True)
-        click.echo("Run `just releases-refresh` to fetch the current release state.", err=True)
+        click.echo(
+            "Run `python3 scripts/check-release-tags.py --refresh` to fetch the current release state.",
+            err=True,
+        )
         raise ctx.exit(IO_ERROR)
 
-    findings = check(json.loads(snapshot.read_text(encoding="utf-8")))
+    snapshot_data = json.loads(snapshot.read_text(encoding="utf-8"))
+    findings = check(snapshot_data)
     if not findings:
-        count = len(json.loads(snapshot.read_text(encoding="utf-8")).get("releases", []))
+        count = len(snapshot_data.get("releases", []))
         click.echo(f"check-release-tags.py: OK — {count} release(s), tags and assets consistent")
         raise ctx.exit(CLEAN)
 

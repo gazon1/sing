@@ -50,7 +50,7 @@ import unittest
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / 'scripts' / 'src'))
 
-from sgate.commands._registry import PRE_PUSH_SCRIPTS  # noqa: E402
+from sgate.gatekit.pre_push import PRE_PUSH_SCRIPTS  # noqa: E402
 from sgate.gatekit.gitenv import (  # noqa: E402
     INHERITED_FROM_HOOK,
     SHELL_HELPER,

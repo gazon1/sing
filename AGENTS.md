@@ -117,7 +117,7 @@ KOIN-W003 (graph unverifiable). Используй list composition:
 **Порядок проверки — `docs/architecture/verification.md`:** `./gw` вместо
 `./gradlew` (приватный `GRADLE_USER_HOME` на worktree; `cc-keystore/` каждой
 версии Gradle — приватный на worktree), карта команд
-(`just gate`, `./check.sh`, `bash scripts/ci/static-gates.sh`), порядок detekt,
+(`just gate`, `./check.sh`, `hk check --all`), порядок detekt,
 компиляция сразу после связной правки, долгий запуск как одна фоновая задача,
 загрузка хоста (`./sg host-load`), вердикт CI, причина упавшего теста в артефакте,
 вердикт ревью. Иди туда перед запуском гейтов.
@@ -127,11 +127,11 @@ KOIN-W003 (graph unverifiable). Используй list composition:
 проверки их результата. Нужен там, где правка живёт на сервере: политики RLS
 бакета `backups` и таблица `google_calendar_grants`.
 
-**Реестр гейтов — единственный список.** `scripts/ci/static-gates.sh` и
-`docs/scripts/gate-registry.md` генерируются из него, руками их не правь. Новый
-гейт = одна запись в реестре + строка
-`gate blocking|advisory <name> <cmd>`; `|| true` на строке `gate` запрещён.
-Branch protection требует **один** check — `CI gate`. Как зарегистрировать гейт —
+**Гейты объявлены в двух местах, вручную.** CI владеет оркестрацией:
+`.github/workflows/ci.yml` содержит по шагу на каждый гейт. Локальный выбор
+проверок живёт в `hk.pkl` — по `exclusive = true` шагу на гейт. Реестра и
+генератора нет. Новый гейт = шаг в `ci.yml` + шаг в `hk.pkl`. Branch protection
+требует **один** check — `CI gate`. Как зарегистрировать гейт —
 `docs/architecture/registering-a-gate.md`.
 
 ## CI/CD
@@ -203,8 +203,8 @@ kotlinx указывают, где корутина была, умерла он�
 3. каждый коммит должен собираться и проходить гейты сам по себе — иначе
    bisect указывает на место, которого не существует.
 
-Регенерируемые файлы (`scripts/ci/static-gates.sh`, `docs/scripts/gate-registry.md`)
-в коммит попадают вместе с тем, что их породило.
+Регенерируемые файлы (`docs/testing/gate-costs.md`) в коммит попадают вместе
+с тем, что их породило.
 
 ## 🧠 Decision log
 

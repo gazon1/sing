@@ -1,22 +1,24 @@
 # Registering a gate
 
 **What this file is:** the order in which a gate is declared. A gate lives in
-three places, and each of them answers a different question; reading them in the
-wrong order is how a gate ends up registered in the registry and invisible to
-CI, or visible to CI and unknown to `sgate`.
+three places, and each of them answers a different question; reading them in
+the wrong order is how a gate ends up in CI and missing locally, or the other
+way round.
 
 | Where | The question it answers |
 |---|---|
-| `scripts/src/sgate/commands/_registry.py` — `_REGISTERED` (`GateSpec`) | *What* the gate is: name, mode, dispatch |
-| `scripts/src/sgate/gate_manifest.py` — `PLACEMENTS` (`Placement`) | *Where* it runs: a shell line, a cluster, or elsewhere |
+| `.github/workflows/ci.yml` — a step in the `static` job | *Where* it runs in CI |
+| `hk.pkl` — a `gate: <name>` step | *Where* it runs locally |
 | `scripts/tests/test_check_<name>.py` | *That* it can fail: a case that plants the defect it exists to catch |
 
 Without the third, a gate nobody has seen fail is a gate that is green by
 accident.
 
-`scripts/ci/static-gates.sh` is **generated** from the first two. Never edit its
-gate lines by hand: the prose above a gate line lives in the placement, and the
-file is a rendering of it (ADR `2026-10-21-one-manifest-and-one-placement-table.md`).
+There is no registry and nothing is generated: both surfaces are written by
+hand, so a gate that lives on one and is forgotten on the other is a defect the
+review has to catch. CI owns its own orchestration, and `hk.pkl` owns the
+local selection (ADR
+`docs/decisions/2026-12-04-ci-declares-its-own-checks.md`).
 
 ## 1. The script — `scripts/check-<name>.py`
 
@@ -24,68 +26,66 @@ Click, not argparse; a `--quiet` flag; distinct exit codes (0 clean, 1 findings,
 2 = the tool could not read its input). Its own unit test goes to
 `scripts/tests/test_check_<name>.py`.
 
-## 2. The declarations, in this order
+## 2. The CI step — `.github/workflows/ci.yml`
 
-```python
-# scripts/src/sgate/commands/_registry.py — _REGISTERED
-GateSpec(
-    name="my gate says something",
-    mode=GateMode.BLOCKING,
-    cmd_type=CmdType.PYTHON3,
-    script=Path("scripts/check-my-gate.py"),
-    script_args=("--quiet",),
-),
-
-# scripts/src/sgate/gate_manifest.py — PLACEMENTS
-"my gate says something": Placement(
-    kind=PlacementKind.STATIC,
-    command='sgate my_gate_says_something',
-    note="""Why this gate exists. The prose is rendered above the gate line in
-the shell registry, so it travels with the gate it explains.""",
-),
+```yaml
+- name: My gate says something
+  run: python3 scripts/check-my-gate.py --quiet
 ```
 
-- **`GATES` is derived** from `_REGISTERED` — never edit it. The CLI command name
-  is the display name with the spaces replaced by underscores, so
-  `sgate my_gate_says_something` runs the gate.
-- **`PlacementKind.CLUSTER`** names the cluster wrapper that runs the gate;
-  `PlacementKind.ELSEWHERE` carries the reason and the pointer (`tracked_by`)
-  that says where it runs instead. Every registered gate needs a placement, keyed
-  by the display name.
+The `static` job is the CI declaration: one readable step per retained check,
+and no step calls a runner. A step that needs a binary (actionlint, yamllint,
+lychee) calls the script that wraps it — `scripts/ci/check-actionlint.sh`,
+`scripts/ci/check-yaml-syntax.sh`, `scripts/check-doc-links.sh`.
 
-## 3. Render, then verify
+## 3. The local step — `hk.pkl`
+
+```pkl
+["gate: my gate says something"] {
+  exclusive = true
+  check = "python3 scripts/check-my-gate.py --quiet"
+}
+```
+
+`exclusive = true`: the steps run one after another, so the loop does not
+start fifty interpreters at once, and a failure is the failure of the step that
+found it. A step without a `profiles` line runs in every lane — `full`,
+`affected` and `fast` — so the gate is part of the local loop whatever the
+lane is.
+
+## 4. The test
 
 ```bash
-sgate render-static-gates --write   # rewrites the generated region of scripts/ci/static-gates.sh
-sgate render-registry               # rewrites docs/scripts/gate-registry.md
-
-sgate render-static-gates --check    # the shell registry is what the manifest renders
-sgate render-registry --check        # the gate catalogue is current
-python3 -m unittest discover -s scripts/tests       # the gate's own test
-sgate my_gate_says_something                        # run the gate
+python3 scripts/tests/test_check_my_gate.py
 ```
 
-`render-static-gates` **checks** by default and writes only with `--write` — the
-JSON-contract probe runs every gate with `--json` alone, and a generator that
-wrote by default would certify a file it had just rewritten. `render-registry`
-is the other way round: it writes by default, `--check` verifies.
+## 5. A check that is not about the application
 
-## What fails when a step is skipped
+A check about the RELEASE pipeline is not an application invariant, and putting it
+in the static lane makes every unrelated pull request depend on release
+bookkeeping. Such a check is declared where the thing it judges lives:
 
-| Skipped | The gate that says so | Its message |
-|---|---|---|
-| the placement | `scripts/tests/test_gate_manifest.py` | `registered gates with no placement` |
-| the render | `sgate render-static-gates --check` | the file is not what the manifest renders |
-| the shell line | `sgate render-static-gates --check` | the rendered file names a line the manifest does not render |
+- the release being published is checked in `.github/workflows/release.yml`, in
+  the job that stages it (`publish`), against the files the release is made of:
+  `python3 scripts/check-release-tags.py --dist dist --tag "$GITHUB_REF_NAME"`;
+- a committed record of past releases is checked where that record changes. The
+  snapshot check runs in CI only when `config/docs/releases-snapshot.json`
+  changed, so a pull request that does not touch it does not pay for it.
+
+In the local lane the snapshot check stays unconditional: it reads one committed
+file, costs less than a second, and gives immediate feedback to whoever edits
+the snapshot.
 
 ## Traps
 
-- **Two names.** The display name (`my gate says something`) is what the
-  registry and the placement speak; the CLI command name is the display name with
-  underscores.
+- **The names are not the same string.** CI names the step after the gate in
+  prose (`My gate says something`); the local step is prefixed (`gate: my gate
+  says something`) so it sorts with the other gates and is recognisable in
+  `hk --step`.
 - **The pre-push hook is a separate list.** A gate that must run against the tree
-  being pushed is named in `PRE_PUSH_TREE_RULES` (`_registry.py`); the hook runs
-  those rules with `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR`,
+  being pushed is a `PrePushStep` in `PRE_PUSH_STEPS`
+  (`scripts/src/sgate/gatekit/pre_push.py`); the hook runs those steps with
+  `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR`,
   so a rule that reads a tree of its own must build its own environment — see
   `scripts/src/sgate/gatekit/gitenv.py` (`tree_env()`, the owner of that answer)
   and `scripts/check-git-environment.py`.

@@ -1,8 +1,8 @@
 {
   "purpose": "What the pre-push hook judges, and what only CI judges. The hook is a fast local gate over the tree that is being pushed; CI is the authority over the whole tree. This file is the record of the difference.",
   "hook_scripts": {
-    "declared_in": "scripts/src/sgate/commands/_registry.py",
-    "declaration": "PRE_PUSH_STEPS in scripts/src/sgate/gatekit/pre_push.py, and PRE_PUSH_SCRIPTS derived from it in scripts/src/sgate/commands/_registry.py",
+    "declared_in": "scripts/src/sgate/gatekit/pre_push.py",
+    "declaration": "PRE_PUSH_STEPS in scripts/src/sgate/gatekit/pre_push.py, and PRE_PUSH_SCRIPTS derived from it in the same file",
     "verdict_delegate": "scripts/pre-push-verdict.py",
     "ratchet_tool": "scripts/pre-push-ratchet.py",
     "why": "one declaration serves the hook, the test fixture that drives it and this record — the hook reads the gates it runs instead of naming them, so a gate added to the declaration is a gate the hook runs, and a gate written into the hook is a gate nobody declared"

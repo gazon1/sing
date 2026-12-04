@@ -477,3 +477,21 @@ specs/016-plans-timeline-projects-menu/tasks.md:DataStorePlansSettingsRepository
 specs/016-plans-timeline-projects-menu/tasks.md:PlansContent.kt
 specs/016-plans-timeline-projects-menu/tasks.md:PlansSectionList.kt
 specs/016-plans-timeline-projects-menu/tasks.md:PlansScreen.kt
+
+# Added 2026-12-04 when the gate dispatch framework was retired (#3351). The specs
+# below are the historical record of the gate design of their moment: they name
+# the registry, the generated shell runner and the generated catalogue, all of
+# which were deleted. A spec is a record of a decision — rewriting it would
+# falsify what was decided then (ADR
+# docs/decisions/2026-12-04-ci-declares-its-own-checks.md).
+specs/001-ci-feedback-loop/plan.md:scripts/ci/static-gates.sh
+specs/001-ci-feedback-loop/plan.md:static-gates.sh
+specs/001-ci-feedback-loop/quickstart.md:static-gates.sh
+specs/001-ci-feedback-loop/tasks.md:static-gates.sh
+specs/001-ci-feedback-loop/tasks.md:scripts/ci/static-gates.sh
+specs/013-gate-probe-cost/plan.md:static-gates.sh
+specs/013-gate-probe-cost/research.md:scripts/ci/static-gates.sh
+specs/013-gate-probe-cost/tasks.md:scripts/src/sgate/commands/_registry.py
+specs/013-gate-probe-cost/tasks.md:docs/scripts/gate-registry.md
+specs/013-gate-probe-cost/tasks.md:static-gates.sh
+specs/016-task-states-and-items/plan.md:scripts/ci/static-gates.sh

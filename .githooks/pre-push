@@ -10,7 +10,7 @@
 #            change in `shared`, measured 2026-10-23 — the price is published
 #            in docs/testing/gate-costs.md)
 #   CI:      full suite — jvmTest, desktopApp:test, mcp-server:test,
-#            kover, static-gates, Maestro flows
+#            kover, the static checks, Maestro flows
 #
 # WHAT IS CHECKED: the tree that is being pushed, not the checked-out worktree.
 #
@@ -1555,7 +1555,7 @@ if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
 else
     echo "=== Pre-push [$CURRENT_BRANCH] — full suite delegated to CI ==="
     echo "Structural gates OK (against the pushed tree). Detekt OK (about the pushed tree). Full suite (jvmTest, desktopApp:test,"
-    echo "kover, static-gates) runs in CI — no need to duplicate it here."
+    echo "kover, the static checks) runs in CI — no need to duplicate it here."
 fi
 
 echo "=== Pre-push OK ==="

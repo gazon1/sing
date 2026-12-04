@@ -87,10 +87,10 @@ fi
 # suite would then certify another checkout's code and report the verdict as
 # this checkout's (ADR docs/decisions/2026-10-21-one-owner-of-stdout.md).
 #
-# The gate suite itself now runs this checkout's module (see
-# `sgate.commands.run_all`), so a foreign `sgate` on PATH does not corrupt the
-# result any more. It still misleads the person: a `sgate` typed by hand runs
-# somebody else's gates. So the preflight says so, and names the fix.
+# The gate scripts themselves bind this checkout's package before they run (see
+# scripts/package-binding.py), so a foreign `sgate` on PATH does not corrupt
+# the result any more. It still misleads the person: a `sgate` typed by hand
+# runs somebody else's checks. So the preflight says so, and names the fix.
 #
 # The check asks the installed sgate where it lives rather than guessing from
 # the shell: `sgate whereami` prints the checkout the running package belongs

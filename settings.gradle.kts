@@ -319,8 +319,9 @@ require(FAST_LINE_COVERAGE_FLOOR >= 31) {
 // 65.1 % (627/963 branches) measured 2026-10-10 and re-measured at 65.6 %
 // (725/1105) on 2026-10-15. A floor, not a target — raise it in the same
 // commit that raises coverage, and never lower it without recording why here;
-// below 60 also means editing `_KOVER_MIN_FLOOR` in the gate registry, which is
-// deliberate friction rather than an oversight.
+// below 60 also means editing `KOVER_MIN_FLOOR` in
+// scripts/check-coverage-floor-declaration.py, which is deliberate friction
+// rather than an oversight.
 //
 // It moved here from detekt-rules/build.gradle.kts on 2026-10-23. Every
 // coverage floor of this repository is declared in this file, so the policy has
@@ -339,11 +340,15 @@ require(FAST_LINE_COVERAGE_FLOOR >= 31) {
 // branch, so the head of the list is where the next test goes, not where it ends.
 val DETEKT_RULE_BRANCH_FLOOR = 60
 
-// The floor's minimum lives HERE, not in a gate script that reads it back out of
-// this file. It was `_KOVER_MIN_FLOOR = 60` in the gate wiring script until
-// 2026-10-15, and that copy was a second home for one number — the exact "three
-// copies of a floor" defect ADR 2026-10-15-kover-floor-lives-in-the-build-file
-// exists to end.
+// The floor's minimum lives HERE, and the gate that checks the declaration holds
+// every module-bound floor to the same number from its own side:
+// scripts/check-coverage-floor-declaration.py declares `KOVER_MIN_FLOOR = 60` and
+// reads the `require(...)` thresholds of this file. The two are deliberately
+// separate numbers in separate places — a gate that read the minimum back out
+// of the file it judges would only see what that file says, and lowering both
+// together would look like a policy that had been lowered on purpose.
+// ADR 2026-10-15-kover-floor-lives-in-the-build-file records why the floor
+// itself came here.
 //
 // The assertion is deliberately the *minimum acceptable*, not a restatement: raising the
 // floor needs no edit here, while lowering it past this line is the "a floor that cannot

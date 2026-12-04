@@ -12,8 +12,8 @@ Three surfaces bind the package, and they used to bind it three ways:
 
   - the scripts that import it put their own tree's `scripts/src` at the front
     of `sys.path` (the idiom R2.5 asks for);
-  - `scripts/ci/static-gates.sh` puts the same directory first in
-    `PYTHONPATH` for the gates it dispatches;
+  - the gate scripts put the same directory first in `PYTHONPATH` for
+    themselves;
   - the entry points — `./sg` and `./rm` through `scripts/checkout-entry.py`,
     and `scripts/run-gate-tests.py` by itself — additionally drop the editable
     finders from `sys.meta_path`.

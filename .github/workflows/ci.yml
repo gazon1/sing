@@ -63,6 +63,12 @@ jobs:
       # it would change a gate's trigger, and this change is about the gate
       # tooling job's condition, not about which gates run.
       gates: ${{ steps.filter.outputs.gates }}
+      # Whether the RELEASE SNAPSHOT changed. The release bookkeeping check
+      # reads one committed file, so it is worth running exactly when that file
+      # changes and not on every pull request that does not touch it. The
+      # release workflow owns the release being published; this filter keeps the
+      # snapshot itself honest.
+      release: ${{ steps.filter.outputs.release }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -102,6 +108,8 @@ jobs:
               - 'shared/src/jvmAndroidMain/**'
               - 'core-domain/**'
               - 'core-database/**'
+            release:
+              - 'config/docs/releases-snapshot.json'
             adr:
               - 'docs/decisions/**'
               - 'openspec/changes/**'
@@ -174,8 +182,7 @@ jobs:
             exit 1
           fi
 
-  # ~1 min, no JVM, no Gradle. Runs every script gate and reports ALL of their
-  # failures, not the first one.
+  # ~2 min, no JVM, no Gradle. Runs the retained tree checks, one step each.
   static:
     name: Static gates
     runs-on: ubuntu-24.04
@@ -266,11 +273,11 @@ jobs:
       #
       # AFTER the install, deliberately. It used to sit at step 3, ahead of the
       # Python setup at step 5, so it asserted `junitparser` was missing on every
-      # run and `sgate run-all` (step 7) never ran — every static gate in
-      # scripts/ci/static-gates.sh went unexecuted and a stale committed coverage
-      # matrix merged unnoticed. A preflight that checks for tools before they
-      # are installed can only ever fail. (The junitparser check itself is gone
-      # now that the annotation step reads the repository's own JUnit reader.)
+      # run and the static checks (step 7) never ran — every check in scripts/
+      # went unexecuted and a stale committed coverage matrix merged unnoticed.
+      # A preflight that checks for tools before they are installed can only
+      # ever fail. (The junitparser check itself is gone now that the
+      # annotation step reads the repository's own JUnit reader.)
       - name: Preflight environment check
         uses: ./.github/actions/setup-repo-tools
 
@@ -286,14 +293,125 @@ jobs:
       - name: Set up Deno
         run: npm install -g deno@2.9.5
 
-      # Replaced gate() function + collect_and_report() from static-gates.sh with
-      # sgate run-all: single CLI entry point, parallel execution, aggregate exit,
-      # unified JSON for CI parsers.  static-gates.sh is now a pure registry (source
-      # of truth for gate names and commands — both sgate run-all and check.sh read it).
-      - name: Script gates (sgate run-all)
-        run: |
-          set -o pipefail
-          sgate run-all || exit 1
+      # The retained checks, one step each.
+      #
+      # This workflow is the CI declaration of what CI runs: a step names the
+      # command it runs, and the command is the check. There is no registry
+      # behind these steps — the shell registry, the placement manifest and
+      # the gate runner are gone (ADR
+      # docs/decisions/2026-12-04-ci-declares-its-own-checks.md).
+      #
+      # A step that fails fails the job, so a broken tree is found at the step
+      # that found it and the steps after it do not run. The order below is the
+      # order the checks were registered in, not an order of cost: they run one
+      # after another, and the job's budget is their sum.
+      - name: version catalog has no literals
+        run: python3 scripts/build-version-catalog-gate.py --quiet .
+      - name: the edge functions' own tests
+        run: deno test infra/supabase/functions/google-oauth-exchange/
+      - name: build-output readers precede the invocations that rewrite them
+        run: python3 scripts/check-build-output-readers.py
+      - name: the memory budget is one record
+        run: python3 scripts/check-memory-budget.py
+      - name: the build toolchain matrix is declared
+        run: python3 scripts/check-build-toolchain-matrix.py
+      - name: gradle invocations keep one test population
+        run: python3 scripts/check-gradle-test-population.py
+      - name: test-task external inputs declared
+        run: python3 scripts/check-test-task-inputs.py
+      - name: room schema integrity
+        run: python3 scripts/check-room-schema-integrity.py
+      - name: tag entity constructions include nameNormalized
+        run: python3 scripts/ci/check-tag-entity-normalized.py
+      - name: migration index names follow convention
+        run: python3 scripts/ci/check-migration-naming.py
+      - name: workflow env context resolves
+        run: python3 scripts/check-workflow-env-context.py
+      - name: maestro flow catalogue is current
+        run: python3 scripts/check-maestro-flow-catalogue.py
+      - name: maestro flows are qualified for blocking scopes
+        run: python3 scripts/check-maestro-flow-qualification.py
+      - name: ui wait budgets are consistent
+        run: python3 scripts/check-ui-wait-budgets.py
+      - name: a git command that reads a tree controls its environment
+        run: python3 scripts/check-git-environment.py
+      - name: the checkout can work
+        run: python3 scripts/check-checkout-invariants.py
+      - name: settings read by a feature
+        run: python3 scripts/check-dead-settings.py --quiet
+      - name: the coverage contract holds
+        run: python3 scripts/check-coverage-contract.py
+      - name: selectable text coverage
+        run: python3 scripts/check-selectable-text-coverage.py --quiet --check
+      - name: detekt rules config is current
+        run: python3 scripts/gen-detekt-rules-config.py --check
+      - name: detekt rule inventory is current
+        run: python3 scripts/gen-detekt-rule-table.py --check
+      - name: detekt rule registry
+        run: bash scripts/check-detekt-registrations.sh
+      - name: detekt baseline ratchet
+        run: python3 scripts/check-baseline-ratchet.py
+      - name: lint rules are declared decisions
+        run: python3 scripts/check-rule-intent.py
+      - name: file-level suppressions explain themselves
+        run: python3 scripts/check-suppression-intent.py
+      - name: coverage holes did not grow
+        run: python3 scripts/check-traceability-ratchet.py
+      - name: supabase schema is self-consistent
+        run: python3 scripts/check-supabase-schema-integrity.py
+      - name: sync allowlist seed matches contract
+        run: python3 scripts/check-sync-allowlist-regenerated.py
+      - name: workflow steps keep their exit status
+        run: python3 scripts/check-workflow-exit-status.py
+      # Release bookkeeping, not a source invariant. The check reads the
+      # committed release snapshot and asks whether the releases recorded in it
+      # describe themselves -- their assets, their manifest, their checksums.
+      # An application pull request has no release to describe, so it does not
+      # pay for this check; it runs when the snapshot itself changes, and the
+      # release workflow runs it against the release it is publishing.
+      - name: releases describe themselves
+        if: needs.changes.outputs.release == 'true'
+        run: python3 scripts/check-release-tags.py
+      - name: maestro selectors valid
+        run: python3 scripts/ci/validate-maestro-selectors.py
+      - name: maestro keyboard commands have something to hide
+        run: python3 scripts/check-maestro-keyboard-commands.py
+      - name: maestro flows do not name a pixel
+        run: python3 scripts/check-maestro-screen-geometry.py
+      - name: maestro seeded titles are stable
+        run: python3 scripts/check-maestro-seeded-titles.py
+      - name: profile reset inventory is true
+        run: python3 scripts/ci/check-profile-reset-inventory.py
+      - name: doc dead refs
+        run: python3 scripts/check-doc-dead-refs.py --strict
+      - name: doc links
+        run: bash scripts/check-doc-links.sh
+      - name: DI fixture matches the definitions
+        run: python3 scripts/check-di-fixture-sync.py --check
+      - name: GitHub workflows are valid
+        run: bash scripts/ci/check-actionlint.sh
+      - name: YAML is structurally valid
+        run: bash scripts/ci/check-yaml-syntax.sh
+      - name: pro licence boundary
+        run: python3 scripts/check-pro-licence-boundary.py
+      - name: provenance
+        run: python3 scripts/check-provenance.py
+      - name: adr references are valid
+        run: python3 scripts/check-adr-references.py
+      - name: compose stability contract
+        run: python3 scripts/check-compose-stability-config.py
+      - name: the mobile build carries no external-agent code
+        run: python3 scripts/check-mobile-isolation.py --check
+      - name: a specification and the tree agree
+        run: python3 scripts/check-spec-requirement-traceability.py --check
+      - name: hideKeyboard follows an input
+        run: python3 scripts/check-maestro-hidekeyboard.py
+      - name: maestro smoke suite matches the doc
+        run: python3 scripts/check-maestro-smoke-suite.py
+      - name: touch targets meet minimum
+        run: python3 scripts/check-touch-targets.py
+      - name: the test profiles agree with the repository
+        run: python3 scripts/check-test-profiles.py
 
       - name: Speckit validate
         env:
@@ -771,9 +889,9 @@ jobs:
       # `check-rebase-compiles.py`) import `sgate`, whose `import click` sits at
       # module scope.
       #
-      # The YAML and actionlint linters are off here because the two gates that
-      # use them are `bash -c` lines in the registry, and this job does not run
-      # the registry.
+      # The YAML and actionlint linters are off here because the two checks
+      # that use them live in the static job (scripts/ci/check-yaml-syntax.sh
+      # and scripts/ci/check-actionlint.sh), and this job does not run them.
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
         with:
@@ -905,7 +1023,7 @@ jobs:
       # arriving as a single RETRY_ARGS env var expanded unquoted. Unquoted word
       # splitting is exactly what actionlint's shellcheck pass reports as SC2086,
       # and the gate could not have caught it: this job died during install and
-      # never reached `sgate run-all`. One flag per expression leaves nothing to
+      # never reached the static checks. One flag per expression leaves nothing to
       # split, and quoting the variable instead would have handed Gradle a single
       # "-D a -D b" argument.
       #
@@ -1414,7 +1532,7 @@ jobs:
       # declared once — DETEKT_RULE_BRANCH_FLOOR in settings.gradle.kts, bound by
       # the module's rule — and enforced by Kover's own verify rule, not by a script
       # that parses Kover's XML. Blocking.
-      # Runs here (not in the static-gates registry) because it needs Gradle.
+      # Runs here (not in the static job) because it needs Gradle.
       # `./check.sh` names the same task, so the local loop rehearses this gate.
       - name: Kover verify (detekt-rules)
         run: ./gradlew :detekt-rules:koverVerify -Ptest.population="$TEST_POPULATION"

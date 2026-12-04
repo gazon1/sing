@@ -6,7 +6,7 @@
 `singularity-todo-ci-cd`.
 
 Справочник — скиллы `singularity-todo-build-and-gates` (сборка, detekt, гейты,
-загрузка хоста, долгие запуски) и `singularity-todo-ci-cd` (реестр гейтов,
+загрузка хоста, долгие запуски) и `singularity-todo-ci-cd` (список гейтов,
 поверхности CI, ожидание прогона, вердикт ревью). Ниже — строки-указатели.
 
 - **`./gw` вместо `./gradlew`** — приватный `GRADLE_USER_HOME` на worktree; общий
