@@ -168,6 +168,99 @@ class StructureTest(unittest.TestCase):
         self.assertTrue(any("not a release version" in f for f in findings), findings)
 
 
+class DistModeTest(unittest.TestCase):
+    """The mode that validates the release being published.
+
+    The release workflow stages the files it is about to attach in one directory,
+    writes the manifest and the checksums beside them, and uploads the lot. That
+    directory is the release, so the same rules that judge a recorded release judge
+    it -- and they have to fire on the defects the release pipeline can actually
+    produce.
+    """
+
+    def _dist(self, artifacts=("singularity-1.2.3-android.apk",), manifest=None, checksums=None, tag="1.2.3"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        dist = pathlib.Path(tmp.name)
+        for name in artifacts:
+            (dist / name).write_text("artifact", encoding="utf-8")
+        if manifest is None:
+            manifest = (
+                f"version={tag}\nversion_code=1002003\nprerelease=false\n"
+                f"files={' '.join(sorted(artifacts))}\n"
+            )
+        if manifest is not None:
+            (dist / "MANIFEST.txt").write_text(manifest, encoding="utf-8")
+        if checksums is None:
+            # What `sha256sum ./*` writes: the manifest and every artifact, and
+            # never the checksum file itself.
+            lines = []
+            for name in ["MANIFEST.txt", *sorted(artifacts)]:
+                lines.append("a" * 64 + "  ./" + name + "\n")
+            checksums = "".join(lines)
+        if checksums is not None:
+            (dist / "SHA256SUMS.txt").write_text(checksums, encoding="utf-8")
+        return dist
+
+    def _findings(self, dist, tag="v1.2.3", prerelease=None):
+        release = crt.describe_dist(dist, tag, prerelease)
+        return crt._findings_for_release(release)
+
+    def test_a_consistent_release_describes_itself(self):
+        dist = self._dist()
+        self.assertEqual(self._findings(dist), [])
+
+    def test_a_manifest_naming_an_unattached_file_is_a_finding(self):
+        dist = self._dist(
+            manifest=(
+                "version=1.2.3\nversion_code=1002003\nprerelease=false\n"
+                "files=singularity-1.2.3-android.apk ghost.apk\n"
+            )
+        )
+        findings = self._findings(dist)
+        self.assertTrue(any("MANIFEST" in f for f in findings), findings)
+
+    def test_an_artifact_without_a_checksum_is_a_finding(self):
+        dist = self._dist(checksums="a" * 64 + "  ./MANIFEST.txt\n")
+        findings = self._findings(dist)
+        self.assertTrue(any("SHA256SUMS" in f for f in findings), findings)
+
+    def test_a_manifest_with_the_wrong_version_is_a_finding(self):
+        dist = self._dist(
+            manifest=(
+                "version=1.2.2\nversion_code=1002002\nprerelease=false\n"
+                "files=singularity-1.2.3-android.apk\n"
+            )
+        )
+        findings = self._findings(dist)
+        self.assertTrue(any("version" in f for f in findings), findings)
+
+    def test_a_prerelease_tag_published_as_a_plain_release_is_a_finding(self):
+        dist = self._dist()
+        findings = self._findings(dist, tag="v1.2.3-rc.1", prerelease=False)
+        self.assertTrue(any("prerelease flag" in f for f in findings), findings)
+
+    def test_the_prerelease_flag_is_derived_from_the_tag_when_not_given(self):
+        dist = self._dist()
+        release = crt.describe_dist(dist, "v1.2.3-rc.1", None)
+        self.assertTrue(release["prerelease"])
+
+    def test_a_tag_this_pipeline_could_not_build_is_a_finding(self):
+        dist = self._dist()
+        findings = self._findings(dist, tag="nightly")
+        self.assertTrue(any("not a release version" in f for f in findings), findings)
+
+    def test_the_cli_needs_a_tag_to_describe_a_release(self):
+        dist = self._dist()
+        code = crt.run(crt.cli, ["--dist", str(dist)])
+        self.assertEqual(code, crt.IO_ERROR)
+
+    def test_the_cli_accepts_a_consistent_release(self):
+        dist = self._dist()
+        code = crt.run(crt.cli, ["--dist", str(dist), "--tag", "v1.2.3", "--no-prerelease"])
+        self.assertEqual(code, crt.CLEAN)
+
+
 class RealSnapshotTest(unittest.TestCase):
     """The committed snapshot must itself be consistent."""
 

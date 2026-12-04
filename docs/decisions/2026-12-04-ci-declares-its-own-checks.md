@@ -83,6 +83,35 @@ for a change under `scripts/`, `docs/` or `config/`. It now plans
 still answers "what does this change break", and the answer is still a lane
 that exists.
 
+## Scope correction: the release check is not a static gate
+
+Review of #3361 found that one of the fifty is not one of them.
+`scripts/check-release-tags.py` judges release bookkeeping: the committed
+snapshot of past releases (`config/docs/releases-snapshot.json`) and whether
+the releases recorded in it describe themselves — their assets, their manifest,
+their checksums. An application pull request has no release to describe, so
+making it wait for release bookkeeping is a dependency with no purpose.
+
+- **The check leaves the unconditional lane.** In `ci.yml` it runs only when
+  the snapshot itself changed: a new path filter `release` on
+  `config/docs/releases-snapshot.json`, published as
+  `changes.outputs.release`.
+- **The release being published is checked where it is published.** The
+  `publish` job of `release.yml` stages the files the release is made of,
+  writes the manifest and the checksums beside them, and then asks the same
+  rules about those files:
+  `python3 scripts/check-release-tags.py --dist dist --tag "$GITHUB_REF_NAME"`.
+  The rules are the same code (`_findings_for_release`), so a release is
+  judged by the rules that judge recorded releases.
+- **The local lane keeps the snapshot check unconditionally.** It reads one
+  committed file and costs less than a second.
+
+The `--dist` mode reads the staged directory rather than asking GitHub. A
+release that is being published does not exist on GitHub yet — it is a draft at
+best, and a draft's assets are not visible to a fresh API call — so the files
+that will be attached are the only description of it that is complete at the
+moment the check runs.
+
 ## Rationale
 
 **A generated mirror of a declaration is a second thing to keep true.** The
@@ -119,6 +148,9 @@ issue refuses, one level up.
 - The published cost page lost the "gates" section of its baseline: a gate is
   a step of the loop now, and a step that is timed twice is a step that costs
   twice.
+- The release bookkeeping check is no longer part of the unconditional
+  pull-request lane: in CI it runs when the release snapshot changes, and the
+  release being published is checked in the release workflow itself.
 - The historical specs that named the registry (`specs/001`, `specs/013`,
   `specs/016`) are records of the design of their moment; they are in the
   dead-reference baseline rather than rewritten.

@@ -63,6 +63,12 @@ jobs:
       # it would change a gate's trigger, and this change is about the gate
       # tooling job's condition, not about which gates run.
       gates: ${{ steps.filter.outputs.gates }}
+      # Whether the RELEASE SNAPSHOT changed. The release bookkeeping check
+      # reads one committed file, so it is worth running exactly when that file
+      # changes and not on every pull request that does not touch it. The
+      # release workflow owns the release being published; this filter keeps the
+      # snapshot itself honest.
+      release: ${{ steps.filter.outputs.release }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
@@ -102,6 +108,8 @@ jobs:
               - 'shared/src/jvmAndroidMain/**'
               - 'core-domain/**'
               - 'core-database/**'
+            release:
+              - 'config/docs/releases-snapshot.json'
             adr:
               - 'docs/decisions/**'
               - 'openspec/changes/**'
@@ -355,7 +363,14 @@ jobs:
         run: python3 scripts/check-sync-allowlist-regenerated.py
       - name: workflow steps keep their exit status
         run: python3 scripts/check-workflow-exit-status.py
+      # Release bookkeeping, not a source invariant. The check reads the
+      # committed release snapshot and asks whether the releases recorded in it
+      # describe themselves -- their assets, their manifest, their checksums.
+      # An application pull request has no release to describe, so it does not
+      # pay for this check; it runs when the snapshot itself changes, and the
+      # release workflow runs it against the release it is publishing.
       - name: releases describe themselves
+        if: needs.changes.outputs.release == 'true'
         run: python3 scripts/check-release-tags.py
       - name: maestro selectors valid
         run: python3 scripts/ci/validate-maestro-selectors.py

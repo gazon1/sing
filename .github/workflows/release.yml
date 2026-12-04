@@ -580,6 +580,38 @@ jobs:
           echo "--- SHA256SUMS ---"
           cat SHA256SUMS.txt
 
+      # The release has to describe itself before it is published: the manifest
+      # must name the files that ship, the checksums must cover them, and the
+      # version must be the one the tag names. This check used to run in every
+      # pull request, where it validated the committed snapshot of PAST releases --
+      # bookkeeping for a release that no pull request is about to publish.
+      #
+      # Here it validates the release being published, from the very files that
+      # release is made of. The toolchain is lighter than the gate composite
+      # action's: this job needs the Python package (scripts/src), not mise's
+      # external binaries, and a release job should not spend a minute installing
+      # a linter it never runs.
+      - uses: astral-sh/setup-uv@v5
+      - name: Install the release check
+        run: |
+          # A venv, not the system environment: the runner's /usr is
+          # EXTERNALLY-MANAGED and its user cannot write /usr/local, so a plain
+          # `pip install` exits 1 here. Same shape as the install in e2e.yml.
+          uv venv "$HOME/ci-venv"
+          VIRTUAL_ENV="$HOME/ci-venv" uv pip install --editable scripts/src/
+
+      - name: Release describes itself
+        env:
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          case "$PRERELEASE" in
+            true)  flag=--prerelease ;;
+            false) flag=--no-prerelease ;;
+            *) echo "::error::prerelease flag is '$PRERELEASE', not true or false"; exit 1 ;;
+          esac
+          PATH="$HOME/ci-venv/bin:$PATH" \
+            python3 scripts/check-release-tags.py --dist dist --tag "$GITHUB_REF_NAME" "$flag"
+
       # --draft so a human reads the notes first.
       # TODO: actions/attest-build-provenance (once OCI attestations support KMP).
       - name: Create draft release

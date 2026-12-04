@@ -59,6 +59,23 @@ lane is.
 python3 scripts/tests/test_check_my_gate.py
 ```
 
+## 5. A check that is not about the application
+
+A check about the RELEASE pipeline is not an application invariant, and putting it
+in the static lane makes every unrelated pull request depend on release
+bookkeeping. Such a check is declared where the thing it judges lives:
+
+- the release being published is checked in `.github/workflows/release.yml`, in
+  the job that stages it (`publish`), against the files the release is made of:
+  `python3 scripts/check-release-tags.py --dist dist --tag "$GITHUB_REF_NAME"`;
+- a committed record of past releases is checked where that record changes. The
+  snapshot check runs in CI only when `config/docs/releases-snapshot.json`
+  changed, so a pull request that does not touch it does not pay for it.
+
+In the local lane the snapshot check stays unconditional: it reads one committed
+file, costs less than a second, and gives immediate feedback to whoever edits
+the snapshot.
+
 ## Traps
 
 - **The names are not the same string.** CI names the step after the gate in
