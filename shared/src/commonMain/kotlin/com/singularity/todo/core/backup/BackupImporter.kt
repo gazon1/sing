@@ -137,75 +137,32 @@ class BackupImporter(
                 runTransaction {
                     var merged = migrated
                     val ownerId = options.ownerId ?: options.ownerUserId
+                    val targetUser = options.targetUserId
                     val existing =
                         if (options.keepExistingRows) {
                             existingRows(
                                 taskDao = taskDao,
-                                ids = existingRowKeys(options.targetUserId, ownerId),
-                                userId = options.targetUserId,
+                                ids = existingRowKeys(targetUser, ownerId),
+                                userId = targetUser,
                             )
                         } else {
                             null
                         }
                     planChainExclusions(migrated, decodedChanges, existing, kept)
                     // The tasks that are still there when the chain has run.
-                    //
-                    // A parent link is resolved against the tasks the restore
-                    // leaves behind, not against the tasks the chain carries: a
-                    // task the chain takes out is not there any more, and a child
-                    // that keeps a link to it points at a task that is not there.
-                    // The tasks table carries no foreign key and no cascade, so
-                    // nothing takes such a link back.
-                    //
-                    // The set is the state of the whole chain, not the state of
-                    // one payload: a removal in a later payload takes a task out
-                    // of the base as well, and the base's children are written
-                    // before that removal is seen.
-                    //
-                    // A task the plan leaves out is not written either, so it is
-                    // not in the set: a child that keeps a link to it points at a
-                    // task that is not there. A dangling parent id hides the
-                    // child from every list that asks for top-level tasks.
-                    //
-                    // A restore that keeps the rows the account holds drops the
-                    // removals whole — it was asked to leave what is there
-                    // alone — so nothing is taken out of the set there.
-                    //
-                    // The set starts from the task rows the account already
-                    // holds: a restore that does not take a row out leaves it
-                    // alone, so a task the account holds is there at the end
-                    // and is a parent a child can point at. The child of a
-                    // parent that is right there in the account must not be
-                    // pushed to the top level because the archive did not
-                    // repeat the parent.
+                    // The rules that decide that set are with the helper.
                     val survivingIds =
-                        survivingTaskIds(
+                        survivingIdsOf(
+                            taskDao = taskDao,
+                            userId = targetUser,
                             payloads = listOf(migrated) + decodedChanges,
-                            removalsApply = existing == null,
-                            accountTaskIds = accountTaskIds(taskDao, options.targetUserId, existing),
-                        ) - kept.excludedTasks()
+                            existing = existing,
+                            kept = kept,
+                        )
                     val outcome =
-                        applyPayload(
-                            migrated,
-                            options.targetUserId,
-                            ownerId,
-                            now,
-                            read.attachments,
-                            survivingIds,
-                            existing,
-                            kept,
-                        )
+                        applyPayload(migrated, targetUser, ownerId, now, read.attachments, survivingIds, existing, kept)
                     for (changePayload in decodedChanges) {
-                        applyPayload(
-                            changePayload,
-                            options.targetUserId,
-                            ownerId,
-                            now,
-                            emptyMap(),
-                            survivingIds,
-                            existing,
-                            kept,
-                        )
+                        applyPayload(changePayload, targetUser, ownerId, now, emptyMap(), survivingIds, existing, kept)
                         merged = merge(merged, changePayload)
                     }
                     outcome to merged
@@ -856,6 +813,47 @@ private suspend fun existingRows(
                 .mapNotNull { row -> row.seriesId?.let { row.id to it } }
                 .toMap(),
     )
+
+/**
+ * The tasks that are there when the chain has run.
+ *
+ * A parent link is resolved against the tasks the restore leaves behind, not
+ * against the tasks the chain carries: a task the chain takes out is not there
+ * any more, and a child that keeps a link to it points at a task that is not
+ * there. The tasks table carries no foreign key and no cascade, so nothing
+ * takes such a link back.
+ *
+ * The set is the state of the whole chain, not the state of one payload: a
+ * removal in a later payload takes a task out of the base as well, and the
+ * base's children are written before that removal is seen.
+ *
+ * A task the plan leaves out is not written either, so it is not in the set:
+ * a child that keeps a link to it points at a task that is not there. A
+ * dangling parent id hides the child from every list that asks for top-level
+ * tasks.
+ *
+ * A restore that keeps the rows the account holds drops the removals whole —
+ * it was asked to leave what is there alone — so nothing is taken out of the
+ * set there.
+ *
+ * The set starts from the task rows the account already holds: a restore that
+ * does not take a row out leaves it alone, so a task the account holds is
+ * there at the end and is a parent a child can point at. The child of a
+ * parent that is right there in the account must not be pushed to the top
+ * level because the archive did not repeat the parent.
+ */
+private suspend fun survivingIdsOf(
+    taskDao: TaskDao,
+    userId: UserId,
+    payloads: List<BackupPayload>,
+    existing: BackupExistingRows?,
+    kept: BackupKeptRows,
+): Set<String> =
+    survivingTaskIds(
+        payloads = payloads,
+        removalsApply = existing == null,
+        accountTaskIds = accountTaskIds(taskDao, userId, existing),
+    ) - kept.excludedTasks()
 
 /**
  * The task rows the account holds before the restore writes anything.
