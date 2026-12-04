@@ -14,11 +14,11 @@ a different tree. The `sgate` package is installed *editable*, so the venv on
     /home/max/orca/workspaces/singularity_cllone_kmp/gulper/scripts/src/sgate
 
 `sgate/repo.py` derives the repository root from *its own* file location, so a
-foreign `sgate` reads a foreign `scripts/ci/static-gates.sh`, runs a foreign
-registry, and reports about a tree the person is not working in. The run is
-green, quiet, and says nothing about the code in front of you.
+foreign `sgate` reads a foreign repository and reports about a tree the person
+is not working in. The run is green, quiet, and says nothing about the code in
+front of you.
 
-The two registries differ exactly where it hurts: the checkout that was
+The two checkouts differed exactly where it hurts: the checkout that was
 measured had 45 gate specs against this checkout's 58, and the three that were
 missing were the three that failed in CI afterwards — the tag catalogue, the
 issue registry, and the selectable-text coverage.

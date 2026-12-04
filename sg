@@ -3,8 +3,9 @@
 # ./sg — the gate suite of THIS checkout.
 #
 #   ./sg whereami
-#   ./sg run-all --summary
-#   ./sg gate <name>          # a single gate of this checkout
+#   ./sg gate-costs
+#   ./sg host-load
+#   ./sg checkout-state
 #
 # WHY
 #

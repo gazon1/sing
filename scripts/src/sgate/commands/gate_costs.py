@@ -17,9 +17,8 @@ committed record of what the loop cost.
 
 The three facts
 ---------------
-*Measurement* — ``sgate run-all`` writes the duration of every gate it ran, and
-hk writes the duration of every step of the loop it ran. Both are the runs that
-happened anyway; nothing is executed twice to be timed.
+*Measurement* — hk writes the duration of every step of the loop it ran. It is
+the run that happened anyway; nothing is executed twice to be timed.
 
 *Baseline* — ``config/docs/gate-benchmarks.json`` holds the recorded samples and the
 environment they were measured in. It is committed, so the cost of the loop is a fact
@@ -182,45 +181,20 @@ def _same_environment(left: dict[str, object], right: dict[str, object]) -> bool
 
 
 def read_measurement() -> dict[str, object]:
-    """The cycle that was measured: the gates that ran and the steps that ran.
+    """The cycle that was measured: the steps that ran.
 
-    Two files, two producers: ``run-all`` writes the gates, hk writes the steps of
-    the loop. Neither is asked to know about the other — one is the static suite,
-    the other is the build — and this command is the only place that puts them side by
-    side.
+    hk writes the record, and this command is the only place that reads it.
+    The gates are not in it: a gate is a step of the loop now, and a step
+    that is timed twice is a step that costs twice.
     """
-    gates = _read_gate_run()
     steps = _read_steps()
     return {
         "schemaVersion": SCHEMA_VERSION,
         "recordedAt": int(time.time() * 1000),
         "environment": environment(),
         "host": host_load(),
-        "gates": gates,
         "steps": steps,
     }
-
-
-def _read_gate_run() -> dict[str, int]:
-    """The per-gate durations ``sgate run-all`` recorded, in milliseconds."""
-    path = sgate.repo.GATE_RUN_JSON
-    if not path.is_file():
-        return {}
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning(f"could not read the gate run measurement at {path}: {exc}")
-        return {}
-    if not isinstance(document, dict):
-        return {}
-    gates = document.get("gates")
-    if not isinstance(gates, dict):
-        return {}
-    measured: dict[str, int] = {}
-    for name, value in gates.items():
-        if isinstance(name, str) and isinstance(value, (int, float)):
-            measured[name] = int(value)
-    return measured
 
 
 def _read_steps() -> dict[str, int]:
@@ -286,7 +260,6 @@ def write_baseline(baseline: dict[str, object]) -> None:
         "schemaVersion": SCHEMA_VERSION,
         "recordedAt": baseline.get("recordedAt", ""),
         "environment": baseline.get("environment", {}),
-        "gates": _sorted_entries(baseline.get("gates")),
         "steps": _sorted_entries(baseline.get("steps")),
     }
     if baseline.get("ci"):
@@ -343,8 +316,8 @@ def render_document(baseline: dict[str, object], verdict: object = FROM_FILE) ->
 The local loop is the sum of decisions nobody priced. This page publishes what it
 costs, so that the next decision is priced too.
 
-The numbers come from the runs that happened anyway: `sgate run-all` times every gate
-it runs, and the loop's steps are declared in `hk.pkl`, whose `HK_TIMING_JSON` records
+The numbers come from the runs that happened anyway: the loop's steps are declared
+in `hk.pkl`, whose `HK_TIMING_JSON` records
 the wall time of every step — the Gradle ones and the ones that are not Gradle at all,
 like the formatting check. The report reads that record as it is; nothing translates
 it on the way. Nothing is executed twice to
@@ -676,7 +649,7 @@ def _render_block(
             lines.append("")
     lines.append("| What | Median |")
     lines.append("|------|--------|")
-    for kind, title in (("steps", "Step"), ("gates", "Gate")):
+    for kind, title in (("steps", "Step"),):
         entries = baseline.get(kind)
         if not isinstance(entries, dict) or not entries:
             continue
@@ -850,7 +823,7 @@ def compare(measurement: dict[str, object], baseline: dict[str, object]) -> dict
             was = (baseline_environment or {}).get(key)
             if current != was:
                 differences.append(f"{key}: {was} → {current}")
-    for kind in ("steps", "gates"):
+    for kind in ("steps",):
         measured = measurement.get(kind)
         baseline_entries = baseline.get(kind)
         if not isinstance(measured, dict):
@@ -1254,7 +1227,6 @@ def gate_costs(
             click.echo(json.dumps({
                 "passed": True,
                 "status": "recorded",
-                "gates": len(recorded.get("gates", {})),
                 "steps": len(recorded.get("steps", {})),
             }))
         else:
@@ -1292,7 +1264,7 @@ def _record(baseline: dict[str, object], measurement: dict[str, object]) -> dict
     }
     if baseline.get("ci"):
         recorded["ci"] = baseline["ci"]
-    for kind in ("gates", "steps"):
+    for kind in ("steps",):
         entries = baseline.get(kind) if isinstance(baseline.get(kind), dict) else {}
         measured = measurement.get(kind) if isinstance(measurement.get(kind), dict) else {}
         merged: dict[str, object] = {}
@@ -1313,14 +1285,13 @@ def _print_report(
     verdict: dict[str, object],
 ) -> None:
     """The human-readable report."""
-    gates = measurement.get("gates") or {}
     steps = measurement.get("steps") or {}
-    if not gates and not steps:
+    if not steps:
         logger.info("no cycle has been measured yet — run ./check.sh to measure one")
         return
 
     lines = ["The verification loop, last measured:"]
-    for kind, title in (("steps", "step"), ("gates", "gate")):
+    for kind, title in (("steps", "step"),):
         entries = measurement.get(kind) or {}
         if not isinstance(entries, dict) or not entries:
             continue

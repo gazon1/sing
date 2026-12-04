@@ -1,14 +1,12 @@
-"""sgate.commands — Click command modules, one per gate.
+"""sgate.commands — Click command modules, one per command.
 
-Each module exposes a @main.command() decorator. The cli.py module
+Each module exposes a @click.command() decorator. The cli.py module
 discovers and registers them via importlib.
 
-Generated shim modules (45) are replaced by _registry.GATES + make_command().
-Custom gates (hand-written Click commands) remain as individual modules.
+The gate commands are gone. A gate is an ordinary script under `scripts/`,
+and the two surfaces that run gates — CI and the local loop — run it
+directly, by name, in a step of their own. What is left here are the
+utilities: the questions about this checkout, the host load, the cost of
+the loop.
 """
 from __future__ import annotations
-
-# Register all registry-based gate commands.
-from sgate.commands import _registry
-
-_registry.register_all()

@@ -623,8 +623,13 @@ class GateToolingPlacement(unittest.TestCase):
 
     def test_the_gate_suite_runs_in_the_static_job(self):
         jobs = _jobs()
+        static = _job_text(jobs["static"])
 
-        self.assertIn("sgate run-all", _job_text(jobs["static"]))
+        # The workflow declares the checks itself: one step per gate, and no
+        # runner in between.
+        self.assertIn("python3 scripts/check-doc-dead-refs.py --strict", static)
+        self.assertNotIn("sgate run-all", static)
+        self.assertNotIn("static-gates.sh", static)
 
     def test_the_gate_tooling_job_runs_on_a_gate_change_and_not_otherwise(self):
         """The gate tooling job runs when the gate corpus changed, or on the schedule.

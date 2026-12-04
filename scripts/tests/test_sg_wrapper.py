@@ -29,7 +29,6 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 WRAPPER = REPO / "sg"
 CHECK_SH = REPO / "check.sh"
-HK_PKL = REPO / "hk.pkl"
 
 #: The console script from PATH, used as a command. The wrapper's own path is
 #: `./sg`, which this does not match: a dot or a slash before the name means
@@ -37,9 +36,9 @@ HK_PKL = REPO / "hk.pkl"
 #: whichever checkout was installed last.
 BARE_SGATE = re.compile(r"(?<![\w./-])sgate\s")
 
-#: The two things `check.sh` asks the gate CLI for: the registry and the cost
-#: report.
-GATE_COMMANDS = ("run-all", "gate-costs")
+#: The one thing `check.sh` asks the gate CLI for: the cost report. The gate
+#: steps themselves are declared in `hk.pkl` and call the scripts directly.
+GATE_COMMANDS = ("gate-costs",)
 
 
 def _code_lines(path: pathlib.Path) -> list[str]:
@@ -93,14 +92,13 @@ class SgWrapperTest(unittest.TestCase):
                 f"check.sh calls the installed gate CLI instead of the wrapper: {line!r}",
             )
 
-    def test_both_surfaces_reach_the_gate_cli_through_the_wrapper(self) -> None:
-        """Both callers go through `./sg`: the registry and the cost report.
+    def test_the_cost_report_reaches_the_gate_cli_through_the_wrapper(self) -> None:
+        """The caller goes through `./sg`, so the report answers for this checkout.
 
-        The registry is named in `hk.pkl` (the `check` hook's first step) and
-        the cost report in the wrapper; each surface names the command it runs.
+        The gate steps are declared in `hk.pkl` and call the scripts directly;
+        the cost report is the one command that goes through the wrapper.
         """
         surfaces = {
-            "run-all": HK_PKL,
             "gate-costs": CHECK_SH,
         }
         for command in GATE_COMMANDS:

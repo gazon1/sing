@@ -275,8 +275,9 @@ hooks:
   и передаётся как `needs.changes.outputs.adr`. Раньше это был отдельный workflow
   `adr-gate.yml` с `paths:`; GitHub применяет `paths:` ко всему workflow, а не к
   джобе, поэтому при переносе фильтр переехал в условие джобы.
-- `scripts/ci/static-gates.sh` — реестр гейтов, заменяет `openspec stale` на
-  `spec-kit issue registry current`
+- Гейты — шаги джобы `static` в `.github/workflows/ci.yml` (каждый гейт —
+  отдельный шаг) и шаги `gate: …` в `hk.pkl`. Реестра нет: `openspec stale`
+  проверяет джоба `adr-gate`.
 
 ### Джобы ADR (в ci.yml)
 
@@ -290,14 +291,12 @@ TTY, а его ошибку глотал `|| echo`. Создание change ос
 воркфлоу `openspec-change`; решение — в
 `docs/decisions/2026-11-09-ci-does-not-create-openspec-changes.md`.
 
-### static-gates.sh
+### Гейты
 
-```bash
-gate advisory spec-kit-issue-registry-current \
-  python3 scripts/check-speckit-issue-registry.py
-```
-
-Advisory gate — предупреждает о неконсистентности registry, не блокирует.
+Гейт объявляется дважды, вручную: шаг в джобе `static` в
+`.github/workflows/ci.yml` и шаг `gate: <имя>` в `hk.pkl`. Никакого реестра и
+ничего генерируемого — порядок объявления описан в
+`docs/architecture/registering-a-gate.md`.
 
 ---
 

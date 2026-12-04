@@ -21,9 +21,9 @@ checked that the manifest names the files that were actually attached, or that t
 checksums cover them. The manifest step once wrote shell source into the file and left
 `files=` empty (it had never run); nothing would have said so.
 
-Why a snapshot rather than live GitHub queries: the gate has to run locally in
-`static-gates.sh`, on a developer machine with no token, and in CI. Same arrangement
-as `check-backlog-issue-refs.py`, for the same reason.
+Why a snapshot rather than live GitHub queries: the gate has to run locally, on
+a developer machine with no token, and in CI. Same arrangement as
+`check-backlog-issue-refs.py`, for the same reason.
 
 What this gate deliberately does NOT do: download and hash the binaries. That is
 380 MB per release and the hashes were computed at build time from the same files;

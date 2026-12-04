@@ -417,8 +417,8 @@ class GateToolingBindingTest(unittest.TestCase):
         The refusal that used to be here was the wrong answer: it left the
         developer with no measurement at all, and the cure (a per-checkout
         install) is a chore. Binding the package is the answer the rest of the
-        gate suite already gives: `sgate run-all` pins `PYTHONPATH` for its
-        subprocesses, `sg` pins `sys.path`.
+        gate suite already gives: the gate steps pin `sys.path` for their
+        subprocesses, `sg` pins it for the CLI.
         """
         with tempfile.TemporaryDirectory() as tmp:
             package = pathlib.Path(tmp) / "sgate"

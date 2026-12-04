@@ -4,12 +4,14 @@
 это справка, к которой обращаются, когда прогон уже идёт, и держать её в файле,
 читаемом перед каждой задачей, — значит платить за неё дважды.
 
-Единственный список гейтов — **реестр** (`scripts/src/sgate/commands/_registry.py` +
-`scripts/src/sgate/gate_manifest.py`); `scripts/ci/static-gates.sh` и
-`docs/scripts/gate-registry.md` **генерируются** из него, руками их не правь:
-`PYTHONPATH=scripts/src python3 -m sgate render-static-gates --write` и
-`python3 -m sgate render-registry`. Джоб `static` в `ci.yml` и `check.sh` берут
-тот же реестр: гейт не может жить на одной поверхности и отсутствовать на другой.
+Гейты объявлены в двух местах, вручную. **CI владеет своей оркестрацией**: джоб
+`static` в `ci.yml` содержит по шагу на каждый гейт, и ни один шаг не зовёт
+раннер. Локальный выбор проверок живёт в `hk.pkl` — по шагу `gate: <имя>` на
+гейт, без профиля, то есть во всех полосах. Реестра нет и ничего не
+генерируется, поэтому гейт, живущий на одной поверхности и отсутствующий на
+другой, ловит ревью, а не гейт (ADR
+`docs/decisions/2026-12-04-ci-declares-its-own-checks.md`). Как добавить гейт —
+`docs/architecture/registering-a-gate.md`.
 Джоб `CI gate` в `ci.yml` — тот, что обязан быть зелёным; **branch protection на
 `main` не включена**, и включается она одной строкой, когда `main` станет надёжно
 зелёным:
@@ -46,8 +48,8 @@ scripts/tests` (≈2,5 мин) запускают **один раз**, пишу�
 сводку по совпадениям, а не гоняют заново ради второго вопроса.
 
 Свойства прогона — в `gradle.properties` и в `config/test-populations.properties`;
-`scripts/scanning.py` — сканер тестов (классы, теги, наборы). Реестр гейтов —
-`scripts/src/sgate/commands/_registry.py` + `scripts/src/sgate/gate_manifest.py`.
+`scripts/scanning.py` — сканер тестов (классы, теги, наборы). Список гейтов —
+шаги джоба `static` в `ci.yml` и шаги `gate: …` в `hk.pkl`.
 
 ## Публикация Allure: отчёт не блокирует ни мерж, ни релиз
 

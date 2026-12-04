@@ -53,7 +53,7 @@ The gate suite is ready. Put the venv on PATH for this shell:
 
     export PATH="$VENV/bin:\$PATH"
 
-Then run the gates:
+Then run the checks:
 
-    sgate run-all
+    ./check.sh
 MSG

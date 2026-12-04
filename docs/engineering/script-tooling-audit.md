@@ -4,6 +4,15 @@
 > and shell tooling, taken on 2026-10-20 against commit `59163997`. It goes stale
 > whenever the tooling changes, so a change to the tooling updates this file in the
 > same commit.
+>
+> **Superseded in part (2026-12-04, issue #3351).** The gate dispatch and placement
+> framework this document audits — `sgate run-all`, `scripts/ci/static-gates.sh`,
+> `scripts/src/sgate/commands/_registry.py`, the placement manifest and the generated
+> registry doc — was deleted. GitHub Actions and `hk.pkl` now declare the checks
+> themselves (ADR `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`). The
+> findings below that name those files describe the state at `59163997` and are kept
+> as a record of that audit; the current surfaces are documented in
+> `docs/architecture/ci.md` and `docs/architecture/registering-a-gate.md`.
 
 Scope: `scripts/**`, the four packages under `scripts/src/`, the gate registries, and
 the CI surfaces that invoke them. Product code (Kotlin) is out of scope.

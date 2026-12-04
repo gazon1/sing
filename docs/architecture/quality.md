@@ -121,16 +121,16 @@ that the code review kept missing. The ones that bite most often:
 | On commit | `.githooks/pre-commit` | `just lint-changed` over the changed files (seconds) + the compile of the modules the change touches — in a worktree too, since 2026-10-23 (ADR `2026-10-23-the-commit-hook-compiles-in-a-worktree`), and scoped to the change since 2026-10-23 (ADR `2026-10-23-the-commit-compiles-what-the-change-reaches`). |
 | On push | `.githooks/pre-push` | The structural gates + `detekt --auto-correct` on the pushable tree. |
 | Locally, on demand | `./gw :shared:detekt` | The whole module. |
-| Everywhere | `sgate run-all --summary` | Every gate in the registry — one line per failed gate. |
+| Everywhere | `hk check --all` | Every gate of the local loop — one line per step. |
 
 **`just lint-changed` is the fast loop.** It runs the same rules with the same
 config and the same baseline as the module-wide task; only the input is narrower. A
 mechanical violation is therefore visible in the file that was just written, instead
 of minutes later in a module-wide run.
 
-**The gates are the registry** (`scripts/src/sgate/commands/_registry.py`), not the
-shell scripts: `scripts/ci/static-gates.sh` and `docs/scripts/gate-registry.md` are
-generated from it.
+**The gates are plain scripts** (`scripts/check-<name>.py`), declared twice by
+hand: a step in the `static` job of `ci.yml`, and a `gate: <name>` step in
+`hk.pkl`. There is no registry and nothing is generated.
 
 ## Where the findings are
 

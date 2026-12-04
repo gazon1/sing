@@ -48,8 +48,8 @@ This runner therefore binds the package to the checkout it sits in before the
 suite starts: the editable finders are dropped and this checkout's `scripts/src`
 goes first on the import path. A foreign `sgate` in the environment is then
 reported, not obeyed — the run measures this checkout either way. The same move
-`sg` makes, and the same one `sgate run-all` makes for its gate subprocesses
-(ADR `docs/decisions/2026-10-21-one-owner-of-stdout.md`).
+`sg` makes, and the same one the gate scripts make for themselves (ADR
+`docs/decisions/2026-10-21-one-owner-of-stdout.md`).
 
 What stays a refusal: this checkout's own package cannot be imported. Then the
 suite would measure *something* that is not this tree, and a run that measures

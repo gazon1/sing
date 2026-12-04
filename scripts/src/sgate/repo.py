@@ -20,13 +20,6 @@ assert (ROOT / "scripts").is_dir(), f"Expected scripts/ at {ROOT}"
 # the check that they point at the same place.
 SRC: pathlib.Path = ROOT / "scripts" / "src"
 
-# Gate registry
-STATIC_GATES_SH: pathlib.Path = ROOT / "scripts" / "ci" / "static-gates.sh"
-assert STATIC_GATES_SH.exists(), f"Expected static-gates.sh at {STATIC_GATES_SH}"
-
-# Auto-generated docs
-GATE_REGISTRY_MD: pathlib.Path = ROOT / "docs" / "scripts" / "gate-registry.md"
-
 # Performance baselines
 GATE_BENCHMARKS_JSON: pathlib.Path = ROOT / "config" / "docs" / "gate-benchmarks.json"
 
@@ -36,5 +29,4 @@ COVERAGE_COST_PROPERTIES: pathlib.Path = ROOT / "config" / "docs" / "coverage-co
 
 # The measurement of the cycle that just ran. Untracked: it is a reading of this
 # machine at this moment, and the committed baseline is what survives it.
-GATE_RUN_JSON: pathlib.Path = ROOT / "build" / "diagnostics" / "gate-run.json"
 CYCLE_STEPS_JSON: pathlib.Path = ROOT / "build" / "diagnostics" / "cycle-steps.json"
