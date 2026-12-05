@@ -2,6 +2,8 @@ package com.singularity.todo.core.attachments
 
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * Stores attachment files on disk via the [FileSystem] port.
@@ -62,12 +64,19 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
      * to put the original back when the restore does not land, so the copy
      * needs a path of its own - a path under the attachment directory that
      * nothing points at, and that the restore removes when it is done with it.
+     *
+     * The copy belongs to one restore, and the path says so: [token] is the
+     * name of the restore that took the copy. Two restores of the same
+     * attachment keep their copies apart, because one restore taking away
+     * the copy another one is about to put back is how an account loses a
+     * file it still has.
      */
     fun restoreBackupPathFor(
         taskId: String,
         id: String,
         ext: String,
-    ): String = AttachmentDomain.buildLocalPath("$dir/.restore", taskId, id, ext)
+        token: String,
+    ): String = AttachmentDomain.buildLocalPath("$dir/.restore", taskId, "$token-$id", ext)
 
     /**
      * Copies the file at [from] to [to], in pieces.
@@ -82,26 +91,65 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
     suspend fun copyFile(
         from: String,
         to: String,
-    ): Result<Boolean> =
-        runCatchingCancellable {
-            if (!fs.exists(from)) return@runCatchingCancellable false
-            val parent = to.substringBeforeLast('/', "")
-            if (parent.isNotEmpty()) fs.ensureDir(parent)
-            val source = fs.openRead(from)
-            val sink = fs.openWrite(to)
-            try {
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val read = source.read(buffer, 0, buffer.size)
-                    if (read < 0) break
-                    sink.write(buffer, 0, read)
+    ): Result<Boolean> {
+        val wasThere = fs.exists(to)
+        var landed = false
+        try {
+            val copied =
+                runCatchingCancellable {
+                    if (!fs.exists(from)) return@runCatchingCancellable false
+                    val parent = to.substringBeforeLast('/', "")
+                    if (parent.isNotEmpty()) fs.ensureDir(parent)
+                    copyInPieces(from, to)
+                    true
                 }
-            } finally {
-                source.close()
-                sink.close()
+            landed = copied.isSuccess
+            return copied
+        } finally {
+            if (!landed) {
+                discardPartialCopy(to, wasThere)
             }
-            true
         }
+    }
+
+    /** The copy itself: the bytes of [from], written to [to] in pieces. */
+    private fun copyInPieces(
+        from: String,
+        to: String,
+    ) {
+        val source = fs.openRead(from)
+        val sink = fs.openWrite(to)
+        try {
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = source.read(buffer, 0, buffer.size)
+                if (read < 0) break
+                sink.write(buffer, 0, read)
+            }
+        } finally {
+            source.close()
+            sink.close()
+        }
+    }
+
+    /**
+     * Takes away the half file a failed copy left behind.
+     *
+     * A copy that fails halfway leaves half a file on the disk, and half a
+     * file is not a file anybody can use - it is a fragment of the account
+     * that nothing points at and nothing will clean up. A destination that
+     * was there before the copy is left alone: the copy did not make that
+     * file, and taking it away would lose what was there.
+     */
+    private suspend fun discardPartialCopy(
+        path: String,
+        wasThere: Boolean,
+    ) {
+        if (wasThere) return
+        withContext(NonCancellable) {
+            runCatchingCancellable { fs.delete(path) }
+        }
+    }
 
     /**
      * Moves the file at [from] over the file at [to].

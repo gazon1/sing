@@ -63,6 +63,18 @@ The transaction is a parameter, and there is no way to leave it out.
   that is cancelled, and a transaction whose commit fails, are paths the
   files are given back on too. A cancelled coroutine is not a failed one,
   and a change that writes several files writes all of them or none of them.
+- A copy belongs to one restore, and its path says so: the path carries the
+  name of the restore that took it. Two restores of the same attachment used
+  to share one copy path, and the first one to finish took away the copy the
+  second one was about to put back - the account lost a file it still had.
+- A copy is written in pieces, and a copy that fails halfway is taken away.
+  A half file is not a file anybody can use: it is a fragment of the account
+  that nothing points at and nothing will clean up. A destination that was
+  there before the copy is left alone - the copy did not make that file.
+- The planning of the copies is itself compensated: it runs in a `finally`
+  under `NonCancellable` as well, so a planning that fails or is cancelled
+  gives back the copies it had already taken. Those copies are the only copy
+  of a file the account had; leaving them behind would lose the file.
 
 ## Rationale
 
@@ -86,6 +98,14 @@ The transaction is a parameter, and there is no way to leave it out.
   and a commit that did not make it happens outside the code that applies the
   chain - so both are covered by a `finally` that does not need the coroutine
   to be alive.
+- A copy is identified by the restore that took it, not by the file it is a
+  copy of. Ownership is what the copy is for: the copy is the account's file,
+  held aside until the restore lands, and a restore may only take away its
+  own.
+- The half file is taken away by the copy itself rather than by a sweep
+  later. A sweep is a promise about the future; the copy knows whether the
+  destination was there before it, and that is the whole of what has to be
+  kept.
 
 ## Consequences
 
@@ -102,6 +122,14 @@ The transaction is a parameter, and there is no way to leave it out.
   already had is put back the way it was.
 - A cancelled restore gives the files back as well: the compensation runs
   under `NonCancellable`, so it does not need the coroutine to be alive.
+- Two restores of the same attachment no longer share a copy, and a copy that
+  fails halfway leaves nothing behind. A planning that fails or is cancelled
+  gives the copies it took back.
+- The compensation does not cover the process dying: a restore that is killed
+  outright leaves the copies it took on the disk, because no code of the
+  restore gets to run. That is a deliberate limit - the copies are named after
+  the restore that took them, so what is left behind is identifiable - and not
+  something this decision claims to solve.
 
 ## Links
 
@@ -118,5 +146,8 @@ The transaction is a parameter, and there is no way to leave it out.
   account already has.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupRestoreRollbackTest.kt` —
   the rollback of a chain, and the files a failed restore gave back.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/RestoreAttachmentPlanTest.kt` —
+  the copies of two restores, the copy that fails halfway, and the planning
+  that gives its copies back.
 - `docs/decisions/2026-12-04-a-restore-keeps-a-series-through-the-whole-chain.md` —
   the chain the transaction carries, and what it keeps.
