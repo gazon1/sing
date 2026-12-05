@@ -58,6 +58,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
 | `scripts/session-start-check.sh` | 17 lines of Bash | MIGRATE | tooling | `scripts/session-start-check.py`: it fetches `origin`, counts the divergence and asks `sgate` what the checkout carries. It is a report, not a gate — a checkout that cannot answer reports "?" instead of failing. |
+| `scripts/generate-hk-pkl.sh` | 40 lines of Bash | MIGRATE | tooling | `scripts/generate-hk-pkl.py`: it reads the pinned hk version out of `mise.toml` and rewrites the `amends` line of `hk.pkl` in place. The config is still maintained by hand — the generator only keeps the version in lockstep, and refuses a file that does not hold exactly one `amends` line. |
 | `scripts/ci/install-ktlint.sh` | 55 lines of Bash | DIRECT | tooling | The autofix job asks mise for the pinned formatter (`jdx/mise-action` with `install_args: ktlint`) and calls `scripts/ktlint-lint.py --format`; the download script is gone, and the pin still lives in `mise.toml` only. |
 | `scripts/gw-progress.sh` | 36 lines of Bash | MIGRATE | local loop | `scripts/gw-progress.py`: it shows the running task and an elapsed-time counter while Gradle is quiet, and replays the build log on stdout. The teardown that removes the temporary log file is now in Python, where an interrupt cannot leave it behind. |
 | `wait-for` | 151 lines of Bash | MIGRATE | tooling | `wait-for` is a Python entrypoint now: it waits for the pattern, prints the tail once and reports the verdict. The default timeout is the measured cost of the longest run in this repository, not a round number. |
@@ -86,7 +87,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/gradle-slot.sh` | 246 | MIGRATE (deferred) | local loop | A slot machine: locking, waiting, reporting. |
 | `scripts/gradle-stop-all.sh` | 153 | MIGRATE (deferred) | local loop | Finds and stops daemons across worktrees. |
 | `scripts/gradle-daemons.sh` | 62 | MIGRATE (deferred) | local loop | Reports running daemons. |
-| `scripts/generate-hk-pkl.sh` | 40 | MIGRATE (deferred) | tooling | Parses `mise.toml` and rewrites `hk.pkl`; the generator and the file are compared by a test. |
 | `scripts/probe-packaged-tool-server.sh` | 314 | MIGRATE (deferred) | tooling | Probes how a packaged build launches the MCP server. |
 | `scripts/acp-bridge-probe.sh` | 91 | MIGRATE (deferred) | tooling | Starts a bridge and runs the client against it. |
 | `scripts/ram-bench.sh` | 89 | MIGRATE (deferred) | tooling | Measures and parses memory. |

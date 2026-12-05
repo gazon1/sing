@@ -10,7 +10,7 @@ that says which checks a commit runs. Two defects this file exists for:
     against the working tree again, which is the exact regression the ADR of
     2026-10-24 fixed.
 
-The config itself is maintained by hand; `scripts/generate-hk-pkl.sh` does not
+The config itself is maintained by hand; `scripts/generate-hk-pkl.py` does not
 write it, it only keeps the pinned hk version in the `amends` line in lockstep
 with `mise.toml`. The contract this file guards is therefore that lockstep, not
 a byte-for-byte regeneration.
@@ -36,7 +36,7 @@ sys.path.insert(0, str(REPO_ROOT / 'scripts' / 'src'))
 from sgate.gatekit.gitenv import sandbox_env  # noqa: E402
 
 HK_PKL = REPO_ROOT / 'hk.pkl'
-GENERATOR = REPO_ROOT / 'scripts' / 'generate-hk-pkl.sh'
+GENERATOR = REPO_ROOT / 'scripts' / 'generate-hk-pkl.py'
 MISE = REPO_ROOT / 'mise.toml'
 HK = shutil.which('hk')
 
@@ -128,11 +128,11 @@ class HkConfigTest(unittest.TestCase):
             shutil.copy(MISE, root / 'mise.toml')
             shutil.copy(HK_PKL, root / 'hk.pkl')
             (root / 'scripts').mkdir()
-            shutil.copy(GENERATOR, root / 'scripts' / 'generate-hk-pkl.sh')
+            shutil.copy(GENERATOR, root / 'scripts' / 'generate-hk-pkl.py')
 
             for _ in range(2):
                 subprocess.run(
-                    ['bash', str(root / 'scripts' / 'generate-hk-pkl.sh')],
+                    ['python3', str(root / 'scripts' / 'generate-hk-pkl.py')],
                     cwd=root,
                     check=True,
                     capture_output=True,
