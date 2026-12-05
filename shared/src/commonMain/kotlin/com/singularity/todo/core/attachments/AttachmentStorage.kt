@@ -42,6 +42,19 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
             target
         }
 
+    /**
+     * The path the attachment with these coordinates is stored at.
+     *
+     * The path is computed, not remembered: `saveBytes` computes it the same
+     * way, so a caller that wants to know whether the file is already there
+     * - before it writes one - asks here.
+     */
+    fun localPathFor(
+        taskId: String,
+        id: String,
+        ext: String,
+    ): String = AttachmentDomain.buildLocalPath(dir, taskId, id, ext)
+
     /** Returns the size in bytes of the file at [path], or 0 if it does not exist. */
     suspend fun fileSize(path: String): Long = fs.stat(path)?.sizeBytes ?: 0L
 

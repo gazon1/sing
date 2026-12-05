@@ -1,6 +1,5 @@
 package com.singularity.todo.core.backup
 
-import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentStorage
@@ -19,6 +18,7 @@ import com.singularity.todo.core.database.SavedSearchEntity
 import com.singularity.todo.core.database.TagDao
 import com.singularity.todo.core.database.TagGroupDao
 import com.singularity.todo.core.database.TaskDao
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSourceFactory
 import com.singularity.todo.core.ids.UserId
@@ -63,12 +63,18 @@ class BackupImporter(
     private val clock: Clock,
     private val createFileSource: FileSourceFactory,
     private val tasksSettings: TasksSettingsRepository,
-    private val database: com.singularity.todo.core.database.AppDatabase? = null,
+    /**
+     * The transaction the restore runs in.
+     *
+     * The importer used to take the database and decide for itself whether to
+     * open a transaction - and a caller that passed nothing got a restore
+     * without one. A restore that can lose its atomicity is a restore nobody
+     * can reason about, so the boundary is a parameter: the caller says which
+     * transaction the restore runs in, and there is no way to say "none".
+     */
+    private val unitOfWork: UnitOfWork,
 ) : ArchiveImporter {
     private val json = StableJson
-
-    private suspend fun <T> runTransaction(block: suspend () -> T): T =
-        if (database != null) database.withWriteTransaction { block() } else block()
 
     /**
      * Restores the archive, and the changes that follow it.
@@ -133,57 +139,30 @@ class BackupImporter(
             // state the restore found, not the archive's own earlier entry — the
             // base and the changes behind it stay one story, in their own order.
             val kept = BackupKeptRows()
+            // The files this restore is about to write, and whether they were
+            // there before it. SQLite's rollback does not reach the disk, so a
+            // restore that fails has to give the files back itself.
+            val plannedFiles = plannedAttachmentFiles(attachmentStorage, migrated, read.attachments)
             val (outcome, merged) =
-                runTransaction {
-                    var merged = migrated
-                    val ownerId = options.ownerId ?: options.ownerUserId
-                    val targetUser = options.targetUserId
-                    val existing =
-                        if (options.keepExistingRows) {
-                            existingRows(
-                                taskDao = taskDao,
-                                ids = existingRowKeys(targetUser, ownerId),
-                                userId = targetUser,
+                unitOfWork.write {
+                    val applied =
+                        runCatchingCancellable {
+                            applyChain(
+                                options = options,
+                                migrated = migrated,
+                                decodedChanges = decodedChanges,
+                                now = now,
+                                attachments = read.attachments,
+                                kept = kept,
                             )
-                        } else {
-                            null
                         }
-                    planChainExclusions(migrated, decodedChanges, existing, kept)
-                    // The tasks that are still there when the chain has run.
-                    // The rules that decide that set are with the helper.
-                    val survivingIds =
-                        survivingIdsOf(
-                            taskDao = taskDao,
-                            userId = targetUser,
-                            payloads = listOf(migrated) + decodedChanges,
-                            existing = existing,
-                            kept = kept,
-                        )
-                    val outcome =
-                        applyPayload(migrated, targetUser, ownerId, now, read.attachments, survivingIds, existing, kept)
-                    for (changePayload in decodedChanges) {
-                        applyPayload(changePayload, targetUser, ownerId, now, emptyMap(), survivingIds, existing, kept)
-                        merged = merge(merged, changePayload)
+                    if (applied.isFailure) {
+                        discardAttachmentFiles(attachmentStorage, plannedFiles)
                     }
-                    outcome to merged
+                    applied.getOrThrow()
                 }
 
-            // A restored archive can contain rows from before the series model: a
-            // rule with no series id. The launch repair is gated by a per-profile
-            // marker, and the profile it is restoring into may already carry that
-            // marker — a backup restored after the upgrade would otherwise leave
-            // the legacy rows unvisited forever. The marker is cleared here, so
-            // the next launch repairs the restored rows.
-            val scope = options.targetUserId.value
-            runCatchingCancellable { tasksSettings.setRecurringSeriesRepairVersion(scope, 0) }
-                .onFailure { error ->
-                    // The rows are already committed. A settings write that failed
-                    // must not turn a completed restore into a failed one — the
-                    // archive would be deleted by the caller — so the marker reset
-                    // is best-effort: a profile that keeps its marker pays one
-                    // skipped repair, not a lost restore.
-                    log.w(error) { "The recurring-series repair marker was not cleared for $scope" }
-                }
+            clearSeriesRepairMarker(options.targetUserId.value, tasksSettings, log)
 
             RestoreResult(
                 manifest = manifest,
@@ -193,6 +172,73 @@ class BackupImporter(
                 keptEntityCounts = kept.counts(),
             )
         }
+
+    /**
+     * The chain written into the database, and the state it merged into.
+     *
+     * The base goes in first and every change goes in after it, through the
+     * same path: a change carries whole rows, and whole rows are what the base
+     * carries too. What the account already holds, when the caller asked for it
+     * to be kept, is read once, before anything is written.
+     */
+    private suspend fun applyChain(
+        options: ImportOptions,
+        migrated: BackupPayload,
+        decodedChanges: List<BackupPayload>,
+        now: Long,
+        attachments: Map<String, ByteArray>,
+        kept: BackupKeptRows,
+    ): Pair<AttachmentOutcome, BackupPayload> {
+        val ownerId = options.ownerId ?: options.ownerUserId
+        val targetUser = options.targetUserId
+        val existing =
+            if (options.keepExistingRows) {
+                existingRows(
+                    taskDao = taskDao,
+                    ids = existingRowKeys(targetUser, ownerId),
+                    userId = targetUser,
+                )
+            } else {
+                null
+            }
+        planChainExclusions(migrated, decodedChanges, existing, kept)
+        // The tasks that are still there when the chain has run.
+        // The rules that decide that set are with the helper.
+        val survivingIds =
+            survivingIdsOf(
+                taskDao = taskDao,
+                userId = targetUser,
+                payloads = listOf(migrated) + decodedChanges,
+                existing = existing,
+                kept = kept,
+            )
+        val outcome =
+            applyPayload(
+                migrated,
+                targetUser,
+                ownerId,
+                now,
+                attachments,
+                survivingIds,
+                existing,
+                kept,
+            )
+        var merged = migrated
+        for (changePayload in decodedChanges) {
+            applyPayload(
+                changePayload,
+                targetUser,
+                ownerId,
+                now,
+                emptyMap(),
+                survivingIds,
+                existing,
+                kept,
+            )
+            merged = merge(merged, changePayload)
+        }
+        return outcome to merged
+    }
 
     /**
      * The rows of [payload], written into the database.
@@ -759,32 +805,6 @@ class BackupImporter(
         return AttachmentOutcome(restored = restoredCount, missing = missingIds)
     }
 
-    /**
-     * Whether the bytes in the archive are the bytes the row describes.
-     *
-     * The payload carries the size and the checksum of every attachment, and
-     * neither was checked: an entry that was truncated on the way in was written
-     * to the disk and counted as restored. "Present" is not "intact" — the record
-     * that says how big the file is and what it hashes to is in the same row as
-     * the entry, and it was sitting there unused.
-     *
-     * A row that says nothing about the file cannot say it is damaged, so only
-     * the emptiness of the entry is a verdict in that case — an entry with no
-     * bytes is a truncated one.
-     */
-    private fun isIntact(
-        att: AttachmentDto,
-        bytes: ByteArray,
-    ): Boolean {
-        if (bytes.isEmpty()) return false
-        val expectedChecksum = att.checksum
-        if (expectedChecksum != null) {
-            return BackupDomain.sha256Hex(bytes).equals(expectedChecksum, ignoreCase = true)
-        }
-        val expectedSize = att.fileSizeBytes
-        return expectedSize <= 0L || bytes.size.toLong() == expectedSize
-    }
-
     /** What the attachment files did: how many landed, and which did not. */
     private class AttachmentOutcome(val restored: Int, val missing: List<String>)
 }
@@ -895,4 +915,93 @@ private fun planChainExclusions(
 ) {
     if (existing == null) return
     kept.planExclusions(planExcludedTasks(listOf(base) + changes, existing))
+}
+
+/**
+ * The attachment files a restore is about to write.
+ *
+ * The files are written inside the transaction, but the transaction does not
+ * reach the disk: SQLite rolls back the rows and leaves the files behind. So
+ * the restore has to know which files it is about to create, and which of
+ * them were already there - a file that was there before the restore belongs
+ * to the account and is not the restore's to delete.
+ */
+private suspend fun plannedAttachmentFiles(
+    storage: AttachmentStorage,
+    payload: BackupPayload,
+    attachmentBytes: Map<String, ByteArray>,
+): List<String> =
+    payload.attachments
+        .filter { attachmentBytes["${it.id}.dat"] != null }
+        .map { att ->
+            val ext = att.mimeType?.substringAfterLast('/') ?: ""
+            storage.localPathFor(att.taskId, att.id, ext)
+        }.filterNot { storage.fileExists(it) }
+
+/**
+ * Gives back the files a failed restore wrote.
+ *
+ * A file that is not there is not an error: the restore may have failed
+ * before it wrote anything.
+ */
+private suspend fun discardAttachmentFiles(
+    storage: AttachmentStorage,
+    paths: List<String>,
+) {
+    for (path in paths) {
+        storage.deleteFile(path)
+    }
+}
+
+/**
+ * Clears the recurring-series repair marker for [scope], best-effort.
+ *
+ * A restored archive can contain rows from before the series model: a rule with
+ * no series id. The launch repair is gated by a per-profile marker, and the
+ * profile it is restoring into may already carry that marker — a backup
+ * restored after the upgrade would otherwise leave the legacy rows unvisited
+ * forever. The marker is cleared here, so the next launch repairs the restored
+ * rows.
+ *
+ * The rows are already committed. A settings write that failed must not turn a
+ * completed restore into a failed one — the archive would be deleted by the
+ * caller — so the marker reset is best-effort: a profile that keeps its marker
+ * pays one skipped repair, not a lost restore.
+ */
+private suspend fun clearSeriesRepairMarker(
+    scope: String,
+    tasksSettings: TasksSettingsRepository,
+    log: Logger,
+) {
+    runCatchingCancellable { tasksSettings.setRecurringSeriesRepairVersion(scope, 0) }
+        .onFailure { error ->
+            log.w(error) { "The recurring-series repair marker was not cleared for $scope" }
+        }
+}
+
+/**
+ * Whether the bytes in the archive are the bytes the row describes.
+ *
+ * The payload carries the size and the checksum of every attachment, and
+ * neither was checked: an entry that was truncated on the way in was written
+ * to the disk and counted as restored. "Present" is not "intact" — the record
+ * that says how big the file is and what it hashes to is in the same row as
+ * the entry, and it was sitting there unused.
+ *
+ * A row that says nothing about the file cannot say it is damaged, so only
+ * the emptiness of the entry is a verdict in that case — an entry with no
+ * bytes is a truncated one.
+ */
+
+private fun isIntact(
+    att: AttachmentDto,
+    bytes: ByteArray,
+): Boolean {
+    if (bytes.isEmpty()) return false
+    val expectedChecksum = att.checksum
+    if (expectedChecksum != null) {
+        return BackupDomain.sha256Hex(bytes).equals(expectedChecksum, ignoreCase = true)
+    }
+    val expectedSize = att.fileSizeBytes
+    return expectedSize <= 0L || bytes.size.toLong() == expectedSize
 }

@@ -1,0 +1,392 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package com.singularity.todo.core.backup
+
+import co.touchlab.kermit.CommonWriter
+import co.touchlab.kermit.Logger
+import co.touchlab.kermit.loggerConfigInit
+import com.singularity.todo.core.attachments.AttachmentStorage
+import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.files.JvmFileSourceFactory
+import com.singularity.todo.core.files.JvmFileSystem
+import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.serialization.StableJson
+import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AutoClose
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+
+/**
+ * The restore that fails halfway leaves nothing behind.
+ *
+ * ## What these tests are about
+ *
+ * A restore is one transaction: the base and the changes that follow it are
+ * applied together or not at all. The importer used to take the database and
+ * decide for itself whether to open a transaction, so a restore could be run
+ * without one - and a restore without a transaction applies half of a chain and
+ * stops there, leaving the account with a base and no changes, or with a
+ * removal that half happened.
+ *
+ * ## How the failure is injected
+ *
+ * Where a real restore fails: a row that points at a row that is not there.
+ * `notes.project_id` is a foreign key, so a note that belongs to a project the
+ * archive does not carry cannot be written, and the write that fails sits in
+ * the middle of the chain - where the damage is.
+ *
+ * ## The files are a separate thing
+ *
+ * SQLite\u0027s rollback does not reach the disk. A restore that wrote the files
+ * of its attachments and then failed leaves them behind, and a file that
+ * nothing points at is an orphan nobody will ever clean up. So the last test
+ * is about the disk, not about the rows.
+ */
+@Tag("slow")
+@Tag("slow:data")
+class BackupRestoreRollbackTest {
+    @field:AutoClose
+    private val fixture = DatabaseTestFixture.onDisk()
+    private lateinit var db: AppDatabase
+
+    private val owner = UserId("rollback-owner")
+
+    private val fs = JvmFileSystem()
+    private val settings = FakeTasksSettingsRepository()
+    private val attachmentStorage by lazy {
+        AttachmentStorage(
+            fs,
+            File(fixture.directory(), "attachments").absolutePath,
+        )
+    }
+    private val now = Clock.System.now().toEpochMilliseconds()
+
+    @BeforeEach
+    fun setUp() {
+        db = fixture.database()
+    }
+
+    /**
+     * A change that fails takes the base and the changes before it with it.
+     *
+     * The base holds a row, the first change holds another, and the second
+     * change fails. Nothing of the chain may survive: the account is either
+     * the account it was, or the account the chain describes.
+     */
+    @Test
+    fun `a change that fails rolls the base and the changes before it back`() =
+        runTest {
+            val base = writeArchive(payload(tasks = listOf(taskRow("task-1"))), "base.zip")
+            val first = delta(payload(tasks = listOf(taskRow("task-2"))))
+            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+
+            val restored = restore(base, entries = listOf(first, failing))
+
+            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertEquals(
+                emptyList(),
+                db
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .map { it.id }
+                    .sorted(),
+                "a failed restore leaves none of the chain behind",
+            )
+        }
+
+    /** The failure in the last change takes the whole chain with it. */
+    @Test
+    fun `a failure in the last change rolls the whole chain back`() =
+        runTest {
+            val base = writeArchive(payload(tasks = listOf(taskRow("task-1"))), "base.zip")
+            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+
+            val restored = restore(base, entries = listOf(failing))
+
+            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertEquals(
+                emptyList(),
+                db
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .map { it.id }
+                    .sorted(),
+                "the base is rolled back with the change that failed",
+            )
+        }
+
+    /**
+     * The rows the account already had are not touched by a failed restore.
+     *
+     * A restore that keeps the rows that are there leaves them alone, and a
+     * restore that fails leaves them alone too: "keep what is there" is a
+     * promise about the account, and a failed restore is not a reason to
+     * break it.
+     */
+    @Test
+    fun `the rows the account already has survive a failed restore`() =
+        runTest {
+            restore(writeArchive(payload(tasks = listOf(taskRow("task-1", "the account\u0027s row"))), "seed.zip"))
+
+            val base =
+                writeArchive(
+                    payload(tasks = listOf(taskRow("task-1", "the archive\u0027s row"), taskRow("task-2"))),
+                    "base.zip",
+                )
+            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+
+            val restored = restore(base, entries = listOf(failing), keepExisting = true)
+
+            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertEquals(
+                listOf("task-1"),
+                db
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .map { it.id }
+                    .sorted(),
+                "the row the account had is still there, and the archive\u0027s new row is not",
+            )
+            assertEquals(
+                "the account\u0027s row",
+                db
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .single()
+                    .title,
+                "a failed restore does not overwrite the row the account had",
+            )
+        }
+
+    /**
+     * A failed restore leaves no link and no removal behind.
+     *
+     * The base carries a link and a removal, and the change that follows it
+     * fails. The link table and the removed row are both back where they
+     * were: a removal that half happened is a row that is gone from one
+     * device and still there on the other.
+     */
+    @Test
+    fun `a failed restore leaves no link rows and no removals behind`() =
+        runTest {
+            restore(
+                writeArchive(
+                    payload(tasks = listOf(taskRow("task-0")), tags = listOf(tagRow("tag-1"))),
+                    "seed.zip",
+                ),
+            )
+
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        tags = listOf(tagRow("tag-1")),
+                        taskTags = listOf(TaskTagDto(taskId = "task-1", tagId = "tag-1")),
+                        removals = mapOf(BackupEntityKind.TASKS to listOf("task-0")),
+                    ),
+                    "base.zip",
+                )
+            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+
+            val restored = restore(base, entries = listOf(failing))
+
+            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertEquals(
+                listOf("task-0"),
+                db
+                    .taskDao()
+                    .listAllForUser(owner.value)
+                    .map { it.id }
+                    .sorted(),
+                "the removal is rolled back with the rest of the chain",
+            )
+            assertEquals(
+                emptyList(),
+                db.taskDao().listAllTagsForUser(owner.value),
+                "the link is rolled back with the rest of the chain",
+            )
+        }
+
+    /**
+     * The files a failed restore wrote are given back.
+     *
+     * The rows go back, but the files do not: SQLite\u0027s rollback does not
+     * reach the disk. A file that nothing points at is an orphan, and an
+     * orphan is a file nobody will ever clean up.
+     */
+    @Test
+    fun `the files a failed restore wrote are given back`() =
+        runTest {
+            val bytes = "the bytes of the attachment".encodeToByteArray()
+            val source = File(fixture.directory(), "attachment-1.dat")
+            source.writeBytes(bytes)
+
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        attachments = listOf(attachmentRow()),
+                    ),
+                    "base.zip",
+                    attachments = listOf("attachment-1.dat" to source.absolutePath),
+                )
+            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+
+            val restored = restore(base, entries = listOf(failing))
+
+            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertEquals(
+                emptyList(),
+                db.attachmentDao().listAllForUser(owner.value).map { it.id },
+                "the row is rolled back",
+            )
+            assertFalse(
+                attachmentStorage.fileExists(attachmentStorage.localPathFor("task-1", "attachment-1", "")),
+                "the file the failed restore wrote is given back: nothing points at it any more",
+            )
+        }
+
+    // \u2500\u2500 the fixture \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+
+    /** A task row of the archive. */
+    private fun taskRow(
+        id: String,
+        title: String = "A task",
+    ) = TaskDto(id = id, title = title, createdAt = now, updatedAt = now)
+
+    /** A tag row of the archive. */
+    private fun tagRow(id: String) = TagDto(id = id, name = "A tag", color = 0, createdAt = now, updatedAt = now)
+
+    /** The attachment row of the archive; the bytes travel beside it. */
+    private fun attachmentRow() =
+        AttachmentDto(
+            id = "attachment-1",
+            taskId = "task-1",
+            type = "file",
+            createdAt = now,
+            updatedAt = now,
+        )
+
+    /** A note that belongs to a project the archive does not carry. */
+    private fun noteWithoutItsProject() =
+        NoteDto(
+            id = "note-1",
+            title = "A note without its project",
+            projectId = "project-missing",
+            createdAt = now,
+            updatedAt = now,
+        )
+
+    /** The payload of the archive or of one change. */
+    private fun payload(
+        tasks: List<TaskDto> = emptyList(),
+        notes: List<NoteDto> = emptyList(),
+        tags: List<TagDto> = emptyList(),
+        taskTags: List<TaskTagDto> = emptyList(),
+        removals: Map<BackupEntityKind, List<String>> = emptyMap(),
+        attachments: List<AttachmentDto> = emptyList(),
+    ) = BackupPayload(
+        schemaVersion = BackupFormat.SCHEMA_VERSION,
+        tasks = tasks,
+        notes = notes,
+        tags = tags,
+        taskTags = taskTags,
+        removals = removals,
+        attachments = attachments,
+    )
+
+    // \u2500\u2500 the archive \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+
+    /** The archive that carries [payload], written at [name], and its path. */
+    private suspend fun writeArchive(
+        payload: BackupPayload,
+        name: String,
+        attachments: List<Pair<String, String>> = emptyList(),
+    ): String {
+        val payloadBytes =
+            StableJson
+                .encodeToString(BackupPayload.serializer(), payload)
+                .encodeToByteArray()
+        val manifest =
+            BackupDomain.buildManifest(
+                appVersion = "test",
+                nowEpochMillis = now,
+                userId = owner,
+                payloadBytes = payloadBytes,
+                counts = BackupDomain.countsOf(payload),
+            )
+        val manifestBytes =
+            StableJson
+                .encodeToString(BackupManifest.serializer(), manifest)
+                .encodeToByteArray()
+        val path = File(fixture.directory(), name).absolutePath
+        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, attachments, path, fs)
+        assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
+        return path
+    }
+
+    /** A change, as the bytes the importer reads. */
+    private fun delta(payload: BackupPayload): ByteArray =
+        StableJson
+            .encodeToString(
+                BackupDelta.serializer(),
+                BackupDelta(
+                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    cursor = now,
+                    payload = payload,
+                ),
+            ).encodeToByteArray()
+
+    // \u2500\u2500 the restore \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+
+    /** The restore under test. */
+    private fun importer() =
+        BackupImporter(
+            log = Logger(loggerConfigInit(CommonWriter()), "backup-rollback"),
+            taskDao = db.taskDao(),
+            noteDao = db.noteDao(),
+            projectDao = db.projectDao(),
+            tagDao = db.tagDao(),
+            reminderDao = db.reminderDao(),
+            projectReminderDao = db.projectReminderDao(),
+            checklistDao = db.checklistDao(),
+            tagGroupDao = db.tagGroupDao(),
+            projectTagGroupDao = db.projectInheritedTagGroupDao(),
+            savedSearchDao = db.savedSearchDao(),
+            timeEntryDao = db.timeEntryDao(),
+            profileDao = db.profileDao(),
+            agendaViewDao = db.agendaViewDao(),
+            attachmentDao = db.attachmentDao(),
+            annotationDao = db.annotationDao(),
+            attachmentStorage = attachmentStorage,
+            codec = JvmBackupCodec(),
+            clock = Clock.System,
+            createFileSource = JvmFileSourceFactory(),
+            tasksSettings = settings,
+            unitOfWork = RoomUnitOfWork(db),
+        )
+
+    /** Restores the archive at [path] with the changes that follow it. */
+    private suspend fun restore(
+        path: String,
+        entries: List<ByteArray> = emptyList(),
+        keepExisting: Boolean = false,
+    ): Result<RestoreResult> =
+        importer().import(
+            ImportOptions(
+                sourcePath = path,
+                targetUserId = owner,
+                entries = entries,
+                keepExistingRows = keepExisting,
+            ),
+        )
+}

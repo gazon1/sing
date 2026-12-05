@@ -526,7 +526,7 @@ fun coreModule(): org.koin.core.module.Module =
                 get(), // clock
                 createFileSource = get(),
                 tasksSettings = get(),
-                database = get(),
+                unitOfWork = get(),
             )
         }
         single<BackupRepository> {

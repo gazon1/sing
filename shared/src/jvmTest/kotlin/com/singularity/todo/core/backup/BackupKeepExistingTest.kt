@@ -8,6 +8,7 @@ import co.touchlab.kermit.loggerConfigInit
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.files.JvmFileSourceFactory
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
@@ -325,6 +326,7 @@ class BackupKeepExistingTest {
             clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = settings,
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     /** Restores the archive at [path], and answers what it did. */
