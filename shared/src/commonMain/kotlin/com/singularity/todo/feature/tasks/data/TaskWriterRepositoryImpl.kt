@@ -13,6 +13,7 @@ import com.singularity.todo.core.text.TaskDescriptionHtml
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
+import com.singularity.todo.feature.tasks.domain.logic.TaskCrossRefDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesInvariants
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
@@ -140,8 +141,11 @@ internal class TaskWriterRepositoryImpl(
      */
     suspend fun writeWholeRow(item: Task): Task {
         currentUser.assertCanWrite(entityId = item.syncId, entityUserId = item.userId)
+        // The row is read *with* its cross-refs, so that the claim about them
+        // can be compared with the truth: a row read without them carries an
+        // emptiness that says nothing about the work.
         val before =
-            taskDao.getByIdForUser(item.id.value, currentUser.scopedUserId.value.value)?.toTask()
+            taskDao.freshTask(item.id.value, currentUser.scopedUserId.value)
                 ?: throw IllegalArgumentException("Task not found: ${item.id.value}")
         TaskSeriesDecisions.requireMembershipUnchanged(before, item)
         // The rule of a series is a shared field too: a generic write edits one
@@ -149,6 +153,12 @@ internal class TaskWriterRepositoryImpl(
         // its membership and changed its rule would leave the series with the
         // new rule and the old occurrences.
         TaskSeriesDecisions.requireSeriesRuleUnchanged(before, item)
+        // The tags and the edges are cross-references: they live in tables of
+        // their own, and this write does not carry them. A row that claims
+        // other ones would be written without them, and the caller would
+        // believe the claim landed. The operations that write them are
+        // `setTags` and `setDependencies`.
+        TaskCrossRefDecisions.requireNoCrossRefClaim(before, item)
         return writeTask(item)
     }
 
@@ -193,6 +203,12 @@ internal class TaskWriterRepositoryImpl(
                 // edits one row and cannot re-plan the series the row belongs
                 // to, so the rule may not change here.
                 TaskSeriesDecisions.requireSeriesRuleUnchanged(current, updated)
+                // The tags and the edges are cross-references: they live in
+                // tables of their own, and this write does not carry them. The
+                // transform saw the row *with* them, so a difference is a
+                // change the caller decided — and the operations that write
+                // them are `setTags` and `setDependencies`.
+                TaskCrossRefDecisions.requireCrossRefsUnchanged(current, updated)
                 if (updated == current) return@write current
                 // The row the series is realigned to is chosen here, and it is
                 // chosen over the whole series: an edit of an occurrence must

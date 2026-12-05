@@ -64,6 +64,17 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      *
      * A row that is written with the membership it had is an ordinary edit,
      * and this is the path for it.
+     *
+     * It may not change the **cross-references** of the row — the tags and the
+     * two edge sets. They live in tables of their own, and this write does not
+     * carry them: a row that claims other ones would be written without them,
+     * and the caller would believe the claim landed. The operations that write
+     * them are [setTags] and [setDependencies].
+     *
+     * A row that carries no cross-references at all carries no claim about
+     * them: a caller that read the row through a read that does not load them
+     * holds their emptiness, and that emptiness says nothing about the work.
+     * The write leaves the cross-references as they are.
      */
     suspend fun update(item: Task): Result<Task>
 
@@ -90,6 +101,12 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      * repair around it, and the sync patch — one unit of work, all of it.
      *
      * ## What it may not do
+     *
+     * It may not change the **cross-references** of the row — the tags and the
+     * two edge sets. They live in tables of their own, and this write does not
+     * carry them. The transform sees the row *with* them, so a difference is a
+     * change the caller decided — and the operations that write them are
+     * [setTags] and [setDependencies].
      *
      * It may not change the **membership** of the row — the series the row
      * belongs to. A membership change is not an edit of a row: it is a change

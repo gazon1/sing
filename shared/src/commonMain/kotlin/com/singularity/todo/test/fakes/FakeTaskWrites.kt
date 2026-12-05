@@ -4,6 +4,7 @@ import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
+import com.singularity.todo.feature.tasks.domain.logic.TaskCrossRefDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
@@ -115,12 +116,27 @@ internal class FakeTaskWrites(
             // one row and cannot re-plan the series the row belongs to. The
             // same refusal the production repository makes.
             TaskSeriesDecisions.requireSeriesRuleUnchanged(current, item)
+            // The tags and the edges are cross-references: they live in
+            // tables of their own, and this write does not carry them. The
+            // same refusal the production repository makes.
+            TaskCrossRefDecisions.requireNoCrossRefClaim(current, item)
             // Production re-stamps the row it writes with the current user
             // (`TaskWriterRepositoryImpl.writeTask`), and an anonymous row that
             // is written becomes the current user's row there. An upsert of the
             // caller's anonymous id verbatim would orphan the row instead: the
             // write reports success and the scoped reads cannot find it.
-            val written = item.copy(userId = uid)
+            // The cross-references are not part of the row: the production
+            // write leaves them alone, because they live in tables of their
+            // own. The fake keeps them in the row, so a row that was written
+            // without them would lose them here and keep them there - the two
+            // would answer a different question about the work.
+            val written =
+                item.copy(
+                    userId = uid,
+                    tags = current.tags,
+                    blockedBy = current.blockedBy,
+                    followsUp = current.followsUp,
+                )
             store.upsert(written)
             seriesWrites.realign(written)
             written
@@ -164,6 +180,12 @@ internal class FakeTaskWrites(
             // The rule of a series is a shared field too: the same refusal the
             // production repository makes.
             TaskSeriesDecisions.requireSeriesRuleUnchanged(current, updated)
+            // The tags and the edges are cross-references: they live in
+            // tables of their own, and this write does not carry them. The
+            // transform saw the row *with* them, so a difference is a change
+            // the caller decided — and the same refusal the production
+            // repository makes.
+            TaskCrossRefDecisions.requireCrossRefsUnchanged(current, updated)
             requireOwnedByCurrentUser(updated, uid)
             TaskSeriesShape.requireRuleLivesInSeries(updated)
             if (updated == current) return@write current
