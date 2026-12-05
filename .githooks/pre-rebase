@@ -1,165 +1,356 @@
-#!/usr/bin/env bash
-# pre-rebase hook: warn when rebasing would lose unpushed commits or rebase onto a stale main.
-#
-# Git invokes this as: pre-rebase <upstream> <branch>
-# where <upstream> is the commit or ref the rebase will replay onto, and <branch>
-# is the branch being rebased (or empty when rebasing a detached HEAD).
-#
-# This hook fires for ALL rebases — interactive, non-interactive, and `git rebase <onto>`.
-# A non-zero exit blocks the rebase.
-#
-# Prevention scope:
-#   - Prevents rebasing onto a local main that is behind origin/main (rebase onto
-#     stale main = divergent history with no way to fast-forward later).
-#   - Warns when the current branch has commits not yet pushed to its tracking remote
-#     (rebasing them would lose work unless --force-push is used).
-#   - Skips the check entirely when the --no-verify flag is passed (for WIP commits
-#     and other intentional exceptions).
-#
-# Run with --no-verify to bypass: git rebase --no-verify ...
+#!/usr/bin/env python3
+"""The pre-rebase hook. Git runs this file.
 
-set -euo pipefail
+What the hook is for
+---------------------
+A rebase has two ways of losing work, and both of them are silent:
 
-UPSTREAM="$1"
-OLDREF="${2:-}"
+  * Rebasing onto a stale base — a local 'main' that is behind origin/main —
+    replays the commits onto a base that no longer contains the tip of main.
+    The branch is now divergent, and the only way out is another rebase and a
+    force-push.
+  * Rebasing commits that exist only on this machine rewrites commits that
+    have no remote representation. The next push is rejected, and the push
+    that is accepted afterwards needs --force.
 
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-cd "$REPO_ROOT"
+This hook is where both are caught, because a rebase is the last moment where
+the mistake is still free to undo. The first is a block, the second is a
+warning: a forced push is sometimes intentional.
 
-# Detect worktree: a worktree's .git is a file, not a dir.
-IS_WORKTREE=false
-if [[ -f "$REPO_ROOT/.git" ]]; then
-    IS_WORKTREE=true
-fi
+What it does NOT do
+-------------------
+It does not fetch. A hook that fetches changes the repository behind the
+user's back and turns a network failure into a failed rebase. The fix for a
+stale base is printed instead, and the user runs it.
 
-# ── Helper: check if a ref is behind its remote tracking ref ──────────────────
-behind_remote() {
-    local branch="$1"
-    local remote_ref
-    remote_ref="$(git rev-parse --verify "$branch@{upstream}" 2>/dev/null)" || return 1
-    local local_sha remote_sha
-    local_sha="$(git rev-parse --verify "$branch" 2>/dev/null)"
-    remote_sha="$(git rev-parse --verify "$remote_ref" 2>/dev/null)"
+The git environment
+-------------------
+Git calls the hook as 'pre-rebase <upstream> [<branch>]'. The hook reads the
+repository it runs in and writes nothing: no configuration file, no index, no
+worktree file. The second argument — the branch being rebased — is accepted
+and not used: the checks are about the repository, and the branch that is
+checked out is the one whose commits can be lost.
 
-    # Return 0 (true) when remote is strictly ahead of local (local needs pull)
-    # git log --left-right --count: left count = ours behind, right count = ours ahead
-    local behind ahead
-    read behind ahead <<<"$(git rev-list --left-right --count "$local_sha...$remote_sha" 2>/dev/null || echo "0 0")"
-    [[ "$behind" -gt 0 ]]
-}
+A note on the Bash original
+---------------------------
+The hook was Bash until this port, and its two guards read the two numbers of
+'git rev-list --left-right --count A...B' with the names swapped: the count
+of commits that exist only in the local ref was called "behind", and the count
+of commits that exist only in the remote ref was called "ahead". Every guard
+therefore fired on the opposite condition — a local 'main' that was *ahead* of
+origin/main was reported as stale, and a local 'main' that was *behind* it
+was not. The wording of the messages did not change here; the arithmetic
+behind them did.
 
-# ── Skip when --no-verify is in the call chain ───────────────────────────────
-# Git passes --no-verify to individual hooks via environment, but not directly as
-# an argument. We detect it by checking if any ancestor of this process received it.
-if grep -q 'no-verify\|NO_VERIFY' /proc/$$/environ 2>/dev/null; then
-    exit 0
-fi
+Usage: 'git rebase --no-verify ...' skips the hook entirely.
+"""
 
-BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo 'detached')"
+from __future__ import annotations
 
-# ── 1. Rebase onto a stale local main ────────────────────────────────────────
-# When UPSTREAM resolves to a local main (e.g. `git rebase main` from a feature
-# branch, but the local main is behind origin/main), rebasing replays commits onto
-# a stale base. The result is a branch whose new base does not contain the latest
-# origin/main — which can only be fixed by another rebase (and --force-push).
-#
-# This check detects the case where:
-#   - we are rebasing onto a local 'main' or 'master'
-#   - that local main is behind its origin/main tracking ref
-#   - rebasing onto it would silently create a divergent history problem
+import dataclasses
+import os
+import subprocess
+import sys
+from collections.abc import Sequence
 
-# ── 1a. Rebase onto a stale local main ─────────────────────────────────────────
-# Detects `git rebase main` where the local main is behind origin/main.
+#: The branches a stale base is checked for.
+MAIN_LIKE_BRANCHES = ('main', 'master')
 
-check_stale_main() {
-    local upstream_name
-    upstream_name="$(git rev-parse --abbrev-ref "$UPSTREAM" 2>/dev/null)" || return 0
+#: The prefixes a remote-tracking ref of this repository's origin is
+#: recognised by.
+REMOTE_PREFIXES = ('origin/', 'refs/remotes/origin/')
 
-    # Only care about main-like branches
-    case "$upstream_name" in
-        main|master) ;;
-        *) return 0 ;;
-    esac
+#: The markers the call chain carries when the hook is asked to be skipped.
+NO_VERIFY_MARKERS = ('no-verify', 'NO_VERIFY')
 
-    if behind_remote "$upstream_name"; then
-        echo "pre-rebase: WARNING — local '$upstream_name' is behind its origin." >&2
-        echo "  Rebasing onto it will replay your commits onto a stale base." >&2
-        echo "  Run:" >&2
-        echo "    git fetch origin" >&2
-        echo "    git rebase origin/$upstream_name" >&2
-        echo "  Or use 'git rebase --no-verify' to skip this check." >&2
-        echo "pre-rebase: ABORTED." >&2
-        exit 1
-    fi
-}
 
-# ── 1b. Rebase onto a remote-tracking ref that's ahead of its local ──────────────
-# Detects `git rebase origin/main` where origin/main has commits not in the local
-# main.  Unlike case 1a, the target is a remote-tracking ref (origin/*) that may
-# already be fully merged locally — but if it IS ahead, rebasing onto it is
-# equivalent to rebasing onto a stale local main and produces the same divergent
-# history problem.
+@dataclasses.dataclass(frozen=True)
+class Divergence:
+    """How far two commits have drifted apart.
 
-check_stale_remote_tracking() {
-    local upstream_name
-    upstream_name="$(git rev-parse --abbrev-ref "$UPSTREAM" 2>/dev/null)" || return 0
+    @param behind commits that exist in the remote ref but not in the local one.
+    @param ahead commits that exist in the local ref but not in the remote one.
+    """
 
-    # Only act on remote-tracking refs: origin/*, refs/remotes/*
-    case "$upstream_name" in
-        origin/*|refs/remotes/origin/*) ;;
-        *) return 0 ;;
-    esac
+    behind: int
+    ahead: int
 
-    # Derive the local branch counterpart: origin/main → main, origin/feature/x → feature/x
-    local local_branch="${upstream_name#origin/}"
-    local_branch="${local_branch#refs/remotes/origin/}"
 
-    # If we have no local branch by that name, skip (nothing to compare against)
-    git rev-parse --verify --abbrev-ref "$local_branch" >/dev/null 2>&1 || return 0
+@dataclasses.dataclass(frozen=True)
+class Verdict:
+    """What the hook has to say, and what it hands back to git.
 
-    if behind_remote "$local_branch"; then
-        echo "pre-rebase: WARNING — local '$local_branch' is behind $upstream_name." >&2
-        echo "  Rebasing onto $upstream_name will replay your commits onto a stale base." >&2
-        echo "  Run:" >&2
-        echo "    git fetch origin" >&2
-        echo "    git rebase origin/$local_branch  # after updating local $local_branch" >&2
-        echo "  Or use 'git rebase --no-verify' to skip this check." >&2
-        echo "pre-rebase: ABORTED." >&2
-        exit 1
-    fi
-}
+    @param exit_code the code the hook returns; a non-zero code blocks the rebase.
+    @param lines the lines to print on stderr, in order.
+    """
 
-# ── 2. Warn on unpushed commits on the current branch ─────────────────────────
-# Rebasing commits that exist only locally means rewriting commits that have no
-# remote representation. Without --force-push, the next push will be rejected.
-# This is a warning (not a hard block) because forced pushes are intentional.
+    exit_code: int = 0
+    lines: tuple[str, ...] = ()
 
-check_unpushed() {
-    # Only check when rebasing the current branch (not a forced <onto>)
-    [[ "$BRANCH" == "detached" ]] && return 0
-    [[ -z "$(git rev-parse --symbolic-full-name "$BRANCH" 2>/dev/null)" ]] && return 0
 
-    local upstream
-    upstream="$(git rev-parse --abbrev-ref "$BRANCH@{upstream}" 2>/dev/null)" || return 0
+#: The verdict of a check that does not apply.
+ALLOW = Verdict()
 
-    local local_tip remote_tip
-    local_tip="$(git rev-parse "$BRANCH")"
-    remote_tip="$(git rev-parse "$upstream")"
 
-    # Unpushed = local is ahead of remote
-    local behind ahead
-    read behind ahead <<<"$(git rev-list --left-right --count "$local_tip...$remote_tip" 2>/dev/null || echo "0 0")"
+def parse_divergence(text: str) -> Divergence:
+    """The two counts of 'git rev-list --left-right --count A...B'.
 
-    if [[ "$ahead" -gt 0 ]]; then
-        echo "pre-rebase: NOTE — '$BRANCH' has $ahead commit(s) not pushed to $upstream." >&2
-        echo "  Rebasing will rewrite these commits. A subsequent push will need --force." >&2
-        echo "  If this was intentional, run: git rebase --no-verify" >&2
-        echo "pre-rebase: continuing (this is a warning, not a block)." >&2
-    fi
-}
+    Git prints the commits that exist only in A first, and the commits that
+    exist only in B second. With A the local ref and B the remote ref, the
+    first number is what the local branch is ahead by, and the second is what
+    it is behind by.
 
-check_stale_main
-check_stale_remote_tracking
-check_unpushed
+    @param text the output of the rev-list command.
+    @return the divergence the two numbers describe.
+    @raise ValueError when the output is not two numbers.
+    """
+    parts = text.split()
+    if len(parts) != 2:
+        raise ValueError(f'expected two counts, got {text!r}')
+    try:
+        left, right = int(parts[0]), int(parts[1])
+    except ValueError:
+        raise ValueError(f'expected two numbers, got {text!r}') from None
+    return Divergence(behind=right, ahead=left)
 
-exit 0
+
+def git(*args: str) -> tuple[int, str]:
+    """Run a git command in the repository the hook runs in.
+
+    @param args the git command and its arguments.
+    @return the exit code and the trimmed standard output.
+    """
+    result = subprocess.run(['git', *args], capture_output=True, text=True, check=False)
+    return result.returncode, result.stdout.strip()
+
+
+def resolve(ref: str) -> str | None:
+    """The commit a ref names.
+
+    @param ref the ref to resolve.
+    @return the commit, or None when the ref does not resolve.
+    """
+    code, out = git('rev-parse', '--verify', ref)
+    return out if code == 0 else None
+
+
+def abbrev_ref(ref: str) -> str | None:
+    """The short name of a ref.
+
+    @param ref the ref to name.
+    @return the short name, or None when the ref does not resolve to a name.
+    """
+    code, out = git('rev-parse', '--abbrev-ref', ref)
+    if code != 0 or not out:
+        return None
+    return out
+
+
+def current_branch() -> str | None:
+    """The branch that is checked out.
+
+    @return the name of the branch, or None when HEAD is detached.
+    """
+    name = abbrev_ref('HEAD')
+    if name is None or name == 'HEAD':
+        return None
+    return name
+
+
+def divergence_between(local_sha: str, remote_sha: str) -> Divergence | None:
+    """How far a local commit has drifted from a remote one.
+
+    @param local_sha the commit on this machine.
+    @param remote_sha the commit on the remote.
+    @return the divergence, or None when git cannot say.
+    """
+    code, out = git('rev-list', '--left-right', '--count', f'{local_sha}...{remote_sha}')
+    if code != 0:
+        return None
+    try:
+        return parse_divergence(out)
+    except ValueError:
+        return None
+
+
+def divergence_with_upstream(branch: str) -> Divergence | None:
+    """How far a local branch has drifted from its tracking ref.
+
+    @param branch the local branch.
+    @return the divergence, or None when the branch has no tracking ref.
+    """
+    upstream_sha = resolve(f'{branch}@{{upstream}}')
+    local_sha = resolve(branch)
+    if upstream_sha is None or local_sha is None:
+        return None
+    return divergence_between(local_sha, upstream_sha)
+
+
+def local_counterpart(upstream_name: str) -> str | None:
+    """The local branch a remote-tracking ref corresponds to.
+
+    @param upstream_name the name of the ref the rebase replays onto.
+    @return the name of the local branch, or None when the ref is not a
+        remote-tracking ref of this repository's origin.
+    """
+    if not upstream_name.startswith(REMOTE_PREFIXES):
+        return None
+    name = upstream_name
+    if name.startswith('origin/'):
+        name = name[len('origin/'):]
+    if name.startswith('refs/remotes/origin/'):
+        name = name[len('refs/remotes/origin/'):]
+    return name or None
+
+
+def no_verify_requested(environ: dict[str, str] | None = None) -> bool:
+    """Whether the call chain asked for the hook to be skipped.
+
+    Git does not hand '--no-verify' to a hook as an argument; the flag travels
+    in the environment the hook inherits. The Bash original looked for it in
+    '/proc/$$/environ', which is the environment of the process itself — the
+    same content 'os.environ' holds.
+
+    @param environ the environment to read; the environment of this process by
+        default.
+    @return True when the hook must not run.
+    """
+    values = os.environ if environ is None else environ
+    for name, value in values.items():
+        if any(marker in name or marker in value for marker in NO_VERIFY_MARKERS):
+            return True
+    return False
+
+
+def stale_main_verdict(upstream_name: str, divergence: Divergence | None) -> Verdict:
+    """The verdict for a rebase onto a local 'main' that is behind its origin.
+
+    @param upstream_name the name of the ref the rebase replays onto.
+    @param divergence how far the local branch is behind its tracking ref.
+    @return the verdict; an empty one when the check does not apply.
+    """
+    if upstream_name not in MAIN_LIKE_BRANCHES:
+        return ALLOW
+    if divergence is None or divergence.behind <= 0:
+        return ALLOW
+    return Verdict(
+        exit_code=1,
+        lines=(
+            f"pre-rebase: WARNING — local '{upstream_name}' is behind its origin.",
+            '  Rebasing onto it will replay your commits onto a stale base.',
+            '  Run:',
+            '    git fetch origin',
+            f'    git rebase origin/{upstream_name}',
+            "  Or use 'git rebase --no-verify' to skip this check.",
+            'pre-rebase: ABORTED.',
+        ),
+    )
+
+
+def stale_remote_tracking_verdict(
+    upstream_name: str,
+    local_branch: str,
+    divergence: Divergence | None,
+) -> Verdict:
+    """The verdict for a rebase onto a remote-tracking ref that is ahead of its local branch.
+
+    @param upstream_name the name of the remote-tracking ref.
+    @param local_branch the local branch that corresponds to it.
+    @param divergence how far the local branch is behind its tracking ref.
+    @return the verdict; an empty one when the check does not apply.
+    """
+    if divergence is None or divergence.behind <= 0:
+        return ALLOW
+    return Verdict(
+        exit_code=1,
+        lines=(
+            f"pre-rebase: WARNING — local '{local_branch}' is behind {upstream_name}.",
+            f'  Rebasing onto {upstream_name} will replay your commits onto a stale base.',
+            '  Run:',
+            '    git fetch origin',
+            f'    git rebase origin/{local_branch}  # after updating local {local_branch}',
+            "  Or use 'git rebase --no-verify' to skip this check.",
+            'pre-rebase: ABORTED.',
+        ),
+    )
+
+
+def unpushed_verdict(branch: str, upstream_ref: str, divergence: Divergence | None) -> Verdict:
+    """The verdict for commits on the current branch that nobody pushed.
+
+    @param branch the branch that is checked out.
+    @param upstream_ref the tracking ref of the branch.
+    @param divergence how far the branch is ahead of its tracking ref.
+    @return the verdict; an empty one when there is nothing to warn about.
+    """
+    if divergence is None or divergence.ahead <= 0:
+        return ALLOW
+    return Verdict(
+        exit_code=0,
+        lines=(
+            f"pre-rebase: NOTE — '{branch}' has {divergence.ahead} commit(s) not pushed to {upstream_ref}.",
+            '  Rebasing will rewrite these commits. A subsequent push will need --force.',
+            '  If this was intentional, run: git rebase --no-verify',
+            'pre-rebase: continuing (this is a warning, not a block).',
+        ),
+    )
+
+
+def report(verdict: Verdict) -> int:
+    """Print what the hook has to say.
+
+    @param verdict the verdict to report.
+    @return the exit code the verdict carries.
+    """
+    for line in verdict.lines:
+        print(line, file=sys.stderr)
+    return verdict.exit_code
+
+
+def main(argv: Sequence[str]) -> int:
+    """Run the hook.
+
+    @param argv the arguments git passed: the upstream, and the branch.
+    @return the exit code; a non-zero code blocks the rebase.
+    """
+    if no_verify_requested():
+        return 0
+    if not argv:
+        return 0
+    upstream = argv[0]
+
+    upstream_name = abbrev_ref(upstream) or ''
+
+    if upstream_name in MAIN_LIKE_BRANCHES:
+        verdict = stale_main_verdict(upstream_name, divergence_with_upstream(upstream_name))
+        if verdict.exit_code:
+            return report(verdict)
+
+    counterpart = local_counterpart(upstream_name)
+    if counterpart is not None and resolve(counterpart) is not None:
+        verdict = stale_remote_tracking_verdict(
+            upstream_name,
+            counterpart,
+            divergence_with_upstream(counterpart),
+        )
+        if verdict.exit_code:
+            return report(verdict)
+
+    branch = current_branch()
+    if branch is not None:
+        upstream_ref = abbrev_ref(f'{branch}@{{upstream}}')
+        if upstream_ref is not None:
+            local_sha = resolve(branch)
+            remote_sha = resolve(upstream_ref)
+            divergence = None
+            if local_sha is not None and remote_sha is not None:
+                divergence = divergence_between(local_sha, remote_sha)
+            verdict = unpushed_verdict(branch, upstream_ref, divergence)
+            if verdict.lines:
+                report(verdict)
+
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1:]))

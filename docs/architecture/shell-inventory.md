@@ -58,6 +58,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
 | `scripts/session-start-check.sh` | 17 lines of Bash | MIGRATE | tooling | `scripts/session-start-check.py`: it fetches `origin`, counts the divergence and asks `sgate` what the checkout carries. It is a report, not a gate — a checkout that cannot answer reports "?" instead of failing. |
+| `.githooks/pre-rebase` | 165 lines of Bash | MIGRATE | tooling | The hook is a Python script now: it reads the repository with git and decides — the unpushed-commits rule warns, the stale-base rule blocks. It still does not fetch; a hook that fetches changes the repository behind the user's back. |
 | `scripts/generate-hk-pkl.sh` | 40 lines of Bash | MIGRATE | tooling | `scripts/generate-hk-pkl.py`: it reads the pinned hk version out of `mise.toml` and rewrites the `amends` line of `hk.pkl` in place. The config is still maintained by hand — the generator only keeps the version in lockstep, and refuses a file that does not hold exactly one `amends` line. |
 | `scripts/ci/install-ktlint.sh` | 55 lines of Bash | DIRECT | tooling | The autofix job asks mise for the pinned formatter (`jdx/mise-action` with `install_args: ktlint`) and calls `scripts/ktlint-lint.py --format`; the download script is gone, and the pin still lives in `mise.toml` only. |
 | `scripts/gw-progress.sh` | 36 lines of Bash | MIGRATE | local loop | `scripts/gw-progress.py`: it shows the running task and an elapsed-time counter while Gradle is quiet, and replays the build log on stdout. The teardown that removes the temporary log file is now in Python, where an interrupt cannot leave it behind. |
@@ -74,7 +75,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `.githooks/pre-commit` | 26 | KEEP | local loop | Delegates to `hk`; the steps live in `hk.pkl`. |
 | `.githooks/post-checkout` | 13 | KEEP | local loop | Delegates to the hk lifecycle hook. |
 | `.githooks/post-merge` | 20 | KEEP | local loop | Delegates to the hk lifecycle hook. |
-| `.githooks/pre-rebase` | 165 | MIGRATE (deferred) | tooling | Two guard rules (unpushed commits, stale main) with branches and parsing. |
 | `.githooks/singularity-adr` | 62 | MIGRATE (deferred) | tooling | Wraps the ADR CLI for this checkout. |
 | `scripts/hooks/post-checkout-tasks.sh` | 31 | KEEP | local loop | Two guarded calls — the digest rebuild and the Gradle home — with a failure message. |
 | `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
