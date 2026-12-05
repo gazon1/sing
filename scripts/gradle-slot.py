@@ -377,6 +377,79 @@ def report_status(
     return 0
 
 
+def _waiting_message(
+    busy: int,
+    starved: int,
+    slot_count: int,
+    available: int | None,
+    needed: int,
+    wait_secs: int,
+) -> str:
+    """Why the pool is waiting — the facts of this round.
+
+    @param busy: how many slots other builds hold.
+    @param starved: how many slots are free but cannot be used for want of memory.
+    @param slot_count: how many slots the pool has.
+    @param available: the memory the machine reports, in GiB.
+    @param needed: the memory a build needs, in GiB.
+    @param wait_secs: how long the pool waits.
+    @return: the line to print.
+    """
+    plural = "" if starved == 1 else "s"
+    if starved and busy:
+        return (
+            f"gradle-slot: other builds hold {busy} of the {slot_count} slots, and the "
+            f"{starved} free slot{plural} cannot be used yet: only {available} GiB of "
+            f"memory is available and a build needs {needed} GiB — waiting (up to "
+            f"{wait_secs}s)"
+        )
+    if starved:
+        return (
+            f"gradle-slot: a slot is free, but only {available} GiB of memory is available "
+            f"and a build needs {needed} GiB — waiting (up to {wait_secs}s)"
+        )
+    return (
+        f"gradle-slot: all {slot_count} slots are busy, waiting for a free one "
+        f"(up to {wait_secs}s)"
+    )
+
+
+def _gave_up_message(
+    busy: int,
+    starved: int,
+    slot_count: int,
+    available: int | None,
+    needed: int,
+    wait_secs: int,
+) -> str:
+    """Why the pool gave up — the facts of the last round.
+
+    @param busy: how many slots other builds hold.
+    @param starved: how many slots are free but cannot be used for want of memory.
+    @param slot_count: how many slots the pool has.
+    @param available: the memory the machine reports, in GiB.
+    @param needed: the memory a build needs, in GiB.
+    @param wait_secs: how long the pool waited.
+    @return: the line to print.
+    """
+    plural = "" if starved == 1 else "s"
+    if starved and busy:
+        return (
+            f"gradle-slot: other builds held {busy} of the {slot_count} slots, and the "
+            f"{starved} free slot{plural} could not be used: only {available} GiB of "
+            f"memory was available and a build needs {needed} GiB — the build did not start"
+        )
+    if starved:
+        return (
+            f"gradle-slot: a slot was free, but only {available} GiB of memory was "
+            f"available and a build needs {needed} GiB — the build did not start"
+        )
+    return (
+        f"gradle-slot: all {slot_count} slots were busy for {wait_secs}s — the build did "
+        f"not start"
+    )
+
+
 def run_in_pool(
     argv: list[str],
     env: dict[str, str],
@@ -413,9 +486,18 @@ def run_in_pool(
     deadline = clock() + wait_secs
     announced = False
     available: int | None = None
+    busy = 0
+    starved = 0
 
     while True:
-        memory_blocked = False
+        # How the pool looks right now: how many slots other builds hold, and
+        # how many are free but cannot be used for want of memory. Both facts
+        # belong in the message — a pool where every slot is busy and a pool
+        # where a slot is free but the machine has no room for a build are
+        # different problems, and a message that names only one of them sends
+        # the reader looking for the wrong one.
+        busy = 0
+        starved = 0
         for index in range(1, slot_count + 1):
             handle = open_slot(slot_lock_path(directory, index))
             if handle is None:
@@ -424,6 +506,7 @@ def run_in_pool(
                 return 1
             if not lock_slot(handle):
                 os.close(handle)
+                busy += 1
                 continue
 
             # A free slot is not a free machine. The build that is about to start
@@ -436,7 +519,7 @@ def run_in_pool(
             available = read_meminfo_gib(meminfo_path, "MemAvailable")
             if available is not None and available < needed:
                 os.close(handle)
-                memory_blocked = True
+                starved += 1
                 continue
 
             # The lock stays with THIS process while the child runs: the slot is
@@ -454,25 +537,19 @@ def run_in_pool(
             # memory and a wait for a slot are different problems, and the message
             # used to name the slots in both cases — so a machine that had a free
             # slot and too little RAM was sent looking for a busy lock.
-            if memory_blocked:
-                print(f"gradle-slot: a slot was free, but only {available} GiB of memory "
-                      f"was available and a build needs {needed} GiB — the build did "
-                      f"not start", file=sys.stderr)
-            else:
-                print(f"gradle-slot: all {slot_count} slots were busy for {wait_secs}s "
-                      f"— the build did not start", file=sys.stderr)
+            print(
+                _gave_up_message(busy, starved, slot_count, available, needed, wait_secs),
+                file=sys.stderr,
+            )
             return SLOT_TIMEOUT
 
         # One message, not one every five seconds: a per-iteration notice turns a
         # two-minute wait into a wall of identical lines.
         if not announced:
-            if memory_blocked:
-                print(f"gradle-slot: a slot is free, but only {available} GiB of memory is "
-                      f"available and a build needs {needed} GiB — waiting (up to "
-                      f"{wait_secs}s)", file=sys.stderr)
-            else:
-                print(f"gradle-slot: all {slot_count} slots are busy, waiting for a free "
-                      f"one (up to {wait_secs}s)", file=sys.stderr)
+            print(
+                _waiting_message(busy, starved, slot_count, available, needed, wait_secs),
+                file=sys.stderr,
+            )
             announced = True
         sleep(5)
 

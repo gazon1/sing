@@ -321,6 +321,75 @@ class WaitingTest(unittest.TestCase):
         self.assertNotIn("slots were busy", stderr)
 
 
+class MixedPoolTest(unittest.TestCase):
+    """One slot busy, one free — and the free one unusable for want of memory.
+
+    A pool that waits has two possible reasons: a slot another build holds,
+    and a slot that is free but that the machine has no room for. When both
+    hold at once, the message has to name both — a reader sent after the
+    busy lock alone never learns that the machine was the problem.
+
+    And the wait is a wait: when the memory comes back, the free slot
+    becomes usable and the build runs.
+    """
+
+    def _mixed(self, wait_secs: int, free_memory: bool) -> tuple[int, str]:
+        """Run the pool with slot-1 held by the test and slot-2 free.
+
+        @param wait_secs: how long the pool waits for a slot.
+        @param free_memory: whether the memory comes back while the pool waits.
+        @return: the exit code and what the pool said.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            slots = pathlib.Path(directory)
+            meminfo_path = slots / "meminfo"
+            meminfo_path.write_text(meminfo(total_gib=64, available_gib=3),
+                                    encoding="utf-8")
+            env = pool_env()
+            env["SINGULARITY_GRADLE_MIN_FREE_GIB"] = "16"
+            handle = (slots / "slot-1.lock").open("w")
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stderr = io.StringIO()
+
+            def sleep(seconds: float) -> None:
+                """The memory comes back while the pool waits."""
+                if free_memory:
+                    meminfo_path.write_text(meminfo(total_gib=64, available_gib=40),
+                                            encoding="utf-8")
+
+            try:
+                with redirect_stderr(stderr):
+                    code = gradle_slot.run_in_pool(
+                        ["true"],
+                        env,
+                        str(slots),
+                        2,
+                        wait_secs,
+                        meminfo_path,
+                        ROOT,
+                        clock=FakeClock(),
+                        sleep=sleep,
+                    )
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+                handle.close()
+            return code, stderr.getvalue()
+
+    def test_the_message_names_the_busy_slot_and_the_memory(self):
+        """Both facts, or the reader is sent looking for the wrong one."""
+        code, stderr = self._mixed(wait_secs=2, free_memory=False)
+        self.assertEqual(code, 97, stderr)
+        self.assertIn("other builds held 1 of the 2 slots", stderr)
+        self.assertIn("memory", stderr)
+
+    def test_the_build_starts_when_the_memory_comes_back(self):
+        """The pool waits for memory the way it waits for a slot — and runs
+        the build as soon as the machine has the room."""
+        code, stderr = self._mixed(wait_secs=60, free_memory=True)
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("other builds hold 1 of the 2 slots", stderr)
+
+
 class StatusTest(unittest.TestCase):
     """What the status says about the pool."""
 
