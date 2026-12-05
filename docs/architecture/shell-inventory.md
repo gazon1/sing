@@ -66,6 +66,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `wait-for` | 151 lines of Bash | MIGRATE | tooling | `wait-for` is a Python entrypoint now: it waits for the pattern, prints the tail once and reports the verdict. The default timeout is the measured cost of the longest run in this repository, not a round number. |
 | `rm` | 92 lines of Bash | MIGRATE | tooling | `rm` is a Python entrypoint now: it binds the checkout, refuses a package that resolves elsewhere and hands over to the Maestro, emulator or traceability entry point. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`. |
 | `sg` | 55 lines of Bash | MIGRATE | tooling | `sg` is a Python entrypoint now: it binds the checkout and hands over to the gate CLI. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`, which the entrypoint loads by path. |
+| `scripts/setup-gradle-home.sh` | 203 lines of Bash | MIGRATE | tooling | `scripts/setup-gradle-home.py`: it builds the worktree-private Gradle home, keeps the daemon state private, shares the heavy caches and keeps the configuration-cache keystore per worktree. The layout is a nested tree of links, and the rules for it are policy — a policy a shell cannot unit-test. |
 
 ## Entrypoints that remain
 
@@ -83,7 +84,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/doctor.sh` | 464 | MIGRATE (deferred) | tooling | The largest remaining file: a diagnosis report with a data model, not a shell script. |
 | `scripts/setup-worktree.sh` | 338 | MIGRATE (deferred) | tooling | Worktree setup with branches and error recovery. |
 | `config/git-layout.sh` | 244 | MIGRATE (deferred) | tooling | Path policy for the checkout. |
-| `scripts/setup-gradle-home.sh` | 203 | MIGRATE (deferred) | tooling | Creates the private Gradle home and links shared entries. |
 | `scripts/gradle-slot.sh` | 246 | MIGRATE (deferred) | local loop | A slot machine: locking, waiting, reporting. |
 | `scripts/gradle-stop-all.sh` | 153 | MIGRATE (deferred) | local loop | Finds and stops daemons across worktrees. |
 | `scripts/gradle-daemons.sh` | 62 | MIGRATE (deferred) | local loop | Reports running daemons. |

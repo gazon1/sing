@@ -91,7 +91,7 @@ fi
 # wrapper entirely and keeps a hand-managed home, and it is also the case in CI,
 # where setup-gradle has already set one pointing at a cached directory.
 if [[ -z "${GRADLE_USER_HOME:-}" ]]; then
-    export GRADLE_USER_HOME="$("$root/scripts/setup-gradle-home.sh")"
+    export GRADLE_USER_HOME="$("$root/scripts/setup-gradle-home.py")"
 fi
 
 exec "$root/gradlew" "$@"
