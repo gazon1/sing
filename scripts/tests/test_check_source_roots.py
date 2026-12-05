@@ -9,9 +9,11 @@ location, so the tree is the fixture — plants ONE defect in it, and asserts
 that the defect is reported and that the exit code says "findings" instead
 of "clean".
 
-The fixture is a small build: two modules, four production roots, one source
-set without a directory. Every test starts from that, so a finding in a test
-is the defect the test planted.
+The fixture is a small build: two modules, four production roots, a test
+source set and a variant source set. The MODEL is what the build reports —
+every source set with the directories it is compiled from and whether it
+holds production code — so every test starts from a build that is true, and
+a finding in a test is the defect the test planted.
 """
 
 import pathlib
@@ -45,16 +47,22 @@ class Fixture:
         ]
         self.excluded: list[str] = []
         self.model: list[str] = [
-            ':core-base\tcore-base\tandroidMain,commonMain,commonTest,jvmMain',
-            ':app\tapp\tmain',
+            ':core-base\tcore-base\tcommonMain\tyes\tcore-base/src/commonMain/kotlin',
+            ':core-base\tcore-base\tandroidMain\tyes\tcore-base/src/androidMain/kotlin',
+            ':core-base\tcore-base\tjvmMain\tyes\tcore-base/src/jvmMain/kotlin',
+            ':core-base\tcore-base\tcommonTest\tno\tcore-base/src/commonTest/kotlin',
+            ':core-base\tcore-base\tdebug\tno\tcore-base/src/debug/kotlin',
+            ':app\tapp\tmain\tyes\tapp/src/main/kotlin',
         ]
         for module, source_set in (
             ('core-base', 'commonMain'),
             ('core-base', 'androidMain'),
             ('core-base', 'jvmMain'),
+            ('core-base', 'commonTest'),
+            ('core-base', 'debug'),
             ('app', 'main'),
         ):
-            (root / module / 'src' / source_set).mkdir(parents=True)
+            self.source_dir(module, source_set)
 
     def write(self) -> None:
         (self.root / 'config' / 'source-roots.tsv').write_text(
@@ -71,8 +79,11 @@ class Fixture:
         )
 
     def source_dir(self, module: str, source_set: str) -> None:
-        """Give a source set a directory — the thing that makes it worth mapping."""
-        (self.root / module / 'src' / source_set).mkdir(parents=True, exist_ok=True)
+        """Give a source set the directory the build compiles it from."""
+        (self.root / module / 'src' / source_set / 'kotlin').mkdir(
+            parents=True,
+            exist_ok=True,
+        )
 
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -107,8 +118,8 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), '')
 
     def test_a_production_source_set_without_an_entry_is_missing(self) -> None:
-        self.fixture.model[0] = (
-            ':core-base\tcore-base\tandroidMain,commonMain,commonTest,jvmMain,nativeMain'
+        self.fixture.model.append(
+            ':core-base\tcore-base\tnativeMain\tyes\tcore-base/src/nativeMain/kotlin'
         )
         self.fixture.source_dir('core-base', 'nativeMain')
         result = self.check()
@@ -117,7 +128,7 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertIn(':core-base / nativeMain', result.stdout)
 
     def test_a_module_the_build_has_and_the_inventory_ignores_is_missing(self) -> None:
-        self.fixture.model.append(':extra\textra\tmain')
+        self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')
         self.fixture.source_dir('extra', 'main')
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -125,7 +136,7 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertIn('neither maps it nor excludes it', result.stdout)
 
     def test_an_excluded_module_is_not_missing(self) -> None:
-        self.fixture.model.append(':extra\textra\tmain')
+        self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')
         self.fixture.source_dir('extra', 'main')
         self.fixture.excluded.append(':extra\tthe module is not application code')
         result = self.check()
@@ -133,34 +144,78 @@ class SourceRootsGateTest(unittest.TestCase):
 
     def test_an_entry_for_a_module_the_build_lacks_is_stale(self) -> None:
         self.fixture.roots.append(':ghost\tcommonMain\tghost/src/commonMain\tcommonMain')
-        (self.fixture.root / 'ghost' / 'src' / 'commonMain').mkdir(parents=True)
+        self.fixture.source_dir('ghost', 'commonMain')
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('Stale:', result.stdout)
         self.assertIn(':ghost / commonMain', result.stdout)
 
-    def test_an_entry_for_a_source_set_the_build_lacks_is_invalid(self) -> None:
+    def test_an_entry_for_a_source_set_the_build_lacks_is_stale(self) -> None:
         self.fixture.roots.append(':core-base\tghostMain\tcore-base/src/ghostMain\tcommonMain')
         self.fixture.source_dir('core-base', 'ghostMain')
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn('Invalid:', result.stdout)
+        self.assertIn('Stale:', result.stdout)
         self.assertIn(':core-base / ghostMain', result.stdout)
         self.assertIn('no such source set', result.stdout)
 
-    def test_a_test_source_set_instead_of_a_production_one_is_invalid(self) -> None:
-        self.fixture.roots.append(':core-base\tcommonTest\tcore-base/src/commonTest\tcommonMain')
+    def test_a_source_set_the_build_calls_a_variant_is_invalid(self) -> None:
+        """The build says `debug` is a variant, and a variant is not production."""
+        self.fixture.roots.append(':core-base\tdebug\tcore-base/src/debug\tcommonMain')
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn('production source set', result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn(':core-base / debug', result.stdout)
+        self.assertIn('does not compile it into production code', result.stdout)
 
-    def test_a_root_of_another_module_is_invalid(self) -> None:
+    def test_a_root_that_does_not_hold_the_code_the_build_compiles_is_invalid(self) -> None:
+        """The root has to hold the directory the build compiles the source set from."""
         self.fixture.roots = [
             ':core-base\tcommonMain\tcore-base/src/androidMain\tcommonMain',
         ]
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn('the root of that source set is `core-base/src/commonMain`', result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn('core-base/src/commonMain/kotlin', result.stdout)
+        self.assertIn('is not inside', result.stdout)
+
+    def test_a_root_that_holds_the_code_of_another_source_set_is_invalid(self) -> None:
+        """A root that holds two source sets maps both of them at once."""
+        self.fixture.roots = [
+            ':core-base\tcommonMain\tcore-base/src\tcommonMain',
+        ]
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn('also holds the code of', result.stdout)
+        self.assertIn('androidMain', result.stdout)
+
+    def test_a_root_of_another_module_is_invalid(self) -> None:
+        self.fixture.roots = [
+            ':core-base\tcommonMain\tapp/src/main\tcommonMain',
+        ]
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn('belongs to another module', result.stdout)
+
+    def test_a_root_that_leaves_the_repository_is_invalid(self) -> None:
+        self.fixture.roots = [
+            ':core-base\tcommonMain\t../elsewhere\tcommonMain',
+        ]
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn('must not leave the repository', result.stdout)
+
+    def test_an_absolute_root_is_invalid(self) -> None:
+        self.fixture.roots = [
+            ':core-base\tcommonMain\t/etc\tcommonMain',
+        ]
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn('must be relative to the repository root', result.stdout)
 
     def test_a_malformed_entry_is_reported(self) -> None:
         self.fixture.roots.append(':core-base\tcommonMain')

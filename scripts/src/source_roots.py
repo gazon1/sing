@@ -7,10 +7,11 @@ list used to be a RULE inside the selector — a source set whose name ends in
 platform source set added tomorrow was covered by the rule and by nothing
 else, and a module the rule did not reach was a module the map did not know.
 
-So the list is a FILE, and the file says three things about every root:
+So the list is a FILE, and the file says four things about every root:
 
 * which Gradle module it belongs to (`:shared`),
 * which source set of that module it is (`commonMain`, `androidMain`, …),
+* which directory it is (`shared/src/commonMain`),
 * which tree of the selector it belongs to (`commonMain`), or `-` for a root
   that belongs to no tree.
 
@@ -27,6 +28,12 @@ The rules live here, and both readers use them: the selector reads the
 inventory on its hot path, and `scripts/check-source-roots.py` judges it
 against the model the build reports. A rule written down twice is a rule that
 can disagree with itself.
+
+And what the build says about itself is in that model: the source sets of
+every module, the directories they are compiled from, and which of them hold
+production code. The inventory is checked against those facts, so the file
+cannot claim a production root the build does not have — and cannot quietly
+miss one it has.
 """
 
 from __future__ import annotations
@@ -116,17 +123,17 @@ class InventoryError(Exception):
         super().__init__('; '.join(self.problems))
 
 
-def is_production(source_set: str) -> bool:
-    """Is this source set a production one?
+def looks_like_test_source_set(source_set: str) -> bool:
+    """Does this name look like a source set that holds tests?
 
-    The rule is the naming the build uses: a multiplatform production source
-    set ends in `Main` — `commonMain`, `androidMain`, `jvmMain` — and a
-    plain JVM or Android module keeps its production code in `main`. A source
-    set that holds tests ends in `Test`, and a build type or a variant is
-    neither: `debug` and `pro` are configurations of the app, not the
-    production source sets of a library.
+    Whether a source set holds PRODUCTION code is the build's own answer: it
+    is in the model the Gradle task writes, and the judge compares the
+    inventory with it. This check is only a guard against the one name the
+    build never gives to production code — a source set whose name ends in
+    `Test` holds tests in every build of this repository, and naming one in
+    the inventory is a mistake the guard catches before the build has to.
     """
-    return source_set.endswith('Main') or source_set == 'main'
+    return source_set == 'test' or source_set.endswith('Test')
 
 
 def module_dir(module: str) -> str:
@@ -134,15 +141,30 @@ def module_dir(module: str) -> str:
     return module.lstrip(':').replace(':', '/')
 
 
-def expected_root(module: str, source_set: str) -> str:
-    """The directory a source root of that module has to live in.
+def path_problems(root_path: str) -> list[str]:
+    """Why this is not a usable root path.
 
-    The layout is the build's: a source set of a module lives in
-    `<module>/src/<source set>`. It is the correspondence the inventory has to
-    keep — a root that belongs to another module, or that sits under another
-    source set, is a root the build does not have.
+    A root is a plain relative path inside the repository: an absolute path
+    names a place outside it, and a `..` leaves it. Either one points the
+    inventory at a directory that is not this checkout — a silent hole, and
+    the kind that only shows up when a test does not run.
     """
-    return f'{module_dir(module)}/src/{source_set}'
+    problems: list[str] = []
+    if root_path.startswith('/') or (len(root_path) > 1 and root_path[1] == ':'):
+        problems.append('the root must be relative to the repository root')
+    if '..' in root_path.split('/'):
+        problems.append('the root must not leave the repository')
+    return problems
+
+
+def root_belongs_to_module(module: str, root_path: str) -> bool:
+    """Is this root inside the directory of that module?
+
+    A root of another module is a hole in the map: the selector would treat
+    the code of one module as the production code of another, and the gate
+    that should have said so is the one that did not run.
+    """
+    return root_path.startswith(module_dir(module) + '/')
 
 
 def _data_lines(path: pathlib.Path) -> list[tuple[int, str]]:
@@ -289,29 +311,41 @@ def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[str]]:
 
 
 def structural_problems(roots: list[SourceRoot], root: pathlib.Path) -> list[str]:
-    """The problems that only the tree can answer.
+    """The problems that only the checkout can answer.
 
     A root that does not exist is a typo, and a typo is a silent hole: the
     selector would look for production code under a directory that is not
     there, and find none. A root that belongs to another module is the same
-    hole with a different spelling.
+    hole with a different spelling, and a path that leaves the repository is
+    not a path of this checkout at all.
+
+    Whether the root is the root of the source set it names is NOT checked
+    here: that is a fact of the build, and the build reports it — the Gradle
+    task compares the inventory with the model of the build, directory by
+    directory.
     """
     problems: list[str] = []
     for source_root in roots:
-        if not is_production(source_root.source_set):
+        label = source_root.label
+        if looks_like_test_source_set(source_root.source_set):
             problems.append(
-                f'{source_root.label} is not a production source set — '
+                f'{label} names a source set that holds tests — '
                 'the inventory names the roots that hold production code',
             )
             continue
-        if not (root / source_root.path).is_dir():
-            problems.append(f'{source_root.label} names the root `{source_root.path}`, which does not exist')
+        format_problems = path_problems(source_root.path)
+        if format_problems:
+            problems.extend(
+                f'{label} names the root `{source_root.path}`: {problem}'
+                for problem in format_problems
+            )
             continue
-        expected = expected_root(source_root.module, source_root.source_set)
-        if source_root.path != expected:
+        if not (root / source_root.path).is_dir():
+            problems.append(f'{label} names the root `{source_root.path}`, which does not exist')
+            continue
+        if not root_belongs_to_module(source_root.module, source_root.path):
             problems.append(
-                f'{source_root.label} names the root `{source_root.path}`, '
-                f'but the root of that source set is `{expected}`',
+                f'{label} names the root `{source_root.path}`, which belongs to another module',
             )
     return problems
 
@@ -363,6 +397,23 @@ def load(root: pathlib.Path, known_trees: set[str] | None = None) -> Inventory:
 #: Where the Gradle task writes the model of the build.
 MODEL_FILE = 'build/source-roots/model.tsv'
 
+#: What the model says about a module that has no source sets of its own.
+NO_SOURCE_SET = '-'
+
+
+@dataclass(frozen=True)
+class BuildSourceSet:
+    """What the build says about one source set of one module."""
+
+    name: str
+    production: bool
+    directories: tuple[str, ...] = ()
+
+    @property
+    def has_directories(self) -> bool:
+        """Does the build compile this source set from a directory that is there?"""
+        return bool(self.directories)
+
 
 @dataclass(frozen=True)
 class BuildModule:
@@ -370,11 +421,20 @@ class BuildModule:
 
     path: str
     directory: str
-    source_sets: tuple[str, ...] = ()
+    source_sets: tuple[BuildSourceSet, ...] = ()
 
-    def has(self, source_set: str) -> bool:
-        """Does the build declare this source set of this module?"""
-        return source_set in self.source_sets
+    def source_set(self, name: str) -> BuildSourceSet | None:
+        """The source set of that name, or None when the build has no such one."""
+        for source_set in self.source_sets:
+            if source_set.name == name:
+                return source_set
+        return None
+
+    def production_source_sets(self) -> tuple[BuildSourceSet, ...]:
+        """The source sets the build compiles into production code."""
+        return tuple(
+            source_set for source_set in self.source_sets if source_set.production
+        )
 
 
 @dataclass(frozen=True)
@@ -399,34 +459,65 @@ def read_model(path: pathlib.Path) -> BuildModel:
     strictness as the inventory: every problem is reported, not only the
     first one.
 
-    The model names the source sets and NOT their directories: a directory is
-    a fact of the file system, and the judge reads it from the tree it runs
-    in. A model cached by the configuration cache cannot go stale that way.
+    The model names the source sets, the directories they are compiled from,
+    and whether the build calls them production: those are the BUILD's facts,
+    and the judge does not guess them. A source set whose directories are not
+    there holds no code, so the inventory does not have to map it.
 
-    One line per module: the module, the directory of the module, and the
-    source sets of the module, comma separated. A module with no source sets
-    of its own is a line with an empty third field — it is a module of the
-    build, and the inventory has to say whether it maps it or excludes it.
+    One line per source set:
+
+        :shared<TAB>shared<TAB>commonMain<TAB>yes<TAB>shared/src/commonMain/kotlin
+
+    The fields are the module, the directory of the module, the source set,
+    the production flag, and the directories of the source set, comma
+    separated. A module with no source sets of its own is a line with `-` in
+    the source set field — it is a module of the build, and the inventory has
+    to say whether it maps it or excludes it.
     """
     problems: list[str] = []
-    directories: dict[str, str] = {}
-    source_sets: dict[str, list[str]] = {}
+    directories_of: dict[str, str] = {}
+    source_sets: dict[str, dict[str, BuildSourceSet]] = {}
 
     for number, raw in _data_lines(path):
         fields = raw.split('\t')
-        if len(fields) != 3:
+        if len(fields) != 5:
             problems.append(
-                f'line {number}: expected 3 tab-separated fields '
-                f'(module, directory, source set), got {len(fields)}',
+                f'line {number}: expected 5 tab-separated fields '
+                f'(module, directory, source set, production, directories), got {len(fields)}',
             )
             continue
-        module, directory, source_set_field = (field.strip() for field in fields)
+        module, directory, source_set, production, directories = (
+            field.strip() for field in fields
+        )
         if not module:
             problems.append(f'line {number}: the module is empty')
             continue
-        directories.setdefault(module, directory)
-        source_sets.setdefault(module, []).extend(
-            name.strip() for name in source_set_field.split(',') if name.strip()
+        directories_of.setdefault(module, directory)
+        source_sets.setdefault(module, {})
+        if source_set == NO_SOURCE_SET:
+            continue
+        if not source_set:
+            problems.append(f'line {number}: {module} names no source set')
+            continue
+        if production not in ('yes', 'no'):
+            problems.append(
+                f'line {number}: the production flag of {module} / {source_set} '
+                f'must be `yes` or `no`, got `{production}`',
+            )
+            continue
+        if directories == NO_SOURCE_SET:
+            listed: tuple[str, ...] = ()
+        else:
+            listed = tuple(item for item in directories.split(',') if item)
+            if not listed:
+                problems.append(
+                    f'line {number}: {module} / {source_set} names no directory',
+                )
+                continue
+        source_sets[module][source_set] = BuildSourceSet(
+            name=source_set,
+            production=production == 'yes',
+            directories=listed,
         )
 
     if problems:
@@ -435,8 +526,10 @@ def read_model(path: pathlib.Path) -> BuildModel:
     return BuildModel(tuple(
         BuildModule(
             path=module,
-            directory=directories[module],
-            source_sets=tuple(source_sets[module]),
+            directory=directories_of[module],
+            source_sets=tuple(
+                source_sets[module][name] for name in sorted(source_sets[module])
+            ),
         )
         for module in sorted(source_sets)
     ))

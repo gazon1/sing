@@ -3,7 +3,10 @@ import com.android.build.api.dsl.LibraryExtension
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.extensions.DetektExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinSingleTargetExtension
+import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
 import java.io.File
 
 plugins {
@@ -887,8 +890,9 @@ tasks.register<KoverMarkdownTableTask>("koverMarkdownTable") {
 // affected-test selector reads. A list nobody checks drifts, so the build
 // checks it — and the check is split in two:
 //
-//   * the tasks below REPORT what the build has: the modules, and the source
-//     sets of each;
+//   * the tasks below REPORT what the build has: the modules, the source
+//     sets of each, the directories those source sets are compiled from, and
+//     which of them hold production code;
 //   * `scripts/check-source-roots.py` JUDGES the file against that report and
 //     says what is missing, stale or invalid.
 //
@@ -896,50 +900,143 @@ tasks.register<KoverMarkdownTableTask>("koverMarkdownTable") {
 // without breaking the build on purpose, and the judge has a test of its own
 // (`scripts/tests/test_check_source_roots.py`).
 //
+// The report is the BUILD's answer and not a rule of ours. Which source sets
+// hold production code is what the build compiles into its `main`
+// compilation, and the directories are the ones the build really compiles —
+// so the inventory is checked against facts, and the file cannot drift away
+// from the build without the build saying so.
+//
 // The model is collected at CONFIGURATION time — the source sets of a module
-// are known only after that module's build script has run — and the task
-// action only reads what it was given: `org.gradle.configuration-cache=true`
-// forbids touching the project while a task runs.
+// are known only after every build script has run — and the task action only
+// reads what it was given: `org.gradle.configuration-cache=true` forbids
+// touching the project while a task runs.
+
+// The compilation that holds the production code, by the build's own name.
+val productionCompilation = "main"
+
+// The Android base source set — the one every variant and every test source
+// set is added to — by the build's own name.
+val androidBaseSourceSet = "main"
 
 val sourceRootsModel = mutableListOf<String>()
 
-subprojects {
-    afterEvaluate {
-        val modulePath = path
-        val moduleDirectory =
-            rootProject.projectDir
-                .toPath()
-                .relativize(projectDir.toPath())
-                .toString()
-                .replace(File.separatorChar, '/')
-        val sourceSets = sortedSetOf<String>()
+/** What the build says about one module: its source sets and their directories. */
+fun collectModule(module: Project) {
+    val modulePath = module.path
+    val moduleDirectory =
+        module.rootProject.projectDir
+            .toPath()
+            .relativize(module.projectDir.toPath())
+            .toString()
+            .replace(File.separatorChar, '/')
+    val buildDirectory =
+        module.layout.buildDirectory
+            .get()
+            .asFile
 
-        // The Kotlin extension: the source sets of a multiplatform module —
-        // `commonMain`, `androidMain`, `jvmMain`, and the ones a platform
-        // adds later.
-        extensions
-            .findByType(KotlinProjectExtension::class.java)
-            ?.sourceSets
-            ?.forEach { sourceSet -> sourceSets += sourceSet.name }
+    // The directories of every source set of the module, and the source sets
+    // the build calls production.
+    val directories = sortedMapOf<String, MutableSet<String>>()
+    val production = sortedSetOf<String>()
 
-        // The Android extensions: the application module keeps its code in
-        // `src/main`, and AGP's source sets are NOT in the Kotlin extension —
-        // a Kotlin-only reading of the model would miss the Android app.
-        extensions
-            .findByType(ApplicationExtension::class.java)
-            ?.sourceSets
-            ?.forEach { sourceSet -> sourceSets += sourceSet.name }
-        extensions
-            .findByType(LibraryExtension::class.java)
-            ?.sourceSets
-            ?.forEach { sourceSet -> sourceSets += sourceSet.name }
+    fun relativePathOf(file: File): String =
+        module.rootProject.projectDir
+            .toPath()
+            .relativize(file.toPath())
+            .toString()
+            .replace(File.separatorChar, '/')
 
-        // One row per MODULE, with its source sets in the third field. A
-        // module with no source sets of its own (the container of the KSP
+    fun record(
+        name: String,
+        dirs: Iterable<File>,
+    ) {
+        val known = directories.getOrPut(name) { mutableSetOf() }
+        dirs.forEach { dir ->
+            // A directory that is not there holds no code, and a generated
+            // one is not a source a developer writes: the inventory maps the
+            // sources.
+            if (!dir.isDirectory) {
+                return@forEach
+            }
+            if (dir.absolutePath.startsWith(buildDirectory.absolutePath + File.separator)) {
+                return@forEach
+            }
+            known += relativePathOf(dir)
+        }
+    }
+
+    // The Kotlin extension: the source sets of a multiplatform module —
+    // `commonMain`, `androidMain`, `jvmMain`, and the ones a platform adds
+    // later.
+    val kotlin = module.extensions.findByType(KotlinProjectExtension::class.java)
+
+    // Which source sets hold PRODUCTION code is the build's own answer: the
+    // source sets of the compilation it calls `main` — for a multiplatform
+    // module that is the whole platform chain (`commonMain`, `androidMain`,
+    // `jvmMain`), for a JVM module the source set `main`. A source set the
+    // build compiles into a test, or into a variant that is not the
+    // production one, is not production.
+    val kotlinTargets: List<KotlinTarget> =
+        when (kotlin) {
+            is KotlinMultiplatformExtension -> kotlin.targets.toList()
+            is KotlinSingleTargetExtension<*> -> listOf(kotlin.target)
+            else -> emptyList()
+        }
+    kotlinTargets.forEach { target ->
+        target.compilations.forEach { compilation ->
+            if (compilation.name != productionCompilation) {
+                return@forEach
+            }
+            compilation.allKotlinSourceSets.forEach { sourceSet ->
+                production += sourceSet.name
+            }
+        }
+    }
+
+    // The source sets are read AFTER the compilations: a compilation can
+    // bring a source set with it, and a source set the build has but the
+    // report does not name is a hole in the report.
+    kotlin?.sourceSets?.forEach { sourceSet ->
+        record(sourceSet.name, sourceSet.kotlin.srcDirs)
+    }
+
+    // The Android extensions: the application module keeps its code in
+    // `src/main`, and AGP's source sets are NOT in the Kotlin extension — a
+    // Kotlin-only reading of the model would miss the Android app.
+    val android =
+        module.extensions.findByType(ApplicationExtension::class.java)
+            ?: module.extensions.findByType(LibraryExtension::class.java)
+    android?.sourceSets?.forEach { sourceSet ->
+        record(sourceSet.name, sourceSet.java.directories.map { module.file(it) })
+        record(sourceSet.name, sourceSet.kotlin.directories.map { module.file(it) })
+        // AGP creates ONE base source set and names it `main`. The variants
+        // — the build types, the flavors — and the test source sets are the
+        // others, and none of them holds the production code of the module.
+        if (sourceSet.name == androidBaseSourceSet) {
+            production += sourceSet.name
+        }
+    }
+
+    if (directories.isEmpty()) {
+        // A module with no source sets of its own (the container of the KSP
         // processor) has to be visible too: it is a module of the build, and
         // the inventory has to say whether it maps it or excludes it.
-        sourceRootsModel += "$modulePath\t$moduleDirectory\t${sourceSets.joinToString(",")}"
+        sourceRootsModel += "$modulePath\t$moduleDirectory\t-\t-\t-"
+    } else {
+        directories.forEach { (name, dirs) ->
+            val flag = if (name in production) "yes" else "no"
+            val listed = if (dirs.isEmpty()) "-" else dirs.sorted().joinToString(",")
+            sourceRootsModel += "$modulePath\t$moduleDirectory\t$name\t$flag\t$listed"
+        }
     }
+}
+
+// The report is taken when EVERY build script has run: a module's source sets
+// are not final before the other modules have had their say.
+gradle.projectsEvaluated {
+    rootProject.allprojects
+        .sortedBy { it.path }
+        .forEach { module -> collectModule(module) }
 }
 
 val writeSourceRootsModel =
@@ -960,7 +1057,7 @@ val writeSourceRootsModel =
                 buildString {
                     append("# The source sets of the build, as the build declares them.\n")
                     append("# Written by the Gradle task `writeSourceRootsModel`.\n")
-                    append("# module\tdirectory\tsource sets\n")
+                    append("# module\tdirectory\tsource set\tproduction\tdirectories\n")
                     rows.forEach { row -> append(row).append('\n') }
                 },
             )
