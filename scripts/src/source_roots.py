@@ -123,19 +123,6 @@ class InventoryError(Exception):
         super().__init__('; '.join(self.problems))
 
 
-def looks_like_test_source_set(source_set: str) -> bool:
-    """Does this name look like a source set that holds tests?
-
-    Whether a source set holds PRODUCTION code is the build's own answer: it
-    is in the model the Gradle task writes, and the judge compares the
-    inventory with it. This check is only a guard against the one name the
-    build never gives to production code — a source set whose name ends in
-    `Test` holds tests in every build of this repository, and naming one in
-    the inventory is a mistake the guard catches before the build has to.
-    """
-    return source_set == 'test' or source_set.endswith('Test')
-
-
 def module_dir(module: str) -> str:
     """The directory of a Gradle module: `:tools:unwritten-properties` -> `tools/unwritten-properties`."""
     return module.lstrip(':').replace(':', '/')
@@ -337,6 +324,13 @@ def structural_problems(roots: list[SourceRoot], root: pathlib.Path) -> list[str
     is a fact of the build, and the build reports it — the model carries the
     directory of every module, and the judge compares the root with it.
 
+    Whether the source set holds PRODUCTION code is NOT checked here either:
+    that is the build's answer too. The model carries the production flag,
+    and the judge refuses an entry the build does not compile into production
+    code. The NAME of a source set says nothing — a name can be production in
+    another build, and a rule in Python that guessed it would be a second
+    opinion about a fact the build has already answered.
+
     Whether the root is the root of the source set it names is NOT checked
     here: that is a fact of the build, and the build reports it — the Gradle
     task compares the inventory with the model of the build, directory by
@@ -345,12 +339,6 @@ def structural_problems(roots: list[SourceRoot], root: pathlib.Path) -> list[str
     problems: list[str] = []
     for source_root in roots:
         label = source_root.label
-        if looks_like_test_source_set(source_root.source_set):
-            problems.append(
-                f'{label} names a source set that holds tests — '
-                'the inventory names the roots that hold production code',
-            )
-            continue
         format_problems = path_problems(source_root.path)
         if format_problems:
             problems.extend(

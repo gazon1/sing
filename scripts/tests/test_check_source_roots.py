@@ -212,13 +212,10 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('Invalid:', result.stdout)
         self.assertIn(':cli / test', result.stdout)
-        # The loader refuses it by the NAME of the source set, and the judge
-        # would refuse it by the build's answer — both are a refusal.
-        self.assertTrue(
-            'holds tests' in result.stdout
-            or 'does not compile it into production code' in result.stdout,
-            result.stdout,
-        )
+        # The refusal is the BUILD's answer: the model says the source set
+        # is not production, and the judge says so. The name of the source
+        # set is not read — the loader does not guess what production code is.
+        self.assertIn('does not compile it into production code', result.stdout)
 
     def test_a_module_the_build_has_and_the_inventory_ignores_is_missing(self) -> None:
         self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')

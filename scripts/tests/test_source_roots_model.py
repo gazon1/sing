@@ -9,12 +9,16 @@ hold production code, and where that code lives.
 
 These tests need the model, so they skip when it is not there and say where
 to get it: `./gw writeSourceRootsModel`. The CI job that runs the gate runs
-them right after it, with the model at hand.
+them right after it, with the model at hand — and that step says the model
+HAS to be there (`SOURCE_ROOTS_MODEL_REQUIRED=1`), so a skipped test in CI
+is a broken pipeline and not a green test that checked nothing.
 """
 
 import importlib.util
+import os
 import pathlib
 import sys
+import tempfile
 import unittest
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
@@ -45,10 +49,15 @@ MODEL_PATH = ROOT / JUDGE.MODEL_FILE
 def _model() -> JUDGE.BuildModel:
     """The model of the build, or the reason the test cannot run."""
     if not MODEL_PATH.is_file():
-        raise unittest.SkipTest(
-            f'no model of the build `./gw writeSourceRootsModel` writes '
-            f'{JUDGE.MODEL_FILE}',
+        message = (
+            f'no model of the build: `./gw writeSourceRootsModel` writes '
+            f'{JUDGE.MODEL_FILE}'
         )
+        # A step that says the model has to be there gets an error and not a
+        # skip: a skipped test is a green test that checked nothing.
+        if os.environ.get('SOURCE_ROOTS_MODEL_REQUIRED'):
+            raise AssertionError(message)
+        raise unittest.SkipTest(message)
     return JUDGE.read_model(MODEL_PATH)
 
 
@@ -163,6 +172,43 @@ class BuildModelTest(unittest.TestCase):
                 source_roots.root_belongs_to_directory(module.directory, source_root.path),
                 f'{source_root.label} names a root that belongs to another module',
             )
+
+
+class ModelContractTest(unittest.TestCase):
+    """The rules the model file holds, whatever the build says.
+
+    These tests do not need the model of the build: they check the CONTRACT
+    of the file the build writes, so they run everywhere — including the lane
+    that has no Gradle home.
+    """
+
+    def _read(self, text: str) -> JUDGE.BuildModel:
+        """The model of a text, read the way the judge reads it."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'model.tsv'
+            path.write_text(text, encoding='utf-8')
+            return JUDGE.read_model(path)
+
+    def test_a_module_without_source_sets_is_declared_once(self) -> None:
+        """A module with no source sets of its own is ONE row."""
+        with self.assertRaises(source_roots.InventoryError) as caught:
+            self._read(':tools\ttools\t-\t-\t-\n:tools\ttools\t-\t-\t-\n')
+        self.assertIn('declared twice without a source set', str(caught.exception))
+
+    def test_a_module_without_source_sets_is_not_declared_with_one(self) -> None:
+        """A module is either a module with source sets or a module without."""
+        with self.assertRaises(source_roots.InventoryError) as caught:
+            self._read(':tools\ttools\t-\t-\t-\n:tools\ttools\tmain\tyes\ttools/src/main\n')
+        self.assertIn(
+            'declared both with source sets and with a row without one',
+            str(caught.exception),
+        )
+
+    def test_a_module_without_source_sets_is_readable(self) -> None:
+        """The row of a module without source sets is a row, not a hole."""
+        model = self._read(':tools\ttools\t-\t-\t-\n')
+        self.assertEqual([module.path for module in model.modules], [':tools'])
+        self.assertEqual(model.module(':tools').source_sets, ())
 
 
 if __name__ == '__main__':

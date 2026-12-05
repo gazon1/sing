@@ -173,7 +173,7 @@ def read_model(path: pathlib.Path) -> BuildModel:
     problems: list[str] = []
     directories_of: dict[str, str] = {}
     source_sets: dict[str, dict[str, BuildSourceSet]] = {}
-    sentinel_modules: set[str] = set()
+    sentinel_lines: dict[str, int] = {}
     seen: dict[tuple[str, str], int] = {}
 
     for number, raw in source_roots.data_lines(path):
@@ -222,7 +222,13 @@ def read_model(path: pathlib.Path) -> BuildModel:
                 problems.append(
                     f'line {number}: {module} has no source set, so it has no directory either',
                 )
-            sentinel_modules.add(module)
+            if module in sentinel_lines:
+                problems.append(
+                    f'line {number}: {module} is declared twice without a source set '
+                    f'(line {sentinel_lines[module]})',
+                )
+                continue
+            sentinel_lines[module] = number
             continue
         if not source_set:
             problems.append(f'line {number}: {module} names no source set')
@@ -262,7 +268,7 @@ def read_model(path: pathlib.Path) -> BuildModel:
             directories=listed,
         )
 
-    for module in sorted(sentinel_modules):
+    for module in sorted(sentinel_lines):
         if source_sets.get(module):
             problems.append(
                 f'{module} is declared both with source sets and with a row without one',

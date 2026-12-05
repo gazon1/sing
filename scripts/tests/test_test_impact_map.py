@@ -1224,12 +1224,20 @@ class InventoryValidationTest(unittest.TestCase):
         inventory = source_roots.load(root)
         self.assertEqual(1, len(inventory.roots))
 
-    def test_a_test_source_set_is_refused(self):
-        """The inventory names the roots that hold PRODUCTION code."""
+    def test_the_loader_does_not_guess_from_the_name_of_a_source_set(self):
+        """The NAME of a source set says nothing about production code.
+
+        The build says what is production — the judge compares the inventory
+        with the model of the build — so the loader does not refuse a source
+        set whose name looks like a test one. A name can be production in
+        another build, and a rule in Python that guessed it would forbid a
+        real root.
+        """
         root = self._tree(roots=(
             (':app', 'commonTest', 'app/src/commonTest', 'commonMain'),
         ), directories=('app/src/commonTest',))
-        self._assert_says(root, 'holds tests')
+        inventory = source_roots.load(root)
+        self.assertEqual(1, len(inventory.roots))
 
     def test_a_root_that_does_not_exist_is_refused(self):
         """A root that is not on disk is a typo, and a typo is a silent hole."""
