@@ -171,9 +171,24 @@ internal class FakeTaskWrites(
             // normalises an anonymous row to the current user before it stores
             // it, so a row the caller handed over as anonymous stays visible to
             // the current user's scoped reads.
+            // The work source is asked for before the write, over the whole
+            // series: an edit of an occurrence must not make that occurrence
+            // the work. It is the same question the production writer asks and
+            // it is asked through the same function, so the fake cannot answer
+            // a series write differently from the real thing — see ADR
+            // `2026-12-05-the-row-update-asks-which-row-the-work-is`.
+            val workSource =
+                updated.seriesId?.let { seriesId ->
+                    val before = seriesWrites.members(seriesId)
+                    if (before.isEmpty()) {
+                        null
+                    } else {
+                        TaskSeriesShape.workSourceFor(before = before, updated = updated)
+                    }
+                }
             val written = updated.copy(userId = uid)
             store.upsert(written)
-            seriesWrites.realign(written)
+            seriesWrites.realign(workSource ?: written)
             written
         }
 

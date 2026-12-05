@@ -575,8 +575,11 @@ changing it. A detach names no source at all: it writes each row with the shared
 that row already had, and the rule that keeps it honest is
 `requireDetachDecision`, which refuses a decision that changes the work of a row it
 writes. A detach keeps the work as well, and it keeps it by not touching it. Only
-`updateTaskOrSeries` writes a row that may say something new about the work, and only it
-has to ask which row said it last.
+`updateTaskOrSeries` and the generic row update (`updateWith`) write a row that may say
+something new about the work, and both of them have to ask which row said it last — the
+batch over the whole series, the row update over the series the row belongs to. The row
+update asks it through the same rule, and its own decision is recorded in
+`docs/decisions/2026-12-05-the-row-update-asks-which-row-the-work-is.md`.
 
 The rule is two-sided, and the second half is the one that was missing:
 

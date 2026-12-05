@@ -5,6 +5,7 @@ import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.toTask
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.sync.SyncRepository
@@ -76,8 +77,17 @@ internal class TaskWriterRepositoryImpl(
      *
      * The patch that describes the row is enqueued by the caller, in that same
      * transaction — the row and the patch that describes it commit together.
+     *
+     * @param workSource the row the series is realigned to. The row that was
+     *   written is the default: it says what the work is now. A caller that
+     *   *decided* which row says that — a write that edited an occurrence and
+     *   left the work alone — passes that row instead, so the repair follows
+     *   the work rather than the edit. See [TaskSeriesShape.workSourceOf].
      */
-    suspend fun writeTask(item: Task): Task {
+    suspend fun writeTask(
+        item: Task,
+        workSource: Task? = null,
+    ): Task {
         currentUser.assertCanWrite(entityId = item.syncId, entityUserId = item.userId)
         // Read-before-write guard: reject updates to non-existent entities.
         // Prevents silent data loss from upsert-on-missing.
@@ -107,7 +117,7 @@ internal class TaskWriterRepositoryImpl(
         // The tags are changed by `setTags`, which is the one path that knows
         // what they should be. If `get()` ever starts loading them, this
         // comment is the thing that has to be read again.
-        realignSeries(toUpdate)
+        realignSeries(workSource ?: toUpdate)
         return toUpdate.normalizedDescription()
     }
 
@@ -155,15 +165,19 @@ internal class TaskWriterRepositoryImpl(
     ): Result<Task> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = currentUser.scopedUserId.value
                 // The read is *inside* the transaction that writes the row, so it
                 // cannot be interleaved with another writer's write: the database
                 // serialises write transactions, and this read sees what the writer
                 // before it wrote. A read outside the transaction is what loses the
                 // other writer's field — see ADR
                 // `2026-12-02-the-repository-transaction-owns-the-task-write`.
+                // The row is read *with* its cross-refs. The tags and the edges
+                // are shared fields of a series, and a row read without them
+                // cannot be compared with the row the write produces: the
+                // emptiness of the read would read as a change of the work.
                 val current =
-                    taskDao.getByIdForUser(id.value, uid)?.toTask()
+                    taskDao.freshTask(id.value, uid)
                         ?: throw AppError.NotFound("Task $id not found", code = "task.not_found")
                 val updated = transform(current)
                 require(updated.id == id) {
@@ -180,7 +194,12 @@ internal class TaskWriterRepositoryImpl(
                 // to, so the rule may not change here.
                 TaskSeriesDecisions.requireSeriesRuleUnchanged(current, updated)
                 if (updated == current) return@write current
-                val written = writeTask(updated)
+                // The row the series is realigned to is chosen here, and it is
+                // chosen over the whole series: an edit of an occurrence must
+                // not make that occurrence the work. See ADR
+                // `2026-12-05-the-row-update-asks-which-row-the-work-is`.
+                val workSource = seriesWorkSource(taskDao, uid, updated)
+                val written = writeTask(updated, workSource = workSource)
                 // The patch is enqueued here, in the transaction that wrote the row:
                 // the row and the patch that describes it commit together.
                 enqueueFresh(written.id)
@@ -894,6 +913,31 @@ internal class TaskWriterRepositoryImpl(
             currentUid,
         )
     }
+}
+
+/**
+ * The row that carries the work's shared fields through the write of [updated].
+ *
+ * The question is the one the series write asks
+ * ([TaskSeriesShape.workSourceOf]) and it is asked over the whole series: a
+ * row that was edited in its occurrence must not become the work, and a row
+ * that was edited in a shared field is the work.
+ *
+ * A row that stands alone has no series and no work source: aligning it to a
+ * source would give it another row's work.
+ *
+ * The series is read here, before the write, so the members are the ones the
+ * database holds *now* — the same moment the row itself was read.
+ */
+private suspend fun seriesWorkSource(
+    taskDao: TaskDao,
+    uid: UserId,
+    updated: Task,
+): Task? {
+    val seriesId = updated.seriesId ?: return null
+    val before = taskDao.freshTasks(taskDao.getSeriesForUser(seriesId.value, uid.value), uid)
+    if (before.isEmpty()) return null
+    return TaskSeriesShape.workSourceFor(before = before, updated = updated)
 }
 
 /**

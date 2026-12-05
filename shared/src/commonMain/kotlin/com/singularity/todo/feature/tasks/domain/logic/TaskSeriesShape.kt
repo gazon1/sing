@@ -156,6 +156,30 @@ object TaskSeriesShape {
     }
 
     /**
+     * The row that carries the work's shared fields through the write of [updated].
+     *
+     * [before] is the series as the database held it when the write began, and
+     * [updated] is the row the write is about to store. The two are put together
+     * here and the question is asked of [workSourceOf] — so the row the write
+     * touches cannot become the work by being the row that was written.
+     *
+     * It is the one place the two sides of the boundary agree on: the
+     * production writer and the fake that has to answer like it both call this,
+     * so a fake cannot answer a different question.
+     */
+    fun workSourceFor(
+        before: List<Task>,
+        updated: Task,
+    ): Task? {
+        val replaced = before.map { if (it.id == updated.id) updated else it }
+        // A row the series did not hold is still the row the write is about: the
+        // series it belongs to is read inside the transaction, and a row that
+        // joined it in between is a member the write has to answer for.
+        val after = if (replaced.any { it.id == updated.id }) replaced else replaced + updated
+        return workSourceOf(before = before, after = after)
+    }
+
+    /**
      * The members with the shared fields of [sourceOf] written onto them, when the
      * batch is one series.
      *
