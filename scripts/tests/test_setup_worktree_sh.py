@@ -37,7 +37,7 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / 'scripts' / 'setup-worktree.sh'
-HELPER = REPO_ROOT / 'config' / 'git-layout.sh'
+HELPER = REPO_ROOT / 'scripts' / 'git_layout.py'
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from git_sandbox import git as _git, sandbox_env  # noqa: E402
@@ -87,8 +87,7 @@ class SetupWorktreeShTest(unittest.TestCase):
         target.chmod(0o755)
         # The layout helper travels with the script: it is where the checkout
         # keeps what both scripts read.
-        helper = root / 'config' / 'git-layout.sh'
-        helper.parent.mkdir(exist_ok=True)
+        helper = root / 'scripts' / 'git_layout.py'
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
 
     def _run(self, **extra_env: str) -> subprocess.CompletedProcess:
@@ -223,8 +222,7 @@ class SetupWorktreeSeparateGitDirTest(unittest.TestCase):
         target = scripts / 'setup-worktree.sh'
         target.write_text(SCRIPT.read_text(encoding='utf-8'), encoding='utf-8')
         target.chmod(0o755)
-        helper = root / 'config' / 'git-layout.sh'
-        helper.parent.mkdir(exist_ok=True)
+        helper = root / 'scripts' / 'git_layout.py'
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
 
     def _run(self) -> subprocess.CompletedProcess:
@@ -288,7 +286,7 @@ class SetupWorktreeBareRepositoryTest(unittest.TestCase):
         # A bare repository's `config` is a FILE, not a directory: there is no
         # config/ to carry the layout helper in. It sits next to the script
         # instead, and GIT_LAYOUT_HELPER says so.
-        env['GIT_LAYOUT_HELPER'] = str(self.bare / 'scripts' / 'git-layout.sh')
+        env['GIT_LAYOUT_HELPER'] = str(self.bare / 'scripts' / 'git_layout.py')
         return env
 
     def _install(self, root: pathlib.Path) -> None:
@@ -300,7 +298,7 @@ class SetupWorktreeBareRepositoryTest(unittest.TestCase):
         target = scripts / 'setup-worktree.sh'
         target.write_text(SCRIPT.read_text(encoding='utf-8'), encoding='utf-8')
         target.chmod(0o755)
-        helper = scripts / 'git-layout.sh'
+        helper = scripts / 'git_layout.py'
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
 
     def _run(self) -> subprocess.CompletedProcess:
@@ -361,7 +359,7 @@ class SetupWorktreeBareRepositoryTest(unittest.TestCase):
 
     def test_the_script_refuses_to_run_without_the_layout_helper(self):
         """The helper is where the layout lives; without it there is no answer."""
-        (self.bare / 'scripts' / 'git-layout.sh').unlink()
+        (self.bare / 'scripts' / 'git_layout.py').unlink()
 
         result = self._run()
 

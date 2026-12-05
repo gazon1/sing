@@ -90,7 +90,7 @@ die() {
 
 # ── Where this worktree's config lives ──────────────────────────────────────
 #
-# The layout is resolved by config/git-layout.sh — the same helper
+# The layout is resolved by scripts/git_layout.py — the same helper
 # scripts/doctor.sh uses, so the two cannot drift apart. It resolves WITHOUT
 # Git, on purpose: the worktree this script repairs may be one that Git
 # already considers bare, and a bare worktree answers no questions.
@@ -102,15 +102,22 @@ die() {
 # worktree's git dir.
 #
 # The helper normally sits in the checkout this script lives in
-# (config/git-layout.sh). GIT_LAYOUT_HELPER names it when the checkout does
-# not carry it — a checkout whose `config` is a FILE (the bare repository's
-# own main entry), for instance.
-helper="${GIT_LAYOUT_HELPER:-$root/config/git-layout.sh}"
+# (scripts/git_layout.py). GIT_LAYOUT_HELPER names it when the checkout does
+# not carry it — a checkout whose `scripts` is not a directory (the bare
+# repository's own main entry), for instance.
+helper="${GIT_LAYOUT_HELPER:-$root/scripts/git_layout.py}"
 if [[ ! -f "$helper" ]]; then
     die "the layout helper is missing: $helper"
 fi
-# shellcheck source=../config/git-layout.sh
-. "$helper"
+
+# The helper prints the facts as shell assignments, and they are read back
+# with eval. Its refusal — a message on stderr and a non-zero exit — ends
+# this script here, the way sourcing the shell helper did: the message on
+# stderr, and a non-zero exit.
+if ! layout_exports="$(python3 "$helper" --exports)"; then
+    exit 1
+fi
+eval "$layout_exports"
 
 # The helper resolves the checkout that CONTAINS the current directory, and
 # this script is about ITS OWN checkout — the one the script lives in. A
@@ -332,7 +339,14 @@ else
     fi
 fi
 
-guh="$("$root/scripts/setup-gradle-home.sh")"
+# The private Gradle home helper. It was migrated from shell to Python, so
+# the lookup accepts either name: a checkout that still carries the shell
+# version keeps working.
+gradle_home_helper="$root/scripts/setup-gradle-home.py"
+if [[ ! -x "$gradle_home_helper" ]]; then
+    gradle_home_helper="$root/scripts/setup-gradle-home.sh"
+fi
+guh="$("$gradle_home_helper")"
 echo "Gradle user home -> $guh"
 echo
 echo "Use ./gw instead of ./gradlew, and ./gw --stop instead of ./gradlew --stop."

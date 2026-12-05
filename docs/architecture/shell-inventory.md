@@ -70,6 +70,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/ci/detekt-auto-fix.sh` | 97 lines of Bash | MIGRATE | CI | `scripts/ci/detekt-auto-fix.py`: it asks the build which modules to judge, corrects them in one Gradle invocation, commits the result onto a branch of the run and pushes it. The verdict still comes from the separate diff step; the script exits 0 unless the push failed. |
 | `scripts/ci/setup-local-tools.sh` | 59 lines of Bash | MIGRATE | tooling | `scripts/ci/setup-local-tools.py`: the external binaries come from mise, but the venv does not — it belongs to the checkout that installed it, and the script refuses to take over one that serves another checkout. That refusal is policy, and policy a shell cannot unit-test, so the disposition moved from the planned DIRECT to MIGRATE. |
 | `scripts/lint-autofix.sh` | 182 lines of Bash | MIGRATE | CI | `scripts/lint-autofix.py`: it asks the build which modules to judge, corrects them one module at a time (a task option on the command line reaches only the last matching task) and reports the files that changed. The shell's inline Python heredoc is gone — the module graph is loaded by path, as the other gates load it. |
+| `config/git-layout.sh` | 244 lines of Bash | MIGRATE | tooling | `scripts/git_layout.py`: the layout of the checkout, resolved by reading the files rather than by asking Git — a checkout Git already considers bare answers no questions. The two shell callers are adapted, not migrated: they read the facts through `--exports` and eval them, so the knowledge lives in one place until they are migrated themselves. |
 
 ## Entrypoints that remain
 
@@ -86,7 +87,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
 | `scripts/doctor.sh` | 464 | MIGRATE (deferred) | tooling | The largest remaining file: a diagnosis report with a data model, not a shell script. |
 | `scripts/setup-worktree.sh` | 338 | MIGRATE (deferred) | tooling | Worktree setup with branches and error recovery. |
-| `config/git-layout.sh` | 244 | MIGRATE (deferred) | tooling | Path policy for the checkout. |
 | `scripts/gradle-slot.sh` | 246 | MIGRATE (deferred) | local loop | A slot machine: locking, waiting, reporting. |
 | `scripts/gradle-stop-all.sh` | 153 | MIGRATE (deferred) | local loop | Finds and stops daemons across worktrees. |
 | `scripts/gradle-daemons.sh` | 62 | MIGRATE (deferred) | local loop | Reports running daemons. |

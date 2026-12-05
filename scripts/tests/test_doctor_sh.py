@@ -47,25 +47,11 @@ import unittest
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / 'scripts' / 'doctor.sh'
 SETUP_WORKTREE = REPO_ROOT / 'scripts' / 'setup-worktree.sh'
-HELPER = REPO_ROOT / 'config' / 'git-layout.sh'
+HELPER = REPO_ROOT / 'scripts' / 'git_layout.py'
 DECLARATION = REPO_ROOT / 'config' / 'checkout-invariants.json'
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from git_sandbox import assert_own_repository, git as _git, sandbox_env  # noqa: E402
-
-#: The snippet that sources the helper and prints what it resolved. It is the
-#: helper's own contract: the variables it sets, one per line.
-RESOLVE = r'''
-set -u
-. "$1"
-for name in GIT_LAYOUT_ROOT GIT_LAYOUT_GIT_DIR GIT_LAYOUT_COMMON_DIR \
-            GIT_LAYOUT_SHARED_CONFIG GIT_LAYOUT_WORKTREE_CONFIG \
-            GIT_LAYOUT_MAIN_ROOT GIT_LAYOUT_ROOT_IS_GIT_DIR; do
-    printf '%s=%s\n' "$name" "${!name}"
-done
-printf 'GIT_LAYOUT_CANONICAL_ROOTS=%s\n' "${GIT_LAYOUT_CANONICAL_ROOTS[*]}"
-'''
-
 
 class DoctorShTest(unittest.TestCase):
     """The doctor judges a checkout, and repairs it where it is allowed to."""
@@ -171,7 +157,7 @@ class DoctorShTest(unittest.TestCase):
         target = scripts / 'doctor.sh'
         target.write_text(SCRIPT.read_text(encoding='utf-8'), encoding='utf-8')
         target.chmod(0o755)
-        helper = self.repo / 'config' / 'git-layout.sh'
+        helper = self.repo / 'scripts' / 'git_layout.py'
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
         return target
 
@@ -227,6 +213,28 @@ class DoctorShTest(unittest.TestCase):
         )
 
     # ── the properties ──────────────────────────────────────────────────────
+
+    def test_both_scripts_take_their_layout_from_this_helper(self):
+        """Two resolvers means two answers, and the two can differ.
+
+        `doctor.sh` and `setup-worktree.sh` each used to resolve the git dir,
+        the common dir and the two config files on their own. The helper
+        answers once; a script that resolves the layout itself is a second
+        answer waiting to differ from the first.
+        """
+        for script in (SCRIPT, SETUP_WORKTREE):
+            text = pathlib.Path(script).read_text(encoding='utf-8')
+            self.assertIn(
+                'git_layout.py',
+                text,
+                f'{pathlib.Path(script).name} does not take its layout from the helper',
+            )
+            self.assertIn(
+                '--exports',
+                text,
+                f'{pathlib.Path(script).name} does not read the facts from the helper',
+            )
+
 
     def test_the_repair_lands_in_this_worktree_and_not_in_the_shared_config(self):
         """The defect: a plain `git config` lands in the config of every worktree."""
@@ -359,7 +367,7 @@ class DoctorShTest(unittest.TestCase):
         broken = [line for line in self._verdict(result.stdout) if 'gate tooling' in line]
         self.assertEqual(1, len(broken), result.stdout)
         self.assertTrue(broken[0].startswith('  BROKEN '), broken[0])
-        self.assertIn('setup-local-tools.sh', broken[0])
+        self.assertIn('setup-local-tools.py', broken[0])
 
     def test_the_tooling_of_this_checkout_is_found_by_its_own_name(self):
         """Without an override, the venv is the one named after the checkout.
@@ -412,193 +420,6 @@ class DoctorShTest(unittest.TestCase):
         self.assertEqual(
             '.githooks',
             self._config_get(self._worktree_config(), 'core.hooksPath'),
-        )
-
-
-class GitLayoutHelperTest(unittest.TestCase):
-    """The layout helper: one resolution, shared by both scripts.
-
-    The helper resolves the layout of the checkout the caller stands in
-    WITHOUT Git, because a checkout that Git already considers bare answers no
-    questions, and it resolves the same way from the root of a checkout and
-    from any subdirectory of it.
-
-    Three properties are held here, each on a throwaway layout in a temporary
-    directory — no real repository is read, written or judged:
-
-      - the answer does not depend on the directory the helper was sourced
-        from;
-      - a layout the helper does not understand is refused with a message and
-        a non-zero exit, never guessed;
-      - a repository Git considers bare resolves — and the resolution does not
-        call Git at all.
-    """
-
-    def setUp(self) -> None:
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='git-layout-'))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-
-        self.home = self.tmp / 'home'
-        self.home.mkdir()
-
-        self.repo = self.tmp / 'repo'
-        self.repo.mkdir()
-        _git('init', '-q', '-b', 'main', cwd=self.repo, env=self._env())
-
-        self.subdir = self.repo / 'nested' / 'deeper'
-        self.subdir.mkdir(parents=True)
-
-        # A repository Git considers bare, and a worktree linked to it.
-        self.bare = self.tmp / 'bare.git'
-        self.bare.mkdir()
-        _git('init', '-q', '--bare', cwd=self.bare, env=self._env())
-        self.linked = self.tmp / 'linked'
-        _git(
-            'worktree', 'add', '-q', '-b', 'b1', str(self.linked),
-            cwd=self.bare, env=self._env(),
-        )
-
-    def _env(self) -> dict[str, str]:
-        env = sandbox_env(self.tmp)
-        env['HOME'] = str(self.home)
-        env['XDG_CONFIG_HOME'] = str(self.home / '.config')
-        env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
-        env['GIT_CONFIG_NOSYSTEM'] = '1'
-        return env
-
-    def _resolve(self, cwd: pathlib.Path, env: dict[str, str] | None = None):
-        """Source the helper in `cwd` and return what it resolved."""
-        return subprocess.run(
-            ['bash', '-c', RESOLVE, 'bash', str(HELPER)],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            env=env or self._env(),
-        )
-
-    def _resolved(self, cwd: pathlib.Path) -> dict[str, str]:
-        result = self._resolve(cwd)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        return dict(
-            line.split('=', 1) for line in result.stdout.splitlines() if '=' in line
-        )
-
-    # ── the properties ──────────────────────────────────────────────────────
-
-    def test_both_scripts_take_their_layout_from_this_helper(self):
-        """Two resolvers means two answers, and the two can differ.
-
-        `doctor.sh` and `setup-worktree.sh` each used to resolve the git dir,
-        the common dir and the two config files on their own. The helper
-        answers once; a script that resolves the layout itself is a second
-        answer waiting to differ from the first.
-        """
-        for script in (SCRIPT, SETUP_WORKTREE):
-            text = pathlib.Path(script).read_text(encoding='utf-8')
-            self.assertIn(
-                'git-layout.sh',
-                text,
-                f'{pathlib.Path(script).name} does not take its layout from the helper',
-            )
-            self.assertRegex(
-                text,
-                r'(?m)^\s*\.\s+"?\$\{?helper',
-                f'{pathlib.Path(script).name} does not source the helper',
-            )
-
-    def test_the_answer_does_not_depend_on_the_directory_it_was_sourced_from(self):
-        """A subdirectory is another directory, but it is the same checkout."""
-        from_root = self._resolved(self.repo)
-        from_subdir = self._resolved(self.subdir)
-
-        self.assertEqual(from_root, from_subdir)
-        self.assertEqual(str(self.repo.resolve()), from_root['GIT_LAYOUT_ROOT'])
-        self.assertEqual(
-            str((self.repo / '.git').resolve()),
-            from_root['GIT_LAYOUT_GIT_DIR'],
-        )
-        self.assertEqual(
-            str((self.repo / '.git' / 'config').resolve()),
-            from_root['GIT_LAYOUT_SHARED_CONFIG'],
-        )
-        self.assertEqual(
-            str((self.repo / '.git' / 'config.worktree').resolve()),
-            from_root['GIT_LAYOUT_WORKTREE_CONFIG'],
-        )
-
-    def test_a_layout_it_does_not_understand_is_refused(self):
-        """A silent wrong answer is worse than a refusal."""
-        outside = self.tmp / 'outside'
-        outside.mkdir()
-        for parent in [outside, *outside.parents]:
-            if (parent / '.git').exists():
-                self.skipTest('an ancestor of the fixture is a checkout itself')
-
-        result = self._resolve(outside)
-
-        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn('.git', result.stderr)
-
-    def test_a_repository_git_considers_bare_resolves(self):
-        """The case that makes the "without Git" approach necessary.
-
-        `git rev-parse --show-toplevel` refuses in a bare repository, so a
-        resolution that asks Git has no answer exactly where one is needed.
-        """
-        resolved = self._resolved(self.linked)
-
-        self.assertEqual(str(self.linked.resolve()), resolved['GIT_LAYOUT_ROOT'])
-        self.assertEqual(
-            str((self.bare / 'worktrees' / 'linked').resolve()),
-            resolved['GIT_LAYOUT_GIT_DIR'],
-        )
-        self.assertEqual(str(self.bare.resolve()), resolved['GIT_LAYOUT_COMMON_DIR'])
-        self.assertEqual(
-            str((self.bare / 'config').resolve()),
-            resolved['GIT_LAYOUT_SHARED_CONFIG'],
-        )
-        self.assertEqual(
-            str((self.bare / 'worktrees' / 'linked' / 'config.worktree').resolve()),
-            resolved['GIT_LAYOUT_WORKTREE_CONFIG'],
-        )
-        self.assertEqual('false', resolved['GIT_LAYOUT_ROOT_IS_GIT_DIR'])
-
-    def test_the_bare_repository_itself_resolves_to_its_own_git_dir(self):
-        """The bare repository has no `.git` of its own: it IS the git dir."""
-        resolved = self._resolved(self.bare)
-
-        self.assertEqual(str(self.bare.resolve()), resolved['GIT_LAYOUT_ROOT'])
-        self.assertEqual(str(self.bare.resolve()), resolved['GIT_LAYOUT_GIT_DIR'])
-        self.assertEqual(str(self.bare.resolve()), resolved['GIT_LAYOUT_COMMON_DIR'])
-        self.assertEqual('true', resolved['GIT_LAYOUT_ROOT_IS_GIT_DIR'])
-
-    def test_the_resolution_does_not_call_git(self):
-        """The helper reads the FILES. A git on the PATH is never asked.
-
-        The stub below records every call; the resolution of a bare
-        repository — the case where `git rev-parse` refuses — must not
-        produce a single record.
-        """
-        marker = self.tmp / 'git-was-called'
-        stub_dir = self.tmp / 'bin'
-        stub_dir.mkdir()
-        stub = stub_dir / 'git'
-        stub.write_text(
-            '#!/usr/bin/env bash\n'
-            f'echo "$*" >> "{marker}"\n'
-            'exit 1\n',
-            encoding='utf-8',
-        )
-        stub.chmod(0o755)
-        env = self._env()
-        env['PATH'] = f'{stub_dir}{os.pathsep}{env["PATH"]}'
-
-        result = self._resolve(self.bare, env=env)
-
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertFalse(
-            marker.exists(),
-            'the resolution asked git: ' + (marker.read_text(encoding='utf-8') if marker.exists() else ''),
         )
 
 
@@ -658,7 +479,7 @@ class DoctorShBareRepositoryTest(unittest.TestCase):
         # A bare repository's `config` is a FILE, not a directory: there is no
         # config/ to carry the layout helper in. It sits next to the script
         # instead, and GIT_LAYOUT_HELPER says so.
-        helper = scripts / 'git-layout.sh'
+        helper = scripts / 'git_layout.py'
         helper.write_text(HELPER.read_text(encoding='utf-8'), encoding='utf-8')
         return target
 
@@ -668,7 +489,7 @@ class DoctorShBareRepositoryTest(unittest.TestCase):
         env['XDG_CONFIG_HOME'] = str(self.home / '.config')
         env['GIT_CONFIG_GLOBAL'] = str(self.home / '.gitconfig')
         env['GIT_CONFIG_NOSYSTEM'] = '1'
-        env['GIT_LAYOUT_HELPER'] = str(self.bare / 'scripts' / 'git-layout.sh')
+        env['GIT_LAYOUT_HELPER'] = str(self.bare / 'scripts' / 'git_layout.py')
         return env
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:

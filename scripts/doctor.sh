@@ -77,7 +77,7 @@
 # config cannot be written by accident. `scripts/setup-worktree.sh` uses the
 # same mechanism for the same reason, and both scripts resolve the git dir,
 # the common dir and the per-worktree config file the same way — through
-# config/git-layout.sh, WITHOUT Git: a bare worktree answers no questions.
+# scripts/git_layout.py, WITHOUT Git: a bare worktree answers no questions.
 #
 # The bare repository ITSELF is never un-bared: a `core.bare = false` in the
 # main entry of a bare repository turns that repository into a non-bare one,
@@ -123,7 +123,7 @@ script_root="$(cd "$script_dir/.." && pwd)"
 
 # ── Where this checkout is ──────────────────────────────────────────────────
 #
-# The layout is resolved by config/git-layout.sh — the same helper
+# The layout is resolved by scripts/git_layout.py — the same helper
 # scripts/setup-worktree.sh uses, so the two cannot drift apart. It resolves
 # WITHOUT Git, because a checkout that Git already considers bare refuses to
 # answer questions, and it resolves the same way from the root of a checkout
@@ -131,23 +131,23 @@ script_root="$(cd "$script_dir/.." && pwd)"
 # doctor was started from.
 #
 # The doctor reports the refusal itself: the helper says on stderr what it
-# did not understand, and the doctor prints it as the broken invariant it is.
+# did not understand and exits non-zero, and the doctor prints it as the
+# broken invariant it is.
 #
 # The helper normally sits next to this script, in the checkout it lives in
-# (config/git-layout.sh). GIT_LAYOUT_HELPER names it when the checkout does
-# not carry it — a checkout whose `config` is a FILE (the bare repository's
-# own main entry), for instance.
-helper="${GIT_LAYOUT_HELPER:-$script_root/config/git-layout.sh}"
+# (scripts/git_layout.py). GIT_LAYOUT_HELPER names it when the checkout does
+# not carry it — a checkout whose `scripts` is not a directory (the bare
+# repository's own main entry), for instance.
+helper="${GIT_LAYOUT_HELPER:-$script_root/scripts/git_layout.py}"
 if [[ ! -f "$helper" ]]; then
     echo "checkout doctor: the layout helper is missing: $helper" >&2
     exit 1
 fi
-GIT_LAYOUT_DEFER=1
-# shellcheck source=../config/git-layout.sh
-. "$helper"
-unset GIT_LAYOUT_DEFER
 
-if ! git_layout_resolve; then
+# The helper prints the facts as shell assignments, and they are read back
+# with eval. Its refusal — a message on stderr and a non-zero exit — is the
+# broken invariant the doctor reports below, so the message stays on stderr.
+if ! layout_exports="$(python3 "$helper" --exports)"; then
     echo "=== checkout doctor: $PWD ==="
     echo ""
     report bad "repository" "no git repository here — the doctor judges a checkout"
@@ -155,6 +155,7 @@ if ! git_layout_resolve; then
     echo "checkout doctor: $problems broken invariant(s) — the lines above say which"
     exit 1
 fi
+eval "$layout_exports"
 
 repo_root="$GIT_LAYOUT_ROOT"
 git_dir="$GIT_LAYOUT_GIT_DIR"
@@ -410,7 +411,7 @@ fi
 gate_venv="${SINGULARITY_TOOLS_VENV:-$HOME/.venvs/singularity-todo-$(basename "$repo_root")}"
 gate_sgate="$gate_venv/bin/sgate"
 if [[ ! -x "$gate_sgate" ]]; then
-    report bad "gate tooling" "this checkout has no gate tooling of its own ($gate_venv) — install it with 'bash scripts/ci/setup-local-tools.sh' and put $gate_venv/bin on PATH"
+    report bad "gate tooling" "this checkout has no gate tooling of its own ($gate_venv) — install it with 'bash scripts/ci/setup-local-tools.py' and put $gate_venv/bin on PATH"
 else
     gate_root="$("$gate_sgate" whereami 2>/dev/null || true)"
     if [[ -z "$gate_root" ]]; then
