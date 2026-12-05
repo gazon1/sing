@@ -308,17 +308,18 @@ attached — it never starts one.
 
 ### 4.5 Paths that provision an AVD without booting it
 
-`scripts/ci/provision-avd.sh`:
+`scripts/ci/provision-avd.py` — the shell version it replaced ran the same three
+commands, in the same order:
 
 ```bash
-sdkmanager "emulator" "platform-tools" "$SYSTEM_IMAGE"                        # :79
+sdkmanager "emulator" "platform-tools" "$SYSTEM_IMAGE"
 avdmanager create avd --force --name "$AVD_NAME" --package "$SYSTEM_IMAGE" \
-          --device "$DEVICE"                                                  # :83-84
-"$emulator_bin" -list-avds | grep -qx "$AVD_NAME"                             # :91-92
+          --device "$DEVICE"
+"$emulator_bin" -list-avds | grep -qx "$AVD_NAME"
 ```
 
-`ANDROID_AVD_HOME` defaults to `$HOME/.android/avd` (`:39`); `GPU_MODE=host` writes
-`hw.gpu.enabled=yes` / `hw.gpu.mode=host` into the AVD's `config.ini` (`:116-133`).
+`ANDROID_AVD_HOME` defaults to `$HOME/.android/avd`; `GPU_MODE=host` writes
+`hw.gpu.enabled=yes` / `hw.gpu.mode=host` into the AVD's `config.ini`.
 Callers: `.github/workflows/_setup-avd.yml:181`, `.github/workflows/e2e.yml:324-331`,
 `.github/workflows/android-device-tests.yml:246-253`,
 `.github/workflows/store-screenshots.yml:151`.

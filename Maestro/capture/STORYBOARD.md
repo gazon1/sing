@@ -169,7 +169,7 @@ device rather than assumed; the reasons behind the device itself are in
 [the device ADR](../../docs/decisions/2026-11-17-the-capture-device-is-a-9-16-avd.md).
 
 **The AVD's own screen has to be 9:16.** The repository's default `pixel_6`
-AVD — the one `scripts/ci/provision-avd.sh` creates — is 1080 × 2400, and Play
+AVD — the one `scripts/ci/provision-avd.py` creates — is 1080 × 2400, and Play
 asks for 9:16 portrait screenshots (a 20:9 screenshot is accepted, but it is
 not the tier the listing is built around). The capture device is provisioned
 with a 9:16 screen instead, and the capture flows must not `wm size` it into
@@ -204,14 +204,14 @@ AVD_NAME=capture_9x16 \
 SYSTEM_IMAGE="system-images;android-36;google_apis_playstore;x86_64" \
 DEVICE=pixel_2 \
 GPU_MODE=host \
-bash scripts/ci/provision-avd.sh
+python3 scripts/ci/provision-avd.py
 
 AVD=capture_9x16 SERIAL=emulator-5554 ensure-emulator
 ```
 
 `GPU_MODE=host` is the capture device's own ask, and it is not the repository's
 GPU policy: the Maestro and instrumentation surfaces launch the emulator with
-their own `-gpu` flags, and `provision-avd.sh` leaves an AVD's GPU settings
+their own `-gpu` flags, and `provision-avd.py` leaves an AVD's GPU settings
 alone unless it is asked to change them. The `pixel_2` profile is written with
 the GPU off, and software rendering is a startup crash on this host, so the
 capture device asks for the host GPU explicitly.
