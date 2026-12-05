@@ -83,6 +83,23 @@ The transaction is a parameter, and there is no way to leave it out.
   after the destination it is meant for (`<destination>.part-<token>`), so a
   leftover of a copy that never finished is identifiable, the same way a
   leftover copy is.
+- Every write lands in a file of its own first, not only the copy
+  of a restore. The bytes of a write land in a scratch file next to the
+  destination - same directory, therefore the same filesystem - and only a
+  write that finished is moved over it. `saveBytes`, `saveFile` and
+  `copyFile` all go through that one path, so a write that dies halfway
+  leaves the file the account had exactly as it was, and a file that was not
+  there is not there at all. The compensation of a restore is not the only
+  thing standing between a failed write and a lost file.
+- The move that lands the write is the platform's own rename:
+  `Files.move(from, to, REPLACE_EXISTING, ATOMIC_MOVE)` on both JVM and
+  Android. The destination is replaced in one step, so a reader never finds
+  it missing in between, and what is there afterwards is the whole of the new
+  file and nothing else.
+- A write that fails is still a failed write for the restore. The attachment
+  is reported as missing and the restore carries on - the policy does not
+  change. What changes is that the file the account had is still there, so
+  the row the account has and the file the account has agree.
 - A cleanup that fails is reported. The copy has already failed, and the
   failure of the copy is the one the caller has to see - but a half file
   that nobody is told about is a half file nobody will ever clean up, so the
@@ -126,6 +143,17 @@ The transaction is a parameter, and there is no way to leave it out.
   the copy is therefore still there when the copy fails - the alternative,
   writing into the destination and hoping, truncates the file the account
   had before the copy has even failed.
+- A write that fails halfway is the one failure that costs the account a
+  file without anybody noticing. A row and a file that disagree is an account
+  the app cannot describe, and the disagreement only shows up when the file
+  is opened - long after the restore that caused it reported success.
+- The rule is one path, not a rule per call site. `saveBytes`, `saveFile`
+  and `copyFile` share the helper, so a write that is added later cannot
+  forget the rule.
+- The atomicity is the platform's, not ours: the move is the platform's own
+  rename. That is also why a JVM test is not the proof of the Android
+  behaviour - the Android side has its own test of the move, and the write
+  path on top of it is the same one.
 - The snapshot belongs inside the transaction because that is where the
   restores are serialized. A snapshot taken outside it describes a file as
   it was before any of the overlapping restores had its say, and the
@@ -159,6 +187,13 @@ The transaction is a parameter, and there is no way to leave it out.
 - A cleanup that fails is in the log, and the file it could not take away is
   still there. The failure of the restore is the one the caller sees; the
   cleanup is the evidence that something is left to clean up by hand.
+- A write that fails halfway costs the account nothing: the file it had is
+  still there, byte for byte, and the half file is taken away. A file that
+  was not there is not there at all, so nothing points at a file that is not
+  whole.
+- The move that lands the write is the platform's own rename on both
+  platforms, and the Android behaviour has its own test
+  (`AndroidFileSystemMoveTest`) - the JVM test is not what proves it.
 - The compensation does not cover the process dying: a restore that is killed
   outright leaves the copies it took on the disk, because no code of the
   restore gets to run. That is a deliberate limit - the copies are named after
@@ -180,17 +215,24 @@ The transaction is a parameter, and there is no way to leave it out.
 - `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/UnitOfWork.kt` —
   the transaction boundary, and its Room implementation.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/attachments/AttachmentStorage.kt` —
-  `localPathFor`, the path a file is written to, and `copyFile` and `moveFile`,
-  the copy and the rename the compensation is made of.
+  `localPathFor`, the path a file is written to, `copyFile` and `moveFile`,
+  the copy and the rename the compensation is made of, and the write that
+  lands in a file of its own first.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/backup/RestoreAttachmentPlan.kt` —
   the files a restore is about to write, and the copies of the ones the
   account already has.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupRestoreRollbackTest.kt` —
-  the rollback of a chain, and the files a failed restore gave back.
+  the rollback of a chain, the files a failed restore gave back, and the
+  restore whose attachment write fails.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/RestoreAttachmentPlanTest.kt` —
   the copies of two restores, the copy that fails halfway, the planning
   that gives its copies back, and the cleanup that fails and is reported.
 - `shared/src/commonTest/kotlin/com/singularity/todo/core/attachments/AttachmentStorageTest.kt` —
-  the copy that fails halfway and the file that was there anyway.
+  the copy that fails halfway, the writes that fail halfway, the write that
+  lands, and the file that was there anyway.
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/files/JvmFileSystemAtomicMoveTest.kt` —
+  the move that lands a write, on the JVM.
+- `shared/src/androidHostTest/kotlin/com/singularity/todo/core/files/AndroidFileSystemMoveTest.kt` —
+  the move that lands a write, on Android: the JVM test is not its proof.
 - `docs/decisions/2026-12-04-a-restore-keeps-a-series-through-the-whole-chain.md` —
   the chain the transaction carries, and what it keeps.

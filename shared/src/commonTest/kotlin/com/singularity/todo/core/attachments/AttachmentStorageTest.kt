@@ -2,9 +2,6 @@
 
 package com.singularity.todo.core.attachments
 
-import co.touchlab.kermit.CommonWriter
-import co.touchlab.kermit.Logger
-import co.touchlab.kermit.loggerConfigInit
 import com.singularity.todo.core.files.ByteSink
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.test.fakes.MapFileSystem
@@ -13,6 +10,7 @@ import org.junit.jupiter.api.Tag
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @Tag("fast")
@@ -104,13 +102,12 @@ class AttachmentStorageTest {
     fun aCopyThatFailsHalfwayLeavesTheFileThatWasThere() =
         runTest {
             val fs = MapFileSystem()
-            val log = Logger(loggerConfigInit(CommonWriter()), "attachment-storage")
             fs.writeBytes("/source.bin", "the bytes of the source".encodeToByteArray())
             fs.writeBytes("/attachments/there.bin", "the bytes that were there".encodeToByteArray())
             val failing = FailingWriteFileSystem(fs) { path -> path.contains(".part-") }
             val storage = AttachmentStorage(failing, "/attachments")
 
-            val copied = storage.copyFile("/source.bin", "/attachments/there.bin", log)
+            val copied = storage.copyFile("/source.bin", "/attachments/there.bin")
 
             assertTrue(copied.isFailure, "the copy must fail: the disk gave up halfway")
             assertEquals(
@@ -122,6 +119,96 @@ class AttachmentStorageTest {
                 listOf("/source.bin", "/attachments/there.bin"),
                 fs.storedFiles().keys.toList(),
                 "the half file of the failed copy is taken away",
+            )
+        }
+
+    /**
+     * A write that fails halfway leaves the file that was there.
+     *
+     * The bytes of a write land in a file of their own first, and only a
+     * write that finished is moved over the destination. A file the account
+     * had is therefore still there, whole, when the write dies in the middle:
+     * the account never ends up with half of the new file where its own file
+     * was.
+     */
+    @Test
+    fun aWriteThatFailsHalfwayLeavesTheFileThatWasThere() =
+        runTest {
+            val fs = MapFileSystem()
+            val bytesThatWereThere = "the bytes that were there".encodeToByteArray()
+            fs.writeBytes("/attachments/task1/att1.dat", bytesThatWereThere)
+            val failing = PartiallyFailingWriteFileSystem(fs) { path -> path.contains(".part-") }
+            val storage = AttachmentStorage(failing, "/attachments")
+
+            val saved =
+                storage.saveBytes("task1", "att1", "the bytes of the new file".encodeToByteArray(), "dat")
+
+            assertTrue(saved.isFailure, "the write must fail: the disk gave up halfway")
+            assertEquals(
+                bytesThatWereThere.toList(),
+                fs.readBytes("/attachments/task1/att1.dat").toList(),
+                "the file that was there is still there, byte for byte: the write did not touch it",
+            )
+            assertEquals(
+                listOf("/attachments/task1/att1.dat"),
+                fs.storedFiles().keys.toList(),
+                "the half file of the failed write is taken away",
+            )
+        }
+
+    /**
+     * A write that fails halfway leaves no file at all.
+     *
+     * A file the account did not have is not left half written either: there
+     * is no file there, so nothing points at a file that is not whole.
+     */
+    @Test
+    fun aWriteThatFailsHalfwayLeavesNoFileBehind() =
+        runTest {
+            val fs = MapFileSystem()
+            val failing = PartiallyFailingWriteFileSystem(fs) { path -> path.contains(".part-") }
+            val storage = AttachmentStorage(failing, "/attachments")
+
+            val saved = storage.saveBytes("task1", "att2", "the bytes of the new file".encodeToByteArray(), "dat")
+
+            assertTrue(saved.isFailure, "the write must fail: the disk gave up halfway")
+            assertFalse(
+                fs.exists("/attachments/task1/att2.dat"),
+                "there is no file where the failed write was: a half file is not a file",
+            )
+            assertEquals(
+                emptyList(),
+                fs.storedFiles().keys.toList(),
+                "the half file of the failed write is taken away",
+            )
+        }
+
+    /**
+     * A write that lands leaves the new bytes and nothing else.
+     *
+     * The file of the write is moved over the destination once it is whole,
+     * so what is at the destination afterwards is the new file - and the file
+     * the write used on the way there is gone.
+     */
+    @Test
+    fun aWriteThatLandsLeavesTheNewBytesAndNoHalfFile() =
+        runTest {
+            val fs = MapFileSystem()
+            val storage = AttachmentStorage(fs, "/attachments")
+            val newBytes = "the bytes of the new file".encodeToByteArray()
+
+            val saved = storage.saveBytes("task1", "att3", newBytes, "dat").getOrThrow()
+
+            assertEquals("/attachments/task1/att3.dat", saved)
+            assertEquals(
+                newBytes.toList(),
+                fs.readBytes(saved).toList(),
+                "the file that was written holds the new bytes",
+            )
+            assertEquals(
+                listOf("/attachments/task1/att3.dat"),
+                fs.storedFiles().keys.toList(),
+                "the file the write used on the way there is gone",
             )
         }
 
@@ -153,6 +240,29 @@ class AttachmentStorageTest {
 
                 override fun close() = sink.close()
             }
+        }
+    }
+
+    /**
+     * A file system whose whole-file writes die halfway.
+     *
+     * The write puts a few bytes on the disk and then gives up - the shape of
+     * a disk that runs out of room in the middle of a file.
+     */
+    private class PartiallyFailingWriteFileSystem(
+        private val delegate: FileSystem,
+        private val failsOn: (String) -> Boolean,
+    ) : FileSystem by delegate {
+        override suspend fun writeBytes(
+            path: String,
+            data: ByteArray,
+        ) {
+            if (!failsOn(path)) {
+                delegate.writeBytes(path, data)
+                return
+            }
+            delegate.writeBytes(path, data.copyOf(minOf(3, data.size)))
+            throw IOException("the disk gave up on " + path)
         }
     }
 }

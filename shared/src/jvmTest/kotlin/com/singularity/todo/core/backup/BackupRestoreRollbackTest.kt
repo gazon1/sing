@@ -28,6 +28,7 @@ import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import java.io.File
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -417,6 +418,84 @@ class BackupRestoreRollbackTest {
             )
         }
 
+    /**
+     * A restore whose attachment write fails leaves the account's file and
+     * row as they were.
+     *
+     * The account had a file for this attachment, and the archive carries
+     * another one under the same name. The write of the archive's bytes dies
+     * halfway - and a write that dies halfway may not take the account's
+     * file with it: the file the account had is still there, whole, and the
+     * row that points at it still points at it.
+     *
+     * The restore itself carries on: the attachment that could not be written
+     * is reported as missing, and the rest of the archive lands.
+     */
+    @Test
+    fun `a restore whose attachment write fails leaves the account's file and row as they were`() =
+        runTest {
+            val accountBytes = "the bytes the account had".encodeToByteArray()
+            val accountPath =
+                attachmentStorage
+                    .saveBytes("task-1", "attachment-1", accountBytes, "")
+                    .getOrThrow()
+            db.attachmentDao().upsert(
+                AttachmentEntity(
+                    id = "attachment-1",
+                    taskId = "task-1",
+                    userId = owner.value,
+                    type = "file",
+                    localPath = accountPath,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+            val source = File(fixture.directory(), "attachment-1.dat")
+            source.writeBytes("the bytes of the archive".encodeToByteArray())
+
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        attachments = listOf(attachmentRow()),
+                    ),
+                    "base.zip",
+                    attachments = listOf("attachment-1.dat" to source.absolutePath),
+                )
+
+            val restored =
+                importer(
+                    storage = AttachmentStorage(PartiallyFailingWriteFileSystem(fs), attachmentDir),
+                ).import(
+                    ImportOptions(
+                        sourcePath = base,
+                        targetUserId = owner,
+                    ),
+                )
+
+            assertTrue(restored.isSuccess, "the restore carries on: ${restored.exceptionOrNull()}")
+            assertEquals(
+                listOf("attachment-1"),
+                restored.getOrThrow().missingAttachmentIds,
+                "the attachment that could not be written is reported as missing",
+            )
+            assertEquals(
+                accountBytes.toList(),
+                fs.readBytes(accountPath).toList(),
+                "the file the account had is still there, byte for byte: the failed write did not touch it",
+            )
+            val row =
+                db
+                    .attachmentDao()
+                    .listAllForUser(owner.value)
+                    .single()
+            assertEquals(
+                accountPath,
+                row.localPath,
+                "the row the account had still points at the file that is there",
+            )
+        }
+
     /** A task row of the archive. */
     private fun taskRow(
         id: String,
@@ -595,6 +674,29 @@ class BackupRestoreRollbackTest {
         override fun openWrite(path: String): ByteSink {
             if (path.contains(".restore")) events += "copy"
             return delegate.openWrite(path)
+        }
+    }
+
+    /**
+     * A file system whose whole-file writes die halfway.
+     *
+     * The write puts a few bytes on the disk and then gives up - the shape of
+     * a disk that runs out of room in the middle of a file. Only the writes
+     * of a file that is written under a name of its own fail: the copy of the
+     * account's file is taken in pieces, and that copy has to work for the
+     * restore to reach the write at all.
+     */
+    private class PartiallyFailingWriteFileSystem(private val delegate: FileSystem) : FileSystem by delegate {
+        override suspend fun writeBytes(
+            path: String,
+            data: ByteArray,
+        ) {
+            if (!path.contains(".part-")) {
+                delegate.writeBytes(path, data)
+                return
+            }
+            delegate.writeBytes(path, data.copyOf(minOf(3, data.size)))
+            throw IOException("the disk gave up on " + path)
         }
     }
 

@@ -123,7 +123,7 @@ internal suspend fun planRestoreFiles(
             val ext = att.mimeType?.substringAfterLast('/') ?: ""
             val finalPath = storage.localPathFor(att.taskId, att.id, ext)
             if (files.none { it.finalPath == finalPath }) {
-                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token, log)
+                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token)
                 val failure = copy.exceptionOrNull()
                 if (failure != null) {
                     throw failure
@@ -156,13 +156,12 @@ private suspend fun copyOfTheAccountFile(
     ext: String,
     finalPath: String,
     token: String,
-    log: Logger,
 ): Result<String?> =
     if (!storage.fileExists(finalPath)) {
         Result.success(null)
     } else {
         val path = storage.restoreBackupPathFor(taskId, id, ext, token)
-        storage.copyFile(finalPath, path, log).map { copied -> if (copied) path else null }
+        storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
     }
 
 /**

@@ -13,13 +13,27 @@ import kotlinx.coroutines.withContext
  * Files are laid out at `$dir/$taskId/$id.$ext`. Directories are created
  * automatically on first write. Checksums use SHA-256.
  *
+ * **Every write lands in a file of its own first.** The bytes are written to a
+ * scratch file next to the destination and are moved over it only when they
+ * are all there. A write that dies halfway therefore leaves the destination
+ * exactly as it was: a file the account had is never replaced by half a file,
+ * and a file that was not there is not there at all.
+ *
  * **Thread safety**: implementations must be safe for concurrent use from
  * multiple coroutines (all existing implementations are).
  */
-class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
+class AttachmentStorage(
+    private val fs: FileSystem,
+    private val dir: String,
+    private val log: Logger = Logger.withTag("AttachmentStorage"),
+) {
     /**
      * Copies a file from `sourcePath` into attachment storage.
      * Returns the absolute local path on success.
+     *
+     * The copy lands in a scratch file of its own and is moved over the
+     * destination only when it is whole: a file that was there before the
+     * copy is still there, whole, when the copy fails halfway.
      */
     suspend fun saveFile(
         taskId: String,
@@ -30,19 +44,7 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
         runCatchingCancellable {
             val target = AttachmentDomain.buildLocalPath(dir, taskId, id, ext)
             fs.ensureDir("$dir/$taskId")
-            val source = fs.openRead(sourcePath)
-            val sink = fs.openWrite(target)
-            try {
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val read = source.read(buffer, 0, buffer.size)
-                    if (read < 0) break
-                    sink.write(buffer, 0, read)
-                }
-            } finally {
-                source.close()
-                sink.close()
-            }
+            writeAtomically(target) { scratch -> copyInPieces(sourcePath, scratch) }
             target
         }
 
@@ -98,28 +100,12 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
     suspend fun copyFile(
         from: String,
         to: String,
-        log: Logger,
-    ): Result<Boolean> {
-        val scratch = "$to.part-${nextId()}"
-        var landed = false
-        try {
-            val copied =
-                runCatchingCancellable {
-                    if (!fs.exists(from)) return@runCatchingCancellable false
-                    val parent = to.substringBeforeLast('/', "")
-                    if (parent.isNotEmpty()) fs.ensureDir(parent)
-                    copyInPieces(from, scratch)
-                    fs.move(scratch, to)
-                    true
-                }
-            landed = copied.isSuccess
-            return copied
-        } finally {
-            if (!landed) {
-                discardPartialCopy(scratch, log)
-            }
+    ): Result<Boolean> =
+        runCatchingCancellable {
+            if (!fs.exists(from)) return@runCatchingCancellable false
+            writeAtomically(to) { scratch -> copyInPieces(from, scratch) }
+            true
         }
-    }
 
     /** The copy itself: the bytes of [from], written to [to] in pieces. */
     private fun copyInPieces(
@@ -142,34 +128,65 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
     }
 
     /**
-     * Takes away the half file a failed copy left behind.
+     * Writes a file in two steps: into a file of its own, then over the
+     * destination.
      *
-     * A copy that fails halfway leaves half a file on the disk, and half a
-     * file is not a file anybody can use - it is a fragment of the account
-     * that nothing points at and nothing will clean up.
+     * The bytes land in a scratch file next to the destination - same
+     * directory, therefore the same filesystem - and are moved over it only
+     * when they are all there. The move is the platform's own rename, so the
+     * destination is replaced in one step: a reader never finds it missing in
+     * between, and what is there afterwards is the whole of the new file and
+     * nothing else.
      *
-     * Only the scratch file of the copy is taken away. The destination is
-     * left alone: it is replaced by the move of a copy that finished, so
-     * the file the account had is never the file the copy half wrote.
+     * A write that fails halfway leaves the destination as it was. The half
+     * file is a scratch file, and it is taken away when the write fails - a
+     * fragment of the account that nothing points at and nothing will clean
+     * up is not something a failed write may leave behind.
      *
-     * A cleanup that fails is reported and not thrown: the copy has already
-     * failed, and the failure of the copy is the one the caller has to see.
+     * A cleanup that fails is reported and not thrown: the write has already
+     * failed, and the failure of the write is the one the caller has to see.
      */
-    private suspend fun discardPartialCopy(
-        path: String,
-        log: Logger,
+    private suspend fun writeAtomically(
+        target: String,
+        write: suspend (String) -> Unit,
     ) {
+        val parent = target.substringBeforeLast('/', "")
+        if (parent.isNotEmpty()) fs.ensureDir(parent)
+        val scratch = "$target.part-${nextId()}"
+        var landed = false
+        try {
+            write(scratch)
+            fs.move(scratch, target)
+            landed = true
+        } finally {
+            if (!landed) {
+                discardPartialWrite(scratch)
+            }
+        }
+    }
+
+    /**
+     * Takes away the half file a failed write left behind.
+     *
+     * Only the scratch file of the write is taken away. The destination is
+     * left alone: it is replaced by the move of a write that finished, so
+     * the file the account had is never the file the write half wrote.
+     *
+     * A cleanup that fails is reported and not thrown: the write has already
+     * failed, and the failure of the write is the one the caller has to see.
+     */
+    private suspend fun discardPartialWrite(path: String) {
         withContext(NonCancellable) {
             runCatchingCancellable {
                 if (!fs.exists(path)) {
-                    log.d { "The half file of the failed copy at $path was not there to take away" }
+                    log.d { "The half file of the failed write at $path was not there to take away" }
                     return@runCatchingCancellable
                 }
                 if (!fs.delete(path)) {
-                    log.w { "The half file of the failed copy at $path could not be taken away" }
+                    log.w { "The half file of the failed write at $path could not be taken away" }
                 }
             }.onFailure { error ->
-                log.w(error) { "The half file of the failed copy at $path was not taken away" }
+                log.w(error) { "The half file of the failed write at $path was not taken away" }
             }
         }
     }
@@ -192,6 +209,12 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
     /**
      * Saves raw bytes directly into attachment storage.
      * Returns the absolute local path on success.
+     *
+     * The bytes land in a scratch file next to the destination and are moved
+     * over it only when they are all there. A write that dies halfway
+     * therefore leaves the file the account had exactly as it was - a restore
+     * that fails to write an attachment does not take the account's file with
+     * it.
      */
     suspend fun saveBytes(
         taskId: String,
@@ -202,7 +225,7 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
         runCatchingCancellable {
             val target = AttachmentDomain.buildLocalPath(dir, taskId, id, ext)
             fs.ensureDir("$dir/$taskId")
-            fs.writeBytes(target, data)
+            writeAtomically(target) { scratch -> fs.writeBytes(scratch, data) }
             target
         }
 

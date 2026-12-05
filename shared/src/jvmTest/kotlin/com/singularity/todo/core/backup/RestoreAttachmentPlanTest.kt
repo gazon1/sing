@@ -151,7 +151,7 @@ class RestoreAttachmentPlanTest {
             val failure =
                 assertFailsWith<IOException> {
                     planRestoreFiles(
-                        AttachmentStorage(refusing, "/attachments"),
+                        AttachmentStorage(refusing, "/attachments", Logger(loggerConfigInit(writer), "restore-plan")),
                         payload("attachment-1"),
                         bytesOf("attachment-1"),
                         Logger(loggerConfigInit(writer), "restore-plan"),
