@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+from dataclasses import dataclass
 
 # `scripts/src` on sys.path, and it has to be there *before* the first import
 # that uses it: this gate must resolve `source_roots` against *this* checkout,
@@ -61,9 +62,229 @@ import click  # noqa: E402
 
 import source_roots  # noqa: E402
 
+
+# ---------------------------------------------------------------------------
+# The model of the build
+# ---------------------------------------------------------------------------
+#
+# What Gradle reports: the modules of the build, the source sets of each,
+# the directories those source sets are compiled from, and which of them
+# hold production code. The judge reads it and compares it with the
+# inventory; nothing else in the repository needs to know what a Gradle
+# model is.
+#: Where the Gradle task writes the model of the build.
+MODEL_FILE = 'build/source-roots/model.tsv'
+
+#: What the model says about a module that has no source sets of its own.
+NO_SOURCE_SET = '-'
+
+#: What the model says about a source set that declares no directory.
+NO_DIRECTORY = '-'
+
+
+@dataclass(frozen=True)
+class BuildSourceSet:
+    """What the build says about one source set of one module."""
+
+    name: str
+    production: bool
+    directories: tuple[str, ...] = ()
+
+    def existing(self, root: pathlib.Path) -> tuple[str, ...]:
+        """The declared directories that are there in this checkout.
+
+        A source set the build DECLARES is not a source set that holds code:
+        `:mvi` declares `androidMain`, and the directory is not there, so
+        there is no code to map. The build says where the code would be; the
+        checkout says whether it is.
+        """
+        return tuple(
+            directory
+            for directory in self.directories
+            if (root / directory).is_dir()
+        )
+
+    def has_code(self, root: pathlib.Path) -> bool:
+        """Does this source set hold code in this checkout?"""
+        return bool(self.existing(root))
+
+
+@dataclass(frozen=True)
+class BuildModule:
+    """What the build says about one module."""
+
+    path: str
+    directory: str
+    source_sets: tuple[BuildSourceSet, ...] = ()
+
+    def source_set(self, name: str) -> BuildSourceSet | None:
+        """The source set of that name, or None when the build has no such one."""
+        for source_set in self.source_sets:
+            if source_set.name == name:
+                return source_set
+        return None
+
+    def production_source_sets(self) -> tuple[BuildSourceSet, ...]:
+        """The source sets the build compiles into production code."""
+        return tuple(
+            source_set for source_set in self.source_sets if source_set.production
+        )
+
+
+@dataclass(frozen=True)
+class BuildModel:
+    """The modules of the build, and the source sets of each."""
+
+    modules: tuple[BuildModule, ...] = ()
+
+    def module(self, path: str) -> BuildModule | None:
+        """The module of that path, or None when the build has no such module."""
+        for module in self.modules:
+            if module.path == path:
+                return module
+        return None
+
+
+def read_model(path: pathlib.Path) -> BuildModel:
+    """The model the build reported, and the problems it has.
+
+    The model is written by the Gradle task `writeSourceRootsModel`, so a
+    broken model is a broken build script. It is read with the same
+    strictness as the inventory: every problem is reported, not only the
+    first one.
+
+    The model names the source sets, the directories they are compiled from,
+    and whether the build calls them production: those are the BUILD's facts,
+    and the judge does not guess them. A source set the build declares but
+    that holds no code in this checkout is not a hole in the inventory —
+    there is nothing to map — and the judge says so instead of passing over
+    it in silence.
+
+    One line per source set:
+
+        :shared<TAB>shared<TAB>commonMain<TAB>yes<TAB>shared/src/commonMain/kotlin
+
+    The fields are the module, the directory of the module, the source set,
+    the production flag, and the directories of the source set, comma
+    separated. A module with no source sets of its own is a line with `-` in
+    the source set field — it is a module of the build, and the inventory has
+    to say whether it maps it or excludes it.
+    """
+    problems: list[str] = []
+    directories_of: dict[str, str] = {}
+    source_sets: dict[str, dict[str, BuildSourceSet]] = {}
+    sentinel_modules: set[str] = set()
+    seen: dict[tuple[str, str], int] = {}
+
+    for number, raw in source_roots.data_lines(path):
+        fields = raw.split('\t')
+        if len(fields) != 5:
+            problems.append(
+                f'line {number}: expected 5 tab-separated fields '
+                f'(module, directory, source set, production, directories), got {len(fields)}',
+            )
+            continue
+        module, directory, source_set, production, directories = (
+            field.strip() for field in fields
+        )
+        if not module:
+            problems.append(f'line {number}: the module is empty')
+            continue
+        if module != ':' and not source_roots.is_module(module):
+            problems.append(
+                f'line {number}: the module must be a Gradle path like `:shared`, got `{module}`',
+            )
+            continue
+        if not directory:
+            problems.append(f'line {number}: {module} names no directory')
+            continue
+        directory_problems = source_roots.path_problems(directory)
+        if directory_problems:
+            problems.extend(
+                f'line {number}: {module} names the directory `{directory}`: {problem}'
+                for problem in directory_problems
+            )
+            continue
+        known_directory = directories_of.setdefault(module, directory)
+        if known_directory != directory:
+            problems.append(
+                f'line {number}: {module} is declared with the directory `{directory}` '
+                f'and with `{known_directory}` — a module has one directory',
+            )
+            continue
+        source_sets.setdefault(module, {})
+        if source_set == NO_SOURCE_SET:
+            if production != NO_SOURCE_SET:
+                problems.append(
+                    f'line {number}: {module} has no source set, so it has no production flag either',
+                )
+            if directories != NO_SOURCE_SET:
+                problems.append(
+                    f'line {number}: {module} has no source set, so it has no directory either',
+                )
+            sentinel_modules.add(module)
+            continue
+        if not source_set:
+            problems.append(f'line {number}: {module} names no source set')
+            continue
+        if production not in ('yes', 'no'):
+            problems.append(
+                f'line {number}: the production flag of {module} / {source_set} '
+                f'must be `yes` or `no`, got `{production}`',
+            )
+            continue
+        if directories == NO_DIRECTORY:
+            listed: tuple[str, ...] = ()
+        else:
+            parts = directories.split(',')
+            listed = tuple(part for part in parts if part)
+            if len(listed) != len(parts):
+                problems.append(
+                    f'line {number}: {module} / {source_set} names an empty directory',
+                )
+                continue
+            for directory_of_set in listed:
+                problems.extend(
+                    f'line {number}: {module} / {source_set} names the directory '
+                    f'`{directory_of_set}`: {problem}'
+                    for problem in source_roots.path_problems(directory_of_set)
+                )
+        key = (module, source_set)
+        if key in seen:
+            problems.append(
+                f'line {number}: {module} / {source_set} is declared twice (line {seen[key]})',
+            )
+            continue
+        seen[key] = number
+        source_sets[module][source_set] = BuildSourceSet(
+            name=source_set,
+            production=production == 'yes',
+            directories=listed,
+        )
+
+    for module in sorted(sentinel_modules):
+        if source_sets.get(module):
+            problems.append(
+                f'{module} is declared both with source sets and with a row without one',
+            )
+
+    if problems:
+        raise source_roots.InventoryError(problems)
+
+    return BuildModel(tuple(
+        BuildModule(
+            path=module,
+            directory=directories_of[module],
+            source_sets=tuple(
+                source_sets[module][name] for name in sorted(source_sets[module])
+            ),
+        )
+        for module in sorted(source_sets)
+    ))
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-DEFAULT_MODEL = ROOT / source_roots.MODEL_FILE
+DEFAULT_MODEL = ROOT / MODEL_FILE
 
 CLEAN = 0
 FINDINGS = 1
@@ -129,7 +350,7 @@ def _inside(root_path: str, directory: str) -> bool:
 
 
 def _foreign_directories(
-    module: source_roots.BuildModule,
+    module: BuildModule,
     source_set: str,
     root_path: str,
     root: pathlib.Path,
@@ -151,7 +372,7 @@ def _foreign_directories(
 
 
 def _nested_directories(
-    module: source_roots.BuildModule,
+    module: BuildModule,
     source_set: str,
     root_path: str,
     root: pathlib.Path,
@@ -175,7 +396,7 @@ def _nested_directories(
 
 def compare(
     inventory: source_roots.Inventory,
-    model: source_roots.BuildModel,
+    model: BuildModel,
     root: pathlib.Path,
 ) -> Report:
     """The inventory against the build: what is missing, stale, or invalid."""
@@ -321,7 +542,7 @@ def cli(ctx: click.Context, model_path: pathlib.Path, quiet: bool) -> None:
         raise ctx.exit(UNREADABLE)
 
     try:
-        model = source_roots.read_model(model_path)
+        model = read_model(model_path)
     except source_roots.InventoryError as error:
         click.echo('The build model cannot be read:', err=True)
         for problem in error.problems:

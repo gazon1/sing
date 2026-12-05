@@ -103,6 +103,28 @@ source sets are compiled from, and which of them hold production code.
   and the directories the build compiles it from. A module with no source
   sets of its own is a line too — it is a module of the build, and the
   inventory has to say whether it maps it or excludes it.
+- **The collector is a small reader of existing APIs, in three stages.**
+  `build.gradle.kts` collects the facts from the Kotlin and the Android
+  extensions (COLLECT), serializes the rows into the report (SERIALIZE), and
+  the judge compares the report with the inventory (JUDGE). Nothing there is
+  a framework of its own: no task graph of its own, no convention plugin, no
+  rules — the collector asks KGP and AGP what they already know. It stays in
+  the root build script because `build-logic/` is NOT wired into this build
+  yet ("Not yet wired into the main build", in its own README): a second
+  build for one task would be a bigger change than the task, and a convention
+  plugin for a single task is the same mistake in a smaller package. If the
+  collector grows again it becomes a small build-logic component — not
+  before.
+- **A fact the collector cannot name is reported where it is found.** The
+  model lists the directories of a source set comma-separated, so a directory
+  with a comma cannot be NAMED by the model. The collector refuses such a
+  directory while it collects — at `gradle.projectsEvaluated`, where the fact
+  is found — and the build fails with the directory named, instead of writing
+  a model that cannot be read back.
+- **The simplification was measured, not asserted.** The three-stage
+  collector writes a model that is BYTE-IDENTICAL to the model of the
+  one-stage version it replaced: same sha256, same 69 rows. The facts the
+  build reports did not change — only the code that reports them.
 - **Production-ness comes from the build.** A Kotlin source set holds
   production code when it belongs to the compilation the build calls `main` —
   for a multiplatform module that is the whole platform chain
@@ -141,17 +163,23 @@ source sets are compiled from, and which of them hold production code.
   and says what is missing, stale or invalid. The judge has its own tests
   (`scripts/tests/test_check_source_roots.py`), because a rule inside a
   `doLast` block cannot be tested without breaking the build on purpose.
-- **The split of the facts.** The loader owns what the FILE says (format,
-  duplicates, existence, path shape); the judge owns what the BUILD says
-  (which module a root belongs to, a module nobody mapped, a production
-  source set nobody wrote down, a root that does not hold the code the build
-  compiles, a module that no longer exists). Python does not parse the
-  Gradle configuration: the model comes from the build, as a file.
+- **The split of the facts — three responsibilities, three files.**
+  `scripts/src/source_roots.py` is the MANIFEST and its structure: the format
+  of a line, the shape of a path, the module directory, the trees of the
+  selector. `scripts/check-source-roots.py` is the COMPARISON: it parses the
+  model of the build and owns what the BUILD says (which module a root
+  belongs to, a module nobody mapped, a production source set nobody wrote
+  down, a root that does not hold the code the build compiles, a module that
+  no longer exists). `scripts/test-impact-map.py` is the SELECTION: the
+  algorithm that maps a changed path onto the test classes it may have
+  broken. The loader owns what the FILE says (format, duplicates, existence,
+  path shape). Python does not parse the Gradle configuration: the model
+  comes from the build, as a file.
 - **The model is collected after every build script has run.** A source set
   can be created by another module's script (`jvmDev` is), so the model is
   read at `gradle.projectsEvaluated`, and the task action only writes what
-  it was given — the rows travel to the task as serializable properties, and
-  the action touches no `Project`. **The collection point stays**, and the
+  it was given — the serialized model travels to the task as a serializable
+  property, and the action touches no `Project`. **The collection point stays**, and the
   evidence is measured, not asserted:
 
   * `gradle.projectsEvaluated` is a CONFIGURATION-time hook. The hooks the
@@ -261,7 +289,9 @@ at all.
   rule, the `SourceScan` tables, the Gradle test-task properties, the CI
   path routing — are NOT replaced by this file and are NOT checked against
   it: each of them is its own concern, and #3285 owns them. "One inventory"
-  here means one inventory FOR THE SELECTOR.
+  here means one inventory FOR THE SELECTOR. The pull request of this work
+  finishes #3371 and nothing else: a wider centralization would grow the
+  regression surface past what one change can be checked against.
 - #3285 owns the canonical inventory. It extends these files (or replaces them
   with the Gradle project model) and decides which of the unmapped modules
   join.
@@ -276,8 +306,9 @@ at all.
 - Issue #3286 — the decision to keep the custom selector
 - `docs/decisions/2026-12-04-affected-test-selection-stays-custom.md`
 - `scripts/test-impact-map.py` — the selector
-- `scripts/src/source_roots.py` — the rules both readers share
-- `scripts/check-source-roots.py` — the judge
+- `scripts/src/source_roots.py` — the manifest and its structure
+- `scripts/check-source-roots.py` — the model of the build and the judge
+- `build.gradle.kts` — the collector that writes the model
 - `config/source-roots.tsv` — the inventory
 - `config/source-roots-excluded.tsv` — the modules the selector does not map
 - `scripts/tests/test_test_impact_map.py` — the tests of the selector

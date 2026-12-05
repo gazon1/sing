@@ -12,6 +12,7 @@ to get it: `./gw writeSourceRootsModel`. The CI job that runs the gate runs
 them right after it, with the model at hand.
 """
 
+import importlib.util
 import pathlib
 import sys
 import unittest
@@ -23,17 +24,32 @@ if str(SCRIPTS / 'src') not in sys.path:
 import source_roots  # noqa: E402
 
 ROOT = SCRIPTS.parent
-MODEL_PATH = ROOT / source_roots.MODEL_FILE
 
 
-def _model() -> source_roots.BuildModel:
+def _judge():
+    """The judge, as a module: it is the one that reads the model."""
+    script = SCRIPTS / 'check-source-roots.py'
+    spec = importlib.util.spec_from_file_location('check_source_roots', script)
+    module = importlib.util.module_from_spec(spec)
+    # The dataclasses of the model look their own module up in
+    # sys.modules, so it has to be there before the code runs.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+JUDGE = _judge()
+MODEL_PATH = ROOT / JUDGE.MODEL_FILE
+
+
+def _model() -> JUDGE.BuildModel:
     """The model of the build, or the reason the test cannot run."""
     if not MODEL_PATH.is_file():
         raise unittest.SkipTest(
-            f'no model of the build — `./gw writeSourceRootsModel` writes '
-            f'{source_roots.MODEL_FILE}',
+            f'no model of the build `./gw writeSourceRootsModel` writes '
+            f'{JUDGE.MODEL_FILE}',
         )
-    return source_roots.read_model(MODEL_PATH)
+    return JUDGE.read_model(MODEL_PATH)
 
 
 class BuildModelTest(unittest.TestCase):
@@ -44,7 +60,7 @@ class BuildModelTest(unittest.TestCase):
         self.inventory = source_roots.load(ROOT)
         self.known = {root.key for root in self.inventory.roots}
 
-    def _source_set(self, module: str, name: str) -> source_roots.BuildSourceSet:
+    def _source_set(self, module: str, name: str) -> JUDGE.BuildSourceSet:
         """The source set of that module, or a failure that says why."""
         build_module = self.model.module(module)
         self.assertIsNotNone(build_module, f'the build has no module {module}')
