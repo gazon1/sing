@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.domain
 
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec.RecurrenceBase
@@ -251,4 +252,58 @@ class UpdateTaskSeriesUseCaseTest {
                 "and it stays closed — history is not re-derived",
             )
         }
+
+    // ─── A failed re-plan takes the rule write with it ──────────────────────
+
+    @Test
+    fun `a failed re-plan leaves the rule unchanged`() =
+        runTest {
+            // The re-plan runs inside the write that carries the rule. When it
+            // fails, the rule must not be left behind on its own: a series that
+            // carries the new rule and the window of the old one says two things
+            // about one job, and both writes would report success.
+            val repo = repoFor(alice)
+            repo.seed(
+                recurring(member("s1", dueDate = LocalDate(2026, 10, 5))),
+                recurring(member("s2", dueDate = LocalDate(2026, 10, 12))),
+            )
+            val monthly = RecurrenceSpec.Monthly(RecurrenceBase.FROM_DUE, 5)
+            val useCase =
+                UpdateTaskSeriesUseCase(
+                    repo,
+                    MaterializeRecurringSeriesUseCase(repo, FailingUnitOfWork(), FakeClock(fixedInstant)),
+                    FakeClock(fixedInstant),
+                )
+
+            val result =
+                useCase.updateTaskOrSeries(TaskId("s1"), spreadToSeries = true) { it.copy(recurrence = monthly) }
+            advanceUntilIdle()
+
+            assertTrue(result.isFailure, "the re-plan failed, so the write failed")
+            assertTrue(
+                result.exceptionOrNull()?.message?.contains("commit of the plan") == true,
+                "the failure is the materialisation's own, not the write's",
+            )
+            val stored = repo.observeSeries(seriesId).first()
+            assertEquals(2, stored.size, "the failed re-plan left no occurrence behind")
+            assertTrue(
+                stored.all { it.recurrence == weekly },
+                "the rule write is rolled back with the re-plan that failed",
+            )
+        }
+}
+
+/**
+ * A unit of work whose write fails at the end — the plan's rows are written and
+ * the commit fails, the way a disk that fills up fails after the write.
+ *
+ * The failure comes after the block rather than before it, so the plan really
+ * is written and really is rolled back: a write that refuses before it starts
+ * would prove nothing about the rollback.
+ */
+private class FailingUnitOfWork : UnitOfWork {
+    override suspend fun <R> write(block: suspend () -> R): R {
+        block()
+        throw IllegalStateException("The commit of the plan fails")
+    }
 }

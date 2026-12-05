@@ -219,9 +219,10 @@ internal class FakeTaskSeriesWrites(
         writeBoundary.write {
             val uid = currentUserId()
             val members = members(seriesId)
-            if (members.isEmpty()) {
-                throw IllegalStateException("Series $seriesId has no members")
-            }
+            // The same refusal production makes, from the same rule: a series that
+            // has no members is not there, and an archive that reported success
+            // for it would tell the undo to restore nothing.
+            TaskSeriesDecisions.requireSeriesNotEmpty(seriesId, members)
             // One timestamp for the whole batch, as `TaskRepository.archiveSeries`
             // reads it once: the members went away together, and an undo restores
             // them as one action.
@@ -256,30 +257,17 @@ internal class FakeTaskSeriesWrites(
                     ?: throw AppError.NotFound("Task $taskId not found", code = "task.not_found")
             val seriesMembers = task.seriesId?.let { members(it) }.orEmpty()
             val rows = decide(task, seriesMembers)
-            // The same bound production puts on the decision: the answer has to
-            // include the addressed task and to stay inside its series. A fake
-            // that accepts what production refuses cannot fail the test that
-            // production would fail.
-            require(rows.any { it.id == task.id }) {
-                "The decision does not include the task it is about: ${task.id}"
-            }
-            val ids = rows.map { it.id }
-            require(ids.distinct().size == ids.size) {
-                "The decision writes a row twice: $ids"
-            }
-            val reachable = seriesMembers.mapTo(mutableSetOf()) { it.id }.apply { add(task.id) }
-            require(rows.all { it.id in reachable }) {
-                "The decision reaches rows outside the series of ${task.id}: ${rows.map { it.id }}"
-            }
-            // The membership of the addressed row is the repository's to decide:
-            // a decision that changes it is refused, the way production refuses
-            // it. A fake that accepts what production refuses cannot fail the
-            // test that production would fail.
-            val addressed = rows.first { it.id == task.id }
-            require(addressed.seriesId == task.seriesId) {
-                "The decision changes the series of ${task.id}: " +
-                    "${task.seriesId} -> ${addressed.seriesId}"
-            }
+            // The same bound production puts on the decision, and the same rule:
+            // the answer has to include the addressed task, to stay inside its
+            // series, and to leave the membership alone. A fake that accepts what
+            // production refuses cannot fail the test that production would fail,
+            // so the rule itself is not written twice — the fake calls the same
+            // function the production writer calls.
+            TaskSeriesDecisions.requireTaskOrSeriesDecision(
+                task = task,
+                members = seriesMembers,
+                rows = rows,
+            )
             // The canonical source is chosen from the *whole* series as it stands
             // after this write, not from the decision's subset — an occurrence-only
             // edit answers with one row, and taking that row as the source would

@@ -209,6 +209,82 @@ object TaskSeriesDecisions {
     }
 
     /**
+     * The rules a task-and-series decision may not break.
+     *
+     * A decision is the caller's answer to "what rows does this write touch",
+     * and the write is the repository's. The answer is bound, because an answer
+     * that is not bound is a write that reports success and changed something
+     * else:
+     *
+     * * the answer names the row the caller addressed. An answer that leaves
+     *   it out is a write of something else — the task the user edited is
+     *   still there, unchanged, and the screen was told it changed;
+     * * no row is named twice. A row written twice is a row the decision
+     *   cannot describe once: the last write wins and the patches go out
+     *   twice;
+     * * every row the answer names is the addressed row or a member of its
+     *   series. A row from somewhere else is a write the caller never looked
+     *   at;
+     * * the addressed row does not change its series. The membership of a
+     *   series is the repository's to decide — the row was read inside the
+     *   transaction, and the series it belongs to is the one it belongs to
+     *   now. A row leaves its series through the detach and joins one
+     *   through the adoption, not through an answer to a write.
+     *
+     * The rule is here, in one place, because two writers answer it: the
+     * production repository and the fake the tests run against. A rule
+     * checked in one of them and not in the other is a rule the tests do not
+     * hold the production code to.
+     *
+     * @param task the row the caller addressed, as the database holds it.
+     * @param members the members of its series, as the database holds them.
+     * @param rows the rows the decision writes.
+     */
+    fun requireTaskOrSeriesDecision(
+        task: Task,
+        members: List<Task>,
+        rows: List<Task>,
+    ) {
+        require(rows.any { it.id == task.id }) {
+            "The decision does not include the task it is about: ${task.id}"
+        }
+        val ids = rows.map { it.id }
+        require(ids.distinct().size == ids.size) {
+            "The decision writes a row twice: $ids"
+        }
+        val reachable = members.mapTo(mutableSetOf()) { it.id }.apply { add(task.id) }
+        require(rows.all { it.id in reachable }) {
+            "The decision reaches rows outside the series of ${task.id}: $ids"
+        }
+        val addressed = rows.first { it.id == task.id }
+        require(addressed.seriesId == task.seriesId) {
+            "The decision changes the series of ${task.id}: " +
+                "${task.seriesId} -> ${addressed.seriesId}"
+        }
+    }
+
+    /**
+     * The rule an archive of a series may not break: there is a series to
+     * archive.
+     *
+     * A series that has no members is not there. An archive that reported
+     * success for it would tell the undo to restore nothing while the screen
+     * said the series went away.
+     *
+     * The rule is here, in one place, because two writers answer it: the
+     * production repository and the fake the tests run against.
+     *
+     * @param seriesId the series the caller means.
+     * @param members the members of that series, as the database holds them.
+     */
+    fun requireSeriesNotEmpty(
+        seriesId: TaskSeriesId,
+        members: List<Task>,
+    ) {
+        require(members.isNotEmpty()) { "Series $seriesId has no members" }
+    }
+
+    /**
      * The rule a generic single-row update may not break: it may not change the
      * membership of the row it writes.
      *

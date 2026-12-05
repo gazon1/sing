@@ -434,6 +434,35 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      * another writer has already replaced, and writes the occurrences of a rule
      * the series no longer carries.
      *
+     * ## What the callback may do
+     *
+     * The callback runs **inside** the transaction, so it holds the write lock
+     * and it shares the transaction's fate. That makes it the right place for
+     * the work that has to land with the write, and it makes the following
+     * limits part of its contract:
+     *
+     * * the work it does is **bounded database work** — the rows it reads and
+     *   writes through the repository. A callback that scans, sorts or computes
+     *   for a long time holds the write lock while it does, and every other
+     *   writer waits for it;
+     * * it does **no network I/O**. A call that leaves the device cannot be
+     *   rolled back with the transaction: the row it wrote is rolled back and
+     *   the request it sent is not, so the two halves disagree for good;
+     * * it starts **no detached coroutines**. A coroutine that outlives the
+     *   callback is not in the transaction: its writes commit on their own, and
+     *   the rollback that follows a failure here does not reach them. The
+     *   callback's own coroutine is the one that may write;
+     * * a **nested repository operation** is part of the same write — it joins
+     *   the transaction, and a failure in it takes the whole write with it.
+     *   That is what the re-plan relies on: the occurrences of the new rule
+     *   land with the rule, or neither lands.
+     *
+     * A callback that breaks these limits does not fail loudly. It holds the
+     * write lock for longer than the caller expects, it writes rows outside the
+     * transaction, or it leaves the series saying one thing and its dates
+     * saying another — which is why the limits are stated here rather than left
+     * to the callback's author.
+     *
      * ## Which row the write realigns the series to
      *
      * The rows of a series have to say the same thing about the work, so a write
@@ -497,6 +526,11 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      * runs here so that it cannot come apart from the adoption. It is **required**,
      * not defaulted: an adoption without the window is the failure this operation
      * exists to remove.
+     *
+     * The callback runs inside the transaction, so it carries the same limits as
+     * the one of [updateTaskOrSeries]: bounded database work, no network I/O, no
+     * detached coroutines, and nested repository operations that join this
+     * transaction rather than starting one of their own.
      *
      * A row that already carries a series id is another writer's work: it is
      * returned as it is, and [then] does not run — the row is not adopted twice.

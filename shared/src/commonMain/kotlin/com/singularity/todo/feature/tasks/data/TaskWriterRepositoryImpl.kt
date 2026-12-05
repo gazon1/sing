@@ -52,6 +52,20 @@ import kotlin.time.Clock
  * rules scan, and the name is what puts it there. It implements no port: the port's
  * implementation is [TaskRepositoryImpl], and this is the write side it forwards to.
  *
+ * ## The debt this name carries
+ *
+ * The suffix is here because a static check looks for it, and that is an
+ * architecture bent to fit its own test: the name of a production class is decided
+ * by the shape of a scanner rather than by what the class is. A class named for
+ * its role — a writer, not a repository — is the honest name, and the scanner
+ * should be taught to find the writer explicitly instead of the name being taught
+ * to end in the suffix the scanner looks for.
+ *
+ * The rename is not made here, because it would touch the files the rules scan and
+ * the rules themselves in the same change, and the two belong to different changes:
+ * the rules first, the name after. Until then the name is wrong on purpose, and
+ * this paragraph is what says so.
+ *
  * ## The transaction belongs here
  *
  * Every write that reads before it writes does the read inside the transaction that
@@ -691,36 +705,16 @@ internal class TaskWriterRepositoryImpl(
                 val rows = decide(task, members)
                 // The decision is the caller's answer, and the answer is bound:
                 // it is about the row the caller addressed, and about the members
-                // of that row's series. An answer that leaves the addressed row
-                // out writes something else and reports the write as done — the
-                // task the user edited is still there, unchanged. An answer that
-                // reaches rows outside the series writes rows the caller never
-                // looked at. A row written twice is a row the decision cannot
-                // describe once — the last upsert wins and the patches go out
-                // twice. All of it is refused rather than written.
-                require(rows.any { it.id == task.id }) {
-                    "The decision does not include the task it is about: ${task.id}"
-                }
-                val ids = rows.map { it.id }
-                require(ids.distinct().size == ids.size) {
-                    "The decision writes a row twice: $ids"
-                }
-                val reachable = members.mapTo(mutableSetOf()) { it.id }.apply { add(task.id) }
-                require(rows.all { it.id in reachable }) {
-                    "The decision reaches rows outside the series of ${task.id}: ${rows.map { it.id }}"
-                }
-                // The membership of the addressed row is the repository's to decide,
-                // not the caller's: the row was read here, inside the transaction,
-                // and the series it belongs to is the one it belongs to now. A
-                // decision that changes it detaches the row behind the repository's
-                // back — and the write that follows would carry a row that no
-                // longer holds the series it was read with. A row leaves its series
-                // through `detachFromSeries` and joins one through `adoptIntoSeries`.
-                val addressed = rows.first { it.id == task.id }
-                require(addressed.seriesId == task.seriesId) {
-                    "The decision changes the series of ${task.id}: " +
-                        "${task.seriesId} -> ${addressed.seriesId}"
-                }
+                // of that row's series. The bound is the same one the fake holds
+                // the tests to, and it lives in one place — in
+                // [TaskSeriesDecisions.requireTaskOrSeriesDecision] — because a
+                // rule checked in one writer and not in the other is a rule the
+                // tests do not hold the production code to.
+                TaskSeriesDecisions.requireTaskOrSeriesDecision(
+                    task = task,
+                    members = members,
+                    rows = rows,
+                )
                 // The answer is never empty: the row the caller addressed is in
                 // it, and the refusal above has said so. There is no "write
                 // nothing" answer here — a caller that has nothing to write

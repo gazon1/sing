@@ -356,6 +356,84 @@ class TaskSeriesDecisionsTest {
         }
     }
 
+    // ─── The task-and-series decision ──────────────────────────────────────
+
+    @Test
+    fun `a decision that leaves the addressed row out is refused`() {
+        val addressed = task("s1")
+
+        assertFailsWith<IllegalArgumentException> {
+            TaskSeriesDecisions.requireTaskOrSeriesDecision(
+                task = addressed,
+                members = listOf(addressed, task("s2")),
+                rows = listOf(task("s2")),
+            )
+        }
+    }
+
+    @Test
+    fun `a decision that writes a row twice is refused`() {
+        val addressed = task("s1")
+
+        assertFailsWith<IllegalArgumentException> {
+            TaskSeriesDecisions.requireTaskOrSeriesDecision(
+                task = addressed,
+                members = listOf(addressed),
+                rows = listOf(addressed, addressed.copy(title = "Again")),
+            )
+        }
+    }
+
+    @Test
+    fun `a decision that reaches outside the series is refused`() {
+        val addressed = task("s1")
+
+        assertFailsWith<IllegalArgumentException> {
+            TaskSeriesDecisions.requireTaskOrSeriesDecision(
+                task = addressed,
+                members = listOf(addressed, task("s2")),
+                rows = listOf(addressed, task("outsider", series = null)),
+            )
+        }
+    }
+
+    @Test
+    fun `a decision that changes the series of the addressed row is refused`() {
+        val addressed = task("s1")
+
+        assertFailsWith<IllegalArgumentException> {
+            TaskSeriesDecisions.requireTaskOrSeriesDecision(
+                task = addressed,
+                members = listOf(addressed),
+                rows = listOf(addressed.copy(seriesId = otherSeriesId)),
+            )
+        }
+    }
+
+    @Test
+    fun `a decision that names the addressed row and stays inside the series is accepted`() {
+        val addressed = task("s1")
+        val other = task("s2")
+
+        TaskSeriesDecisions.requireTaskOrSeriesDecision(
+            task = addressed,
+            members = listOf(addressed, other),
+            rows = listOf(addressed.copy(title = "Pay the rent in full")),
+        )
+    }
+
+    @Test
+    fun `a series with no members is refused`() {
+        assertFailsWith<IllegalArgumentException> {
+            TaskSeriesDecisions.requireSeriesNotEmpty(seriesId, emptyList())
+        }
+    }
+
+    @Test
+    fun `a series with members is accepted`() {
+        TaskSeriesDecisions.requireSeriesNotEmpty(seriesId, listOf(task("s1")))
+    }
+
     // ─── The fake holds the same rules ────────────────────────────────────────
 
     @Test
