@@ -17,9 +17,9 @@ bench pid="":
     #!/bin/bash
     set -euo pipefail
     if [ -z "{{pid}}" ]; then
-        ./scripts/ram-bench.sh
+        ./scripts/ram-bench.py
     else
-        ./scripts/ram-bench.sh {{pid}}
+        ./scripts/ram-bench.py {{pid}}
     fi
 
 [group('scripts')]
