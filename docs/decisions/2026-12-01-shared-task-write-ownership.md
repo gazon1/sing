@@ -1,7 +1,8 @@
 ---
 title: "Who owns a task write that two writers must share"
 date: 2026-12-01
-status: accepted
+status: superseded
+superseded-by: 2026-12-02-the-repository-transaction-owns-the-task-write
 tags: [mvi, concurrency, tasks, architecture]
 issue: "#3280"
 ---

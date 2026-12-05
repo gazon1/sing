@@ -23,7 +23,6 @@ import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeProposalRepository
 import com.singularity.todo.test.helpers.VmScope
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
@@ -108,8 +107,7 @@ class NoteEditorClosingWriteTest {
 
     private fun createVm(
         notesRepo: FakeNotesRepository,
-        scope: CoroutineScope,
-        editorScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
+        editorScope: AutoCloseableCoroutineScope,
     ): NoteEditor {
         val clock = FakeClock()
         val currentUser = FakeProfileAwareCurrentUser()
@@ -128,28 +126,27 @@ class NoteEditorClosingWriteTest {
     }
 
     /**
-     * The editor in the shape the closing write needs.
+     * The editor under test, with the scope the shared harness builds.
      *
-     * The harness builds the scope ([VmScope.Background]): the editor's own `Job`
-     * hangs off the background scope, so the pop cancels the editor's work and
-     * nothing else — the test itself keeps running.
+     * The editor's autosave collector never ends, so the editor is a
+     * [VmScope.Background] ViewModel: the harness keeps that work out of
+     * `advanceUntilIdle`'s way, and the test drives the virtual clock itself —
+     * the debounce window is the thing under test.
+     *
+     * [onScope] hands the scope to a test that has to cancel it, which is how the
+     * editor's own scope can be closed the way a navigation pop closes it.
      */
-    private fun TestScope.closingEditor(notesRepo: FakeNotesRepository): Pair<NoteEditor, AutoCloseableCoroutineScope> {
-        var editorScope: AutoCloseableCoroutineScope? = null
-        val editor =
-            harnessTestVm(
-                stateAccessor = { it.stateFlow },
-                vmScope = VmScope.Background,
-            ) { harnessScope ->
-                editorScope = harnessScope
-                createVm(
-                    notesRepo = notesRepo,
-                    scope = harnessScope,
-                    editorScope = harnessScope,
-                )
-            }.vm
-        return editor to requireNotNull(editorScope)
-    }
+    private fun TestScope.editorVm(
+        notesRepo: FakeNotesRepository,
+        onScope: (AutoCloseableCoroutineScope) -> Unit = {},
+    ): NoteEditor =
+        harnessTestVm(
+            stateAccessor = { it.stateFlow },
+            vmScope = VmScope.Background,
+        ) { harnessScope ->
+            onScope(harnessScope)
+            createVm(notesRepo = notesRepo, editorScope = harnessScope)
+        }.vm
 
     /**
      * Closing the editor is a write, not a discard (#2724).
@@ -169,9 +166,10 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
-            // The editor's own scope comes from the harness: the pop cancels it, and
-            // cancelling it must not cancel the test itself.
-            val (vm, editorScope) = closingEditor(notesRepo)
+            // The editor's own scope, the one the harness built: the pop cancels
+            // it, and cancelling it must not cancel the test itself.
+            lateinit var editorScope: AutoCloseableCoroutineScope
+            val vm = editorVm(notesRepo) { editorScope = it }
 
             val left = mutableListOf<NotesUiEvent>()
             val job =
@@ -236,7 +234,7 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
 
             val events = mutableListOf<NotesUiEvent>()
             val job =
@@ -286,7 +284,7 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
 
             val events = mutableListOf<NotesUiEvent>()
             val job =
@@ -341,7 +339,7 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = ScriptedNotesRepository()
             notesRepo.seed(testNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
 
             vm.openEditor(testNote.id.value)
             advanceTimeBy(1_000)
@@ -385,7 +383,7 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
 
             val events = mutableListOf<NotesUiEvent>()
             val job =
@@ -448,7 +446,7 @@ class NoteEditorClosingWriteTest {
             val notesRepo = FakeNotesRepository()
             notesRepo.seed(testNote)
             notesRepo.updateContentOverride = Result.failure(IllegalStateException("storage is full"))
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
 
             val events = mutableListOf<NotesUiEvent>()
             val job =
@@ -511,7 +509,7 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = BlockingNotesRepository()
             notesRepo.seed(testNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
 
             val left = mutableListOf<NotesUiEvent>()
             backgroundScope.launch {
@@ -595,7 +593,7 @@ class NoteEditorClosingWriteTest {
         runTest {
             val notesRepo = ScriptedNotesRepository()
             notesRepo.seed(testNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
 
             val events = mutableListOf<NotesUiEvent>()
             val job =
@@ -674,7 +672,7 @@ class NoteEditorClosingWriteTest {
             val notesRepo = BlockingNotesRepository()
             notesRepo.seed(testNote.copy(bodyHtml = sharedHtml))
             notesRepo.seed(twinNote)
-            val vm = createVm(notesRepo = notesRepo, scope = backgroundScope)
+            val vm = editorVm(notesRepo)
             runCurrent()
 
             vm.openEditor(testNote.id.value)

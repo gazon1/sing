@@ -31,6 +31,7 @@ import com.singularity.todo.test.fakes.FakeDeviceKeyStore
 import com.singularity.todo.test.fakes.FakeFileSharePort
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -279,6 +280,7 @@ class BackupViewModelCreateToTest {
             clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
+            unitOfWork = FakeUnitOfWork(),
         )
 
     /** Writes a task into the database. */

@@ -112,10 +112,8 @@ import com.singularity.todo.feature.tags.domain.model.TagGroup
 import com.singularity.todo.feature.tags.domain.model.TagGroupId
 import com.singularity.todo.feature.tags.domain.model.UpdateTagGroupInput
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
-import com.singularity.todo.feature.tasks.domain.TaskDomain
-import com.singularity.todo.feature.tasks.domain.logic.Blocking
-import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -140,7 +138,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 
 // ─── SettingsRepository ────────────────────────────────────────────────────────
@@ -683,6 +680,24 @@ internal class InMemoryTaskDao(private val clock: Clock = FakeClock()) : TaskDao
     ): Flow<List<TaskDependencyCrossRef>> =
         depsByUser.map { byUser -> byUser[userId]?.filter { it.taskId == taskId } ?: emptyList() }
 
+    override suspend fun getBlockingEdgeIdsForUserOnce(
+        taskId: String,
+        userId: String,
+        verb: String,
+    ): List<String> =
+        depsByUser.value[userId]
+            ?.filter { it.taskId == taskId && it.verb == verb }
+            ?.map { it.dependsOnTaskId }
+            ?: emptyList()
+
+    override suspend fun getTypedDependenciesForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<TaskDependencyCrossRef> =
+        depsByUser.value[userId]
+            ?.filter { it.taskId == taskId }
+            ?: emptyList()
+
     // ── Tag methods (stubs so the interface is satisfied) ─────────────────────
 
     override fun getTagIdsForTask(taskId: String): Flow<List<String>> =
@@ -696,6 +711,11 @@ internal class InMemoryTaskDao(private val clock: Clock = FakeClock()) : TaskDao
         taskId: String,
         userId: String,
     ): Flow<List<String>> = error("not implemented")
+
+    override suspend fun getTagIdsForUserOnce(
+        taskId: String,
+        userId: String,
+    ): List<String> = _tags.value.filter { it.taskId == taskId }.map { it.tagId }
 
     override suspend fun upsertTagCrossRef(ref: TaskTagCrossRef) {
         _tags.update { current -> current.filter { !(it.taskId == ref.taskId && it.tagId == ref.tagId) } + ref }
@@ -969,11 +989,37 @@ internal class InMemoryTaskDao(private val clock: Clock = FakeClock()) : TaskDao
         userId: String,
     ): Int = error("not implemented")
 
+    override suspend fun clearParentLinksForUser(
+        parentId: String,
+        userId: String,
+    ): Int = error("not implemented")
+
     override suspend fun deleteTagRefsForUser(userId: String): Int = error("not implemented")
 
     override suspend fun deleteDependenciesForUser(userId: String): Int = error("not implemented")
 
     override suspend fun deleteChecklistItemsForUser(userId: String): Int = error("not implemented")
+}
+
+/**
+ * The rule every write of a row the caller hands over holds to.
+ *
+ * Production says it with `assertCanWrite`, and it looks at the row being
+ * written — not at the row that is stored. A fake that only checked the stored
+ * row would accept a cross-user write that production refuses, and a test
+ * asserting the refusal could never fail here.
+ *
+ * An anonymous row is allowed, because production allows it: the row is
+ * stamped with the current user on the way in.
+ */
+internal fun requireOwnedByCurrentUser(
+    item: Task,
+    uid: UserId,
+) {
+    require(item.userId == uid || item.userId == UserId.anonymous) {
+        "Cross-user write attempted for ${item.id.value}: " +
+            "row.userId=${item.userId}, current=$uid"
+    }
 }
 
 open class FakeTaskRepository(
@@ -984,6 +1030,33 @@ open class FakeTaskRepository(
 ) : TaskRepository,
     SeedTaskWriter {
     private val store = InMemoryStore<Task>(keyOf = { it.id.value })
+
+    /** The write boundary: one writer at a time, and a rollback that leaves nothing behind. */
+    private val writeBoundary = FakeWriteBoundary(store) { writeHook() }
+
+    /** The series decisions this repository makes inside its write. */
+    private val seriesWrites = FakeTaskSeriesWrites(store, writeBoundary, { currentUserId() }, clock)
+
+    /** The multi-row mutations this repository makes inside its write. */
+    private val seriesMutations = FakeTaskSeriesMutations(store, seriesWrites, { currentUserId() }, clock)
+
+    private val tagWrites = FakeTaskTagWrites(store, seriesWrites) { currentUserId() }
+
+    /** The reads this repository answers from the store. */
+    private val reads = FakeTaskReads(store, { currentUser }, { currentUserId() }, clock, timeZone)
+
+    /** The row-level writes this repository makes. */
+    private val writes = FakeTaskWrites(store, dao, writeBoundary, seriesWrites, { currentUserId() }, clock)
+
+    /**
+     * A hook that runs inside every write, while the write lock is held.
+     *
+     * It is how a test holds a write open at the point where the row is read and
+     * the row is written: the hook runs inside the same critical section the
+     * production transaction is, so a second writer waits for it — the way a second
+     * writer waits for a database's one write connection.
+     */
+    var writeHook: suspend () -> Unit = {}
 
     /**
      * The effective current user — injected for tests, or a lazily-created default fake.
@@ -1025,6 +1098,15 @@ open class FakeTaskRepository(
     var openBlockersOverride: ((TaskId) -> List<Task>)? = null
     var togglePinnedOverride: Result<Unit>? = null
     var setTagsOverride: Result<Unit>? = null
+
+    /**
+     * Refuses the tag additions, the way [setTagsOverride] refuses a replacement.
+     *
+     * The AI proposals and the task detail write their tag changes through
+     * different operations, and a test that refuses one of them has to be able to
+     * say which.
+     */
+    var addTagsOverride: Result<Unit>? = null
     var setDependenciesOverride: Result<Unit>? = null
 
     /**
@@ -1091,124 +1173,60 @@ open class FakeTaskRepository(
 
     override suspend fun currentUserId(): UserId = currentUser.scopedUserId.value
 
-    // The production read is `watchActive`, which excludes archived rows. The fake
-    // used to return them, so a test that counted or listed from `observeAll()`
-    // passed against a wider set than production returns. The trash is observed
-    // through `observeByFilter(Trash)`, not through this read.
-    override fun observeAll(): Flow<List<Task>> =
-        currentUser.observeForCurrentUser { uid ->
-            store.state
-                .onStart { emit(store.state.value) }
-                .map { map ->
-                    map.values
-                        .filter { it.userId == uid && !it.isTrashed }
-                        .toList()
-                }
-        }
+    // ── Reads ─────────────────────────────────────────────────────────────────────
 
-    override fun observeArchivableCount(): Flow<Int> =
-        currentUser.observeForCurrentUser { uid ->
-            store.state
-                .onStart { emit(store.state.value) }
-                .map { map ->
-                    map.values.count { it.userId == uid && it.isCompleted && !it.isTrashed }
-                }
-        }
+    override fun observeAll(): Flow<List<Task>> = reads.observeAll()
 
-    override fun observe(id: TaskId): Flow<Task?> =
-        currentUser.observeForCurrentUser { uid ->
-            store.state
-                .onStart { emit(store.state.value) }
-                .map { it[id.value]?.takeIf { t -> t.userId == uid } }
-        }
+    override fun observeArchivableCount(): Flow<Int> = reads.observeArchivableCount()
 
-    override suspend fun create(item: Task): Result<Task> {
-        createOverride?.let { return it }
-        createCallOverride?.invoke(item.title)?.let { return it }
-        return runCatchingCancellable {
-            TaskSeriesShape.requireRuleLivesInSeries(item)
-            store.upsert(item)
-            afterCreate?.invoke(item)
-            item
-        }
+    override fun observe(id: TaskId): Flow<Task?> = reads.observe(id)
+
+    /**
+     * The filtered read, with the failure a test asked for.
+     *
+     * The failure is taken when the list is asked for, not when it is collected:
+     * the caller asks for a list per attempt, so the failure belongs to the ask.
+     */
+    override fun observeByFilter(filter: TaskFilter): Flow<List<Task>> {
+        observeByFilterCalls++
+        val failure = nextObserveFilterFailure
+        nextObserveFilterFailure = null
+        return reads.observeByFilter(filter, failure)
+    }
+
+    override fun observeByDate(date: LocalDate): Flow<List<Task>> = reads.observeByDate(date)
+
+    override fun observeSubtasks(parentId: TaskId): Flow<List<Task>> = reads.observeSubtasks(parentId)
+
+    override fun observeSeries(seriesId: TaskSeriesId): Flow<List<Task>> = reads.observeSeries(seriesId)
+
+    override fun getTagIds(taskId: TaskId): Flow<List<TagId>> = reads.getTagIds(taskId)
+
+    override suspend fun get(id: TaskId): Task? = reads.get(id)
+
+    override suspend fun exists(id: TaskId): Boolean = reads.exists(id)
+
+    override suspend fun blockedTaskIds(taskIds: Collection<TaskId>): Set<TaskId> {
+        blockedTaskIdsOverride?.let { return it }
+        return reads.blockedTaskIds(taskIds)
+    }
+
+    override suspend fun openBlockersOf(taskId: TaskId): List<Task> {
+        openBlockersOverride?.let { return it(taskId) }
+        return reads.openBlockersOf(taskId)
     }
 
     /**
-     * The seed's batch write. The fake has no transaction and no outbox, so the only
-     * thing left to be honest about is the rows: every one of them lands.
+     * The legacy repeating rows: rows that carry a rule and no series.
      *
-     * [fixtureBatches] counts the calls, because a caller that is supposed to route
-     * through this path has no other observable difference from one that routes through
-     * `create`: both store the row, and only production knows that one of them also
-     * sends a patch. The count is what lets a test tell the two apart.
+     * How many times they were read is counted here, because the launch repair is
+     * gated by a per-profile marker, and the point of the gate is that a repaired
+     * profile runs no query at all.
      */
-    override suspend fun writeFixtures(tasks: List<Task>): List<Task> {
-        fixtureBatches++
-        return tasks.map { task ->
-            store.upsert(task)
-            task
-        }
+    override suspend fun legacyRecurringTasks(): List<Task> {
+        legacyRecurringQueries++
+        return reads.legacyRecurringTasks()
     }
-
-    /** How many times [writeFixtures] was called — the marker of the fixture path. */
-    var fixtureBatches: Int = 0
-        private set
-
-    /**
-     * Runs after the task was created and before the call returns.
-     *
-     * The hook is where a test stands for the screen that went away in the middle
-     * of a write: the row is there, and the write never came back. Null by
-     * default, so an existing test changes nothing.
-     */
-    var afterCreate: (suspend (Task) -> Unit)? = null
-
-    override suspend fun update(item: Task): Result<Task> {
-        updateOverride?.let { return it }
-        return runCatchingCancellable {
-            // Production reads before writing and rejects updates to entities
-            // that do not exist. The fake accepted them, so a test asserting
-            // that behaviour could never fail here.
-            val uid = currentUserId()
-            store[item.id.value]?.takeIf { it.userId == uid }
-                ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
-            TaskSeriesShape.requireRuleLivesInSeries(item)
-            store.upsert(item)
-            item
-        }
-    }
-
-    override suspend fun createSeries(tasks: List<Task>): Result<List<Task>> =
-        runCatchingCancellable {
-            tasks.forEach {
-                TaskSeriesShape.requireRuleLivesInSeries(it)
-                store.upsert(it)
-            }
-            tasks
-        }
-
-    override suspend fun updateAll(tasks: List<Task>): Result<List<Task>> =
-        runCatchingCancellable {
-            val uid = currentUserId()
-            tasks.forEach { item ->
-                store[item.id.value]?.takeIf { it.userId == uid }
-                    ?: throw IllegalArgumentException("Task not found or not owned: ${item.id.value}")
-                TaskSeriesShape.requireRuleLivesInSeries(item)
-                store.upsert(item)
-            }
-            tasks
-        }
-
-    override fun observeSeries(seriesId: TaskSeriesId): Flow<List<Task>> =
-        currentUser.observeForCurrentUser { uid ->
-            store.state
-                .onStart { emit(store.state.value) }
-                .map { map ->
-                    map.values
-                        .filter { it.userId == uid && it.seriesId == seriesId }
-                        .sortedBy { it.dueDate }
-                }
-        }
 
     /**
      * How many times [legacyRecurringTasks] was read.
@@ -1221,27 +1239,206 @@ open class FakeTaskRepository(
     var legacyRecurringQueries: Int = 0
         private set
 
-    override suspend fun legacyRecurringTasks(): List<Task> {
-        legacyRecurringQueries++
-        val uid = currentUserId()
-        return store
-            .values()
-            .filter { it.userId == uid && !it.isTrashed && it.recurrence != null && it.seriesId == null }
-            .sortedBy { it.dueDate }
+    // ── Writes ────────────────────────────────────────────────────────────────────
+
+    override suspend fun create(item: Task): Result<Task> {
+        createOverride?.let { return it }
+        createCallOverride?.invoke(item.title)?.let { return it }
+        return runCatchingCancellable { writes.create(item) }
     }
+
+    /**
+     * The seed's batch write. The fake has no transaction and no outbox, so the only
+     * thing left to be honest about is the rows: every one of them lands — and it
+     * lands owned by the current user, the way `SeedTaskDaoWriter` writes it.
+     *
+     * This path once stored the rows exactly as handed over, and the ADR called it a
+     * fixture path with no production counterpart. That was wrong twice over:
+     * `SeedTaskDaoWriter.writeFixtures` is the counterpart, and it refuses a row
+     * owned by somebody else and stamps an accepted one. A fake that kept the
+     * caller's id made a fixture of another profile look seeded while nothing in
+     * the current profile could read it.
+     *
+     * [fixtureBatches] counts the calls, because a caller that is supposed to route
+     * through this path has no other observable difference from one that routes through
+     * `create`: both store the row, and only production knows that one of them also
+     * sends a patch. The count is what lets a test tell the two apart.
+     */
+    override suspend fun writeFixtures(tasks: List<Task>): List<Task> =
+        runCatchingCancellable {
+            // The batch is one write, because `SeedTaskDaoWriter` runs it inside one
+            // `UnitOfWork.write`: a row owned by somebody else refuses the *batch*,
+            // and the rows before it in the list are not left behind. A fake that
+            // wrote them one by one would seed half a fixture and fail, which is a
+            // state production cannot produce.
+            writeBoundary.write {
+                fixtureBatches++
+                val uid = currentUserId()
+                tasks.map { task ->
+                    requireOwnedByCurrentUser(task, uid)
+                    val written = task.copy(userId = uid)
+                    store.upsert(written)
+                    written
+                }
+            }
+        }.getOrThrow()
+
+    /** How many times [writeFixtures] was called — the marker of the fixture path. */
+    var fixtureBatches: Int = 0
+        private set
+
+    /**
+     * Runs after the task was created and before the call returns.
+     *
+     * The hook is where a test stands for the screen that went away in the middle
+     * of a write: the row is there, and the write never came back. It runs
+     * after the write committed, so the row is there when it runs — a hook
+     * inside the write would be rolled back with it. Null by default, so an
+     * existing test changes nothing.
+     */
+    var afterCreate: (suspend (Task) -> Unit)?
+        get() = writes.afterCreate
+        set(value) {
+            writes.afterCreate = value
+        }
+
+    /**
+     * Runs before a whole-row [update] takes effect.
+     *
+     * A test that wants to land another write between this writer's read and its
+     * write arms the hook: the hook runs inside the write boundary, so the write
+     * it makes is a savepoint of the same transaction in production-shaped terms
+     * and a nested write in the fake. The hook is cleared by the caller; it is
+     * not a permanent listener.
+     */
+    var beforeUpdate: (suspend (Task) -> Unit)?
+        get() = writes.beforeUpdate
+        set(value) {
+            writes.beforeUpdate = value
+        }
+
+    override suspend fun update(item: Task): Result<Task> {
+        updateOverride?.let { return it }
+        return runCatchingCancellable { writes.update(item) }
+    }
+
+    /**
+     * The read-modify-write, the way the production repository does it: the task
+     * is read and written in one critical section, so a second writer reads what
+     * the first one wrote.
+     */
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> =
+        runCatchingCancellable {
+            // A refused write is refused whichever way it is asked for: the
+            // read-modify-write is the same write as the whole-row one.
+            updateOverride?.exceptionOrNull()?.let { throw it }
+            writes.updateWith(id, transform)
+        }
+
+    override suspend fun createSeries(tasks: List<Task>): Result<List<Task>> =
+        runCatchingCancellable { seriesWrites.createSeries(tasks) }
+
+    override suspend fun updateAll(tasks: List<Task>): Result<List<Task>> =
+        runCatchingCancellable { seriesWrites.updateAll(tasks) }
+
+    override suspend fun updateTaskOrSeries(
+        taskId: TaskId,
+        then: suspend (List<Task>) -> Unit,
+        decide: (task: Task, members: List<Task>) -> List<Task>,
+    ): Result<List<Task>> = runCatchingCancellable { seriesWrites.updateTaskOrSeries(taskId, then, decide) }
+
+    /**
+     * The adoption of a legacy repeating row into a series.
+     *
+     * The same critical section the production repository runs it in: the row is
+     * read and written in one, and the work that follows the adoption — the
+     * materialisation of the window — runs in it too. A failure in that work
+     * leaves the row without a series id, the way the failed transaction leaves
+     * it in production.
+     */
+    override suspend fun adoptIntoSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        then: suspend (Task) -> Unit,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.adoptIntoSeries(taskId, seriesId, then) }
+        }
+
+    /**
+     * The start of a recurring series: a row that stands alone becomes the first
+     * member of a new series.
+     *
+     * The same critical section the production repository runs it in, and the
+     * same refusal: a row that already carries a series id is another writer's
+     * series.
+     */
+    override suspend fun startRecurringSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        rule: RecurrenceSpec,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.startRecurringSeries(taskId, seriesId, rule) }
+        }
+
+    /**
+     * The detach: the row and the members of its series are read and written in one
+     * critical section, so the rule is made on the series as it stands now.
+     */
+    override suspend fun detachFromSeries(
+        taskId: TaskId,
+        decide: (task: Task, members: List<Task>) -> List<Task>,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.detachFromSeries(taskId, decide) }
+        }
+
+    /**
+     * The planned detach: the rows that leave the series as the materialisation
+     * decides it.
+     *
+     * The same critical section the production repository runs it in, and the
+     * same refusal: a row that is not in the series is not detached.
+     */
+    override suspend fun detachRowsFromSeries(
+        seriesId: TaskSeriesId,
+        rowIds: List<TaskId>,
+    ): Result<List<Task>> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.detachRowsFromSeries(seriesId, rowIds) }
+        }
+
+    override suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> =
+        runCatchingCancellable { seriesWrites.archiveSeries(seriesId) }
+
+    /**
+     * The merge: both series are read and written in one critical section, so the
+     * join is made on the series as they stand now.
+     */
+    override suspend fun mergeSeries(
+        seriesId: TaskSeriesId,
+        otherSeriesId: TaskSeriesId,
+        decide: (members: List<Task>, others: List<Task>) -> List<Task>,
+    ): Result<List<Task>> =
+        runCatchingCancellable {
+            writeBoundary.write { seriesMutations.mergeSeries(seriesId, otherSeriesId, decide) }
+        }
+
+    /**
+     * The members of a series as the store holds them.
+     *
+     * A plain read, not a flow: this one can be made inside a write, and the
+     * production repository reads the members of a series the same way.
+     */
+    override suspend fun seriesMembers(seriesId: TaskSeriesId): List<Task> = seriesWrites.members(seriesId)
 
     override suspend fun delete(id: TaskId): Result<Unit> {
         deleteOverride?.let { return it }
-        return runCatchingCancellable {
-            // Production `delete` soft-deletes (sets archivedAt) and keeps the row.
-            // The fake hard-deleted it, so a test asserting "the task is in the
-            // trash" or "deleting twice fails" could not pass against the fake.
-            val uid = currentUserId()
-            val existing =
-                store[id.value]?.takeIf { it.userId == uid }
-                    ?: throw IllegalArgumentException("Task not found or not owned: ${id.value}")
-            store.upsert(existing.copy(archivedAt = clock.now()))
-        }
+        return runCatchingCancellable { writes.delete(id) }
     }
 
     /**
@@ -1253,17 +1450,7 @@ open class FakeTaskRepository(
      * introduced to remove — and a test written against the fake would have
      * failed against the fake and passed against production.
      */
-    override suspend fun upsert(document: TaskDocument): Task {
-        val stored = store[document.task.id.value]
-        val task =
-            document.task.copy(
-                tags = document.tags ?: stored?.tags.orEmpty(),
-                blockedBy = document.blockedBy ?: stored?.blockedBy.orEmpty(),
-            )
-        TaskSeriesShape.requireRuleLivesInSeries(task)
-        store.upsert(task)
-        return task
-    }
+    override suspend fun upsert(document: TaskDocument): Task = writes.upsert(document)
 
     /**
      * Removes every task of the current profile, archived ones included.
@@ -1281,96 +1468,12 @@ open class FakeTaskRepository(
             doomed.size
         }
 
-    // ── Domain-specific user-scoped observers ────────────────────────────────────
-
-    override fun observeByFilter(filter: TaskFilter): Flow<List<Task>> {
-        observeByFilterCalls++
-        // The failure is taken when the list is asked for, not when it is collected:
-        // the caller asks for a list per attempt, so the failure belongs to the ask.
-        val failure = nextObserveFilterFailure
-        nextObserveFilterFailure = null
-        return currentUser.observeForCurrentUser { uid ->
-            if (failure != null) {
-                flow<List<Task>> { throw failure }
-            } else {
-                store.state
-                    .onStart { emit(store.state.value) }
-                    .map { map ->
-                        map.values
-                            .filter { it.userId == uid }
-                            .filter {
-                                TaskDomain.matchesFilter(
-                                    it,
-                                    filter,
-                                    kotlin.time.Instant
-                                        .fromEpochMilliseconds(
-                                            clock
-                                                .now()
-                                                .toEpochMilliseconds(),
-                                        ).toLocalDateTime(timeZone.current())
-                                        .date,
-                                )
-                            }.sortedWith(
-                                compareBy({
-                                    it.dueDate?.toString()
-                                        ?: "\uFFFF"
-                                }, { !it.isPinned }),
-                            )
-                    }
-            }
-        }
-    }
-
-    override fun observeByDate(date: kotlinx.datetime.LocalDate): Flow<List<Task>> =
-        currentUser.observeForCurrentUser { uid ->
-            store.state
-                .onStart { emit(store.state.value) }
-                .map { map ->
-                    map.values
-                        .filter { it.userId == uid }
-                        .filter { !it.isTrashed && !it.someday && it.dueDate == date }
-                        .sortedWith(compareBy({ !it.isPinned }))
-                }
-        }
-
-    override fun observeSubtasks(parentId: TaskId): Flow<List<Task>> =
-        currentUser.observeForCurrentUser { uid ->
-            store.state
-                .onStart { emit(store.state.value) }
-                .map { map ->
-                    map.values
-                        .filter { it.parentTaskId == parentId && it.userId == uid && it.archivedAt == null }
-                        .sortedWith(compareBy<Task> { it.sortOrder }.thenBy { it.createdAt })
-                }
-        }
-
     override suspend fun reorderSubtasks(
         parentId: TaskId,
         orderedIds: List<TaskId>,
     ): Result<Unit> {
         reorderSubtasksOverride?.let { return it }
-        return runCatchingCancellable {
-            val now = clock.now()
-            val uid = currentUser.scopedUserId.value
-            store.update { map ->
-                val currentIds =
-                    map.values
-                        .filter { it.parentTaskId == parentId && it.userId == uid && it.archivedAt == null }
-                        .map { it.id.value }
-                        .toSet()
-                val requestedIds = orderedIds.map { it.value }
-                require(requestedIds.size == currentIds.size && requestedIds.toSet() == currentIds) {
-                    "Reorder must include the full current subtask set for parent ${parentId.value}"
-                }
-                val next = map.toMutableMap()
-                requestedIds.forEachIndexed { index, id ->
-                    val task = next[id] ?: return@forEachIndexed
-                    if (task.parentTaskId != parentId || task.userId != uid) return@forEachIndexed
-                    next[id] = task.copy(sortOrder = index, updatedAt = now)
-                }
-                next
-            }
-        }
+        return runCatchingCancellable { writes.reorderSubtasks(parentId, orderedIds) }
     }
 
     // ── Legacy / DAO-backed methods ─────────────────────────────────────────────
@@ -1378,29 +1481,13 @@ open class FakeTaskRepository(
     override suspend fun softDelete(id: TaskId): Result<Unit> {
         softDeleteOverride?.let { return it }
         softDeleteObserver?.invoke(id)
-        return runCatchingCancellable {
-            store[id.value]?.let { task ->
-                val deleted = task.copy(archivedAt = clock.now())
-                store.upsert(deleted)
-            }
-        }
-    }
-
-    override suspend fun get(id: TaskId): Task? {
-        val uid = currentUserId()
-        return store[id.value]?.takeIf { it.userId == uid }
+        return runCatchingCancellable { writes.softDelete(id) }
     }
 
     override suspend fun restore(id: TaskId): Result<Unit> {
         restoreOverride?.let { return it }
         restoreObserver?.invoke(id)
-        return runCatchingCancellable {
-            // The same refusal the real repository makes: only a task that is in
-            // the trash can be put back out of it.
-            val task = store[id.value] ?: throw IllegalArgumentException("Task $id not found")
-            require(task.archivedAt != null) { "Task $id is not archived" }
-            store.upsert(task.copy(archivedAt = null))
-        }
+        return runCatchingCancellable { writes.restore(id) }
     }
 
     override suspend fun complete(
@@ -1408,25 +1495,12 @@ open class FakeTaskRepository(
         force: Boolean,
     ): Result<Boolean> {
         completeOverride?.let { return it }
-        return runCatchingCancellable {
-            val task = store[id.value] ?: return@runCatchingCancellable false
-            if (!force && Blocking.isBlocked(task, store.values())) {
-                // The same refusal the real repository makes in its statement.
-                false
-            } else {
-                store.upsert(task.copy(completedAt = clock.now()))
-                true
-            }
-        }
+        return runCatchingCancellable { writes.complete(id, force) }
     }
 
     override suspend fun reopen(id: TaskId): Result<Unit> {
         reopenOverride?.let { return it }
-        return runCatchingCancellable {
-            store[id.value]?.let { task ->
-                store.upsert(task.copy(completedAt = null))
-            }
-        }
+        return runCatchingCancellable { writes.reopen(id) }
     }
 
     override suspend fun completeOccurrence(
@@ -1436,66 +1510,22 @@ open class FakeTaskRepository(
         force: Boolean,
     ): Result<Boolean> {
         completeOverride?.let { return it }
-        return runCatchingCancellable {
-            val task = store[id.value] ?: return@runCatchingCancellable false
-            if (!force && Blocking.isBlocked(task, store.values())) {
-                // The same refusal the real repository makes in its statement.
-                false
-            } else {
-                store.upsert(
-                    task.copy(
-                        completedAt = kotlin.time.Instant.fromEpochMilliseconds(completedAt),
-                        updatedAt = kotlin.time.Instant.fromEpochMilliseconds(updatedAt),
-                    ),
-                )
-                true
-            }
-        }
+        return runCatchingCancellable { writes.completeOccurrence(id, completedAt, updatedAt, force) }
     }
 
     override suspend fun moveDueDate(
         id: TaskId,
         nextDue: LocalDate,
         updatedAt: Long,
-    ): Result<Unit> =
-        runCatchingCancellable {
-            store[id.value]?.let { task ->
-                store.upsert(
-                    task.copy(
-                        dueDate = nextDue,
-                        updatedAt = kotlin.time.Instant.fromEpochMilliseconds(updatedAt),
-                    ),
-                )
-            }
-        }
-
-    override suspend fun blockedTaskIds(taskIds: Collection<TaskId>): Set<TaskId> {
-        blockedTaskIdsOverride?.let { return it }
-        if (taskIds.isEmpty()) return emptySet()
-        val blockers = Blocking.activeBlockersByTask(store.values())
-        return taskIds.filter { blockers.containsKey(it) }.toSet()
-    }
-
-    override suspend fun openBlockersOf(taskId: TaskId): List<Task> {
-        openBlockersOverride?.let { return it(taskId) }
-        val uid = currentUserId()
-        val task = store[taskId.value]?.takeIf { it.userId == uid } ?: return emptyList()
-        return Blocking.activeBlockers(task, store.values().filter { it.userId == uid })
-    }
+    ): Result<Unit> = runCatchingCancellable { writes.moveDueDate(id, nextDue, updatedAt) }
 
     override suspend fun togglePinned(id: TaskId): Result<Unit> {
         togglePinnedOverride?.let { return it }
         return runCatchingCancellable {
             store[id.value]?.let { task ->
-                val toggled = task.copy(isPinned = !task.isPinned)
-                store.upsert(toggled)
+                store.upsert(task.copy(isPinned = !task.isPinned))
             }
         }
-    }
-
-    override suspend fun exists(id: TaskId): Boolean {
-        val uid = currentUserId()
-        return store[id.value]?.userId == uid
     }
 
     override suspend fun setTags(
@@ -1505,27 +1535,32 @@ open class FakeTaskRepository(
     ): Result<Unit> {
         setTagsOverride?.let { return it }
         return runCatchingCancellable {
-            store[taskId.value]?.let { task ->
-                val newTags = tagIds.toSet()
-                val removed = task.tags.toSet() - newTags
-                val added = newTags - task.tags.toSet()
-                val suppressed = task.aiSuppressedTagIds.toMutableSet()
-                if (actor == TagEditActor.User) {
-                    suppressed.addAll(removed)
-                    suppressed.removeAll(added)
-                }
-                val updated = task.copy(tags = tagIds, aiSuppressedTagIds = suppressed)
-                store.upsert(updated)
+            writeBoundary.write {
+                tagWrites.applyTagSet(taskId, actor) { tagIds.toSet() }
             }
         }
     }
 
-    override fun getTagIds(taskId: TaskId): Flow<List<TagId>> =
-        currentUser.observeForCurrentUser { uid ->
-            store.state.map { list ->
-                list[taskId.value]?.takeIf { it.userId == uid }?.tags
-                    ?: emptyList()
+    override suspend fun addTags(
+        taskId: TaskId,
+        tagIds: Collection<TagId>,
+        actor: TagEditActor,
+    ): Result<Unit> {
+        addTagsOverride?.let { return it }
+        return runCatchingCancellable {
+            writeBoundary.write {
+                tagWrites.applyTagSet(taskId, actor) { current -> current + tagIds }
             }
+        }
+    }
+
+    override suspend fun removeTags(
+        taskId: TaskId,
+        tagIds: Collection<TagId>,
+        actor: TagEditActor,
+    ): Result<Boolean> =
+        runCatchingCancellable {
+            writeBoundary.write { tagWrites.applyTagSet(taskId, actor) { current -> current - tagIds.toSet() } }
         }
 
     override suspend fun setDependencies(
@@ -1533,17 +1568,7 @@ open class FakeTaskRepository(
         deps: Set<TaskId>,
     ): Result<Unit> {
         setDependenciesOverride?.let { return it }
-        return runCatchingCancellable {
-            val uid = currentUserId().value
-            dao.clearDependenciesForUser(taskId.value, uid)
-            deps.forEach { dep ->
-                dao.upsertDependencyForUser(taskId.value, dep.value, DependencyVerb.BLOCKS.name, uid)
-            }
-            // The task carries its blocking edges, the way production resolves them
-            // on read. A fake that kept the edges only in the join table would
-            // answer "is this task blocked?" differently from the real thing.
-            store.upsert(store[taskId.value]?.copy(blockedBy = deps) ?: return@runCatchingCancellable)
-        }
+        return runCatchingCancellable { writes.setDependencies(taskId, deps) }
     }
 
     override suspend fun setDependency(
@@ -1551,40 +1576,12 @@ open class FakeTaskRepository(
         to: TaskId,
         verb: DependencyVerb,
         enabled: Boolean,
-    ): Result<Unit> =
-        runCatchingCancellable {
-            val uid = currentUserId().value
-            if (enabled) {
-                dao.upsertDependencyForUser(from.value, to.value, verb.name, uid)
-            } else {
-                dao.removeDependencyForVerb(from.value, to.value, verb.name, uid)
-            }
-            // Only the blocking edges travel on the task, and only while they are
-            // there: the same narrowing production applies when it reads a task.
-            val task = store[from.value] ?: return@runCatchingCancellable
-            val blockedBy =
-                if (verb == DependencyVerb.BLOCKS) {
-                    if (enabled) task.blockedBy + to else task.blockedBy - to
-                } else {
-                    task.blockedBy
-                }
-            store.upsert(task.copy(blockedBy = blockedBy))
-        }
+    ): Result<Unit> = runCatchingCancellable { writes.setDependency(from, to, verb, enabled) }
 
     override suspend fun setDependencyRelations(
         taskId: TaskId,
         relations: Map<TaskId, DependencyVerb>,
-    ): Result<Unit> =
-        runCatchingCancellable {
-            val uid = currentUserId().value
-            dao.clearDependenciesForUser(taskId.value, uid)
-            relations.forEach { (dep, verb) ->
-                dao.upsertDependencyForUser(taskId.value, dep.value, verb.name, uid)
-            }
-            val blockedBy = relations.filterValues { it == DependencyVerb.BLOCKS }.keys
-            val task = store[taskId.value] ?: return@runCatchingCancellable
-            store.upsert(task.copy(blockedBy = blockedBy))
-        }
+    ): Result<Unit> = runCatchingCancellable { writes.setDependencyRelations(taskId, relations) }
 }
 
 // ─── TaskMutationsUseCase ────────────────────────────────────────────────────

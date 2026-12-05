@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
 import com.singularity.todo.feature.tags.TagId
+import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.test.fakes.FakeTaskRepository
@@ -19,15 +20,24 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Covers the ordering of the entity slot's two read-modify-write tag paths.
+ * Covers the ordering of the entity slot's three tag paths.
  *
- * [TaskDetailIntent.Domain.RemoveTag] and [TaskDetailIntent.Domain.RestoreTag] both read the
- * task's tags and write the whole list back. Run at once they read the set as it was before
- * either wrote, and an edit is silently lost — so the slot serialises them. These tests hold
- * the removal open to prove the undo waits for it, and they fail if the lock is removed.
+ * [TaskDetailIntent.Domain.RemoveTag], [TaskDetailIntent.Domain.RestoreTag] and
+ * [TaskDetailIntent.Domain.SetTags] all change the task's tag set, and all of them
+ * go through the repository, which reads the set inside the write that changes it.
  *
- * `SetTags` is deliberately *not* covered: it states the user's complete selection, so it has
- * nothing to lose to a concurrent read, and it is not locked.
+ * These tests hold the first write open to prove the second one waits for it rather
+ * than reading the set it is about to replace. They fail if the slot goes back to
+ * reading the tags itself and writing the whole list back.
+
+ * ## What this test is, and is not
+ *
+ * This is a **caller-level** test: it shows that the caller hands over a *delta* and
+ * never reads the set itself to decide what to write, and that the write it asks for
+ * does not overlap another write. It runs against [FakeTaskRepository], so what it
+ * proves about the ordering is a property of the fake. The production property — the
+ * read is inside the transaction that writes it — is proved against a real database in
+ * `TaskRepositoryAtomicWriteTest` and `TaskRepositoryTagWriteTest`.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Tag("fast")
@@ -37,24 +47,68 @@ class TaskEntitySlotTagRaceTest {
     private val tagA = TagId.fromString("tag-a")
     private val tagB = TagId.fromString("tag-b")
 
-    /** A repository whose first tag write is held open, so a second one can start behind it. */
+    /**
+     * A repository that holds the first tag write open inside the write.
+     *
+     * The gate is the fake's write hook, which runs inside the critical section the
+     * production transaction is: a second writer waits for it exactly as it waits for
+     * the database's one write connection.
+     */
     private class GatedTagRepository : FakeTaskRepository() {
         val writeStarted = CompletableDeferred<Unit>()
         val releaseWrite = CompletableDeferred<Unit>()
-        var setTagsCalls = 0
+
+        /** Tag writes that have been asked for. */
+        var startedWrites = 0
             private set
+
+        /** Tag writes that have landed. */
+        var landedWrites = 0
+            private set
+
+        private var gated = true
+
+        init {
+            writeHook = {
+                if (gated) {
+                    gated = false
+                    writeStarted.complete(Unit)
+                    releaseWrite.await()
+                }
+            }
+        }
 
         override suspend fun setTags(
             taskId: TaskId,
             tagIds: List<TagId>,
-            actor: com.singularity.todo.feature.tags.domain.model.TagEditActor,
+            actor: TagEditActor,
         ): Result<Unit> {
-            val call = setTagsCalls++
-            if (call == 0) {
-                writeStarted.complete(Unit)
-                releaseWrite.await()
-            }
-            return super.setTags(taskId, tagIds, actor)
+            startedWrites++
+            val result = super.setTags(taskId, tagIds, actor)
+            landedWrites++
+            return result
+        }
+
+        override suspend fun addTags(
+            taskId: TaskId,
+            tagIds: Collection<TagId>,
+            actor: TagEditActor,
+        ): Result<Unit> {
+            startedWrites++
+            val result = super.addTags(taskId, tagIds, actor)
+            landedWrites++
+            return result
+        }
+
+        override suspend fun removeTags(
+            taskId: TaskId,
+            tagIds: Collection<TagId>,
+            actor: TagEditActor,
+        ): Result<Boolean> {
+            startedWrites++
+            val result = super.removeTags(taskId, tagIds, actor)
+            landedWrites++
+            return result
         }
     }
 
@@ -86,8 +140,13 @@ class TaskEntitySlotTagRaceTest {
             runCurrent()
 
             assertEquals(
-                1,
-                taskRepo.setTagsCalls,
+                2,
+                taskRepo.startedWrites,
+                "the undo must reach the repository, not be dropped",
+            )
+            assertEquals(
+                0,
+                taskRepo.landedWrites,
                 "the undo must wait for the removal, not read the tags it is replacing",
             )
 
@@ -141,9 +200,10 @@ class TaskEntitySlotTagRaceTest {
 
     // ── A replacement and a delta share one boundary ────────────────────────────
     //
-    // A replacement states the whole set, which does not make it immune: a delta writes the
-    // result of a read taken *before* the replacement, so it erases it. These two hold the
-    // delta open to prove the replacement is ordered against it in both directions.
+    // A replacement states the whole set, which does not make it immune: a delta
+    // writes the result of a read taken *before* the replacement, so it erases it.
+    // These two hold the delta open to prove the replacement is ordered against it
+    // in both directions.
 
     @Test
     fun `a replacement that starts during a removal is not erased by it`() =
@@ -161,8 +221,13 @@ class TaskEntitySlotTagRaceTest {
             runCurrent()
 
             assertEquals(
-                1,
-                taskRepo.setTagsCalls,
+                2,
+                taskRepo.startedWrites,
+                "the replacement must reach the repository",
+            )
+            assertEquals(
+                0,
+                taskRepo.landedWrites,
                 "the replacement must wait for the delta, not be overwritten by its stale read",
             )
 
@@ -193,8 +258,13 @@ class TaskEntitySlotTagRaceTest {
             runCurrent()
 
             assertEquals(
-                1,
-                taskRepo.setTagsCalls,
+                2,
+                taskRepo.startedWrites,
+                "the removal must reach the repository",
+            )
+            assertEquals(
+                0,
+                taskRepo.landedWrites,
                 "the removal must wait for the replacement to land",
             )
 
@@ -223,7 +293,8 @@ class TaskEntitySlotTagRaceTest {
             slot.onIntent(TaskDetailIntent.Domain.RestoreTag(tagA))
             runCurrent()
 
-            assertEquals(1, taskRepo.setTagsCalls, "the undo must wait for the replacement")
+            assertEquals(2, taskRepo.startedWrites, "the undo must reach the repository")
+            assertEquals(0, taskRepo.landedWrites, "the undo must wait for the replacement")
 
             taskRepo.releaseWrite.complete(Unit)
             runCurrent()

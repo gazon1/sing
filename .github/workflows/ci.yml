@@ -1601,6 +1601,96 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # ── The concurrency lane ──────────────────────────────────────────────────
+  #
+  # The guarantee the task writes make is not ordinary CRUD correctness. It is
+  # that two independent database connections cannot interleave their
+  # read-modify-write operations. The tests that hold that guarantee are the
+  # ones that open two instances of the same on-disk database and let two
+  # writers meet — and they are slow, because the database is the thing under
+  # test.
+  #
+  # A slow class that no REQUIRED job runs is a class whose breakage nobody
+  # sees. The `Slow tests ran` step of the suite job holds the slow half to
+  # its report — but only in the population that includes the slow half (the
+  # nightly, or a pull request labelled `run-full-tests`). An ordinary pull
+  # request runs the fast half, and the concurrency classes are not in it: the
+  # step says so and stops. This lane is the other half. It runs exactly those
+  # classes, on every pull request, and the merge gate waits for it.
+  #
+  # The four classes are the ones the write guarantee needs, and they are not all
+  # concurrency tests: three open two instances of one database file and prove
+  # that writers do not interleave, and `TaskRepositoryTagWriteTest` is the tag
+  # rules' regression coverage on one instance. The lane is about the write, not
+  # about four proofs of the same property.
+  #
+  # The selection is the `slow:data` slice, and the slice is not a population:
+  # `config/test-populations.properties` says so on purpose — a population is
+  # something the repository MEASURES, and a slice of the slow half is not
+  # that. The tag list is spelled here, exactly as the local command
+  # `./gw :shared:jvmTest -Ptest.tags=slow:data` spells it.
+  #
+  # The classes are named one by one rather than by the slice alone: the slice
+  # holds 78 classes, and the four that hold this guarantee are cheap — 23 s
+  # on the development host, the compilation included. A lane that ran the
+  # whole slice would be a lane nobody waited for.
+  #
+  # The build fails when a selection discovers nothing
+  # (`failOnNoDiscoveredTests`) — but that is the *total* discovery, not the
+  # discovery of each class the lane names. A selection of four classes of
+  # which three exist still discovers tests, so the lane would stay green while
+  # one of the four guarantees quietly stopped being proved. The lane therefore
+  # checks the four classes one by one against the reports the run produced.
+  concurrency:
+    name: Concurrency tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-jvm-gradle
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: The concurrency tests
+        run: |
+          set -o pipefail
+          ./gradlew --no-parallel :shared:jvmTest \
+            -Ptest.tags=slow:data \
+            --tests 'com.singularity.todo.feature.tasks.TaskRepositoryAtomicWriteTest' \
+            --tests 'com.singularity.todo.feature.tasks.TaskRepositoryMultiRowWriteTest' \
+            --tests 'com.singularity.todo.feature.tasks.TaskRepositoryTagWriteTest' \
+            --tests 'com.singularity.todo.feature.tasks.RecurringSeriesWriteAtomicityTest' \
+            -Pcoverage.enabled=false
+
+      # The lane is worth what it runs. A class that is renamed, moved or
+      # deleted leaves a filter that matches nothing, and the run above still
+      # discovers the classes that are there — so the build stays green and the
+      # guarantee is no longer proved.
+      #
+      # "The class is named in the report" is not the claim the lane needs: a
+      # report whose cases are all `<skipped/>` names the class and proves
+      # nothing. The gate therefore reads the cases and asks for at least one
+      # executed test per class, the same question `check-slow-tests-ran.py`
+      # asks of the slow population.
+      #
+      # It reads them through the repository's one JUnit reader — the cases AND
+      # the file set — so the reports it can see are exactly the ones the
+      # traceability pipeline sees: direct `*.xml` children of the results
+      # directory. A recursive search here would accept a nested report nothing
+      # else reads.
+      - name: Every concurrency class ran
+        run: |
+          python3 scripts/ci/check-concurrency-classes-ran.py \
+            --results-dir shared/build/test-results/jvmTest \
+            --class com.singularity.todo.feature.tasks.TaskRepositoryAtomicWriteTest \
+            --class com.singularity.todo.feature.tasks.TaskRepositoryMultiRowWriteTest \
+            --class com.singularity.todo.feature.tasks.TaskRepositoryTagWriteTest \
+            --class com.singularity.todo.feature.tasks.RecurringSeriesWriteAtomicityTest
+
   # free and pro are two different Gradle graphs (-PwithPro), so two matrix legs.
   android:
     name: Android (${{ matrix.variant }})
@@ -1780,7 +1870,7 @@ jobs:
   ci-gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [static, tests, android, changes, agent-review, quick, detekt, publish-allure]
+    needs: [static, tests, concurrency, android, changes, agent-review, quick, detekt, publish-allure]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -1788,6 +1878,7 @@ jobs:
         env:
           STATIC: ${{ needs.static.result }}
           TESTS: ${{ needs.tests.result }}
+          CONCURRENCY: ${{ needs.concurrency.result }}
           ANDROID: ${{ needs.android.result }}
           CHANGES: ${{ needs.changes.result }}
           AGENT_REVIEW: ${{ needs.agent-review.result }}
@@ -1795,11 +1886,15 @@ jobs:
           DETEKT: ${{ needs.detekt.result }}
           ALLURE: ${{ needs.publish-allure.result }}
         run: |
-          echo "job results: $STATIC $TESTS $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT"
+          echo "job results: $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT"
           echo "allure publication: $ALLURE"
           # static must pass; tests/android may be skipped (path-filtered).
           # A skipped job has result "skipped" — not a failure.
-          for r in $STATIC $TESTS $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT; do
+          #
+          # `concurrency` is not one of the path-filtered jobs: it runs the
+          # concurrency classes on every pull request, because a merge gate
+          # that waits for a lane nobody runs is not a gate.
+          for r in $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT; do
             case "$r" in
               success|skipped) ;;
               *) echo "FAILED: $r"; exit 1 ;;

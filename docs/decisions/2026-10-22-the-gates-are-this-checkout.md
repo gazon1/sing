@@ -1,9 +1,8 @@
 ---
 title: "The gates are this checkout, and a rule that matters is a gate that can fail"
 date: 2026-10-22
-status: open
+status: accepted
 tags: [gates, tooling, verification, ai]
-review-by: 2026-12-01
 ---
 
 # The gates are this checkout, and a rule that matters is a gate that can fail
@@ -187,3 +186,37 @@ already knows.
   started the write path.
 - `docs/decisions/2026-10-28-a-registry-is-checked-not-written.md` — why the
   registry is data.
+
+## Resolution (accepted)
+
+Resolved 2026-12-03: every clause of the decision is in the tree, and two of the
+artefacts this ADR named were later retired on purpose — which is a continuation of
+the decision, not a departure from it.
+
+Verified:
+
+- **A gate reads the checkout it runs in.** `scripts/ci/preflight-gate-tools.sh` asks
+  where the gate CLI came from, not whether it imports: `sgate_origin()` (line 60) and
+  the foreign-tooling report (line 76, "the gate CLI — it serves $origin, not this
+  checkout"), backed by `scripts/check-gate-tooling-origin.py`.
+- **A catalogue that can go stale has to be checked.** `shared/build.gradle.kts:1741`
+  defines the verification task that exports the declared surface and compares it with
+  the committed `config/docs/tool-surface.json`, failing with the command that
+  regenerates it (line 1766).
+- **The write rule is a gate — and then it became a test.** The file registry this ADR
+  asked for (`scripts/check-ai-write-tools.py`, `config/docs/ai-direct-writes.txt`) was
+  deliberately retired: `scripts/src/sgate/gate_controls.py:771` records that the
+  invariant is now a test rather than an exception list, because a registry in a file
+  is a second thing to keep in step with the code. See
+  `2026-10-22-the-write-path-has-one-shape.md`.
+- **A gate that cannot fail is not a gate.** `scripts/check-gate-wiring.py` (133 KB)
+  holds the positive controls, and the registry carries one per gate; the wiring check
+  fails if a control disappears.
+- **The gates run as one command with a summary.** `sgate run-all --summary` is the
+  option (`scripts/src/sgate/commands/run_all.py:562`), and both
+  `scripts/ci/static-gates.sh` and `check.sh` drive the suite through it (see the
+  header of `static-gates.sh:5-7`).
+- **The judgement rules live in a file.** `CODING_STANDARDS.md` holds them with the
+  table of checkable conventions and the gate that enforces each one.
+- **The catalogue reader names the literal's form.** `scripts/render-adr-tools-section.py`
+  is the reader; the failure it reports names the form rather than the mismatch.

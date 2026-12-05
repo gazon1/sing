@@ -557,6 +557,14 @@ private class GatedTaskRepository(private val delegate: TaskRepository, private 
         gate.await()
         return delegate.update(item)
     }
+
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> {
+        gate.await()
+        return delegate.updateWith(id, transform)
+    }
 }
 
 /** The named field, read as a string. */

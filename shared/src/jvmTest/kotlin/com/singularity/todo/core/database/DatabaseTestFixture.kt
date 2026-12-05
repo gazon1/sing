@@ -1,6 +1,7 @@
 package com.singularity.todo.core.database
 
 import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteDriver
 import com.singularity.todo.core.database.contract.createSqlDriver
 import java.io.Closeable
 import java.io.File
@@ -116,6 +117,40 @@ class DatabaseTestFixture private constructor(private val onDisk: Boolean) : Clo
     }
 
     /**
+     * The driver a database of this fixture is built on.
+     *
+     * A test that wants to see what the database does — the write transactions
+     * its connections begin — wraps this driver and hands the wrapper to
+     * [anotherInstance]. The fixture keeps the driver here for the same reason it
+     * keeps the database: a test that opened a driver of its own would be a
+     * second answer to "what does a test database look like".
+     */
+    fun driver(): SQLiteDriver = createSqlDriver()
+
+    /**
+     * A second, independent database over the same file.
+     *
+     * [database] hands out one instance and [reopen] opens a new one after the
+     * first was closed — the restart case. This one keeps both open: two
+     * instances of one file have two connection pools, so two writers meet at
+     * the database's own lock instead of at Room's pool.
+     *
+     * That is what a concurrency test needs when it has to prove that a second
+     * writer really reached the database and waited there: with one instance the
+     * wait happens inside Room's pool, where a test cannot see it.
+     *
+     * @param name the name of the file, as [database] takes it.
+     * @param driver the driver the instance is built on.
+     */
+    fun anotherInstance(
+        name: String = DEFAULT_NAME,
+        driver: SQLiteDriver = createSqlDriver(),
+    ): AppDatabase {
+        check(onDisk) { "only a file-backed database can have a second instance" }
+        return build(name, driver).also { opened += it }
+    }
+
+    /**
      * The database named [name].
      *
      * The same name always gives the same database, so a test that asks twice
@@ -123,7 +158,7 @@ class DatabaseTestFixture private constructor(private val onDisk: Boolean) : Clo
      */
     fun database(name: String = DEFAULT_NAME): AppDatabase =
         databases.getOrPut(name) {
-            build(name).also { opened += it }
+            build(name, createSqlDriver()).also { opened += it }
         }
 
     /**
@@ -137,7 +172,7 @@ class DatabaseTestFixture private constructor(private val onDisk: Boolean) : Clo
      */
     fun reopen(name: String = DEFAULT_NAME): AppDatabase {
         check(onDisk) { "only a file-backed database can be reopened" }
-        return build(name).also {
+        return build(name, createSqlDriver()).also {
             opened += it
             databases[name] = it
         }
@@ -177,12 +212,15 @@ class DatabaseTestFixture private constructor(private val onDisk: Boolean) : Clo
     }
 
     /** The database itself: a file for a file-backed fixture, an in-memory one otherwise. */
-    private fun build(name: String): AppDatabase =
+    private fun build(
+        name: String,
+        driver: SQLiteDriver,
+    ): AppDatabase =
         if (onDisk) {
             // The production path, unchanged: the file, the driver, the WAL header
             // and the registered migrations.
-            AppDatabaseFactory.build(createSqlDriver(), path(name))
+            AppDatabaseFactory.build(driver, path(name))
         } else {
-            buildInMemoryAppDatabase(createSqlDriver())
+            buildInMemoryAppDatabase(driver)
         }
 }

@@ -9,7 +9,6 @@ import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.port.DependencyValidator
-import kotlinx.coroutines.flow.first
 
 /**
  * Writes the parts of a [TaskDocument] that live outside the row: the tags, the
@@ -43,7 +42,10 @@ class TaskDocumentWriter(
         tags: List<TagId>,
         uid: String,
     ) {
-        val existing = taskDao.getTagIdsForUser(id.value, uid).first().toSet()
+        // The set is read once, inside the transaction that writes it: a Flow is
+        // observed outside the transaction and cannot see what the transaction
+        // itself has written.
+        val existing = taskDao.getTagIdsForUserOnce(id.value, uid).toSet()
         val wanted = tags.map { it.value }.toSet()
         if (existing == wanted) return
         existing.forEach { tagId -> taskDao.removeTagRefForUser(id.value, tagId, uid) }
@@ -72,10 +74,12 @@ class TaskDocumentWriter(
         uid: String,
     ) {
         val desired = blockedBy.map { it.value }.toSet()
+        // The edges are read once, inside the transaction that writes them: a Flow
+        // is observed outside the transaction and cannot see what the transaction
+        // itself has written.
         val existing =
             taskDao
-                .getBlockingEdgeIdsForUser(id.value, uid, DependencyVerb.BLOCKS.name)
-                .first()
+                .getBlockingEdgeIdsForUserOnce(id.value, uid, DependencyVerb.BLOCKS.name)
                 .toSet()
         (existing - desired).forEach { depId ->
             taskDao.removeDependencyForVerb(id.value, depId, DependencyVerb.BLOCKS.name, uid)

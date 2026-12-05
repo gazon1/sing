@@ -38,11 +38,15 @@ import kotlin.time.Instant
 @Tag("fast")
 class CreateTaskAttributeCarryOverTest {
     private val now: Instant = Instant.parse("2026-11-14T09:00:00Z")
-    private val repo = FakeTaskRepository()
     private val currentUser: ProfileAwareCurrentUser =
         FakeProfileAwareCurrentUser(
             FakeAuthRepository(initialSession = Session.Anonymous(UserId("carry-over-user"))),
         )
+
+    // One current user for the repository and for the doors: production hands both
+    // the same scope, and the fake scopes its reads by it — a row written under
+    // another user id is not a member of any series the fake can see.
+    private val repo = FakeTaskRepository(explicitCurrentUser = currentUser)
 
     private fun created(): Task =
         repo.tasks.value.values

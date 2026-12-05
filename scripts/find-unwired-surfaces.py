@@ -236,7 +236,14 @@ def _without_previews(text: str) -> str:
         # silently skipped exactly the shape Compose tooling produces.
         if fn:
             _blank_braced_body(text, fn.end(), out)
-    for fn in re.compile(r"\bfun\s+(\w*[Pp]review\w*)\s*\(").finditer(text):
+    # The name-based shape is this project's own convention, and the convention is
+    # private: every annotation-free preview in the tree is a `private fun`. The
+    # visibility is the discriminator, not the name — a production composable whose
+    # name happens to contain "Preview" (`LinkPreview`, `NotesPreviewWrapper`,
+    # `PreviewAgendaNavigator`) is shipped code, and blanking its body hid the call
+    # sites inside it. `LinkPreviewCard` was reported as "called only from a
+    # @Preview" for exactly that reason, while `LinkPreview` calls it in production.
+    for fn in re.compile(r"\bprivate\s+fun\s+(\w*[Pp]review\w*)\s*\(").finditer(text):
         _blank_braced_body(text, fn.end(), out)
     return "".join(out)
 

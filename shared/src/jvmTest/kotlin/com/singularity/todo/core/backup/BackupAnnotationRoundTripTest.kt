@@ -9,6 +9,7 @@ import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEnti
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationRepositoryImpl
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.files.JvmFileSourceFactory
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
@@ -119,6 +120,7 @@ class BackupAnnotationRoundTripTest {
             clock = clock,
             createFileSource = fileSourceFactory,
             tasksSettings = FakeTasksSettingsRepository(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     /** An attachment whose bytes are not on this disk — the row is what matters here. */

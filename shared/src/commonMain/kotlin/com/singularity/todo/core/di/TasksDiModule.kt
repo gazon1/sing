@@ -182,7 +182,7 @@ fun tasksModule(): org.koin.core.module.Module =
         factory { DetachTaskFromSeriesUseCase(get()) }
         factory { MergeTaskSeriesUseCase(get()) }
         factory { CompleteRecurringTaskUseCase(get(), get(), get(), get(), get(), get()) }
-        factory { RepairRecurringSeriesUseCase(get(), get(), get(), get(), get(), get()) }
+        factory { RepairRecurringSeriesUseCase(get(), get(), get(), get(), get()) }
         factoryOf(::TaskMutationsUseCase)
 
         // The writer that owns the task detail's draft writes.

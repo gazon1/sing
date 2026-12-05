@@ -1,8 +1,7 @@
 ---
 title: "GitHub runners do not share a filesystem, so the cache is the transport"
 date: 2026-10-19
-status: open
-review-by: 2026-12-01
+status: accepted
 tags: ["ci", "android", "emulator", "e2e"]
 ---
 
@@ -67,3 +66,25 @@ The key is assembled from the producer's outputs rather than repeated at each ca
 - run `39233512741` — `emulator -list-avds does not list singularity-api36`
 - `docs/decisions/2026-10-19-sgate-regex-repl-empty-is-a-deletion.md` — the same shape one layer down: a value crossing a boundary that nothing checked
 - `docs/decisions/2026-10-06-a-gate-that-lies-is-worse-than-no-gate.md` — why a cache step that carries nothing is worse than no cache step
+
+## Resolution (accepted)
+
+Resolved 2026-12-03: the decision shipped and is the state of the workflows.
+
+Verified:
+
+- `_setup-avd.yml:176` pins and exports `ANDROID_AVD_HOME="$HOME/.android/avd"` before
+  `avdmanager` runs, and writes it to both `$GITHUB_OUTPUT` (line 178) and
+  `$GITHUB_ENV` (line 179) — the location is a fact of the workflow, not something
+  discovered afterwards with `find`.
+- The cache key is assembled from the producer's own outputs: `_setup-avd.yml:119`
+  computes `cache_key=avd-${AVD_NAME}-${DEVICE}-${SYSTEM_IMAGE}-v4`, and both
+  consumers read `needs.setup-avd.outputs.cache_key` (`e2e.yml:253`,
+  `android-device-tests.yml:212`) instead of re-typing it, so the key cannot drift
+  between the writer and the reader.
+- The consumers restore, they do not save: `actions/cache/restore@v4` at
+  `e2e.yml:248` and `android-device-tests.yml:207`; the producer is the only writer
+  (`actions/cache@v4`, `_setup-avd.yml:125`). Keys stay immutable.
+- The one edge this decision left open — a cache miss on the consumer — is closed by
+  `2026-10-19-avd-transport-is-an-optimisation-provisioning-is-the-guarantee`: the
+  consumers now provision for themselves, so a miss costs time instead of the build.
