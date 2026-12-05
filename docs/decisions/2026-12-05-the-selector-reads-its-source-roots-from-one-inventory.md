@@ -363,7 +363,7 @@ source sets are compiled from, and which of them hold production code.
   not hidden. A difference that is not a build file is a difference nobody
   planned for, and it fails the run.
 - **The contract is the thing to protect.** The selection was compared before and after over EVERY tracked file of the
-repository (7273 paths), by running the two versions of the selector over the
+repository (7316 paths), by running the two versions of the selector over the
 same list and diffing the selected test classes path by path. The change
 alters the selection for 32 of them — all of them build files, which selected
 NOTHING before (the false empty #3371 was measured on) and now select the 60
