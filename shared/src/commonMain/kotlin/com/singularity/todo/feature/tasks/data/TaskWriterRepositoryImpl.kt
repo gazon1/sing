@@ -844,9 +844,12 @@ internal class TaskWriterRepositoryImpl(
                 val members = seriesMembers(seriesId)
                 // A series that is not there is a mistake in the caller, and an archive
                 // that reports success for it would tell the undo to restore nothing
-                // while the screen said the series went away. The refusal is stated
-                // once, here, and the fake answers the same way.
-                require(members.isNotEmpty()) { "Series $seriesId has no members" }
+                // while the screen said the series went away. The refusal is one
+                // rule, in one place, and the fake calls it too.
+                TaskSeriesDecisions.requireSeriesNotEmpty(
+                    seriesId = seriesId,
+                    members = members,
+                )
                 // One timestamp for the whole batch, read once: the members went away
                 // together, and an undo that restores them at the same instant is one
                 // action. Reading the clock per member would stamp a series archived in
