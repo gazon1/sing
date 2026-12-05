@@ -35,7 +35,6 @@ import contextlib
 import importlib.util
 import io
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +44,8 @@ import unittest
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS / "src"))
 sys.path.insert(0, str(SCRIPTS))
+
+import source_roots  # noqa: E402 — the path entry above is the reason for the late import
 
 _spec = importlib.util.spec_from_file_location(
     "test_impact_map", SCRIPTS / "test-impact-map.py"
@@ -704,20 +705,28 @@ class BaseContainsHeadTest(unittest.TestCase):
         self.assertTrue(impact.EMPTY_SELECTION.startswith('test-impact-map:'))
 
 
-class MviLibraryRootsTest(unittest.TestCase):
-    """The library's platform source roots are production roots of the map.
+class PlatformSourceRootsTest(unittest.TestCase):
+    """A module's platform source roots are production roots of the map.
 
-    The library publishes ONE surface to every target it is compiled for, so a
+    A module publishes ONE surface to every target it is compiled for, so a
     public declaration written in `jvmMain` or `androidMain` is published just
     as a `commonMain` one is. A map that does not know the platform root does
     not select the gate that pins the surface — and the gate that would have
     said "this is broken" is the one that did not run.
+
+    The roots are the inventory's now (`config/source-roots.tsv`), and the
+    Gradle task checks that inventory against the build — so a platform root
+    that appears tomorrow is a missing entry the build reports, and not a
+    change the map silently stops seeing.
     """
 
-    PLATFORM_SOURCE_SETS = ('jvmMain', 'androidMain')
-
-    def _path(self, source_set: str) -> str:
-        return f'mvi/src/{source_set}/kotlin/com/singularity/todo/core/ui/Platform.kt'
+    def _platform_roots(self) -> list[tuple[str, str]]:
+        """The platform roots of the inventory: (module, source set)."""
+        return [
+            (root.module, root.source_set)
+            for root in impact.INVENTORY.roots
+            if root.source_set not in ('commonMain', 'main')
+        ]
 
     def _surface_gate(self) -> impact.TestClass:
         """The gate that pins the published surface, taken from this repository.
@@ -733,16 +742,22 @@ class MviLibraryRootsTest(unittest.TestCase):
         self.assertTrue(gates, 'the repository has no gate that pins the published surface')
         return gates[0]
 
-    def test_a_platform_source_root_of_the_library_is_production(self):
-        """A source set that holds production code ends in `Main`.
+    def test_the_platform_roots_are_written_down(self):
+        """A platform source set of a module is in the inventory.
 
-        The rule is the name, so a platform added tomorrow is covered the day
-        it appears; a list written down today would go stale the day a
-        platform is added, and a stale list is a map that quietly stopped
-        looking.
+        The rule that used to cover them — "a source set whose name ends in
+        `Main` is production" — covered the platforms of today and said
+        nothing about a module the rule never reached.
         """
-        for source_set in self.PLATFORM_SOURCE_SETS:
-            path = self._path(source_set)
+        self.assertTrue(
+            self._platform_roots(),
+            'the inventory names no platform source set at all',
+        )
+
+    def test_a_platform_source_root_is_production(self):
+        """A source set that holds production code is a production root."""
+        for module, source_set in self._platform_roots():
+            path = f'{module.lstrip(":")}/src/{source_set}/kotlin/com/singularity/todo/X.kt'
             self.assertTrue(
                 impact._is_production(path),
                 f'{path} is production code',
@@ -763,21 +778,24 @@ class MviLibraryRootsTest(unittest.TestCase):
         gate = self._surface_gate()
         self.assertEqual(':mvi-consumer:jvmTest', gate.task)
 
-        for source_set in self.PLATFORM_SOURCE_SETS:
-            path = self._path(source_set)
-            selected, reasons = impact.map_tests([path], [gate])
-            self.assertIn(
-                gate.qualified_name,
-                selected,
-                f'a change in {path} must select the gate that pins the published surface',
-            )
-            self.assertTrue(
-                any('reads the whole tree' in reason for reason in reasons),
-                f'the reason says why the gate was selected: {reasons}',
-            )
+        path = 'shared/src/androidMain/kotlin/com/singularity/todo/core/backup/AndroidBackupCodec.kt'
+        self.assertTrue(
+            (impact.ROOT / path).is_file(),
+            f'{path} is a file of the repository — the promise is about a real root',
+        )
+        selected, reasons = impact.map_tests([path], [gate])
+        self.assertIn(
+            gate.qualified_name,
+            selected,
+            f'a change in {path} must select the gate that pins the published surface',
+        )
+        self.assertTrue(
+            any('reads the whole tree' in reason for reason in reasons),
+            f'the reason says why the gate was selected: {reasons}',
+        )
 
     def test_a_test_source_set_of_the_library_is_not_production(self):
-        """A source set that holds tests ends in `Test`."""
+        """A source set that holds tests is not a production root."""
         path = 'mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/MviViewModelTest.kt'
         self.assertFalse(
             impact._is_production(path),
@@ -844,68 +862,285 @@ class BuildFileTest(unittest.TestCase):
             impact._roots_for_path('docs/BuildFileNames.kt'),
         )
 
+    def test_a_look_alike_of_a_build_file_is_not_a_build_file(self):
+        """A file that LOOKS like a build file is not one.
+
+        The rule matches the exact path of a root file and the exact
+        directory of a build area, and a prefix match is not a path match:
+        `gradlew-wrapper` is not the wrapper, and `gradle.properties.backup`
+        is not the properties file. A look-alike in the build tree widens the
+        selection for a file that changes nothing.
+        """
+        for path in (
+            'gradlew-wrapper',
+            'gradlew2',
+            'gradle.properties.backup',
+            'gradlew.bat.bak',
+            'gradle-wrapper/libs.versions.toml',
+            'build-logic-extra/src/main/kotlin/X.kt',
+            'docs/gradle.properties',
+        ):
+            self.assertFalse(impact._is_build_file(path), path)
+            self.assertIsNone(impact._roots_for_path(path), path)
+
 
 class SourceRootsInventoryTest(unittest.TestCase):
     """The production roots are written down once, and the build agrees.
 
-    The inventory is `config/source-roots.properties`: one file the selector
-    reads, instead of a list in the selector that can disagree with the build.
-    A module that is missing from it is a module the map does not know, and a
+    The inventory is `config/source-roots.tsv`: one file the selector reads,
+    instead of a list in the selector that can disagree with the build. A
+    module that is missing from it is a module the map does not know, and a
     change in it selects nothing.
+
+    The Gradle task checks the inventory against the build — the model of the
+    real project and source sets — and the judge of that task has its own
+    tests (`scripts/tests/test_check_source_roots.py`). What is asserted
+    here is what the SELECTOR needs of the inventory: that it loads, that
+    every root it names is a real root of the module it names, and that no
+    production source set of a mapped module is missing from it.
     """
 
-    def _included_modules(self) -> set[str]:
-        build = (impact.ROOT / 'settings.gradle.kts').read_text(encoding='utf-8')
-        return {
-            module.lstrip(':')
-            for module in re.findall(r'include\("([^"]+)"\)', build)
-        }
+    def test_the_inventory_loads_without_problems(self):
+        """The inventory of this repository is a readable one."""
+        self.assertEqual((), impact.INVENTORY_PROBLEMS)
 
     def test_the_inventory_is_not_empty(self):
-        self.assertTrue(impact.production_roots())
+        self.assertTrue(impact.INVENTORY.roots)
 
     def test_every_root_in_the_inventory_exists(self):
         """A root that is not on disk is a typo, and a typo is a silent hole."""
-        for module, root in impact.production_roots().items():
+        for source_root in impact.INVENTORY.roots:
             self.assertTrue(
-                (impact.ROOT / root).is_dir(),
-                f'{module} names the root {root}, which does not exist',
+                (impact.ROOT / source_root.path).is_dir(),
+                f'{source_root.label} names the root {source_root.path}, which does not exist',
             )
 
-    def test_every_module_in_the_inventory_is_a_module_of_the_build(self):
-        """The inventory cannot name a module the build does not have."""
-        included = self._included_modules()
-        for module in impact.production_roots():
-            self.assertIn(module, included, f'{module} is not a module of the build')
+    def test_every_root_belongs_to_the_module_it_names(self):
+        """The root of a source set lives in `<module>/src/<source set>`."""
+        for source_root in impact.INVENTORY.roots:
+            self.assertEqual(
+                source_roots.expected_root(source_root.module, source_root.source_set),
+                source_root.path,
+                f'{source_root.label} names a root that belongs to another module',
+            )
 
-    def test_every_kmp_module_of_the_build_is_in_the_inventory(self):
-        """A new KMP module without a registered root fails here.
+    def test_no_production_source_set_of_a_mapped_module_is_missing(self):
+        """A platform root that drops out of the inventory is a silent hole.
 
-        A module the inventory does not name is a module the map does not
-        know: a change in it selects nothing, and nothing says so.
+        The rule that used to cover the platform source sets — "a source set
+        whose name ends in `Main` is production" — covered them without
+        anybody writing them down. Now the inventory is the list, so a
+        `androidMain` that is not in it is a change the map stops seeing —
+        and the map would not say so.
         """
-        included = self._included_modules()
-        for module in sorted(included):
-            if not (impact.ROOT / module / 'src' / 'commonMain').is_dir():
+        mapped = {root.module for root in impact.INVENTORY.roots}
+        known = {root.key for root in impact.INVENTORY.roots}
+        for module in sorted(mapped):
+            src = impact.ROOT / source_roots.module_dir(module) / 'src'
+            if not src.is_dir():
                 continue
-            self.assertIn(
-                module,
-                impact.production_roots(),
-                f'{module} holds production code and is not in the inventory',
-            )
+            for source_set in sorted(entry.name for entry in src.iterdir() if entry.is_dir()):
+                if not source_roots.is_production(source_set):
+                    continue
+                self.assertIn(
+                    (module, source_set),
+                    known,
+                    f'{module} / {source_set} holds production code and is not in the inventory',
+                )
 
     def test_a_root_in_the_inventory_is_production(self):
         """The map recognises the roots the inventory names."""
-        for module, root in impact.production_roots().items():
-            path = f'{root}/kotlin/com/singularity/todo/X.kt'
+        for source_root in impact.INVENTORY.roots:
+            path = f'{source_root.path}/kotlin/com/singularity/todo/X.kt'
             self.assertTrue(impact._is_production(path), f'{path} is production code')
 
     def test_the_inventory_feeds_the_common_main_tree(self):
         """The tree of `commonMain` is the inventory, not a second list."""
-        for module, root in impact.production_roots().items():
-            if not root.endswith('commonMain'):
+        for source_root in impact.INVENTORY.roots:
+            if 'commonMain' not in source_root.trees:
                 continue
-            self.assertIn(f'{root}/', impact.TREE_PATHS['commonMain'])
+            self.assertIn(f'{source_root.path}/', impact.TREE_PATHS['commonMain'])
+
+    def test_the_modules_the_selector_does_not_map_are_written_down(self):
+        """"Not covered" is a fact, and it is written down.
+
+        A module that is in neither file is a module the build has and the
+        inventory does not know — and the Gradle task says so. The modules
+        the selector does not map are in the exclusion file, each with the
+        reason a reader needs to judge it.
+        """
+        excluded = {exclusion.module for exclusion in impact.INVENTORY.excluded}
+        self.assertTrue(excluded, 'the inventory excludes no module at all')
+        for exclusion in impact.INVENTORY.excluded:
+            self.assertTrue(exclusion.reason, f'{exclusion.module} is excluded without a reason')
+
+
+class InventoryValidationTest(unittest.TestCase):
+    """A broken inventory is a loud failure, not a smaller selection.
+
+    The selector reads the inventory on its hot path, and a line it cannot
+    read is a root the map does not know — a change there selects fewer
+    tests, and nothing says so. So the loader is strict: it refuses the
+    inventory and names EVERY problem it found, and the map refuses to answer
+    over a broken one.
+    """
+
+    def _tree(
+        self,
+        roots: tuple[tuple[str, str, str, str], ...] = (),
+        excluded: tuple[tuple[str, str], ...] = (),
+        directories: tuple[str, ...] = ('app/src/commonMain',),
+        write_roots: bool = True,
+    ) -> pathlib.Path:
+        """A checkout with an inventory in it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        (root / 'config').mkdir()
+        if write_roots:
+            (root / 'config' / 'source-roots.tsv').write_text(
+                ''.join('\t'.join(entry) + '\n' for entry in roots),
+                encoding='utf-8',
+            )
+        (root / 'config' / 'source-roots-excluded.tsv').write_text(
+            ''.join('\t'.join(entry) + '\n' for entry in excluded),
+            encoding='utf-8',
+        )
+        for directory in directories:
+            (root / directory).mkdir(parents=True, exist_ok=True)
+        return root
+
+    def _problems(self, root: pathlib.Path) -> tuple[str, ...]:
+        """The problems of the inventory of that checkout."""
+        with self.assertRaises(source_roots.InventoryError) as caught:
+            source_roots.load(root)
+        return caught.exception.problems
+
+    def _assert_says(self, root: pathlib.Path, expected: str) -> None:
+        problems = self._problems(root)
+        self.assertTrue(
+            any(expected in problem for problem in problems),
+            f'no problem says {expected!r}: {problems}',
+        )
+
+    def test_a_valid_inventory_loads(self):
+        """The fixture of the other tests is a readable inventory."""
+        root = self._tree(
+            roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
+            excluded=((':other', 'a command line tool'),),
+        )
+        inventory = source_roots.load(root)
+        self.assertEqual(1, len(inventory.roots))
+        self.assertEqual(1, len(inventory.excluded))
+
+    def test_a_module_declared_twice_is_refused(self):
+        """Two entries for one source set are two answers to one question."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'commonMain', 'app/src/commonMain', '-'),
+        ))
+        self._assert_says(root, 'is declared twice')
+
+    def test_a_root_declared_twice_is_refused(self):
+        """The same directory under two modules is one root, not two."""
+        root = self._tree(
+            roots=(
+                (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+                (':other', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            ),
+            excluded=(),
+        )
+        self._assert_says(root, 'is declared twice')
+
+    def test_a_malformed_entry_is_refused(self):
+        """A line that is not four fields is not a root."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'jvmMain', 'app/src/jvmMain'),
+        ))
+        self._assert_says(root, 'expected 4 tab-separated fields')
+
+    def test_an_unknown_module_is_refused(self):
+        """A module that is not a Gradle path names no module of the build."""
+        root = self._tree(roots=(
+            ('app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+        ))
+        self._assert_says(root, 'must be a Gradle path')
+
+    def test_a_root_of_another_module_is_refused(self):
+        """A root that lives under another module is a root the build has not."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'other/src/commonMain', 'commonMain'),
+        ), directories=('other/src/commonMain',))
+        self._assert_says(root, 'but the root of that source set is')
+
+    def test_a_test_source_set_is_refused(self):
+        """The inventory names the roots that hold PRODUCTION code."""
+        root = self._tree(roots=(
+            (':app', 'commonTest', 'app/src/commonTest', 'commonMain'),
+        ), directories=('app/src/commonTest',))
+        self._assert_says(root, 'is not a production source set')
+
+    def test_a_root_that_does_not_exist_is_refused(self):
+        """A root that is not on disk is a typo, and a typo is a silent hole."""
+        root = self._tree(roots=(
+            (':app', 'jvmMain', 'app/src/jvmMain', 'commonMain'),
+        ))
+        self._assert_says(root, 'which does not exist')
+
+    def test_a_deleted_inventory_is_refused(self):
+        """An inventory nobody wrote is not an empty inventory."""
+        root = self._tree(write_roots=False)
+        self._assert_says(root, 'config/source-roots.tsv is missing')
+
+    def test_a_deleted_exclusion_file_is_refused(self):
+        """"Not covered" is a fact, and it is written down in a file too."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        (root / 'config').mkdir()
+        self._assert_says(root, 'config/source-roots-excluded.tsv is missing')
+
+    def test_a_module_that_is_mapped_and_excluded_is_refused(self):
+        """A module cannot be covered and uncovered at the same time."""
+        root = self._tree(
+            roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
+            excluded=((':app', 'not mapped'),),
+        )
+        self._assert_says(root, 'is in the inventory and :app is excluded')
+
+    def test_every_problem_is_reported_at_once(self):
+        """A reader that stops at the first problem makes the author come
+        back for the next one."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'commonMain', 'app/src/commonMain', '-'),
+            (':app', 'jvmMain', 'app/src/jvmMain'),
+        ))
+        problems = self._problems(root)
+        self.assertGreaterEqual(len(problems), 2, problems)
+
+
+class SelectorRefusesBrokenInventoryTest(unittest.TestCase):
+    """The map does not answer over an inventory it could not read.
+
+    An empty selection and a broken input look the same to a caller: both
+    are "nothing to run". One of them is an answer, and the other is a
+    failure — so the failure exits with a code of its own and says what is
+    wrong.
+    """
+
+    def test_the_map_refuses_to_answer_over_a_broken_inventory(self):
+        old = impact.INVENTORY_PROBLEMS
+        impact.INVENTORY_PROBLEMS = ('config/source-roots.tsv is missing',)
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code = impact.main([])
+        finally:
+            impact.INVENTORY_PROBLEMS = old
+        self.assertEqual(2, code)
+        self.assertIn('config/source-roots.tsv is missing', errors.getvalue())
 
 
 if __name__ == '__main__':
