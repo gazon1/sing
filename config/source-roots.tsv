@@ -33,6 +33,14 @@
 #
 # Adding a root here changes WHICH tests a change selects, so it is a
 # decision, not a chore. #3285 owns the canonical inventory of every module.
+#
+# WHAT THIS FILE IS NOT. It centralizes the production roots for the
+# affected-test selector ONLY. The other places that repeat the same roots —
+# the CommonMainKonsistScope rule, the SourceScan tables, the Gradle
+# test-task properties and the CI path routing — are NOT replaced by this
+# file and are NOT checked against it: each of them is its own concern, and
+# #3285 owns them. Read this file as the selector's view of the build, not as
+# the build's view of itself.
 
 :shared	commonMain	shared/src/commonMain	commonMain
 :shared	androidMain	shared/src/androidMain	commonMain

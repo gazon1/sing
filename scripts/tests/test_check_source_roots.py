@@ -78,12 +78,13 @@ class Fixture:
             encoding='utf-8',
         )
 
+    def make_dir(self, relative: str) -> None:
+        """Give the checkout a directory."""
+        (self.root / relative).mkdir(parents=True, exist_ok=True)
+
     def source_dir(self, module: str, source_set: str) -> None:
         """Give a source set the directory the build compiles it from."""
-        (self.root / module / 'src' / source_set / 'kotlin').mkdir(
-            parents=True,
-            exist_ok=True,
-        )
+        self.make_dir(f'{module}/src/{source_set}/kotlin')
 
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -126,6 +127,98 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('Missing:', result.stdout)
         self.assertIn(':core-base / nativeMain', result.stdout)
+
+    def test_a_production_source_set_that_holds_no_code_needs_no_root(self) -> None:
+        """The build declares the source set; the checkout holds no code.
+
+        `:mvi` declares `androidMain`, and the directory is not there. There
+        is nothing to map, and the inventory that leaves it out is right —
+        but the verdict has to SAY that it was checked.
+        """
+        self.fixture.model.append(
+            ':core-base\tcore-base\tnativeMain\tyes\tcore-base/src/nativeMain/kotlin'
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Missing:', result.stdout)
+
+    def test_the_verdict_names_the_source_sets_that_hold_no_code(self) -> None:
+        """An absent root has to be a checked fact and not a silence."""
+        self.fixture.model.append(
+            ':core-base\tcore-base\tnativeMain\tyes\tcore-base/src/nativeMain/kotlin'
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('hold no code', result.stdout)
+        self.assertIn(':core-base / nativeMain', result.stdout)
+        self.assertIn('core-base/src/nativeMain/kotlin', result.stdout)
+
+    def test_an_entry_for_a_source_set_that_holds_no_code_is_invalid(self) -> None:
+        """The inventory maps a root the build has no code for."""
+        self.fixture.model.append(
+            ':core-base\tcore-base\tnativeMain\tyes\tcore-base/src/nativeMain/kotlin'
+        )
+        self.fixture.roots.append(
+            ':core-base\tnativeMain\tcore-base/src/nativeMain\tcommonMain'
+        )
+        self.fixture.make_dir('core-base/src/nativeMain')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn(':core-base / nativeMain', result.stdout)
+        self.assertIn('and that directory is not there', result.stdout)
+
+    def test_a_custom_source_set_of_the_production_compilation_is_required(self) -> None:
+        """A source set the build attaches to its production compilation.
+
+        The name of a source set says nothing: `customMain` is production
+        because the build compiles it into the production code, and a
+        production source set that holds code has to be in the inventory.
+        """
+        self.fixture.model.append(
+            ':core-base\tcore-base\tcustomMain\tyes\tcore-base/src/customMain/kotlin'
+        )
+        self.fixture.source_dir('core-base', 'customMain')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Missing:', result.stdout)
+        self.assertIn(':core-base / customMain', result.stdout)
+
+    def test_a_test_source_set_is_not_required(self) -> None:
+        """`commonTest` holds tests; the inventory maps production code."""
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(':core-base / commonTest', result.stdout)
+
+    def test_a_jvm_module_is_judged_by_its_own_source_sets(self) -> None:
+        """A Kotlin/JVM module: `main` is production and `test` is not."""
+        self.fixture.model.append(':cli\tcli\tmain\tyes\tcli/src/main/kotlin')
+        self.fixture.model.append(':cli\tcli\ttest\tno\tcli/src/test/kotlin')
+        self.fixture.make_dir('cli/src/main/kotlin')
+        self.fixture.make_dir('cli/src/test/kotlin')
+        self.fixture.roots.append(':cli\tmain\tcli/src/main\t-')
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_test_source_set_of_a_jvm_module_is_not_production(self) -> None:
+        """`test` holds tests, and the inventory does not map it."""
+        self.fixture.model.append(':cli\tcli\tmain\tyes\tcli/src/main/kotlin')
+        self.fixture.model.append(':cli\tcli\ttest\tno\tcli/src/test/kotlin')
+        self.fixture.make_dir('cli/src/main/kotlin')
+        self.fixture.make_dir('cli/src/test/kotlin')
+        self.fixture.roots.append(':cli\tmain\tcli/src/main\t-')
+        self.fixture.roots.append(':cli\ttest\tcli/src/test\t-')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn(':cli / test', result.stdout)
+        # The loader refuses it by the NAME of the source set, and the judge
+        # would refuse it by the build's answer — both are a refusal.
+        self.assertTrue(
+            'holds tests' in result.stdout
+            or 'does not compile it into production code' in result.stdout,
+            result.stdout,
+        )
 
     def test_a_module_the_build_has_and_the_inventory_ignores_is_missing(self) -> None:
         self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')
@@ -190,6 +283,22 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertIn('also holds the code of', result.stdout)
         self.assertIn('androidMain', result.stdout)
 
+    def test_a_root_that_lies_inside_the_code_of_another_source_set_is_invalid(self) -> None:
+        """The other way round: the root reaches INTO the code of another set.
+
+        The root is not a parent of the code of another source set — it is
+        inside it, and it maps that code as well.
+        """
+        self.fixture.model.append(':core-base\tcore-base\tlegacy\tno\tcore-base/src/commonMain')
+        self.fixture.roots = [
+            ':core-base\tcommonMain\tcore-base/src/commonMain/kotlin\tcommonMain',
+        ]
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn('lies inside the code of', result.stdout)
+        self.assertIn('legacy', result.stdout)
+
     def test_a_root_of_another_module_is_invalid(self) -> None:
         self.fixture.roots = [
             ':core-base\tcommonMain\tapp/src/main\tcommonMain',
@@ -198,6 +307,21 @@ class SourceRootsGateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('Invalid:', result.stdout)
         self.assertIn('belongs to another module', result.stdout)
+
+    def test_the_ownership_of_a_root_is_the_directory_the_build_names(self) -> None:
+        """The model carries the directory of the module, and the judge uses it.
+
+        The directory of a module is the build's fact and not a name spelled
+        out of the module path: a module whose project directory is not the
+        one its name spells out holds its code where the build says.
+        """
+        self.fixture.model = [
+            ':core-base\telsewhere\tmain\tyes\telsewhere/src/main/kotlin',
+        ]
+        self.fixture.roots = [':core-base\tmain\telsewhere/src/main\t-']
+        self.fixture.make_dir('elsewhere/src/main/kotlin')
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_root_that_leaves_the_repository_is_invalid(self) -> None:
         self.fixture.roots = [
@@ -249,6 +373,38 @@ class SourceRootsGateTest(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn('The build model cannot be read', result.stderr)
+
+    def test_a_model_that_declares_one_source_set_twice_is_unreadable(self) -> None:
+        """Two answers to one question: the last one silently won."""
+        self.fixture.model.append(
+            ':core-base\tcore-base\tcommonMain\tyes\tcore-base/src/commonMain/kotlin'
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('is declared twice', result.stderr)
+
+    def test_a_model_with_two_directories_for_one_module_is_unreadable(self) -> None:
+        """A module has one directory, and the model may not say two."""
+        self.fixture.model.append(
+            ':core-base\telsewhere\tcommonMain\tyes\tcore-base/src/commonMain/kotlin'
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('a module has one directory', result.stderr)
+
+    def test_a_model_row_without_a_source_set_that_names_a_flag_is_unreadable(self) -> None:
+        """A module with no source set has no production flag either."""
+        self.fixture.model.append(':core-base\tcore-base\t-\tyes\t-')
+        result = self.check()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('has no production flag either', result.stderr)
+
+    def test_a_model_that_gives_a_module_source_sets_and_a_row_without_one_is_unreadable(self) -> None:
+        """A module either has source sets or has none."""
+        self.fixture.model.append(':core-base\tcore-base\t-\t-\t-')
+        result = self.check()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('declared both with source sets and with a row without one', result.stderr)
 
 
 if __name__ == '__main__':

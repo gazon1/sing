@@ -897,7 +897,7 @@ tasks.register<KoverMarkdownTableTask>("koverMarkdownTable") {
 //     says what is missing, stale or invalid.
 //
 // The split is the point. A rule inside a `doLast` block cannot be tested
-// without breaking the build on purpose, and the judge has a test of its own
+// without breaking the build on purpose, and the judge has its own tests
 // (`scripts/tests/test_check_source_roots.py`).
 //
 // The report is the BUILD's answer and not a rule of ours. Which source sets
@@ -907,9 +907,13 @@ tasks.register<KoverMarkdownTableTask>("koverMarkdownTable") {
 // from the build without the build saying so.
 //
 // The model is collected at CONFIGURATION time — the source sets of a module
-// are known only after every build script has run — and the task action only
-// reads what it was given: `org.gradle.configuration-cache=true` forbids
-// touching the project while a task runs.
+// are known only after every build script has run — and it is handed to the
+// task as DATA, through a property of the build. The action of the task
+// reads that property and never touches the project, so the configuration
+// cache stays usable: this repository runs with
+// `org.gradle.configuration-cache.problems=fail`, and a collection the cache
+// could not serialize would fail the build instead of being discovered
+// later.
 
 // The compilation that holds the production code, by the build's own name.
 val productionCompilation = "main"
@@ -918,7 +922,16 @@ val productionCompilation = "main"
 // set is added to — by the build's own name.
 val androidBaseSourceSet = "main"
 
-val sourceRootsModel = mutableListOf<String>()
+// The rows of the model, and the problems the collection found. Both are
+// plain data: the rows are the report, the problems are what the report
+// cannot say.
+val collectedRows = mutableListOf<String>()
+val collectedProblems = mutableListOf<String>()
+
+// The model as the build hands it to the task: a property, so the task reads
+// data and not a project.
+val sourceRootsRows = objects.listProperty<String>()
+val sourceRootsProblems = objects.listProperty<String>()
 
 /** What the build says about one module: its source sets and their directories. */
 fun collectModule(module: Project) {
@@ -929,6 +942,7 @@ fun collectModule(module: Project) {
             .relativize(module.projectDir.toPath())
             .toString()
             .replace(File.separatorChar, '/')
+            .ifEmpty { "." }
     val buildDirectory =
         module.layout.buildDirectory
             .get()
@@ -952,16 +966,25 @@ fun collectModule(module: Project) {
     ) {
         val known = directories.getOrPut(name) { mutableSetOf() }
         dirs.forEach { dir ->
-            // A directory that is not there holds no code, and a generated
-            // one is not a source a developer writes: the inventory maps the
-            // sources.
-            if (!dir.isDirectory) {
-                return@forEach
-            }
+            // A GENERATED directory is not a source a developer writes: the
+            // inventory maps the sources. A directory that is not there yet
+            // IS named: the build declares it, and the judge asks the
+            // checkout whether it holds code.
             if (dir.absolutePath.startsWith(buildDirectory.absolutePath + File.separator)) {
                 return@forEach
             }
-            known += relativePathOf(dir)
+            val path = relativePathOf(dir)
+            // The model lists the directories of a source set comma-separated,
+            // so a directory with a comma cannot be named in it. The build
+            // says so instead of writing a model that cannot be read back.
+            if (path.contains(',')) {
+                collectedProblems.add(
+                    "$modulePath / $name compiles from '$path', and a directory " +
+                        "with a comma cannot be named in the model",
+                )
+                return@forEach
+            }
+            known += path
         }
     }
 
@@ -1021,29 +1044,39 @@ fun collectModule(module: Project) {
         // A module with no source sets of its own (the container of the KSP
         // processor) has to be visible too: it is a module of the build, and
         // the inventory has to say whether it maps it or excludes it.
-        sourceRootsModel += "$modulePath\t$moduleDirectory\t-\t-\t-"
+        collectedRows += "$modulePath	$moduleDirectory	-	-	-"
     } else {
         directories.forEach { (name, dirs) ->
             val flag = if (name in production) "yes" else "no"
             val listed = if (dirs.isEmpty()) "-" else dirs.sorted().joinToString(",")
-            sourceRootsModel += "$modulePath\t$moduleDirectory\t$name\t$flag\t$listed"
+            collectedRows += "$modulePath	$moduleDirectory	$name	$flag	$listed"
         }
     }
 }
 
 // The report is taken when EVERY build script has run: a module's source sets
 // are not final before the other modules have had their say.
+//
+// `gradle.projectsEvaluated` is a hook of the CONFIGURATION phase and not a
+// listener of the execution phase: what it fills is a plain list of strings,
+// and the task reads it as data. The configuration cache stays usable, and
+// the build itself is the proof — with
+// `org.gradle.configuration-cache.problems=fail` a collection the cache could
+// not serialize fails the build instead of waiting to be discovered.
 gradle.projectsEvaluated {
     rootProject.allprojects
         .sortedBy { it.path }
         .forEach { module -> collectModule(module) }
+    sourceRootsRows.set(collectedRows)
+    sourceRootsProblems.set(collectedProblems)
 }
 
 val writeSourceRootsModel =
     tasks.register("writeSourceRootsModel") {
         group = "verification"
         description = "Writes the source sets of the build for the source roots inventory."
-        val rows = sourceRootsModel
+        val rows = sourceRootsRows
+        val problems = sourceRootsProblems
         val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
         outputs.file(modelFile)
         // The model is a REPORT, not an artifact: it is rewritten every time, so
@@ -1051,6 +1084,13 @@ val writeSourceRootsModel =
         // answer.
         outputs.upToDateWhen { false }
         doLast {
+            val failures = problems.get()
+            if (failures.isNotEmpty()) {
+                throw GradleException(
+                    "the model of the source roots cannot be written:" +
+                        failures.joinToString("") { "\n  $it" },
+                )
+            }
             val file = modelFile.get().asFile
             file.parentFile.mkdirs()
             file.writeText(
@@ -1058,7 +1098,7 @@ val writeSourceRootsModel =
                     append("# The source sets of the build, as the build declares them.\n")
                     append("# Written by the Gradle task `writeSourceRootsModel`.\n")
                     append("# module\tdirectory\tsource set\tproduction\tdirectories\n")
-                    rows.forEach { row -> append(row).append('\n') }
+                    rows.get().forEach { row -> append(row).append('\n') }
                 },
             )
         }
@@ -1072,5 +1112,9 @@ val verifySourceRootsInventory =
         val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
         val judge = rootDir.resolve("scripts/check-source-roots.py")
         workingDir(rootDir)
-        commandLine("python3", judge.path, "--model", modelFile.get().asFile.path, "--quiet")
+        // The judge runs WITHOUT `--quiet`: its verdict says what was
+        // checked — including the production source sets that hold no code
+        // and need no root. An absent root has to be a checked fact, and the
+        // log is where the check is shown.
+        commandLine("python3", judge.path, "--model", modelFile.get().asFile.path)
     }

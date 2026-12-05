@@ -8,11 +8,12 @@ with the model the build reports:
 
 * every module of the build is either mapped by the inventory or excluded from
   it on purpose (`config/source-roots-excluded.tsv`);
-* every production source set of a mapped module that has a directory is in
-  the inventory;
+* every production source set of a mapped module that HOLDS CODE is in the
+  inventory;
 * every entry of the inventory names a module and a source set the build
-  really has, a source set the build calls production, and a root that holds
-  the directories the build compiles that source set from — and nothing else.
+  really has, a source set the build calls production, a root that belongs to
+  the module the build says it belongs to, and a root that holds the
+  directories the build compiles that source set from — and nothing else.
 
 The model arrives as a file, written by the Gradle task
 `writeSourceRootsModel`:
@@ -26,9 +27,11 @@ the source set field — it is a module of the build, and the inventory has to
 say whether it maps it or excludes it.
 
 The DIRECTORIES are the build's own answer: the judge does not guess where
-the code of a source set lives, and it does not read the file system for it
-either. A source set whose directories are not there holds no code, so the
-inventory does not have to map it.
+the code of a source set lives. What the judge does ask the checkout is
+whether those directories are THERE — a source set the build declares and
+the checkout does not hold holds no code, and the inventory does not have to
+map it. The verdict says so out loud, because the absence of a root has to
+be a checked fact and not a silence.
 
 The split is the point: the task REPORTS what the build has, and this script
 JUDGES it. A rule that lives inside a `doLast` block cannot be tested at all —
@@ -74,6 +77,9 @@ class Report:
         self.missing: list[str] = []
         self.stale: list[str] = []
         self.invalid: list[tuple[str, str]] = []
+        #: The production source sets that hold no code — checked, and they
+        #: need no root. This is the proof that an absent root is a fact.
+        self.without_code: list[tuple[str, str]] = []
 
     @property
     def empty(self) -> bool:
@@ -96,7 +102,25 @@ class Report:
                 if why:
                     lines.append(f'  {why}')
             lines.append('')
+        lines.extend(self._without_code_lines())
         return '\n'.join(lines).rstrip() + '\n'
+
+    def verdict(self) -> str:
+        """The lines that say what was checked, when nothing was found."""
+        lines = ['The source roots inventory matches the build.']
+        lines.extend(self._without_code_lines())
+        return '\n'.join(lines) + '\n'
+
+    def _without_code_lines(self) -> list[str]:
+        if not self.without_code:
+            return []
+        lines = [
+            f'{len(self.without_code)} production source sets hold no code in this '
+            'checkout and need no root:',
+        ]
+        lines.extend(f'  {label} — {why}' for label, why in self.without_code)
+        lines.append('')
+        return lines
 
 
 def _inside(root_path: str, directory: str) -> bool:
@@ -108,6 +132,7 @@ def _foreign_directories(
     module: source_roots.BuildModule,
     source_set: str,
     root_path: str,
+    root: pathlib.Path,
 ) -> str:
     """Whose code the root holds besides the source set it names.
 
@@ -119,10 +144,33 @@ def _foreign_directories(
     for other in module.source_sets:
         if other.name == source_set:
             continue
-        for directory in other.directories:
+        for directory in other.existing(root):
             if _inside(root_path, directory):
                 foreign.append(f'{other.name} ({directory})')
     return ', '.join(sorted(foreign))
+
+
+def _nested_directories(
+    module: source_roots.BuildModule,
+    source_set: str,
+    root_path: str,
+    root: pathlib.Path,
+) -> str:
+    """Whose code the root lies inside.
+
+    The other way round: the root is not a parent of the code of another
+    source set, it is INSIDE it. A root that reaches into the code of
+    another source set maps that code as well — and a root of one source set
+    that is a directory of another is the same hole from the other side.
+    """
+    nested: list[str] = []
+    for other in module.source_sets:
+        if other.name == source_set:
+            continue
+        for directory in other.existing(root):
+            if _inside(directory, root_path):
+                nested.append(f'{other.name} ({directory})')
+    return ', '.join(sorted(nested))
 
 
 def compare(
@@ -151,9 +199,9 @@ def compare(
     # it names holds the code the build compiles.
     #
     # The file's own facts — the format, the duplicates, the existence of a
-    # root, the ownership of a root, the shape of a path — are the LOADER's
-    # business (`source_roots.load`), and they are checked before this point:
-    # a broken inventory never reaches the comparison. What is left here is
+    # root, the shape of a path — are the LOADER's business
+    # (`source_roots.load`), and they are checked before this point: a
+    # broken inventory never reaches the comparison. What is left here is
     # what only the BUILD can answer.
     for source_root in inventory.roots:
         label = source_root.label
@@ -170,14 +218,28 @@ def compare(
                 (label, 'The build does not compile it into production code.'),
             )
             continue
-        if not build_set.has_directories:
+        if not source_roots.root_belongs_to_directory(module.directory, source_root.path):
             report.invalid.append(
-                (label, 'The build compiles it from no directory that is there.'),
+                (
+                    label,
+                    f'The root `{source_root.path}` belongs to another module — '
+                    f'{module.path} is `{module.directory}`.',
+                ),
+            )
+            continue
+        existing = build_set.existing(root)
+        if not existing:
+            report.invalid.append(
+                (
+                    label,
+                    f'The build compiles it from '
+                    f'{", ".join(build_set.directories)}, and that directory is not there.',
+                ),
             )
             continue
         outside = [
             directory
-            for directory in build_set.directories
+            for directory in existing
             if not _inside(source_root.path, directory)
         ]
         if outside:
@@ -189,20 +251,38 @@ def compare(
                 ),
             )
             continue
-        foreign = _foreign_directories(module, source_root.source_set, source_root.path)
+        foreign = _foreign_directories(
+            module, source_root.source_set, source_root.path, root,
+        )
         if foreign:
             report.invalid.append(
                 (label, f'`{source_root.path}` also holds the code of {foreign}.'),
             )
+            continue
+        nested = _nested_directories(
+            module, source_root.source_set, source_root.path, root,
+        )
+        if nested:
+            report.invalid.append(
+                (label, f'`{source_root.path}` lies inside the code of {nested}.'),
+            )
 
-    # Every production source set of a mapped module that HAS a directory is
-    # in the inventory. A source set without a directory has nothing to map:
-    # the build declares it, and nothing is in it.
+    # Every production source set of a mapped module that HOLDS CODE is in
+    # the inventory. A source set the build declares and the checkout does
+    # not hold has nothing to map — and that is said out loud, because an
+    # absent root has to be a checked fact and not a silence.
     for module in model.modules:
         if module.path == ':' or module.path in excluded:
             continue
         for build_set in module.production_source_sets():
-            if not build_set.has_directories:
+            if not build_set.has_code(root):
+                report.without_code.append(
+                    (
+                        f'{module.path} / {build_set.name}',
+                        f'the build compiles it from '
+                        f'{", ".join(build_set.directories)}, and that directory is not there',
+                    ),
+                )
                 continue
             if (module.path, build_set.name) not in known:
                 report.missing.append(f'{module.path} / {build_set.name}')
@@ -259,7 +339,7 @@ def cli(ctx: click.Context, model_path: pathlib.Path, quiet: bool) -> None:
     report = compare(inventory, model, ROOT)
     if report.empty:
         if not quiet:
-            click.echo('The source roots inventory matches the build.')
+            click.echo(report.verdict(), nl=False)
         raise ctx.exit(CLEAN)
 
     click.echo(report.render(), nl=False)

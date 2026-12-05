@@ -154,17 +154,29 @@ def path_problems(root_path: str) -> list[str]:
         problems.append('the root must be relative to the repository root')
     if '..' in root_path.split('/'):
         problems.append('the root must not leave the repository')
+    if ',' in root_path:
+        problems.append(
+            'the root must not contain a comma — the model of the build lists '
+            'the directories of a source set comma-separated',
+        )
     return problems
 
 
-def root_belongs_to_module(module: str, root_path: str) -> bool:
-    """Is this root inside the directory of that module?
+def root_belongs_to_directory(directory: str, root_path: str) -> bool:
+    """Is this root inside the directory of the module it names?
+
+    The directory is the BUILD's answer — the model carries the directory of
+    every module — and not a name spelled out of the module path. A module
+    whose project directory is not the one its name spells out is a fact of
+    the build, and the root has to follow the fact.
 
     A root of another module is a hole in the map: the selector would treat
     the code of one module as the production code of another, and the gate
     that should have said so is the one that did not run.
     """
-    return root_path.startswith(module_dir(module) + '/')
+    if directory in ('', '.'):
+        return True
+    return root_path == directory or root_path.startswith(directory + '/')
 
 
 def _data_lines(path: pathlib.Path) -> list[tuple[int, str]]:
@@ -315,9 +327,12 @@ def structural_problems(roots: list[SourceRoot], root: pathlib.Path) -> list[str
 
     A root that does not exist is a typo, and a typo is a silent hole: the
     selector would look for production code under a directory that is not
-    there, and find none. A root that belongs to another module is the same
-    hole with a different spelling, and a path that leaves the repository is
-    not a path of this checkout at all.
+    there, and find none. A path that leaves the repository is not a path of
+    this checkout at all.
+
+    Whether a root belongs to the module it names is NOT checked here: that
+    is a fact of the build, and the build reports it — the model carries the
+    directory of every module, and the judge compares the root with it.
 
     Whether the root is the root of the source set it names is NOT checked
     here: that is a fact of the build, and the build reports it — the Gradle
@@ -342,11 +357,6 @@ def structural_problems(roots: list[SourceRoot], root: pathlib.Path) -> list[str
             continue
         if not (root / source_root.path).is_dir():
             problems.append(f'{label} names the root `{source_root.path}`, which does not exist')
-            continue
-        if not root_belongs_to_module(source_root.module, source_root.path):
-            problems.append(
-                f'{label} names the root `{source_root.path}`, which belongs to another module',
-            )
     return problems
 
 
@@ -400,6 +410,9 @@ MODEL_FILE = 'build/source-roots/model.tsv'
 #: What the model says about a module that has no source sets of its own.
 NO_SOURCE_SET = '-'
 
+#: What the model says about a source set that declares no directory.
+NO_DIRECTORY = '-'
+
 
 @dataclass(frozen=True)
 class BuildSourceSet:
@@ -409,10 +422,23 @@ class BuildSourceSet:
     production: bool
     directories: tuple[str, ...] = ()
 
-    @property
-    def has_directories(self) -> bool:
-        """Does the build compile this source set from a directory that is there?"""
-        return bool(self.directories)
+    def existing(self, root: pathlib.Path) -> tuple[str, ...]:
+        """The declared directories that are there in this checkout.
+
+        A source set the build DECLARES is not a source set that holds code:
+        `:mvi` declares `androidMain`, and the directory is not there, so
+        there is no code to map. The build says where the code would be; the
+        checkout says whether it is.
+        """
+        return tuple(
+            directory
+            for directory in self.directories
+            if (root / directory).is_dir()
+        )
+
+    def has_code(self, root: pathlib.Path) -> bool:
+        """Does this source set hold code in this checkout?"""
+        return bool(self.existing(root))
 
 
 @dataclass(frozen=True)
@@ -461,8 +487,10 @@ def read_model(path: pathlib.Path) -> BuildModel:
 
     The model names the source sets, the directories they are compiled from,
     and whether the build calls them production: those are the BUILD's facts,
-    and the judge does not guess them. A source set whose directories are not
-    there holds no code, so the inventory does not have to map it.
+    and the judge does not guess them. A source set the build declares but
+    that holds no code in this checkout is not a hole in the inventory —
+    there is nothing to map — and the judge says so instead of passing over
+    it in silence.
 
     One line per source set:
 
@@ -477,6 +505,8 @@ def read_model(path: pathlib.Path) -> BuildModel:
     problems: list[str] = []
     directories_of: dict[str, str] = {}
     source_sets: dict[str, dict[str, BuildSourceSet]] = {}
+    sentinel_modules: set[str] = set()
+    seen: dict[tuple[str, str], int] = {}
 
     for number, raw in _data_lines(path):
         fields = raw.split('\t')
@@ -492,9 +522,39 @@ def read_model(path: pathlib.Path) -> BuildModel:
         if not module:
             problems.append(f'line {number}: the module is empty')
             continue
-        directories_of.setdefault(module, directory)
+        if module != ':' and not _is_module(module):
+            problems.append(
+                f'line {number}: the module must be a Gradle path like `:shared`, got `{module}`',
+            )
+            continue
+        if not directory:
+            problems.append(f'line {number}: {module} names no directory')
+            continue
+        directory_problems = path_problems(directory)
+        if directory_problems:
+            problems.extend(
+                f'line {number}: {module} names the directory `{directory}`: {problem}'
+                for problem in directory_problems
+            )
+            continue
+        known_directory = directories_of.setdefault(module, directory)
+        if known_directory != directory:
+            problems.append(
+                f'line {number}: {module} is declared with the directory `{directory}` '
+                f'and with `{known_directory}` — a module has one directory',
+            )
+            continue
         source_sets.setdefault(module, {})
         if source_set == NO_SOURCE_SET:
+            if production != NO_SOURCE_SET:
+                problems.append(
+                    f'line {number}: {module} has no source set, so it has no production flag either',
+                )
+            if directories != NO_SOURCE_SET:
+                problems.append(
+                    f'line {number}: {module} has no source set, so it has no directory either',
+                )
+            sentinel_modules.add(module)
             continue
         if not source_set:
             problems.append(f'line {number}: {module} names no source set')
@@ -505,20 +565,40 @@ def read_model(path: pathlib.Path) -> BuildModel:
                 f'must be `yes` or `no`, got `{production}`',
             )
             continue
-        if directories == NO_SOURCE_SET:
+        if directories == NO_DIRECTORY:
             listed: tuple[str, ...] = ()
         else:
-            listed = tuple(item for item in directories.split(',') if item)
-            if not listed:
+            parts = directories.split(',')
+            listed = tuple(part for part in parts if part)
+            if len(listed) != len(parts):
                 problems.append(
-                    f'line {number}: {module} / {source_set} names no directory',
+                    f'line {number}: {module} / {source_set} names an empty directory',
                 )
                 continue
+            for directory_of_set in listed:
+                problems.extend(
+                    f'line {number}: {module} / {source_set} names the directory '
+                    f'`{directory_of_set}`: {problem}'
+                    for problem in path_problems(directory_of_set)
+                )
+        key = (module, source_set)
+        if key in seen:
+            problems.append(
+                f'line {number}: {module} / {source_set} is declared twice (line {seen[key]})',
+            )
+            continue
+        seen[key] = number
         source_sets[module][source_set] = BuildSourceSet(
             name=source_set,
             production=production == 'yes',
             directories=listed,
         )
+
+    for module in sorted(sentinel_modules):
+        if source_sets.get(module):
+            problems.append(
+                f'{module} is declared both with source sets and with a row without one',
+            )
 
     if problems:
         raise InventoryError(problems)

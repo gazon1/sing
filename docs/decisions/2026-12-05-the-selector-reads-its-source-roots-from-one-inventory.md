@@ -46,6 +46,29 @@ Both are silent. A convention cannot be checked against the build, and a
 convention that holds for every root of today holds just as long as nobody
 writes a root that breaks it.
 
+The third version made the build the source of truth: the model of the build
+names the source sets of every module, the directories they are compiled
+from, and which of them are production. Three questions were still open, and
+each of them was answered by a convention rather than by a fact:
+
+* **Does the source set hold code HERE?** The build DECLARES the directories
+  of a source set; whether those directories exist in a checkout is a fact
+  about the checkout. A KMP module declares `androidMain` and `jvmMain`
+  whether or not it uses them — `:mvi` declares both and compiles neither,
+  because the module has no platform code. An inventory that demands a root
+  for a source set that holds nothing demands a directory that is not there;
+  an inventory that stays silent about it cannot tell "the build has no such
+  source set" from "the source set exists and holds nothing".
+* **Whose directory is a root?** Ownership was decided by the module NAME and
+  by the convention `<module>/src/<source set>`. A module whose `projectDir`
+  is not the default was refused for a reason that had nothing to do with
+  the code.
+* **When is the model collected?** A source set can be created by another
+  module's build script (`jvmDev` is), so the model is read after every
+  build script has run — at `gradle.projectsEvaluated`. A review of this
+  work named that hook as a threat to the configuration cache, so the claim
+  that the cache stays usable had to be MEASURED instead of asserted.
+
 ## Idea
 
 Make the inventory a file that is CHECKED, and make the check compare it with
@@ -67,11 +90,13 @@ source sets are compiled from, and which of them hold production code.
 - **The loader is strict and fails loudly.** Both files are mandatory; every
   non-empty line has to match the format; the module and the root are
   mandatory; duplicates are refused; every root has to exist; a root has to
-  belong to the module it names and to stay inside the repository (an
-  absolute path or a `..` is an error); a source set that says it holds
-  tests is refused; and every problem is reported at once. The selector
-  refuses to answer over a broken inventory (exit code 2) — a broken input is
-  not an empty answer.
+  stay inside the repository (an absolute path or a `..` is an error); a root
+  that contains a comma is refused; a source set that says it holds tests is
+  refused; and every problem is reported at once. The selector refuses to
+  answer over a broken inventory (exit code 2) — a broken input is not an
+  empty answer. **Ownership is not the loader's business:** which module a
+  root belongs to is a fact about the BUILD, and the judge reads it from the
+  model.
 - **The build reports what the build has.** The Gradle task
   `writeSourceRootsModel` writes one line per source set: the module, the
   directory of the module, the source set, whether it holds production code,
@@ -79,31 +104,72 @@ source sets are compiled from, and which of them hold production code.
   sets of its own is a line too — it is a module of the build, and the
   inventory has to say whether it maps it or excludes it.
 - **Production-ness comes from the build.** A Kotlin source set holds
-  production code when it belongs to the compilation the build calls
-  `main` — for a multiplatform module that is the whole platform chain
+  production code when it belongs to the compilation the build calls `main` —
+  for a multiplatform module that is the whole platform chain
   (`commonMain`, `androidMain`, `jvmMain`, `jvmAndroidMain`), for a JVM
   module the source set `main`. An Android module holds production code in
-  the AGP base source set `main`. A source set with no directory holds no
-  code and is not required in the inventory.
+  the AGP base source set `main`.
+- **A source set that holds no code needs no root — and the verdict says
+  so.** The model reports the directories the build DECLARES; the judge asks
+  the checkout which of them exist. A production source set whose directories
+  are not there holds no code: it needs no root in the inventory, and the
+  verdict NAMES it (`:mvi / androidMain`, `:mvi / jvmMain`, and six more in
+  this checkout). That is the difference between "the build has no such
+  source set" — an error — and "the source set exists and holds nothing
+  here" — a fact. The absence of a root is a printed fact, never a silence.
+- **The module's directory is the fact of ownership.** The model carries the
+  directory of every module — its `projectDir` — and the judge compares a
+  root with that directory: a root has to lie inside the directory the build
+  names for the module. A module with a custom `projectDir` is therefore
+  SUPPORTED, not refused: the build is asked, the convention is not.
 - **The correspondence is proved by the directories, not by the name.** The
   root of a source set has to HOLD every directory the build compiles that
   source set from, and must not hold the directory of another source set.
   The `<module>/src/<source set>` convention is not enforced anywhere: the
   build's directories are the fact, and the inventory says where they are.
+- **Nesting is refused in BOTH directions.** A root may not HOLD the code of
+  another source set (`also holds the code of`) and may not LIE INSIDE the
+  code of another one (`lies inside the code of`). The first direction keeps
+  two source sets from sharing one root; the second keeps a root from
+  claiming a slice of another source set's code.
+- **A directory with a comma is refused on both sides.** The model lists the
+  directories of a source set comma-separated, so a directory that contains a
+  comma cannot be NAMED by the model. The build refuses such a directory
+  when it writes the model, and the loader refuses a root that contains one
+  — the two formats cannot disagree by accident.
 - **`scripts/check-source-roots.py` JUDGES the inventory against the model**
   and says what is missing, stale or invalid. The judge has its own tests
   (`scripts/tests/test_check_source_roots.py`), because a rule inside a
   `doLast` block cannot be tested without breaking the build on purpose.
 - **The split of the facts.** The loader owns what the FILE says (format,
-  duplicates, existence, ownership, path format); the judge owns what the
-  BUILD says (a module nobody mapped, a production source set nobody wrote
-  down, a root that does not hold the code the build compiles, a module that
-  no longer exists). Python does not parse the Gradle configuration: the
-  model comes from the build, as a file.
+  duplicates, existence, path shape); the judge owns what the BUILD says
+  (which module a root belongs to, a module nobody mapped, a production
+  source set nobody wrote down, a root that does not hold the code the build
+  compiles, a module that no longer exists). Python does not parse the
+  Gradle configuration: the model comes from the build, as a file.
 - **The model is collected after every build script has run.** A source set
   can be created by another module's script (`jvmDev` is), so the model is
   read at `gradle.projectsEvaluated`, and the task action only writes what
-  it was given — the configuration cache stays usable.
+  it was given — the rows travel to the task as serializable properties, and
+  the action touches no `Project`. **The collection point stays**, and the
+  evidence is measured, not asserted:
+
+  * `gradle.projectsEvaluated` is a CONFIGURATION-time hook. The hooks the
+    configuration cache forbids are the EXECUTION-time ones (`BuildListener`,
+    `TaskExecutionListener`, `gradle.taskGraph.afterTask`,
+    `gradle.buildFinished`) — a configuration-time hook runs before the cache
+    entry is stored, so what it collects is part of what the cache holds;
+  * the build runs with `org.gradle.configuration-cache.problems=fail`, so a
+    configuration cache problem fails the build instead of being reported
+    and ignored;
+  * two consecutive `./gw verifySourceRootsInventory --configuration-cache`
+    runs both print `Configuration cache entry reused.` and finish green.
+
+  No configuration-time hook could avoid the collection: a module's source
+  sets are final only after every build script has run. The alternatives —
+  every module's build script contributing its own rows, or a convention
+  plugin that collects them — are a different design, and the review that
+  asked the question ruled them out of scope.
 - **The hot path stays fast.** The selector reads the inventory at import
   time and never runs Gradle; the model is written by the build and read by
   the judge.
@@ -113,11 +179,11 @@ source sets are compiled from, and which of them hold production code.
   (`gradle/`, `build-logic/`), and the build files at the repository root
   (`gradlew`, `gradle.properties`) are matched exactly — `gradlew-wrapper`
   and `gradle.properties.backup` are not the files they look like.
-- **The selection does not change.** The modules whose production code the
-  selector does not map yet (`desktopApp`, `adr-cli`, `import-cli`,
-  `detekt-rules`, `tools/unwritten-properties`, `tools`, `pro`) stay
-  out: adding a root changes WHICH tests a change selects, and that decision
-  belongs to #3285.
+- **The selection does not change where it did not have to.** The modules
+  whose production code the selector does not map yet (`desktopApp`,
+  `adr-cli`, `import-cli`, `detekt-rules`, `tools/unwritten-properties`,
+  `tools`, `pro`) stay out: adding a root changes WHICH tests a change
+  selects, and that decision belongs to #3285.
 
 ## Rationale
 
@@ -140,11 +206,32 @@ source sets are compiled from, and which of them hold production code.
   judge is a script with a test suite, and the report it reads is written by
   a task that touches nothing at execution time — so the configuration cache
   stays usable.
-- **The contract is the thing to protect.** The selection over every tracked
-  file of the repository is identical before and after: the only differences
-  are the look-alikes that stopped being build files and the paths of source
-  sets that do not exist. A path under a source set that does not exist is
-  not production code of anything, and the old rule covered it by name alone.
+- **"The build declares it" is not "the code is there".** A KMP module
+  declares the platform source sets it does not use. Demanding a root for
+  them would demand directories that do not exist; saying nothing about them
+  would hide a production source set the map never reads. The verdict names
+  them instead, and the absence of a root becomes a printed fact.
+- **Ownership is a question for the build.** A module's `projectDir` is the
+  build's own answer to "where does this module live". A root is checked
+  against THAT, so a module with a non-standard directory is supported and a
+  root that strays into another module's directory is caught — without the
+  judge having to know the naming convention the repository happens to use.
+- **A configuration-time hook is not an execution-time listener.** The
+  configuration cache forbids listeners that run while the build EXECUTES;
+  `gradle.projectsEvaluated` runs while the build is still CONFIGURING, and
+  what it collects is stored in the cache entry like any other configuration
+  result. The measured runs confirm it: two consecutive runs reuse the entry,
+  with `configuration-cache.problems=fail` switched on.
+- **The contract is the thing to protect.** The selection was compared before and after over EVERY tracked file of the
+repository (7272 paths), by running the two versions of the selector over the
+same list and diffing the selected test classes path by path. The change
+alters the selection for 32 of them — all of them build files, which selected
+NOTHING before (the false empty #3371 was measured on) and now select the 60
+classes of the gate tree. No path selects fewer tests than before, and the
+other 7240 paths select exactly the same classes. The last two versions of
+the work — the model of the build, the declared-vs-existing distinction, the
+ownership by the module's own directory — changed the selection for NO path
+at all.
 
 ## Consequences
 
@@ -161,10 +248,20 @@ source sets are compiled from, and which of them hold production code.
 - The model of the build has the shape the build has: a source set per line,
   with its directories and its production flag. A module that declares a
   production source set and compiles it from nowhere is reported with no
-  directory, and the inventory does not have to map it.
-- The test that says "no production source set of a mapped module is missing"
-  compares the inventory with the model of the build, so it needs the model —
-  and says where to get it when the model has not been written.
+  directory, and the inventory does not have to map it — the verdict says so
+  by name.
+- The tests that read the model of the build live in their own file
+  (`scripts/tests/test_source_roots_model.py`): they compare the inventory
+  with the real model, they skip with a pointer to `./gw
+  writeSourceRootsModel` when the model has not been written, and CI runs
+  them right after the gate.
+- **This inventory is the selector's view of the build, and not more.** It
+  centralizes the production roots for the affected-test selector ONLY. The
+  other places that repeat the same roots — the `CommonMainKonsistScope`
+  rule, the `SourceScan` tables, the Gradle test-task properties, the CI
+  path routing — are NOT replaced by this file and are NOT checked against
+  it: each of them is its own concern, and #3285 owns them. "One inventory"
+  here means one inventory FOR THE SELECTOR.
 - #3285 owns the canonical inventory. It extends these files (or replaces them
   with the Gradle project model) and decides which of the unmapped modules
   join.
@@ -185,3 +282,4 @@ source sets are compiled from, and which of them hold production code.
 - `config/source-roots-excluded.tsv` — the modules the selector does not map
 - `scripts/tests/test_test_impact_map.py` — the tests of the selector
 - `scripts/tests/test_check_source_roots.py` — the tests of the judge
+- `scripts/tests/test_source_roots_model.py` — the tests of the inventory against the real model

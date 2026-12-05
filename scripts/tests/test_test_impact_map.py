@@ -1037,11 +1037,26 @@ class BuildFileTest(unittest.TestCase):
             'gradle.properties.backup',
             'gradlew.bat.bak',
             'gradle-wrapper/libs.versions.toml',
+            'gradle-wrapper-backup/gradle-wrapper.properties',
             'build-logic-extra/src/main/kotlin/X.kt',
+            'build-logic-old/src/main/kotlin/X.kt',
             'docs/gradle.properties',
         ):
             self.assertFalse(impact._is_build_file(path), path)
             self.assertIsNone(impact._roots_for_path(path), path)
+
+    def test_a_settings_script_of_a_nested_build_is_a_build_file(self):
+        """A build script is a build script wherever it sits.
+
+        A nested build has a settings script of its own, and a change to it
+        changes a build — the same tree as the root script's.
+        """
+        for path in (
+            'settings.gradle.kts',
+            'core-base/settings.gradle.kts',
+            'tools/unwritten-properties/settings.gradle.kts',
+        ):
+            self.assertEqual({'buildFiles'}, impact._roots_for_path(path), path)
 
 
 class SourceRootsInventoryTest(unittest.TestCase):
@@ -1074,53 +1089,6 @@ class SourceRootsInventoryTest(unittest.TestCase):
                 (impact.ROOT / source_root.path).is_dir(),
                 f'{source_root.label} names the root {source_root.path}, which does not exist',
             )
-
-    def test_every_root_belongs_to_the_module_it_names(self):
-        """The root of a source set lives inside the module it names.
-
-        The inventory does not have to follow the `<module>/src/<source set>`
-        naming convention — the build says which directories it compiles, and
-        the Gradle task checks that the root holds them. A root of ANOTHER
-        module is a hole though: the selector would treat the code of one
-        module as the production code of another.
-        """
-        for source_root in impact.INVENTORY.roots:
-            self.assertTrue(
-                source_roots.root_belongs_to_module(source_root.module, source_root.path),
-                f'{source_root.label} names a root that belongs to another module',
-            )
-
-    def test_no_production_source_set_of_a_mapped_module_is_missing(self):
-        """A platform root that drops out of the inventory is a silent hole.
-
-        Which source sets hold production code is the BUILD's answer, and
-        the build reports it in the model the Gradle task writes. The check
-        is against that model and not against a rule in Python — so the test
-        needs the model, and says where to get it when there is none.
-
-        A platform source set that drops out of the inventory is a change
-        the map stops seeing — and the map would not say so.
-        """
-        model_path = impact.ROOT / source_roots.MODEL_FILE
-        if not model_path.is_file():
-            self.skipTest(
-                f'no model of the build — `./gw writeSourceRootsModel` writes {source_roots.MODEL_FILE}',
-            )
-        model = source_roots.read_model(model_path)
-        mapped = {root.module for root in impact.INVENTORY.roots}
-        known = {root.key for root in impact.INVENTORY.roots}
-        for module in model.modules:
-            if module.path not in mapped:
-                continue
-            for source_set in module.production_source_sets():
-                if not source_set.has_directories:
-                    continue
-                self.assertIn(
-                    (module.path, source_set.name),
-                    known,
-                    f'{module.path} / {source_set.name} holds production code '
-                    'and is not in the inventory',
-                )
 
     def test_a_root_in_the_inventory_is_production(self):
         """The map recognises the roots the inventory names."""
@@ -1241,12 +1209,20 @@ class InventoryValidationTest(unittest.TestCase):
         ))
         self._assert_says(root, 'must be a Gradle path')
 
-    def test_a_root_of_another_module_is_refused(self):
-        """A root that lives under another module is a root the build has not."""
+    def test_the_loader_leaves_the_ownership_of_a_root_to_the_build(self):
+        """Who owns a root is a fact of the build, and not of the loader.
+
+        The model carries the directory of every module, and the judge
+        compares the root with it (`scripts/tests/test_source_roots_model.py`).
+        A loader that spelled the directory out of the module name would
+        decide a build's fact by a convention — and a module whose project
+        directory is not the one its name spells out would be refused.
+        """
         root = self._tree(roots=(
             (':app', 'commonMain', 'other/src/commonMain', 'commonMain'),
         ), directories=('other/src/commonMain',))
-        self._assert_says(root, 'which belongs to another module')
+        inventory = source_roots.load(root)
+        self.assertEqual(1, len(inventory.roots))
 
     def test_a_test_source_set_is_refused(self):
         """The inventory names the roots that hold PRODUCTION code."""
@@ -1268,6 +1244,17 @@ class InventoryValidationTest(unittest.TestCase):
             (':app', 'commonMain', '/etc/app', 'commonMain'),
         ))
         self._assert_says(root, 'must be relative to the repository root')
+
+    def test_a_root_with_a_comma_is_refused(self):
+        """The model of the build lists the directories comma-separated.
+
+        A root with a comma in it cannot be named in the model, so it cannot
+        be compared with the directories the build compiles from.
+        """
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/common,Main', 'commonMain'),
+        ), directories=('app/src/common,Main',))
+        self._assert_says(root, 'must not contain a comma')
 
     def test_a_root_that_leaves_the_repository_is_refused(self):
         """A `..` in the root points the map at a directory that is not here."""
