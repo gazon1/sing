@@ -72,6 +72,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/lint-autofix.sh` | 182 lines of Bash | MIGRATE | CI | `scripts/lint-autofix.py`: it asks the build which modules to judge, corrects them one module at a time (a task option on the command line reaches only the last matching task) and reports the files that changed. The shell's inline Python heredoc is gone — the module graph is loaded by path, as the other gates load it. |
 | `config/git-layout.sh` | 244 lines of Bash | MIGRATE | tooling | `scripts/git_layout.py`: the layout of the checkout, resolved by reading the files rather than by asking Git — a checkout Git already considers bare answers no questions. The two shell callers are adapted, not migrated: they read the facts through `--exports` and eval them, so the knowledge lives in one place until they are migrated themselves. |
 | `scripts/fetch-ci-failures.sh` | 132 lines of Bash | MIGRATE | CI | `scripts/fetch-ci-failures.py`: it downloads a run's artifacts and reads them with the repository's own JUnit reader (`scripts/src/traceability/junit_xml.py`) instead of the inline parser the shell version carried — one parser, one answer about what a failure is. |
+| `scripts/release/install-and-smoke.sh` | 101 lines of Bash | MIGRATE | release | `scripts/release/install-and-smoke.py`: it installs the packaged build in a throwaway container and proves four things — the package manager installs the file, the launcher is where the package database says it is, the launcher runs, and it reports the tag's version. The container installs python3 first: `ubuntu:24.04` and `fedora:41` carry no interpreter. |
 
 ## Entrypoints that remain
 
@@ -96,7 +97,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/ram-bench.sh` | 89 | MIGRATE (deferred) | tooling | Measures and parses memory. |
 | `scripts/setup-local-supabase.sh` | 93 | MIGRATE (deferred) | tooling | Orchestrates the local Supabase stack. |
 | `scripts/ci/provision-avd.sh` | 209 | MIGRATE (deferred) | emulator | Creates a system image and an AVD, idempotently. |
-| `scripts/release/install-and-smoke.sh` | 101 | MIGRATE (deferred) | release | Installs a packaged build and runs it. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
 | `build-investigation/**/*.sh` (7 files) | 408 | OUT OF SCOPE | — | Investigation artifacts, not tooling anyone runs. |
