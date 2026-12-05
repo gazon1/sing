@@ -15,7 +15,7 @@ issue: "#3376"
 two flows side by side, decide whether a shared component removes meaningful duplication,
 and either migrate both consumers to a minimal shared API or record an explicit
 no-extraction decision. The issue names its own escape hatch: "If the two flows are not
-sufficiently identical, close the investigation with a no-op decision."
+sufficiently identical, close the investigation with a no-op decision" (the issue's own framing, in the thread that opened it).
 
 The premise of the issue — that a shared guard might be extracted — was already scoped
 by the predecessor decision
@@ -139,9 +139,10 @@ sends `TaskCreateIntent.Discard` (:141) and navigates away on the next line (:14
 The ViewModel sets `isDiscarded = true` synchronously and then *schedules* the
 cleanup: it captures the draft being thrown away and launches
 `forgetPendingAutosave(discarded) { clearDrafts() }` in the ViewModel's scope
-(`TaskCreateViewModel.kt:250-273`), so the pending autosave is cancelled and the
-persisted draft cleared under the autosave lock — **asynchronously**. Navigation
-does not wait for it. Project Editor has nothing to clear — it saves explicitly and
+(`TaskCreateViewModel.kt:250-266`), so the pending autosave write is suppressed
+by the `clearingDrafts` marker (`DraftMviViewModel.kt:662`) and the persisted
+draft cleared under the autosave lock — **asynchronously**. Navigation does not
+wait for it. Project Editor has nothing to clear — it saves explicitly and
 keeps no draft.
 
 The acceptance criteria of #3376 require exactly this to stay feature-owned, and forbid
@@ -283,8 +284,9 @@ There are four levels of reuse in this area, and only two of them are candidates
 
 The boundary this leaves:
 
-- the **feature screen** owns the dirty / saving / back decisions, the discard side
-  effects, and the navigation;
+- the **feature screen** owns the dirty / saving / back decisions and the
+  navigation, and the **feature's ViewModel** owns the discard side effect — the
+  screen only sends the intent;
 - **`core/ui`** owns `DiscardChangesDialog` and `ImeAwareBackHandler`, and nothing
   else from this area.
 
@@ -318,10 +320,9 @@ not touch.
   screen navigates away on the next line, and that scope's `Job` is cancelled by the
   ViewModel at teardown (`MviViewModel.kt:122-141`). Every Nav3 entry owns a
   `ViewModelStore` (`Nav3State.kt:171`), so the store is cleared — and the cleanup
-  cancelled with it — when the entry is removed. The teardown usually comes after
-  the transition and the clear usually wins that race, but nothing orders them: the
-  discard carries no guarantee, and a cancelled clear leaves the thrown-away draft
-  in the store. That is a correctness question about scope lifetime, not about the
+  cancelled with it — when the entry is removed. Nothing orders the teardown against the
+  transition, so the discard carries no guarantee: a cancelled clear leaves the
+  thrown-away draft in the store. That is a correctness question about scope lifetime, not about the
   guard, and it is [#3380](https://github.com/gazon1/sing/issues/3380).
 - **Should a user-initiated Back be allowed during an in-flight save in Project
   Editor?** The arm navigates away, which is defensible (the save continues) and
