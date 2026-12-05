@@ -141,6 +141,14 @@ class OrdinaryCheckoutTest(LayoutFixture):
         nested.mkdir(parents=True)
         self.assertEqual(self.layout, git_layout.resolve_layout(nested))
 
+    def test_a_dot_git_symlink_that_points_at_a_git_dir_is_resolved(self) -> None:
+        """A link that points somewhere real is a layout, not a damage."""
+        holder = self.tmp / 'holder'
+        holder.mkdir()
+        (holder / '.git').symlink_to(self.checkout / '.git')
+        layout = git_layout.resolve_layout(holder)
+        self.assertEqual(holder, layout.root)
+
 
 class LinkedWorktreeTest(LayoutFixture):
     """A linked worktree: its .git is a FILE that names its git dir."""
@@ -373,6 +381,22 @@ class RefusalTest(LayoutFixture):
         with self.assertRaises(git_layout.LayoutError) as caught:
             git_layout.resolve_layout(worktree)
         self.assertIn('does not exist', str(caught.exception))
+
+    def test_a_broken_dot_git_symlink_does_not_resolve_to_the_checkout_above(self) -> None:
+        """A damaged checkout is refused — it must not become the checkout above.
+
+        `Path.exists()` follows a symlink, so a link that points nowhere reads
+        as "there is no .git here" and the walk carries on into the parent
+        repository. Every command that follows would then run against a
+        repository the caller never asked about.
+        """
+        parent = make_checkout(self.tmp / 'parent')
+        nested = parent / 'nested'
+        nested.mkdir()
+        (nested / '.git').symlink_to(self.tmp / 'nowhere')
+        with self.assertRaises(git_layout.LayoutError) as caught:
+            git_layout.resolve_layout(nested)
+        self.assertIn('broken symlink', str(caught.exception))
 
     def test_a_start_that_is_not_a_directory_is_refused(self) -> None:
         """The walk starts in a directory, or it starts nowhere."""

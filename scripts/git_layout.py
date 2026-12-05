@@ -219,7 +219,18 @@ def resolve_layout(
     while True:
         if str(directory) in ceiling_list:
             break
-        if (directory / '.git').exists():
+        entry = directory / '.git'
+        if entry.is_symlink() and not entry.exists():
+            # A `.git` that points nowhere is not "no .git here": it is a
+            # damaged checkout. Walking past it would resolve the checkout
+            # ABOVE — a repository the caller never asked about, and every
+            # command that follows would run against it.
+            raise LayoutError(
+                f'ERROR: {entry} is a broken symlink — it names a git dir that does '
+                f'not exist; fix the link (or remove it) so this checkout is not '
+                f'mistaken for a directory inside the checkout above it'
+            )
+        if entry.exists():
             root = directory
             break
         if looks_like_git_dir(directory):
