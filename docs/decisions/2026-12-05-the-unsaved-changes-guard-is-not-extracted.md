@@ -64,8 +64,9 @@ in `core/ui` holding a callback that only a feature can implement.
 
 ### 2. The `saving` arm is not a stylistic difference
 
-This is the decisive point, and it is easy to miss because both ladders *look* like the
-same three arms.
+This is the decisive point, and it is easy to miss because the two ladders *look*
+like the same ladder — Task Create has four arms, Project Editor three, and the arm
+that differs is the one both readers skim past.
 
 - **Task Create**: `state.isSaving -> Unit`. Back is **ignored** while the save is in
   flight. The screen waits.
@@ -119,37 +120,38 @@ onDiscard = { showDiscard = false; onDiscardFeatureSideEffect(); back() }
 
 which is what each screen already writes. Nothing is removed.
 
-A smaller variant deserves its own note, because it is the one a reader will
-propose: a shared component that owns *only* the dialog — the dirty-arm decision
-and the `DiscardChangesDialog` rendering — while each screen keeps its own
-`saving` semantics and its own discard side effect. It is smaller, and it does
-remove something: promoting Task Create's private `DiscardChangesDialogHost`
-wrapper (`TaskCreateScreen.kt:197-209`) and Project Editor's inline block
-(`ProjectEditorScreen.kt:103-111`) into one shared host would delete about
-twenty lines of dialog wiring — most of what section 5 counts as residual.
+Two smaller variants deserve their own note, because they are the ones a reader
+will propose. Both are *dialog* extractions: a shared host renders
+`DiscardChangesDialog`, and each screen keeps its own ladder and its own discard
+side effect. They differ in what the host decides.
 
-It still does not pay for itself, and the reason depends on which of the two
-designs is meant.
+The plain `visible`-flag host — the one that renders the dialog and decides
+nothing — needs no `isSaving`. Promoting Task Create's private
+`DiscardChangesDialogHost` wrapper (`TaskCreateScreen.kt:197-209`) and Project
+Editor's inline block (`ProjectEditorScreen.kt:103-111`) into one shared host
+would delete about twenty lines of dialog wiring — most of what section 5 counts
+as residual. Those lines are real, and it still does not pay for itself: both
+ladders stay in their screens, so the *dialog wiring* is now in three places
+(two screens and a shared host) instead of two, while the back policy — the
+decision this ADR is about — stays in exactly the two places it is in now and is
+untouched.
 
-The plain `visible`-flag host — the one that renders the dialog and fires
-nothing — needs no `isSaving`, and the twenty lines it deletes are real. It is
-dismissed for what it leaves behind: both ladders stay in their screens, so the
-back policy is now in three places (two screens and a shared host) instead of
-two, and the decision this ADR is about is untouched.
-
-The other design — a host that also owns the dirty-arm decision — is ruled out
+The other variant — a host that also owns the dirty-arm decision — is ruled out
 on its own terms. It would fire that decision ahead of the screen's own saving
 branch, which changes behavior: Task Create must ignore Back while saving
 (`TaskCreateScreen.kt:120`) and Project Editor must navigate
 (`ProjectEditorScreen.kt:90`). So it needs `isSaving`, and with it the
 divergence of section 4, which is the API this decision rejects.
 
-Both designs share one more drawback: the primitives they wrap are already
-shared. The dialog it would render is `core/ui/components/DiscardChangesDialog.kt`,
-and the back handler whose callback leads to opening it is
-`core/ui/components/ImeAwareBackHandler.kt`. A shared host over two shared
-components leaves the two screens with a third place to look for the back
-policy, and the ladder — the decision this ADR is about — still in each screen.
+Both variants also rest on already-shared ground. The dialog either one renders
+is `core/ui/components/DiscardChangesDialog.kt`, and it is already shared by both
+editors; what the variants would share on top of it is a wrapper. The back
+handler whose callback leads to opening the dialog,
+`core/ui/components/ImeAwareBackHandler.kt`, is already shared too — but it stays
+where it is, in the screens (`TaskCreateScreen.kt:135`,
+`ProjectEditorScreen.kt:101`), because it is a *back* concern and the variants are
+dialog extractions. The ladder — the decision this ADR is about — likewise stays
+in each screen.
 
 ### 4. What a shared component would actually have to look like
 
@@ -160,6 +162,7 @@ The smallest API that can serve both consumers without changing behavior:
 fun UnsavedChangesGuard(
     isDirty: Boolean,
     isSaving: Boolean,
+    isNavigatingBack: Boolean,  // Task Create's re-entrancy flag; Project Editor: false
     onBack: () -> Unit,
     onSavingBack: () -> Unit,   // Task Create: {} — Project Editor: onBack
     onDiscard: () -> Unit,      // feature-owned side effect
@@ -167,16 +170,20 @@ fun UnsavedChangesGuard(
 )
 ```
 
-Five parameters, two of which exist only to express the divergence, plus the dialog
-state the component would have to own (`showDiscard`) or the caller would have to own
-(and pass back in, adding a sixth parameter). The component would live in `core/ui`
+Six parameters, two of which exist only to express the divergence
+(`onSavingBack`, `onDiscard`), plus a third that only one consumer needs
+(`isNavigatingBack` — without it a shared ladder would open the discard dialog
+during Task Create's post-`Saved` window instead of ignoring Back, because the
+screen's own `isNavigatingBack -> Unit` arm would be gone), plus the dialog state
+the component would have to own (`showDiscard`) or the caller would have to own
+(and pass back in, adding a seventh parameter). The component would live in `core/ui`
 while holding a lambda whose only meaningful implementation is in a feature — the
 "coupling to feature-specific discard behavior" the issue rules out.
 
 ### 5. The size of what is left over
 
-The residual duplication is a `when` block of three to four arms plus the dialog
-wiring, in two screens, in a codebase where the *components* involved
+The residual duplication is a `when` block — four arms in Task Create, three in
+Project Editor — plus the dialog wiring, in two screens, in a codebase where the *components* involved
 (`DiscardChangesDialog`, `ImeAwareBackHandler`) are already shared and already used
 by both. The predecessor ADR measured the same residue and reached the same verdict
 from the Task Editor side ([#3311](https://github.com/gazon1/sing/issues/3311)).
