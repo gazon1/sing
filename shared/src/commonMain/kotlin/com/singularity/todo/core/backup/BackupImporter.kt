@@ -145,7 +145,15 @@ class BackupImporter(
             // ones the account already has. SQLite's rollback does not reach
             // the disk, so a restore that fails has to give the files back
             // itself - and a file the account had is put back the way it was.
-            val attachmentPlan = planRestoreFiles(attachmentStorage, migrated, read.attachments, log)
+            //
+            // The copies are taken inside the transaction, right before the
+            // files are written. A copy is a snapshot of the file as the
+            // account has it, and the account has it as the last restore that
+            // landed left it: a snapshot taken before the transaction can be
+            // a snapshot of a file another restore has replaced in the
+            // meantime, and the restore that fails would put that stale file
+            // back where the account's newest one was.
+            var attachmentPlan: RestoreAttachmentPlan? = null
             // The compensation belongs where it runs on both paths: a
             // cancellation and a commit that did not make it are not less
             // of a failure than an exception in the middle of the chain.
@@ -154,6 +162,8 @@ class BackupImporter(
                 try {
                     val applied =
                         unitOfWork.write {
+                            val plan = planRestoreFiles(attachmentStorage, migrated, read.attachments, log)
+                            attachmentPlan = plan
                             applyChain(
                                 options = options,
                                 migrated = migrated,
@@ -167,10 +177,13 @@ class BackupImporter(
                     applied
                 } finally {
                     withContext(NonCancellable) {
-                        if (landed) {
-                            attachmentPlan.release(attachmentStorage, log)
-                        } else {
-                            attachmentPlan.giveBack(attachmentStorage, log)
+                        val plan = attachmentPlan
+                        if (plan != null) {
+                            if (landed) {
+                                plan.release(attachmentStorage, log)
+                            } else {
+                                plan.giveBack(attachmentStorage, log)
+                            }
                         }
                     }
                 }

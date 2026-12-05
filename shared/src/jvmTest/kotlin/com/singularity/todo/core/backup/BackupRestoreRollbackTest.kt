@@ -11,6 +11,9 @@ import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.database.UnitOfWork
+import com.singularity.todo.core.files.ByteSink
+import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.files.JvmFileSourceFactory
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
@@ -68,10 +71,12 @@ class BackupRestoreRollbackTest {
 
     private val fs = JvmFileSystem()
     private val settings = FakeTasksSettingsRepository()
+    private val attachmentDir by lazy { File(fixture.directory(), "attachments").absolutePath }
+
     private val attachmentStorage by lazy {
         AttachmentStorage(
             fs,
-            File(fixture.directory(), "attachments").absolutePath,
+            attachmentDir,
         )
     }
     private val now = Clock.System.now().toEpochMilliseconds()
@@ -358,6 +363,60 @@ class BackupRestoreRollbackTest {
 
     // \u2500\u2500 the fixture \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
+    /**
+     * The copy of a file the account already has is taken inside the
+     * transaction.
+     *
+     * A copy is a snapshot of the file as the account has it, and the
+     * account has it as the last restore that landed left it. A snapshot
+     * taken before the transaction can be a snapshot of a file another
+     * restore has replaced in the meantime - and the restore that fails
+     * would put that stale file back where the account's newest one was.
+     *
+     * The transaction is what serializes the restores, so the copy belongs
+     * inside it. The test watches where the copy happens.
+     */
+    @Test
+    fun `the copy of a file the account already has is taken inside the transaction`() =
+        runTest {
+            val accountBytes = "the bytes the account had".encodeToByteArray()
+            attachmentStorage.saveBytes("task-1", "attachment-1", accountBytes, "")
+            val source = File(fixture.directory(), "attachment-1.dat")
+            source.writeBytes("the bytes of the archive".encodeToByteArray())
+
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        attachments = listOf(attachmentRow()),
+                    ),
+                    "base.zip",
+                    attachments = listOf("attachment-1.dat" to source.absolutePath),
+                )
+
+            val events = mutableListOf<String>()
+            val restored =
+                importer(
+                    storage = AttachmentStorage(RecordingFileSystem(fs, events), attachmentDir),
+                    unitOfWork = RecordingUnitOfWork(RoomUnitOfWork(db), events),
+                ).import(
+                    ImportOptions(
+                        sourcePath = base,
+                        targetUserId = owner,
+                    ),
+                )
+
+            assertTrue(restored.isSuccess, "the restore must land: ${restored.exceptionOrNull()}")
+            val begin = events.indexOf("begin")
+            val copy = events.indexOf("copy")
+            val end = events.indexOf("end")
+            assertTrue(begin >= 0 && end > begin, "the restore runs in a transaction: $events")
+            assertTrue(
+                copy > begin && copy < end,
+                "the copy is taken inside the transaction, where the restores are serialized: $events",
+            )
+        }
+
     /** A task row of the archive. */
     private fun taskRow(
         id: String,
@@ -460,36 +519,39 @@ class BackupRestoreRollbackTest {
     // \u2500\u2500 the restore \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
     /** The restore under test. */
-    private fun importer(cancelOnAttachment: Boolean = false) =
-        BackupImporter(
-            log = Logger(loggerConfigInit(CommonWriter()), "backup-rollback"),
-            taskDao = db.taskDao(),
-            noteDao = db.noteDao(),
-            projectDao = db.projectDao(),
-            tagDao = db.tagDao(),
-            reminderDao = db.reminderDao(),
-            projectReminderDao = db.projectReminderDao(),
-            checklistDao = db.checklistDao(),
-            tagGroupDao = db.tagGroupDao(),
-            projectTagGroupDao = db.projectInheritedTagGroupDao(),
-            savedSearchDao = db.savedSearchDao(),
-            timeEntryDao = db.timeEntryDao(),
-            profileDao = db.profileDao(),
-            agendaViewDao = db.agendaViewDao(),
-            attachmentDao =
-                if (cancelOnAttachment) {
-                    CancellingAttachmentDao(db.attachmentDao())
-                } else {
-                    db.attachmentDao()
-                },
-            annotationDao = db.annotationDao(),
-            attachmentStorage = attachmentStorage,
-            codec = JvmBackupCodec(),
-            clock = Clock.System,
-            createFileSource = JvmFileSourceFactory(),
-            tasksSettings = settings,
-            unitOfWork = RoomUnitOfWork(db),
-        )
+    private fun importer(
+        cancelOnAttachment: Boolean = false,
+        storage: AttachmentStorage = attachmentStorage,
+        unitOfWork: UnitOfWork = RoomUnitOfWork(db),
+    ) = BackupImporter(
+        log = Logger(loggerConfigInit(CommonWriter()), "backup-rollback"),
+        taskDao = db.taskDao(),
+        noteDao = db.noteDao(),
+        projectDao = db.projectDao(),
+        tagDao = db.tagDao(),
+        reminderDao = db.reminderDao(),
+        projectReminderDao = db.projectReminderDao(),
+        checklistDao = db.checklistDao(),
+        tagGroupDao = db.tagGroupDao(),
+        projectTagGroupDao = db.projectInheritedTagGroupDao(),
+        savedSearchDao = db.savedSearchDao(),
+        timeEntryDao = db.timeEntryDao(),
+        profileDao = db.profileDao(),
+        agendaViewDao = db.agendaViewDao(),
+        attachmentDao =
+            if (cancelOnAttachment) {
+                CancellingAttachmentDao(db.attachmentDao())
+            } else {
+                db.attachmentDao()
+            },
+        annotationDao = db.annotationDao(),
+        attachmentStorage = storage,
+        codec = JvmBackupCodec(),
+        clock = Clock.System,
+        createFileSource = JvmFileSourceFactory(),
+        tasksSettings = settings,
+        unitOfWork = unitOfWork,
+    )
 
     /** Restores the archive at [path] with the changes that follow it. */
     private suspend fun restore(
@@ -518,6 +580,36 @@ class BackupRestoreRollbackTest {
         override suspend fun upsert(entity: AttachmentEntity) {
             delegate.upsert(entity)
             currentCoroutineContext().cancel(CancellationException("the restore was cancelled"))
+        }
+    }
+
+    /**
+     * A file system that writes down what it is asked to write.
+     *
+     * The copy of a file the account already has is the write that matters
+     * here: it is the snapshot the compensation depends on, and where it
+     * happens says whether it is a snapshot of the account as it is now.
+     */
+    private class RecordingFileSystem(private val delegate: FileSystem, private val events: MutableList<String>) :
+        FileSystem by delegate {
+        override fun openWrite(path: String): ByteSink {
+            if (path.contains(".restore")) events += "copy"
+            return delegate.openWrite(path)
+        }
+    }
+
+    /**
+     * A transaction that writes down when it opens and when it closes.
+     */
+    private class RecordingUnitOfWork(private val delegate: UnitOfWork, private val events: MutableList<String>) :
+        UnitOfWork {
+        override suspend fun <R> write(block: suspend () -> R): R {
+            events += "begin"
+            try {
+                return delegate.write(block)
+            } finally {
+                events += "end"
+            }
         }
     }
 }

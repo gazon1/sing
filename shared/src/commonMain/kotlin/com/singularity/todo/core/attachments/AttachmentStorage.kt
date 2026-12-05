@@ -1,7 +1,9 @@
 package com.singularity.todo.core.attachments
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
+import com.singularity.todo.core.ids.nextId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -86,13 +88,19 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
      * account in memory twice is a restore that can fall over on a big
      * account.
      *
+     * The bytes land in a file of their own first, and only a copy that
+     * finished is moved over [to]. A file that was there before the copy is
+     * therefore still there when the copy fails: a half written file never
+     * takes the place of a file the account had.
+     *
      * Returns `false` when there was nothing to copy.
      */
     suspend fun copyFile(
         from: String,
         to: String,
+        log: Logger,
     ): Result<Boolean> {
-        val wasThere = fs.exists(to)
+        val scratch = "$to.part-${nextId()}"
         var landed = false
         try {
             val copied =
@@ -100,14 +108,15 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
                     if (!fs.exists(from)) return@runCatchingCancellable false
                     val parent = to.substringBeforeLast('/', "")
                     if (parent.isNotEmpty()) fs.ensureDir(parent)
-                    copyInPieces(from, to)
+                    copyInPieces(from, scratch)
+                    fs.move(scratch, to)
                     true
                 }
             landed = copied.isSuccess
             return copied
         } finally {
             if (!landed) {
-                discardPartialCopy(to, wasThere)
+                discardPartialCopy(scratch, log)
             }
         }
     }
@@ -137,17 +146,31 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
      *
      * A copy that fails halfway leaves half a file on the disk, and half a
      * file is not a file anybody can use - it is a fragment of the account
-     * that nothing points at and nothing will clean up. A destination that
-     * was there before the copy is left alone: the copy did not make that
-     * file, and taking it away would lose what was there.
+     * that nothing points at and nothing will clean up.
+     *
+     * Only the scratch file of the copy is taken away. The destination is
+     * left alone: it is replaced by the move of a copy that finished, so
+     * the file the account had is never the file the copy half wrote.
+     *
+     * A cleanup that fails is reported and not thrown: the copy has already
+     * failed, and the failure of the copy is the one the caller has to see.
      */
     private suspend fun discardPartialCopy(
         path: String,
-        wasThere: Boolean,
+        log: Logger,
     ) {
-        if (wasThere) return
         withContext(NonCancellable) {
-            runCatchingCancellable { fs.delete(path) }
+            runCatchingCancellable {
+                if (!fs.exists(path)) {
+                    log.d { "The half file of the failed copy at $path was not there to take away" }
+                    return@runCatchingCancellable
+                }
+                if (!fs.delete(path)) {
+                    log.w { "The half file of the failed copy at $path could not be taken away" }
+                }
+            }.onFailure { error ->
+                log.w(error) { "The half file of the failed copy at $path was not taken away" }
+            }
         }
     }
 

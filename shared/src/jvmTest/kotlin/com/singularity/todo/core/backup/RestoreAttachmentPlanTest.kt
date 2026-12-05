@@ -1,7 +1,9 @@
 package com.singularity.todo.core.backup
 
 import co.touchlab.kermit.CommonWriter
+import co.touchlab.kermit.LogWriter
 import co.touchlab.kermit.Logger
+import co.touchlab.kermit.Severity
 import co.touchlab.kermit.loggerConfigInit
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.files.ByteSink
@@ -130,6 +132,39 @@ class RestoreAttachmentPlanTest {
             )
         }
 
+    /**
+     * A cleanup that fails is reported.
+     *
+     * A copy that dies halfway leaves half a file behind, and the half file
+     * is taken away. A disk that refuses to take it away leaves the half file
+     * there - and a half file that nobody is told about is a half file that
+     * nobody will ever clean up.
+     */
+    @Test
+    fun `a cleanup that fails is reported`() =
+        runTest {
+            storage.saveBytes("task-1", "attachment-1", "the bytes the account had".encodeToByteArray(), "")
+            val failing = FailingCopyFileSystem(fs) { path -> path.contains(".restore") }
+            val refusing = RefusingDeleteFileSystem(failing)
+            val writer = CapturingLogWriter()
+
+            assertFailsWith<IOException> {
+                planRestoreFiles(
+                    AttachmentStorage(refusing, "/attachments"),
+                    payload("attachment-1"),
+                    bytesOf("attachment-1"),
+                    Logger(loggerConfigInit(writer), "restore-plan"),
+                )
+            }
+
+            assertTrue(
+                writer.entries.any { entry ->
+                    entry.severity == Severity.Warn && entry.message.contains("half file")
+                },
+                "the cleanup that failed is reported: a half file nobody hears about is a half file nobody cleans up",
+            )
+        }
+
     // ─── the fixture ───────────────────────────────────────────────────────────
 
     /** The row of an attachment of the archive. */
@@ -185,6 +220,40 @@ class RestoreAttachmentPlanTest {
 
                 override fun close() = sink.close()
             }
+        }
+    }
+
+    /**
+     * A file system that refuses to delete anything.
+     *
+     * The disk that gives up on a file is the case the cleanup has to report:
+     * the copy has already failed, and the half file it left is the evidence
+     * that the cleanup did not work.
+     */
+    private class RefusingDeleteFileSystem(private val delegate: FileSystem) : FileSystem by delegate {
+        override suspend fun delete(path: String): Boolean = throw IOException("the disk refuses to delete " + path)
+    }
+
+    /**
+     * The log the test reads.
+     *
+     * A cleanup that fails and nobody hears about is a cleanup that did not
+     * happen.
+     */
+    private class CapturingLogWriter : LogWriter() {
+        /** One captured log entry. */
+        data class Entry(val severity: Severity, val message: String, val tag: String)
+
+        /** Everything the storage logged, in order. */
+        val entries: MutableList<Entry> = mutableListOf()
+
+        override fun log(
+            severity: Severity,
+            message: String,
+            tag: String,
+            throwable: Throwable?,
+        ) {
+            entries += Entry(severity, message, tag)
         }
     }
 }

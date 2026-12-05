@@ -67,10 +67,23 @@ The transaction is a parameter, and there is no way to leave it out.
   name of the restore that took it. Two restores of the same attachment used
   to share one copy path, and the first one to finish took away the copy the
   second one was about to put back - the account lost a file it still had.
-- A copy is written in pieces, and a copy that fails halfway is taken away.
-  A half file is not a file anybody can use: it is a fragment of the account
-  that nothing points at and nothing will clean up. A destination that was
-  there before the copy is left alone - the copy did not make that file.
+- The copies are taken inside the transaction, right before the files are
+  written. A copy is a snapshot of the file as the account has it, and the
+  account has it as the last restore that landed left it: a snapshot taken
+  before the transaction can be a snapshot of a file another restore has
+  replaced in the meantime, and the restore that fails would then put that
+  stale file back where the account's newest one was. The transaction is
+  what serializes the restores, so it is where the snapshot belongs.
+- A copy is written in pieces into a file of its own, and only a copy that
+  finished is moved over the destination. A half file is not a file anybody
+  can use: it is a fragment of the account that nothing points at and
+  nothing will clean up, and it is taken away when the copy fails. The
+  destination is left alone: a file that was there before the copy is still
+  there, whole, when the copy dies in the middle.
+- A cleanup that fails is reported. The copy has already failed, and the
+  failure of the copy is the one the caller has to see - but a half file
+  that nobody is told about is a half file nobody will ever clean up, so the
+  cleanup says so in the log.
 - The planning of the copies is itself compensated: it runs in a `finally`
   under `NonCancellable` as well, so a planning that fails or is cancelled
   gives back the copies it had already taken. Those copies are the only copy
@@ -103,9 +116,17 @@ The transaction is a parameter, and there is no way to leave it out.
   held aside until the restore lands, and a restore may only take away its
   own.
 - The half file is taken away by the copy itself rather than by a sweep
-  later. A sweep is a promise about the future; the copy knows whether the
-  destination was there before it, and that is the whole of what has to be
-  kept.
+  later. A sweep is a promise about the future; the copy knows whether it
+  finished, and that is the whole of what has to be kept.
+- The bytes of a copy land in a file of their own and are moved over the
+  destination only when they are all there. A file that was there before
+  the copy is therefore still there when the copy fails - the alternative,
+  writing into the destination and hoping, truncates the file the account
+  had before the copy has even failed.
+- The snapshot belongs inside the transaction because that is where the
+  restores are serialized. A snapshot taken outside it describes a file as
+  it was before any of the overlapping restores had its say, and the
+  compensation of a failed restore would then put that older file back.
 
 ## Consequences
 
@@ -125,6 +146,16 @@ The transaction is a parameter, and there is no way to leave it out.
 - Two restores of the same attachment no longer share a copy, and a copy that
   fails halfway leaves nothing behind. A planning that fails or is cancelled
   gives the copies it took back.
+- Two restores that overlap cannot undo each other: the copy of the second
+  one is taken inside its own transaction, so it is a snapshot of the file
+  as the first one left it, and not of the file as it was before the first
+  one landed.
+- A file the account had is never replaced by a half written copy: the bytes
+  of a copy land in a file of their own, and only a copy that finished is
+  moved over the destination.
+- A cleanup that fails is in the log, and the file it could not take away is
+  still there. The failure of the restore is the one the caller sees; the
+  cleanup is the evidence that something is left to clean up by hand.
 - The compensation does not cover the process dying: a restore that is killed
   outright leaves the copies it took on the disk, because no code of the
   restore gets to run. That is a deliberate limit - the copies are named after
@@ -147,7 +178,9 @@ The transaction is a parameter, and there is no way to leave it out.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupRestoreRollbackTest.kt` —
   the rollback of a chain, and the files a failed restore gave back.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/RestoreAttachmentPlanTest.kt` —
-  the copies of two restores, the copy that fails halfway, and the planning
-  that gives its copies back.
+  the copies of two restores, the copy that fails halfway, the planning
+  that gives its copies back, and the cleanup that fails and is reported.
+- `shared/src/commonTest/kotlin/com/singularity/todo/core/attachments/AttachmentStorageTest.kt` —
+  the copy that fails halfway and the file that was there anyway.
 - `docs/decisions/2026-12-04-a-restore-keeps-a-series-through-the-whole-chain.md` —
   the chain the transaction carries, and what it keeps.
