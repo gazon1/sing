@@ -22,7 +22,7 @@ import java.io.RandomAccessFile
  *    There is no shared install directory to race over — the deliberate cost of
  *    *not* putting the binary in `~/.local/share`, because a shared copy is
  *    precisely what two worktrees would overwrite each other in.
- *  * `setup-worktree.sh` gives each worktree a private Gradle home, so two
+ *  * `setup-worktree.py` gives each worktree a private Gradle home, so two
  *    concurrent builds here do not contend for one daemon either.
  *  * The lock is an `FileLock` on a file inside *this* worktree's build directory.
  *    Two upgrades in the same worktree serialise; two in different worktrees never

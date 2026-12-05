@@ -78,17 +78,17 @@ just added and moves on. It must not leave a claim behind.
 
 A worktree on `agent/issue-<N>`, created from `origin/main`.
 
-**`scripts/setup-worktree.sh` must run in it before any other command.** A generic worktree
+**`scripts/setup-worktree.py` must run in it before any other command.** A generic worktree
 extension cannot do what that script does, and this repository needs all of it:
 
 | What | Where |
 |---|---|
-| the `core.bare` repair — a worktree of a bare main checkout is not usable | `scripts/setup-worktree.sh:182-183` |
-| the per-worktree `core.hooksPath` — the pre-push hook must be this repository's | `scripts/setup-worktree.sh:197-209` |
-| the `.env` copy — the canonical checkout holds it, a worktree does not | `scripts/setup-worktree.sh:268-286` |
-| the per-checkout venv and the private Gradle home — two builds at once must not share a cache | `scripts/setup-worktree.sh:311-335`, `docs/decisions/2026-10-04-gradle-daemon-isolation.md` |
+| the `core.bare` repair — a worktree of a bare main checkout is not usable | `scripts/setup-worktree.py` (`write_worktree_configs`) |
+| the per-worktree `core.hooksPath` — the pre-push hook must be this repository's | `scripts/setup-worktree.py` (`write_worktree_configs`) |
+| the `.env` copy — the canonical checkout holds it, a worktree does not | `scripts/setup-worktree.py` (`copy_env`) |
+| the per-checkout venv and the private Gradle home — two builds at once must not share a cache | `scripts/setup-worktree.py` (`ensure_venv`, `report_gradle_home`), `docs/decisions/2026-10-04-gradle-daemon-isolation.md` |
 
-The layout of the checkout is resolved through `config/git-layout.sh`, not re-derived: two scripts
+The layout of the checkout is resolved through `scripts/git_layout.py`, not re-derived: two scripts
 that need the same facts used to keep separate copies, and they drifted.
 
 ## The gates the agent runs

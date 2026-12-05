@@ -285,11 +285,11 @@ Every acceptance criterion has at least one scenario. No criterion is deferred.
 - **Acceptance:** AC-04
 - **Transition:** `Claimed` --`prepare(N)`--> `Isolated` (`model.md`)
 - **Preconditions:** a git fixture repository with a remote carrying `main`, inside
-  `git_sandbox.sandbox_env`; the real `scripts/setup-worktree.sh` copied into the fixture with its
+  `git_sandbox.sandbox_env`; the real `scripts/setup-worktree.py` copied into the fixture with its
   Gradle-home helper stubbed, exactly as `scripts/tests/test_setup_worktree.py:53-64` does
 - **Sequence:** the runner prepares the worktree
 - **Expected state:** a worktree exists on `agent/issue-<N>` whose base is `origin/main`'s tip
-- **Expected side effects:** `setup-worktree.sh` ran in the worktree before any other command
+- **Expected side effects:** `setup-worktree.py` ran in the worktree before any other command
   there — the fixture asserts the marker the stub setup script leaves
 - **Invariants checked:** INV-03
 - **Test level:** integration
@@ -641,7 +641,7 @@ In this repository:
 |---|---|---|
 | The gate scripts' own suite | the change touches this repository's gates | `python3 scripts/run-gate-tests.py` |
 | `scripts/ci/check-agent-review.py` | the runner's review comment is read by this gate; V-06 borrows its reader | `python3 -m unittest discover -s scripts/tests -k test_check_agent_review` |
-| `scripts/setup-worktree.sh` | the runner runs it in every worktree; V-13 runs it in a fixture | `python3 -m unittest discover -s scripts/tests -k test_setup_worktree` |
+| `scripts/setup-worktree.py` | the runner runs it in every worktree; V-13 runs it in a fixture | `python3 -m unittest discover -s scripts/tests -k test_setup_worktree` |
 | `scripts/check-review-verdicts.py` | the runner writes a verdict file the gate reads, with the gate's own digest | `python3 -m unittest discover -s scripts/tests -k test_check_review_verdicts` |
 | `scripts/check-issue-registry.py` | the runner writes a registry entry the gate reads | `python3 -m unittest discover -s scripts/tests -k test_check_issue_registry` |
 | The gate suite | the change must not disturb a gate | `bash scripts/ci/static-gates.sh` |

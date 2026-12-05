@@ -91,7 +91,7 @@ are sequential for that reason.
       - Acceptance: AC-03, AC-14
 - [x] **T004** Write the worktree step: **the mechanics come from `@signalridge/pi-worktree`** —
       the worktree is created on `agent/issue-<N>` from the base commit — and then this
-      repository's `scripts/setup-worktree.sh` runs in it before any other command there, because
+      repository's `scripts/setup-worktree.py` runs in it before any other command there, because
       that script does what a generic extension cannot: the `core.bare` repair, the per-worktree
       `core.hooksPath`, the `.env` copy and the private Gradle home. The checkout's layout is
       resolved through `config/git-layout.sh` rather than re-derived.

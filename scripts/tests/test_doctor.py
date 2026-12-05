@@ -588,7 +588,7 @@ class LayoutTest(DoctorTestCase):
     def test_the_layout_comes_from_the_helper_and_not_from_an_eval(self):
         """One resolver means one answer.
 
-        `doctor.py` and `setup-worktree.sh` each used to resolve the git dir,
+        `doctor.py` and `setup-worktree.py` each used to resolve the git dir,
         the common dir and the two config files on their own. The helper
         answers once; a script that resolves the layout itself is a second
         answer waiting to differ from the first.

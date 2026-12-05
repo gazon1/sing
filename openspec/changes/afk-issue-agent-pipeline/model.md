@@ -151,7 +151,7 @@ nothing behind it belongs to a live run and is left alone; a stale one does not.
 |---|---|---|---|---|---|---|---|---|---|
 | `Queue` | `select()` | at least one eligible issue exists; the lock is held | `Queue` | records the chosen issue number | INV-08 | reads the queue from GitHub | empty queue → zero exit, says it selected nothing | killed before the claim → nothing claimed | AC-01, AC-02 — `runner.test.ts::test_selection_excludes_claimed_issues` |
 | `Queue` | `claim(N)` | the claim label is absent | `Claimed` | applies `agent-in-progress` | INV-01, INV-06 | one label add | the label add fails → non-zero exit, issue unclaimed | killed between the add and the read-back → the claim is visible and becomes `Orphaned` | AC-03 — `runner.test.ts::test_claim_precedes_worktree_creation` |
-| `Claimed` | `prepare(N)` | the worktree does not already exist | `Isolated` | none (the state is derived from the filesystem) | INV-03 | creates the worktree on `agent/issue-<N>` from `origin/main`, runs `scripts/setup-worktree.sh` | worktree or setup fails → `release(N)` | killed mid-setup → the claim is stranded; the next run finds `Orphaned` | AC-04 — `runner.test.ts::test_worktree_comes_from_origin_main_with_the_setup_script_run` |
+| `Claimed` | `prepare(N)` | the worktree does not already exist | `Isolated` | none (the state is derived from the filesystem) | INV-03 | creates the worktree on `agent/issue-<N>` from `origin/main`, runs `scripts/setup-worktree.py` | worktree or setup fails → `release(N)` | killed mid-setup → the claim is stranded; the next run finds `Orphaned` | AC-04 — `runner.test.ts::test_worktree_comes_from_origin_main_with_the_setup_script_run` |
 | `Isolated` | `start(N)` | the guardrails file exists and is readable | `Working` | none | INV-04 | launches the agent with the body fenced as data and the rule in the system prompt | the agent cannot start → `release(N)` | killed here → `Orphaned`; the agent's context is unrecoverable (`--no-session`), so the work is redone | AC-05, AC-16 — `runner.test.ts::test_issue_body_is_fenced_as_data_in_a_user_turn` |
 | `Working` | `agentEnds(N)` | the session settled | `Ready` | none | INV-08 | the agent's commits sit in the worktree | a session that settles with `aborted: true` → `release(N)`; an aborted turn is a failed agent | the process is killed here → `Orphaned`; the local commits are discarded and the issue is started over | AC-17 — `runner.test.ts::test_one_invocation_acts_on_one_issue` |
 | `Ready` | `push(N)` | the ref is exactly `agent/issue-<N>`; the branch has commits | `Pushed` | none | INV-03, INV-05 | one push of one ref | the push fails → `release(N)`; a ref outside the prefix is refused | killed between the push and the read-back → the next run finds `R = true` → `Pushed`, and the work is not redone | AC-06 — `runner.test.ts::test_push_refuses_a_ref_outside_the_issue_branch` |
@@ -173,7 +173,7 @@ Every effect the states above cause, and where it lands:
 | Apply `agent-in-progress` | the issue | **yes** — GitHub |
 | Remove `agent-in-progress` | the issue | **yes** — GitHub |
 | Create the worktree and the local branch | the local filesystem | **no** — one host |
-| Run `scripts/setup-worktree.sh` | the worktree | **no** |
+| Run `scripts/setup-worktree.py` | the worktree | **no** |
 | Push `agent/issue-<N>` | the remote | **yes** |
 | Open the pull request | GitHub | **yes** |
 | Post the review comment | the pull request | **yes** |
@@ -279,7 +279,7 @@ issue. The table's guards are where that is answered — see [Recovery and retry
 | Apply `agent-in-progress` | **safe** | a label add is idempotent |
 | Remove `agent-in-progress` | **safe** | a label remove is idempotent |
 | Create the worktree | **unsafe** | it must find an existing one rather than destroy it |
-| Run the setup script | **safe** | the script is written to be re-runnable — it repairs rather than initialises (`scripts/setup-worktree.sh:182-183,268-333`) |
+| Run the setup script | **safe** | the script is written to be re-runnable — it repairs rather than initialises (`scripts/setup-worktree.py`) |
 | Push the branch | **mostly safe** | a second push of the same commits is a no-op; a second push of *different* commits to the same branch is a force-push, which the runner must not do |
 | Open the pull request | **unsafe** | a second pull request for the same issue is a duplicate — the runner must find the first |
 | Post the review comment | **unsafe** | the **newest** marked comment decides (`scripts/ci/check-agent-review.py:216-238`), so a second review *overrides* the first. A `pass` followed by a `fail` turns the pull request red; a `fail` followed by a `pass` turns a red pull request green on the strength of a review that may not have looked at the same diff |
@@ -390,7 +390,7 @@ directory and no skill that does this
 |---|---|---|
 | `Queue --select()--> Queue` | not yet implemented — the extension's repository does not exist yet | `gh issue list` |
 | `Queue --claim(N)--> Claimed` | not yet implemented | `gh issue edit --add-label` |
-| `Claimed --prepare(N)--> Isolated` | not yet implemented | `scripts/setup-worktree.sh:5-8` |
+| `Claimed --prepare(N)--> Isolated` | not yet implemented | `scripts/setup-worktree.py` |
 | `Isolated --start(N)--> Working` | not yet implemented | `createAgentSession` with the worktree as its `cwd` |
 | `Working --agentEnds(N)--> Ready` | not yet implemented | the `agent_settled` / `aborted` events |
 | `Ready --push(N)--> Pushed` | not yet implemented | `git push origin agent/issue-<N>` |

@@ -31,7 +31,7 @@ remote ref, not the label.** The label is a marker for humans; the ref is the lo
 | Mechanism | Where | How the extension uses it |
 |---|---|---|
 | The issue contract | `.agents/skills/triage/SKILL.md:33-45`, `AGENT-BRIEF.md:3,39-68` | the queue it selects from and the format of the task it hands the agent |
-| The worktree recipe | `scripts/setup-worktree.sh:5-8` | run in every worktree it creates |
+| The worktree recipe | `scripts/setup-worktree.py` | run in every worktree it creates |
 | The review gate | `scripts/ci/check-agent-review.py:137-238` | the format of the comment it posts, read by the extension's own test |
 | The verdict gate | `scripts/check-review-verdicts.py:19-29` | the digest it writes into a verdict file |
 | The issue registry | `scripts/check-issue-registry.py:28-35` | the registry entry its pull request carries |
@@ -114,7 +114,7 @@ count below was read from the npm registry on 2026-10-30.
 | 6 | The guard | `@gotgenes/pi-permission-system` | v42.0.0 | 10 648 | the protected paths |
 | 7 | Live lint and format feedback | `pi-lens` | v4.4.7 | 26 609 | which checks the gates run |
 | 8 | Cron, isolated runs, the run store | `agents-cron` | v0.15.0 | 2 152 | the selection query |
-| 9 | The worktree | `@signalridge/pi-worktree` | v1.4.5 | 47 | the branch name, `setup-worktree.sh` |
+| 9 | The worktree | `@signalridge/pi-worktree` | v1.4.5 | 47 | the branch name, `setup-worktree.py` |
 | 10 | The pull request and its checks | `@narumitw/pi-github-pr` | v0.49.8 | 93 | the body, `Fixes #N`, the registry entry |
 | 11 | The verdict as structured output | `examples/extensions/structured-output.ts` | ships with Pi | — | the two verdict values |
 | 12 | The commit | `examples/extensions/auto-commit-on-exit.ts` | ships with Pi | — | the message convention |
@@ -292,8 +292,8 @@ issue: it lost the race, and it must not leave a claim behind.
 
 ### The work
 
-A worktree on `agent/issue-<N>` from the base commit, with `scripts/setup-worktree.sh` run in it
-before any other command there — the same order `scripts/setup-worktree.sh:5-8` mandates. The agent
+A worktree on `agent/issue-<N>` from the base commit, with `scripts/setup-worktree.py` run in it
+before any other command there — the same order `scripts/setup-worktree.py` mandates. The agent
 commits locally; the runner pushes, fast-forwarding the branch from the base to the agent's commits.
 
 ### The pull request and its review
@@ -423,7 +423,7 @@ Three layers of exclusion, each one line:
 | `pi-advisor-flow` v0.14.3 | installed | The implementer/reviewer pair as a flow, rather than as a delegation primitive — 84 versions and 18 693 downloads a week |
 | `pi-lens` v4.4.7 | installed | Real-time lint and format feedback inside the turn, so the gates are cheap rather than a batch at the end |
 | `agents-cron` v0.15.0 | installed | The draft's `queue.ts` retry/backoff/reconcile machinery, replaced by a scheduler that never wakes itself up |
-| `@signalridge/pi-worktree` v1.4.5 | installed | Worktree mechanics — but **not** this repository's `setup-worktree.sh`, which stays ours |
+| `@signalridge/pi-worktree` v1.4.5 | installed | Worktree mechanics — but **not** this repository's `setup-worktree.py`, which stays ours |
 | `@narumitw/pi-github-pr` v0.49.8 | installed | Opening the pull request and reading its checks — but **not** the body, the `Fixes #N`, the registry entry or the verdict file |
 | `examples/extensions/structured-output.ts` | copied from the Pi package | A verdict that is a value, not a paragraph |
 | `examples/extensions/auto-commit-on-exit.ts` | copied from the Pi package | The commit step |

@@ -57,7 +57,7 @@ That is not a style preference; it is the difference between a repair and
 the damage the doctor exists to prevent:
 
   - a `core.hooksPath` written into the shared config makes every worktree
-    run ONE checkout's hooks — the very thing scripts/setup-worktree.sh
+    run ONE checkout's hooks — the very thing scripts/setup-worktree.py
     exists to prevent (ADR: the hooks of a checkout you are not working in);
   - a `core.bare = false` written into the shared config un-bares the
     repository for every worktree at once (ADR
@@ -70,7 +70,7 @@ the damage the doctor exists to prevent:
 
 `--file` writes exactly the file it is given: no repository is resolved, the
 destination is this script's decision rather than Git's, and the shared
-config cannot be written by accident. `scripts/setup-worktree.sh` uses the
+config cannot be written by accident. `scripts/setup-worktree.py` uses the
 same mechanism for the same reason, and both scripts resolve the git dir,
 the common dir and the per-worktree config file the same way — through
 scripts/git_layout.py, WITHOUT Git: a bare worktree answers no questions.
@@ -362,7 +362,7 @@ class Doctor:
             'inert until it is on;'
         )
         self.out(
-            '              scripts/setup-worktree.sh enables it, in the order that keeps '
+            '              scripts/setup-worktree.py enables it, in the order that keeps '
             'every worktree working.'
         )
 

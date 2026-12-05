@@ -119,7 +119,7 @@ One command when you create a worktree:
 
 ```bash
 git worktree add ../my-worktree -b my-branch
-./scripts/setup-worktree.sh   # run inside ../my-worktree
+./scripts/setup-worktree.py   # run inside ../my-worktree
 ```
 
 It also points `core.hooksPath` at that worktree's own `.githooks`. A single
