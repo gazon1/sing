@@ -587,7 +587,20 @@ jobs:
       # build, so they run HERE — right after the gate, with the model at
       # hand — and not in the static lane.
       - name: The build model says what the inventory assumes
-        run: python3 -m unittest discover -s scripts/tests -p 'test_source_roots_model.py' -t scripts/tests
+        # The model FIRST: the tests below read it, and a test that skips
+        # because the model is not there is a green test that checked
+        # nothing. `SOURCE_ROOTS_MODEL_REQUIRED=1` turns that skip into an
+        # error, and `-v` names every test that ran and every test that was
+        # skipped — the step report says which is which.
+        run: |
+          ./gradlew writeSourceRootsModel --quiet
+          SOURCE_ROOTS_MODEL_REQUIRED=1 python3 -m unittest discover -s scripts/tests -p 'test_source_roots_model.py' -t scripts/tests -v
+
+      # The cached configuration has to CARRY the model — twice in a row, in
+      # this job, so a collector that does not survive the cache fails here
+      # and not in a run that never reuses an entry.
+      - name: The configuration cache carries the model
+        run: python3 scripts/verify-source-roots-configuration-cache.py ./gradlew
 
       # Correct first, measure second — and do not let the correction hide the debt.
       #
