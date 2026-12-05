@@ -41,7 +41,7 @@ changed to produce it.
 The shared primitives are already shared: `DiscardChangesDialog` and
 `ImeAwareBackHandler` both live in `core/ui/components/` and both editors already
 import them. What is left over is the *decision ladder* — and the two ladders do not
-decide the same thing. The `saving` arm differs in outcome, and the discard arm differs
+decide the same thing — plus three copies of a trivial dialog wrapper (section 3). The `saving` arm differs in outcome, and the discard arm differs
 in ownership. Any shared component would have to take a feature-specific parameter for
 the saving arm (a lambda) and a feature-specific callback for the discard arm — i.e. it
 would re-encode the divergence as configuration rather than remove it, and it would sit
@@ -80,11 +80,16 @@ Project Editor's arm is not a different choice about the same situation — it i
 `saving = false` writes are the two failure handlers (:158 / :168). The screen maps that event to `Notification.NavigateBack`
 (:476), `NotificationHost` invokes `onNavigateBack`
 (`core/ui/components/NotificationHost.kt:213`), and `onNavigateBack` *is*
-`guardedBack` — the screen wires it to the same lambda at
-`ProjectEditorScreen.kt:143`. So the exit from a successful save travels the
+`guardedBack`: the screen binds `guardedBack` into the content's `onBack`
+(`ProjectEditorScreen.kt:116`) and passes that parameter on as `onNavigateBack`
+(:143). So the exit from a successful save travels the
 `state.saving -> nav.back()` arm. If that arm were `Unit` — Task Create's semantics —
-the screen would never leave after a successful save. If it were `showDiscard = true`,
-it would ask "discard changes?" about changes that were just saved.
+the exit would fall through to the dirty arm, and the dirty arm is still true after a
+save: the baseline is captured when the project loads
+(`ProjectEditorViewModel.kt:85-89`) and is not moved by a successful save, so
+`isDirty` stays true (`ProjectEditorUiState.kt:36-42`). The screen would then ask
+"discard changes?" about changes that were just saved — or leave, in the rare case
+of a save that changed nothing.
 
 Task Create has no such need: it exits on its own `Saved` event (:93-96) and
 deliberately ignores Back while saving. The two writes it is in the middle of are
@@ -136,7 +141,8 @@ trivial wrapper is written three times. Task Create has a private
 `DiscardChangesDialogHost` (`TaskCreateScreen.kt:197-209`), Project Editor an
 inline block (`ProjectEditorScreen.kt:103-111`), and Saved Agenda a private
 `ConfirmDiscardDialog` (`SavedAgendaScreen.kt:241-253`). One shared host would
-delete about thirty-five lines of wrapper across three screens.
+delete about thirty-five lines of wrapper across three screens — gross, because the
+shared host and the three call sites come back in its place.
 
 That is a real cleanup, and it is *not* the guard this issue asks about: it
 touches no arm of either ladder, and the back policy stays in the two screens
@@ -182,7 +188,9 @@ fun UnsavedChangesGuard(
 ```
 
 Six parameters, two of which exist only to express the divergence
-(`onSavingBack`, `onDiscard`), plus a third that only one consumer needs
+(`onSavingBack`, and the *body* of `onDiscard` — both consumers need a discard
+callback, but only one of them has something to clear), plus a third that only one
+consumer needs
 (`isNavigatingBack` — without it a shared ladder would open the discard dialog
 during Task Create's post-`Saved` window instead of ignoring Back, because the
 screen's own `isNavigatingBack -> Unit` arm would be gone), plus the dialog state
@@ -207,7 +215,7 @@ to "no extraction" — and neither is the guard this issue asks about:
 - a shared **dialog host** would delete the three visible-flag wrappers —
   Task Create's private `DiscardChangesDialogHost` (13 lines), Project Editor's
   inline block (9 lines), and Saved Agenda's private `ConfirmDiscardDialog`
-  (13 lines) — and leave every ladder in place. It is a ~35-line win on the
+  (13 lines) — and leave every ladder in place. It is a ~35-line gross win on the
   dialog wiring alone, and it is the one honest alternative to "no extraction"
   in this entry; section 3 says why it belongs in its own change rather than in
   this one;
