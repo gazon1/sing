@@ -29,4 +29,4 @@ stop-all dry_run="":
 status:
     #!/bin/bash
     set -euo pipefail
-    ./scripts/gradle-slot.sh --status
+    ./scripts/gradle-slot.py --status
