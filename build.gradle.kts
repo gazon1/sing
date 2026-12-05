@@ -1,6 +1,12 @@
+import com.android.build.api.dsl.ApplicationExtension
+import com.android.build.api.dsl.LibraryExtension
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.extensions.DetektExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinSingleTargetExtension
+import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
 import java.io.File
 
 plugins {
@@ -875,3 +881,196 @@ tasks.register<KoverMarkdownTableTask>("koverMarkdownTable") {
 // What stays here is the report READING: the markdown table below renders
 // build/reports/kover/report.xml, which is the aggregate the floors above are
 // checked against.
+
+// ---------------------------------------------------------------------------
+// The source roots inventory
+// ---------------------------------------------------------------------------
+//
+// `config/source-roots.tsv` is the list of the production source roots the
+// affected-test selector reads. A list nobody checks drifts, so the build
+// checks it — and the check is split in two:
+//
+//   * the tasks below REPORT what the build has: the modules, the source
+//     sets of each, the directories those source sets are compiled from, and
+//     which of them hold production code;
+//   * `scripts/check-source-roots.py` JUDGES the file against that report and
+//     says what is missing, stale or invalid.
+//
+// The split is the point. A rule inside a `doLast` block cannot be tested
+// without breaking the build on purpose, and the judge has a test of its own
+// (`scripts/tests/test_check_source_roots.py`).
+//
+// The report is the BUILD's answer and not a rule of ours. Which source sets
+// hold production code is what the build compiles into its `main`
+// compilation, and the directories are the ones the build really compiles —
+// so the inventory is checked against facts, and the file cannot drift away
+// from the build without the build saying so.
+//
+// The model is collected at CONFIGURATION time — the source sets of a module
+// are known only after every build script has run — and the task action only
+// reads what it was given: `org.gradle.configuration-cache=true` forbids
+// touching the project while a task runs.
+
+// The compilation that holds the production code, by the build's own name.
+val productionCompilation = "main"
+
+// The Android base source set — the one every variant and every test source
+// set is added to — by the build's own name.
+val androidBaseSourceSet = "main"
+
+val sourceRootsModel = mutableListOf<String>()
+
+/** What the build says about one module: its source sets and their directories. */
+fun collectModule(module: Project) {
+    val modulePath = module.path
+    val moduleDirectory =
+        module.rootProject.projectDir
+            .toPath()
+            .relativize(module.projectDir.toPath())
+            .toString()
+            .replace(File.separatorChar, '/')
+    val buildDirectory =
+        module.layout.buildDirectory
+            .get()
+            .asFile
+
+    // The directories of every source set of the module, and the source sets
+    // the build calls production.
+    val directories = sortedMapOf<String, MutableSet<String>>()
+    val production = sortedSetOf<String>()
+
+    fun relativePathOf(file: File): String =
+        module.rootProject.projectDir
+            .toPath()
+            .relativize(file.toPath())
+            .toString()
+            .replace(File.separatorChar, '/')
+
+    fun record(
+        name: String,
+        dirs: Iterable<File>,
+    ) {
+        val known = directories.getOrPut(name) { mutableSetOf() }
+        dirs.forEach { dir ->
+            // A directory that is not there holds no code, and a generated
+            // one is not a source a developer writes: the inventory maps the
+            // sources.
+            if (!dir.isDirectory) {
+                return@forEach
+            }
+            if (dir.absolutePath.startsWith(buildDirectory.absolutePath + File.separator)) {
+                return@forEach
+            }
+            known += relativePathOf(dir)
+        }
+    }
+
+    // The Kotlin extension: the source sets of a multiplatform module —
+    // `commonMain`, `androidMain`, `jvmMain`, and the ones a platform adds
+    // later.
+    val kotlin = module.extensions.findByType(KotlinProjectExtension::class.java)
+
+    // Which source sets hold PRODUCTION code is the build's own answer: the
+    // source sets of the compilation it calls `main` — for a multiplatform
+    // module that is the whole platform chain (`commonMain`, `androidMain`,
+    // `jvmMain`), for a JVM module the source set `main`. A source set the
+    // build compiles into a test, or into a variant that is not the
+    // production one, is not production.
+    val kotlinTargets: List<KotlinTarget> =
+        when (kotlin) {
+            is KotlinMultiplatformExtension -> kotlin.targets.toList()
+            is KotlinSingleTargetExtension<*> -> listOf(kotlin.target)
+            else -> emptyList()
+        }
+    kotlinTargets.forEach { target ->
+        target.compilations.forEach { compilation ->
+            if (compilation.name != productionCompilation) {
+                return@forEach
+            }
+            compilation.allKotlinSourceSets.forEach { sourceSet ->
+                production += sourceSet.name
+            }
+        }
+    }
+
+    // The source sets are read AFTER the compilations: a compilation can
+    // bring a source set with it, and a source set the build has but the
+    // report does not name is a hole in the report.
+    kotlin?.sourceSets?.forEach { sourceSet ->
+        record(sourceSet.name, sourceSet.kotlin.srcDirs)
+    }
+
+    // The Android extensions: the application module keeps its code in
+    // `src/main`, and AGP's source sets are NOT in the Kotlin extension — a
+    // Kotlin-only reading of the model would miss the Android app.
+    val android =
+        module.extensions.findByType(ApplicationExtension::class.java)
+            ?: module.extensions.findByType(LibraryExtension::class.java)
+    android?.sourceSets?.forEach { sourceSet ->
+        record(sourceSet.name, sourceSet.java.directories.map { module.file(it) })
+        record(sourceSet.name, sourceSet.kotlin.directories.map { module.file(it) })
+        // AGP creates ONE base source set and names it `main`. The variants
+        // — the build types, the flavors — and the test source sets are the
+        // others, and none of them holds the production code of the module.
+        if (sourceSet.name == androidBaseSourceSet) {
+            production += sourceSet.name
+        }
+    }
+
+    if (directories.isEmpty()) {
+        // A module with no source sets of its own (the container of the KSP
+        // processor) has to be visible too: it is a module of the build, and
+        // the inventory has to say whether it maps it or excludes it.
+        sourceRootsModel += "$modulePath\t$moduleDirectory\t-\t-\t-"
+    } else {
+        directories.forEach { (name, dirs) ->
+            val flag = if (name in production) "yes" else "no"
+            val listed = if (dirs.isEmpty()) "-" else dirs.sorted().joinToString(",")
+            sourceRootsModel += "$modulePath\t$moduleDirectory\t$name\t$flag\t$listed"
+        }
+    }
+}
+
+// The report is taken when EVERY build script has run: a module's source sets
+// are not final before the other modules have had their say.
+gradle.projectsEvaluated {
+    rootProject.allprojects
+        .sortedBy { it.path }
+        .forEach { module -> collectModule(module) }
+}
+
+val writeSourceRootsModel =
+    tasks.register("writeSourceRootsModel") {
+        group = "verification"
+        description = "Writes the source sets of the build for the source roots inventory."
+        val rows = sourceRootsModel
+        val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
+        outputs.file(modelFile)
+        // The model is a REPORT, not an artifact: it is rewritten every time, so
+        // a file left over from an earlier build can never be read as the build's
+        // answer.
+        outputs.upToDateWhen { false }
+        doLast {
+            val file = modelFile.get().asFile
+            file.parentFile.mkdirs()
+            file.writeText(
+                buildString {
+                    append("# The source sets of the build, as the build declares them.\n")
+                    append("# Written by the Gradle task `writeSourceRootsModel`.\n")
+                    append("# module\tdirectory\tsource set\tproduction\tdirectories\n")
+                    rows.forEach { row -> append(row).append('\n') }
+                },
+            )
+        }
+    }
+
+val verifySourceRootsInventory =
+    tasks.register<Exec>("verifySourceRootsInventory") {
+        group = "verification"
+        description = "Checks the source roots inventory against the build."
+        dependsOn(writeSourceRootsModel)
+        val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
+        val judge = rootDir.resolve("scripts/check-source-roots.py")
+        workingDir(rootDir)
+        commandLine("python3", judge.path, "--model", modelFile.get().asFile.path, "--quiet")
+    }

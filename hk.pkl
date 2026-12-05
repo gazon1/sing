@@ -388,6 +388,20 @@ hooks {
         check = "./gw :mvi-consumer:verifyConsumerBoundary --quiet"
       }
 
+      // The source roots inventory against the build that declares them. The
+      // check needs the model of the build, and the model comes from Gradle —
+      // so this step runs the Gradle task that writes the model and judges the
+      // inventory against it.
+      //
+      // It runs in every lane: a production source set that appears without an
+      // entry in the inventory is a change the affected-test selector silently
+      // stops seeing, and a stale inventory fails in the NARROW direction —
+      // fewer tests, no red build.
+      ["gate: the source roots inventory matches the build"] {
+        exclusive = true
+        check = "./gw verifySourceRootsInventory --quiet"
+      }
+
       ["affected tests"] {
         exclusive = true
         profiles = List("!full")
