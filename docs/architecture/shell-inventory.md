@@ -57,6 +57,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
+| `scripts/session-start-check.sh` | 17 lines of Bash | MIGRATE | tooling | `scripts/session-start-check.py`: it fetches `origin`, counts the divergence and asks `sgate` what the checkout carries. It is a report, not a gate — a checkout that cannot answer reports "?" instead of failing. |
 | `scripts/gw-progress.sh` | 36 lines of Bash | MIGRATE | local loop | `scripts/gw-progress.py`: it shows the running task and an elapsed-time counter while Gradle is quiet, and replays the build log on stdout. The teardown that removes the temporary log file is now in Python, where an interrupt cannot leave it behind. |
 | `wait-for` | 151 lines of Bash | MIGRATE | tooling | `wait-for` is a Python entrypoint now: it waits for the pattern, prints the tail once and reports the verdict. The default timeout is the measured cost of the longest run in this repository, not a round number. |
 | `rm` | 92 lines of Bash | MIGRATE | tooling | `rm` is a Python entrypoint now: it binds the checkout, refuses a package that resolves elsewhere and hands over to the Maestro, emulator or traceability entry point. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`. |
@@ -75,7 +76,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `.githooks/singularity-adr` | 62 | MIGRATE (deferred) | tooling | Wraps the ADR CLI for this checkout. |
 | `scripts/hooks/post-checkout-tasks.sh` | 31 | KEEP | local loop | Two guarded calls — the digest rebuild and the Gradle home — with a failure message. |
 | `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
-| `scripts/session-start-check.sh` | 17 | MIGRATE (deferred) | tooling | Fetches, asks `sgate` for the checkout state and reports the divergence. |
 | `scripts/git-env.sh` | 32 | KEEP | tooling | The sanctioned way to drop the git environment a hook exports. `scripts/check-git-environment.py` enforces its use; the hooks are Python now, so this stays only for shell that still needs it. |
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
 | `scripts/doctor.sh` | 464 | MIGRATE (deferred) | tooling | The largest remaining file: a diagnosis report with a data model, not a shell script. |
