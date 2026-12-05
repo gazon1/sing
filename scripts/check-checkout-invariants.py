@@ -126,7 +126,7 @@ def problems() -> list[str]:
         found.append(
             f"this checkout is {'bare' if is_bare() else 'not bare'}, and the declaration "
             f'says it must not be — every command in a bare checkout refuses to run. '
-            "Repair it with 'scripts/doctor.sh --fix', which writes this worktree's own "
+            "Repair it with 'scripts/doctor.py --fix', which writes this worktree's own "
             "config and leaves the shared one alone.",
         )
 

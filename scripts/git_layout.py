@@ -3,8 +3,8 @@
 
 Why this exists
 
-Two scripts need the same facts about a checkout: scripts/doctor.sh, which
-judges it, and scripts/setup-worktree.sh, which prepares it. Both used to
+Two scripts need the same facts about a checkout: scripts/doctor.py, which
+judges it, and scripts/setup-worktree.py, which prepares it. Both used to
 resolve those facts on their own, and the two copies did not agree in every
 layout. Knowledge that lives in two places rots silently: one script learns a
 new layout and the other does not, and nothing says which one is right.
@@ -15,7 +15,7 @@ WHY WITHOUT GIT
 
 A checkout that Git already considers bare answers no questions:
 `git rev-parse --show-toplevel` refuses in it, and the worktree that
-scripts/setup-worktree.sh repairs may be exactly such a checkout. So this
+scripts/setup-worktree.py repairs may be exactly such a checkout. So this
 resolution reads the FILES, not Git:
 
   - a linked worktree's `.git` is a FILE that names its git dir;
@@ -74,7 +74,7 @@ prints shell-assignable lines (`GIT_LAYOUT_ROOT='...'` and friends) on stdout
 and exits 0. A layout this module does not understand ends the run with a
 message on stderr and a non-zero exit — a refusal, never a guess.
 
-A caller that wants to REPORT the refusal itself (scripts/doctor.sh prints it
+A caller that wants to REPORT the refusal itself (scripts/doctor.py prints it
 as a broken invariant) runs the same command and decides what to do with the
 failure: a non-zero exit with the refusal text on stderr is enough.
 
@@ -289,7 +289,7 @@ def _absolute(path: pathlib.Path) -> pathlib.Path:
     The shell resolved a path with `cd ... && pwd`, which keeps a symlink in
     the path instead of following it. `Path.resolve()` would follow it, and
     the two answers differ: a caller that compares the resolved root with its
-    own root (scripts/setup-worktree.sh) would compare two spellings of the
+    own root (scripts/setup-worktree.py) would compare two spellings of the
     same directory and call them different.
 
     @param path: the path to make absolute.

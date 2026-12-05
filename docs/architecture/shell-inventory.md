@@ -95,7 +95,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
 | `scripts/git-env.sh` | 32 | KEEP | tooling | The sanctioned way to drop the git environment a hook exports. `scripts/check-git-environment.py` enforces its use; the hooks are Python now, so this stays only for shell that still needs it. |
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
-| `scripts/doctor.sh` | 464 | MIGRATE (deferred) | tooling | The largest remaining file: a diagnosis report with a data model, not a shell script. |
+| `scripts/doctor.sh` | 464 lines of Bash | MIGRATE | tooling | `scripts/doctor.py`: the diagnosis report -- bare checkout, lost hooks path, lost keepalive, missing remote, shared Gradle wrapper, gate tooling that serves another checkout -- with a data model and a repair that writes this worktree's own config and never the shared one. The report is data, not text: the shell version could only print it. |
 | `scripts/setup-worktree.sh` | 338 | MIGRATE (deferred) | tooling | Worktree setup with branches and error recovery. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |

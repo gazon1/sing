@@ -1,7 +1,7 @@
 """Tests for scripts/git_layout.py — the layout of the checkout the caller stands in.
 
 The layout is the fact two shell scripts both need and neither may re-derive:
-scripts/doctor.sh judges a checkout and scripts/setup-worktree.sh repairs one,
+scripts/doctor.py judges a checkout and scripts/setup-worktree.sh repairs one,
 and they read the same answer from this module. The properties pinned here are
 the ones a rewrite would break first:
 
