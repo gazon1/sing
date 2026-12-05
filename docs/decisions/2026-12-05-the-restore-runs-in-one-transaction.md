@@ -79,7 +79,10 @@ The transaction is a parameter, and there is no way to leave it out.
   can use: it is a fragment of the account that nothing points at and
   nothing will clean up, and it is taken away when the copy fails. The
   destination is left alone: a file that was there before the copy is still
-  there, whole, when the copy dies in the middle.
+  there, whole, when the copy dies in the middle. The scratch file is named
+  after the destination it is meant for (`<destination>.part-<token>`), so a
+  leftover of a copy that never finished is identifiable, the same way a
+  leftover copy is.
 - A cleanup that fails is reported. The copy has already failed, and the
   failure of the copy is the one the caller has to see - but a half file
   that nobody is told about is a half file nobody will ever clean up, so the
@@ -161,6 +164,13 @@ The transaction is a parameter, and there is no way to leave it out.
   restore gets to run. That is a deliberate limit - the copies are named after
   the restore that took them, so what is left behind is identifiable - and not
   something this decision claims to solve.
+- The same limit covers the scratch file of a copy that was being written when
+  the process died: it stays in the attachment directory as
+  `<destination>.part-<token>`. Nothing sweeps the directory afterwards, and a
+  scratch file is a fragment, not a file anybody can use. The account's own
+  file is untouched by it - that is what the scratch file is for - but the
+  space it takes is not reclaimed by the restore, and a restore that is killed
+  again and again leaves one behind each time.
 
 ## Links
 

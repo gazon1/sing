@@ -148,14 +148,20 @@ class RestoreAttachmentPlanTest {
             val refusing = RefusingDeleteFileSystem(failing)
             val writer = CapturingLogWriter()
 
-            assertFailsWith<IOException> {
-                planRestoreFiles(
-                    AttachmentStorage(refusing, "/attachments"),
-                    payload("attachment-1"),
-                    bytesOf("attachment-1"),
-                    Logger(loggerConfigInit(writer), "restore-plan"),
-                )
-            }
+            val failure =
+                assertFailsWith<IOException> {
+                    planRestoreFiles(
+                        AttachmentStorage(refusing, "/attachments"),
+                        payload("attachment-1"),
+                        bytesOf("attachment-1"),
+                        Logger(loggerConfigInit(writer), "restore-plan"),
+                    )
+                }
+
+            assertTrue(
+                failure.message?.contains("the disk gave up on") == true,
+                "the failure the caller sees is the failure of the copy, not of the cleanup: " + failure.message,
+            )
 
             assertTrue(
                 writer.entries.any { entry ->
