@@ -77,6 +77,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/gradle-slot.sh` | 246 lines of Bash | MIGRATE | local loop | `scripts/gradle-slot.py`: it runs a command inside a slot-locked pool so that at most N Gradle builds overlap, and it reports the occupancy, the memory headroom and the daemon count on `--status`. The lock is held by the parent while the child runs, and the child never inherits it. |
 | `scripts/fetch-ci-failures.sh` | 132 lines of Bash | MIGRATE | CI | `scripts/fetch-ci-failures.py`: it downloads a run's artifacts and reads them with the repository's own JUnit reader (`scripts/src/traceability/junit_xml.py`) instead of the inline parser the shell version carried — one parser, one answer about what a failure is. |
 | `scripts/ci/provision-avd.sh` | 209 lines of Bash | MIGRATE | emulator | `scripts/ci/provision-avd.py`: it creates the system image and the AVD, idempotently, and it keeps the GPU policy apart from the capture device's own ask. The env and the command runner are seams, so the provisioning rules are unit-tested without an SDK. |
+| `scripts/setup-local-supabase.sh` | 93 lines of Bash | MIGRATE | tooling | `scripts/setup-local-supabase.py`: it clones the stack, generates the .env with the JWT keys the stack verifies, fetches the database init files, starts compose, applies this repository's migrations and prints the anon key. The .env generation was an inline Python heredoc inside a Bash script — a Python program no test could reach; it is the script now. The `| tail` pipes are gone: a pipe into `tail` kills `docker compose` with SIGPIPE, and the pipeline exit code is `tail's, not the command's. |
 | `scripts/release/install-and-smoke.sh` | 101 lines of Bash | MIGRATE | release | `scripts/release/install-and-smoke.py`: it installs the packaged build in a throwaway container and proves four things — the package manager installs the file, the launcher is where the package database says it is, the launcher runs, and it reports the tag's version. The container installs python3 first: `ubuntu:24.04` and `fedora:41` carry no interpreter. |
 
 ## Entrypoints that remain
@@ -96,7 +97,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/setup-worktree.sh` | 338 | MIGRATE (deferred) | tooling | Worktree setup with branches and error recovery. |
 | `scripts/probe-packaged-tool-server.sh` | 314 | MIGRATE (deferred) | tooling | Probes how a packaged build launches the MCP server. |
 | `scripts/acp-bridge-probe.sh` | 91 | MIGRATE (deferred) | tooling | Starts a bridge and runs the client against it. |
-| `scripts/setup-local-supabase.sh` | 93 | MIGRATE (deferred) | tooling | Orchestrates the local Supabase stack. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
 | `build-investigation/**/*.sh` (7 files) | 408 | OUT OF SCOPE | — | Investigation artifacts, not tooling anyone runs. |
