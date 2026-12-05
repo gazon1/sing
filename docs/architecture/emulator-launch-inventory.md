@@ -294,7 +294,7 @@ are made, retried when the log contains `Failed to get` (`:255-256`, `:276-281`)
 | `scripts/store-capture.py` | `:29-32` | `adb devices` only; the docstring says it does not boot |
 | `just android::store-capture` | `.just/android/capture.just:9-20` | a thin wrapper over `scripts/store-capture.py`; boots nothing |
 | `scripts/verify-large-restore.py` | whole file | adb only |
-| `scripts/ci/setup-local-tools.sh` | whole file | installs the `ensure-emulator` console script into a venv; boots nothing |
+| `scripts/ci/setup-local-tools.py` | whole file | installs the `ensure-emulator` console script into a venv; boots nothing |
 
 The build and tooling files were checked too, not only the scripts: `hk.pkl`,
 `mise.toml`, `androidApp/build.gradle.kts`, `shared/build.gradle.kts` and

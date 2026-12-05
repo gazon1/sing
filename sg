@@ -9,7 +9,7 @@
 WHY
 
 `sgate` on PATH is an editable install, and the install belongs to whichever
-checkout ran `setup-local-tools.sh` last. On this machine it pointed at
+checkout ran `setup-local-tools.py` last. On this machine it pointed at
 another clone for a whole afternoon: the gates ran against *that* tree, every
 finding they produced was about a repository nobody was working on, and the
 only symptom was that the findings made no sense.

@@ -39,7 +39,7 @@ package** before they run (`scripts/package-binding.py`), and the preflight
 says so when the installed one belongs elsewhere:
 
 ```bash
-bash scripts/ci/setup-local-tools.sh     # uv venv + editable install of scripts/src
+python3 scripts/ci/setup-local-tools.py    # uv venv + editable install of scripts/src
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
 sgate whereami                            # the checkout the sgate belongs to
 ```

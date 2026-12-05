@@ -42,14 +42,14 @@ same shape CI uses:
 
 ```bash
 mise install                                                 # the pinned binaries
-bash scripts/ci/setup-local-tools.sh                        # uv venv + the gate suite
+python3 scripts/ci/setup-local-tools.py                   # uv venv + the gate suite
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"   # the venv's bin
 python3 scripts/ci/preflight-gate-tools.py                # what is still missing
 ```
 
 `mise.toml` is the one place the versions are written down: mise installs the
 binaries from it, on this machine and on a runner, so the local run and the CI
-run of a gate use the same bytes. `scripts/ci/setup-local-tools.sh` creates
+run of a gate use the same bytes. `scripts/ci/setup-local-tools.py` creates
 `$HOME/.venvs/singularity-todo-$(basename "$PWD")` (one venv per checkout —
 override with `SINGULARITY_TOOLS_VENV`), installs the local `scripts/src`
 package **editable** into it, and links the mise-installed binaries into the

@@ -1,7 +1,7 @@
 """Tests for the `./sg` wrapper — the gate suite of *this* checkout.
 
 The defect: `sgate` on PATH is an editable install, and the install belongs to
-whichever checkout ran `setup-local-tools.sh` last. On this machine it pointed
+whichever checkout ran `setup-local-tools.py` last. On this machine it pointed
 at another clone for a whole afternoon, and the only symptom was that the
 findings made no sense — the gates were measuring somebody else's tree, and
 they said so with a straight face.

@@ -38,7 +38,7 @@ install of *another* clone, and the gate then checks that clone's code while
 calling it its own. Install it once per clone:
 
 ```bash
-bash scripts/ci/setup-local-tools.sh          # uv venv + editable install of scripts/src
+python3 scripts/ci/setup-local-tools.py     # uv venv + editable install of scripts/src
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
 sgate whereami                                 # the path must match this clone
 ```
