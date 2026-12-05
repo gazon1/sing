@@ -13,6 +13,7 @@ import com.singularity.todo.core.backup.importOptions
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.FtsMatchQuery
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.files.JvmFileSourceFactory
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
@@ -1037,7 +1038,7 @@ private suspend fun restore(
             clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
-            database = db,
+            unitOfWork = RoomUnitOfWork(db),
         )
     val restored =
         importer.import(

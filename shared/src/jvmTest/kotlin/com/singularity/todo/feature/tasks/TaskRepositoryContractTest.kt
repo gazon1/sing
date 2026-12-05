@@ -12,6 +12,7 @@ import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
 import com.singularity.todo.feature.tasks.domain.logic.DependencyValidatorImpl
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -27,6 +28,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -564,6 +566,94 @@ abstract class TaskRepositoryContractTest {
             advanceUntilIdle()
 
             assertEquals(0, bobRepo.observeSeries(seriesId).first().size, "another profile sees nothing")
+        }
+
+    @Test
+    fun `updateWith refuses a transform that moves the row into another series`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-5")
+            val otherSeriesId = TaskSeriesId("series-6")
+            repo.createSeries(
+                listOf(
+                    task("m1", title = "Pay the rent").copy(seriesId = seriesId),
+                    task("m2", title = "Pay the rent").copy(seriesId = seriesId),
+                ),
+            )
+            advanceUntilIdle()
+
+            val result = repo.updateWith(TaskId("m1")) { row -> row.copy(seriesId = otherSeriesId) }
+
+            assertTrue(result.isFailure, "a generic update may not move a row between series")
+            advanceUntilIdle()
+            val stored = repo.observeSeries(seriesId).first()
+            assertEquals(2, stored.size, "the refused write left the series as it was")
+            assertTrue(stored.all { it.seriesId == seriesId })
+        }
+
+    @Test
+    fun `updateWith refuses a transform that leaves the series of the row`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-6")
+            repo.createSeries(
+                listOf(
+                    task("n1", title = "Pay the rent").copy(seriesId = seriesId),
+                    task("n2", title = "Pay the rent").copy(seriesId = seriesId),
+                ),
+            )
+            advanceUntilIdle()
+
+            val result = repo.updateWith(TaskId("n1")) { row -> row.copy(seriesId = null) }
+
+            assertTrue(result.isFailure, "a generic update may not take a row out of its series")
+            advanceUntilIdle()
+            val stored = repo.observeSeries(seriesId).first()
+            assertEquals(2, stored.size, "the refused write left the series as it was")
+            assertTrue(stored.all { it.seriesId == seriesId })
+        }
+
+    @Test
+    fun `startRecurringSeries makes a standalone row the first member of a series`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-7")
+            repo.create(task("r1", title = "Water the plants"))
+            advanceUntilIdle()
+
+            val result =
+                repo.startRecurringSeries(
+                    taskId = TaskId("r1"),
+                    seriesId = seriesId,
+                    rule = RecurrenceSpec.Interval(RecurrenceSpec.RecurrenceBase.FROM_DUE, 1, DateTimeUnit.WEEK),
+                )
+
+            assertTrue(result.isSuccess, "a standalone row may become a series")
+            advanceUntilIdle()
+            val stored = repo.observeSeries(seriesId).first()
+            assertEquals(1, stored.size, "the row is the first member of the new series")
+            assertEquals(seriesId, stored.first().seriesId)
+            assertNotNull(stored.first().recurrence, "the series carries the rule it repeats by")
+        }
+
+    @Test
+    fun `startRecurringSeries refuses a row that already belongs to a series`() =
+        runTest {
+            val repo = newRepository(alice)
+            val seriesId = TaskSeriesId("series-8")
+            repo.createSeries(listOf(task("q1").copy(seriesId = seriesId)))
+            advanceUntilIdle()
+
+            val result =
+                repo.startRecurringSeries(
+                    taskId = TaskId("q1"),
+                    seriesId = TaskSeriesId("series-9"),
+                    rule = RecurrenceSpec.Interval(RecurrenceSpec.RecurrenceBase.FROM_DUE, 1, DateTimeUnit.WEEK),
+                )
+
+            assertTrue(result.isFailure, "a row in a series is not turned into a second one")
+            advanceUntilIdle()
+            assertEquals(1, repo.observeSeries(seriesId).first().size, "the first series kept its member")
         }
 
     // ─── User scoping ───────────────────────────────────────────────────────────

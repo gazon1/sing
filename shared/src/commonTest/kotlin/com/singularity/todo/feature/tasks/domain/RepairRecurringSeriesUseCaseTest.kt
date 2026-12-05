@@ -56,7 +56,6 @@ class RepairRecurringSeriesUseCaseTest {
     private fun useCase() =
         RepairRecurringSeriesUseCase(
             repo,
-            FakeUnitOfWork(),
             clock,
             materialize(),
             settings,
@@ -124,7 +123,6 @@ class RepairRecurringSeriesUseCaseTest {
             val second =
                 RepairRecurringSeriesUseCase(
                     repo,
-                    FakeUnitOfWork(),
                     clock,
                     materialize(),
                     FakeTasksSettingsRepository(),

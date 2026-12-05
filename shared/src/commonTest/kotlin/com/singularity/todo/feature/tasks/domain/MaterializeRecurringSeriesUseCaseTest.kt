@@ -8,6 +8,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.StartRecurringSeriesUseCase
+import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskSeriesUseCase
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
@@ -108,9 +109,15 @@ class MaterializeRecurringSeriesUseCaseTest {
             assertTrue(weeklyDates.isNotEmpty())
 
             val monthly = RecurrenceSpec.Monthly(RecurrenceBase.FROM_DUE, 15)
-            val reparented = current.copy(recurrence = monthly)
-            repo.update(reparented)
-            materialize()(template = reparented, rule = monthly, anchor = monday)
+            // The rule of a series is not a generic edit: the series door writes
+            // the rule and re-plans the window in the same transaction, so the
+            // series never carries one rule and the occurrences of another.
+            val series = UpdateTaskSeriesUseCase(repo, materialize(), clock)
+            val changed =
+                series.updateTaskOrSeries(TaskId("t1"), spreadToSeries = true) {
+                    it.copy(recurrence = monthly)
+                }
+            assertTrue(changed.isSuccess, "the rule of the series changed: ${changed.exceptionOrNull()}")
 
             val monthlyDates = openFutureRows().map { it.dueDate }.toSet()
             assertTrue(monthlyDates.isNotEmpty(), "the monthly rule gives its own dates")

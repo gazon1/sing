@@ -1,0 +1,39 @@
+# spec-kit issue record — hand-written: a refactor that changed a contract
+# and carries its own decision record.
+#
+# Not imported from an OpenSpec change. The change was run through the
+# `adr-create` workflow (docs/spec-kit-guide.md, "Рефакторинг с новым ADR →
+# adr-create"): a refactor with a new ADR and no full spec-kit cycle. The record
+# type is therefore `adr-only`, and there is no change directory under
+# `openspec/changes/` for the importer to read: the record is written by hand,
+# like the `maestro-failure` records.
+---
+version: '1.0'
+type: adr-only
+slug: the-repository-transaction-owns-the-task-write
+date: '2026-12-02'
+title: 'The repository transaction owns the task write'
+status: implemented
+change_type: stub
+speckit_imported: false
+adr_refs:
+- sequence: '20261202'
+  slug: the-repository-transaction-owns-the-task-write
+  title: 'The repository transaction owns the task write'
+  status: accepted
+  notes: New decision — the write transaction of the database is the boundary
+    of the task read-modify-write
+tags:
+- concurrency
+- tasks
+- architecture
+- repository
+documents:
+  adr: docs/decisions/2026-12-02-the-repository-transaction-owns-the-task-write.md
+specs_dir: ''
+is_stub: true
+openspec_path: ''
+issue:
+- 3331
+supersedes:
+- 2026-12-01-shared-task-write-ownership

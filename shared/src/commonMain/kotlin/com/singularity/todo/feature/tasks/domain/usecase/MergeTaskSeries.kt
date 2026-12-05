@@ -2,6 +2,7 @@ package com.singularity.todo.feature.tasks.domain.usecase
 
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesInvariants
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesKinds
+import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
@@ -28,10 +29,24 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
  * one they recognise, and a merge that silently renamed the work under them
  * would be the opposite of helpful. The rows that join take its shared fields
  * — that is what makes the merged series say one thing about the work.
+ *
+ * Which *row* of that series says what the work is is not the caller's choice,
+ * but it is this use case's: the members of the destination may already disagree
+ * about it, and [TaskSeriesShape.sourceOf] resolves them to one row. That row is
+ * chosen from the destination *before* the merge and handed to the write
+ * (`writeSeriesBatch(tasks, workSource)`) rather than re-discovered from the
+ * merged batch — a joined occurrence can carry the latest `updatedAt`, and that
+ * is occurrence metadata, not the work. So the answer is built from the same row
+ * the write is told to use, and the merged series says what the destination's own
+ * source row said.
  */
 class MergeTaskSeriesUseCase(private val repo: TaskRepository) {
     /**
      * Merges the series [otherSeriesId] into [seriesId].
+     *
+     * Both series are read and written in one transaction: the join is made on
+     * the series as they stand at the moment of the write, and a refusal takes
+     * the whole write with it.
      *
      * @return every member of the merged series, or a failure. Merging a series
      *   with itself is a mistake in the caller: the result would be the same
@@ -40,24 +55,28 @@ class MergeTaskSeriesUseCase(private val repo: TaskRepository) {
     suspend operator fun invoke(
         seriesId: TaskSeriesId,
         otherSeriesId: TaskSeriesId,
-    ): Result<List<Task>> {
-        val problem = validate(seriesId, otherSeriesId)
-        if (problem != null) {
-            return Result.failure(problem)
-        }
-        val members = repo.getSeries(seriesId)
-        val others = repo.getSeries(otherSeriesId)
+    ): Result<List<Task>> =
+        repo.mergeSeries(seriesId, otherSeriesId) { members, others ->
+            refuseSelfMerge(seriesId, otherSeriesId)
+            refuseEmptySeries(seriesId, otherSeriesId, members, others)
 
-        // The rows that join take the shared fields of the series they joined, and
-        // keep everything that belongs to the occurrence they are.
-        val joined =
-            TaskSeriesInvariants.alignedTo(
-                others.map { it.copy(seriesId = seriesId) },
-                members.first(),
-            )
-        val merged = members + joined
-        return repo.updateAll(merged)
-    }
+            // A series has one kind, and a join must not mix them. Joining a recurring
+            // series with a series of picked dates would leave the result holding a
+            // rule and hand-picked dates; joining two recurring series with different
+            // rules would leave the members disagreeing about the work (FR-050).
+            TaskSeriesKinds.joinRefusal(members, others)?.let { throw IllegalArgumentException(it) }
+
+            // One source row says what the work is, and it is the row the write path
+            // would choose as well (`TaskSeriesShape.sourceOf`) — a destination whose
+            // members already disagree about the work is resolved to that row rather
+            // than written back as it stands, because a series that says two things
+            // about the work has no subject for "the work of this series".
+            //
+            // The rows that join take the shared fields of that source; every row keeps
+            // everything that belongs to the occurrence it is.
+            val source = TaskSeriesShape.sourceOf(members) ?: members.first()
+            TaskSeriesInvariants.alignedTo(members + others.map { it.copy(seriesId = seriesId) }, source)
+        }
 
     /**
      * The reason [seriesId] and [otherSeriesId] may not be joined, or `null`.
@@ -67,22 +86,23 @@ class MergeTaskSeriesUseCase(private val repo: TaskRepository) {
      * or of a series that is not there are all mistakes in the caller, and none of
      * them may leave a write behind.
      */
-    private suspend fun validate(
+    private fun refuseSelfMerge(
         seriesId: TaskSeriesId,
         otherSeriesId: TaskSeriesId,
-    ): Throwable? {
+    ) {
         if (seriesId == otherSeriesId) {
-            return IllegalArgumentException("A series is not merged with itself: $seriesId")
+            throw IllegalArgumentException("A series is not merged with itself: $seriesId")
         }
-        val members = repo.getSeries(seriesId)
-        val others = repo.getSeries(otherSeriesId)
-        if (members.isEmpty()) return IllegalStateException("Series $seriesId has no members")
-        if (others.isEmpty()) return IllegalStateException("Series $otherSeriesId has no members")
+    }
 
-        // A series has one kind, and a join must not mix them. Joining a recurring
-        // series with a series of picked dates would leave the result holding a
-        // rule and hand-picked dates; joining two recurring series with different
-        // rules would leave the members disagreeing about the work (FR-050).
-        return TaskSeriesKinds.joinRefusal(members, others)?.let { IllegalArgumentException(it) }
+    /** A series that is not there cannot be merged with anything. */
+    private fun refuseEmptySeries(
+        seriesId: TaskSeriesId,
+        otherSeriesId: TaskSeriesId,
+        members: List<Task>,
+        others: List<Task>,
+    ) {
+        if (members.isEmpty()) throw IllegalStateException("Series $seriesId has no members")
+        if (others.isEmpty()) throw IllegalStateException("Series $otherSeriesId has no members")
     }
 }

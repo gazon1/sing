@@ -61,6 +61,17 @@ def _prepare_device(serial: str) -> None:
     return None
 
 
+def _engine_is_there(engine: str) -> bool:
+    """Whether the engine can run a flow here, for a bundle that does not say.
+
+    The answer is "yes" for a bundle that does not care about the engine: a
+    fake that only asserts the flow's behaviour runs the flow through the
+    fake, not through a binary on the machine. The machine's own PATH is the
+    real bundle's answer, and that is the one a run uses.
+    """
+    return True
+
+
 @dataclass(frozen=True)
 class DeviceDeps:
     """Explicit device-layer dependencies for run_one_flow and CLI main.
@@ -145,6 +156,13 @@ class DeviceDeps:
     #   The real bundle binds the real implementation.
     prepare_device: Callable[[str], None] = _prepare_device
 
+    # * ``engine_ready`` answers "can this bundle run a flow with that engine
+    #   here". The engine is the bundle's business: the real bundle binds the
+    #   machine's own check — the binary on PATH — and refuses a run it cannot
+    #   make; a bundle that fakes the runner says yes, because the engine it
+    #   will use is the fake.
+    engine_ready: Callable[[str], bool] = _engine_is_there
+
 
 def _default_device_deps() -> DeviceDeps:
     """Lazily build the real DeviceDeps to avoid circular imports at module scope."""
@@ -161,6 +179,7 @@ def _default_device_deps() -> DeviceDeps:
         wait_for_app_resumed,
         wait_for_main_activity_resumed,
     )
+    from emulator.maestro._engine import engine_available
     from emulator.maestro._fixtures import cleanup_run_fixtures
     from emulator.maestro._provenance import (
         apk_sha_from_device as _apk_sha_from_device,
@@ -193,6 +212,7 @@ def _default_device_deps() -> DeviceDeps:
             git_sha=lambda d: _git_sha(d),
             app_installed=app_installed,
             device_api_level=device_api_level,
+            engine_ready=engine_available,
         )
         return deps
 

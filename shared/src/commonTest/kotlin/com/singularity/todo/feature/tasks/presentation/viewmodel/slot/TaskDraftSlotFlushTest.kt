@@ -5,6 +5,7 @@ package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.Task
+import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
@@ -485,14 +486,25 @@ private class CountingTaskRepository(currentUser: ProfileAwareCurrentUser) :
      */
     var failNextWrite: Throwable? = null
 
-    override suspend fun update(item: Task): Result<Task> {
+    /**
+     * Counts the writes the draft asks the repository for.
+     *
+     * The count sits on the read-modify-write, because that is the write the
+     * draft makes: the repository reads the row, applies the transform and
+     * writes it back inside one transaction. The whole-row write is a different
+     * write, and counting it would count writes the draft does not make.
+     */
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> {
         updateCalls++
         gate?.await()
         failNextWrite?.let { failure ->
             failNextWrite = null
             return Result.failure(failure)
         }
-        return super.update(item)
+        return super.updateWith(id, transform)
     }
 }
 

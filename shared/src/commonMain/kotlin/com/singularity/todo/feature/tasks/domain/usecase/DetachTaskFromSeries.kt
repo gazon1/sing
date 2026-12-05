@@ -42,36 +42,42 @@ class DetachTaskFromSeriesUseCase(private val repo: TaskRepository) {
     /**
      * Detaches the task [taskId] from its series.
      *
+     * The row and the members of its series are read and written in one
+     * transaction: the rule below is made on the series as it stands at the moment
+     * of the write, not on the one a writer has already replaced.
+     *
      * @return the detached task, or a failure. A task that is not part of a
      *   series is returned unchanged — it already stands alone, and saying so
      *   is the truth, not an error.
      */
-    suspend operator fun invoke(taskId: TaskId): Result<Task> {
-        val task =
-            repo.get(taskId)
-                ?: return Result.failure(IllegalStateException("Task $taskId not found"))
-        val seriesId =
-            task.seriesId
-                ?: return Result.success(task)
+    suspend operator fun invoke(taskId: TaskId): Result<Task> =
+        repo.detachFromSeries(taskId) { task, members ->
+            val seriesId = task.seriesId ?: return@detachFromSeries emptyList()
+            val remaining = members.filter { it.id != taskId }
+            val recurring = members.any { it.recurrence != null }
 
-        val members = repo.getSeries(seriesId)
-        val remaining = members.filter { it.id != taskId }
-        val recurring = members.any { it.recurrence != null }
+            // A row that leaves a recurring series loses the rule with the series id.
+            val detached =
+                if (recurring) {
+                    task.copy(seriesId = null, recurrence = null)
+                } else {
+                    task.copy(seriesId = null)
+                }
+            val rows = mutableListOf(detached)
 
-        // A row that leaves a recurring series loses the rule with the series id.
-        val detached = if (recurring) task.copy(seriesId = null, recurrence = null) else task.copy(seriesId = null)
-        repo.update(detached).getOrThrow()
-
-        // The last other member stands alone as well: a series of one is not a
-        // series, and leaving the id on it would promise a group of one. A
-        // recurring member also loses the rule — otherwise the launch repair
-        // would adopt it back.
-        if (remaining.size == 1) {
-            val last = remaining.single()
-            val standing = if (recurring) last.copy(seriesId = null, recurrence = null) else last.copy(seriesId = null)
-            repo.update(standing).getOrThrow()
+            // The last other member stands alone as well: a series of one is not a
+            // series, and leaving the id on it would promise a group of one. A
+            // recurring member also loses the rule — otherwise the launch repair
+            // would adopt it back.
+            if (remaining.size == 1) {
+                val last = remaining.single()
+                rows +=
+                    if (recurring) {
+                        last.copy(seriesId = null, recurrence = null)
+                    } else {
+                        last.copy(seriesId = null)
+                    }
+            }
+            rows
         }
-
-        return Result.success(detached)
-    }
 }

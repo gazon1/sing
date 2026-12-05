@@ -18,6 +18,7 @@ import com.singularity.todo.core.backup.importOptions
 import com.singularity.todo.core.backup.toEntity
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.textIndex
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.files.JvmFileSourceFactory
@@ -518,6 +519,7 @@ class BackupRoundTripTest {
             clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = repairSettings,
+            unitOfWork = RoomUnitOfWork(targetDb),
         )
 }
 
