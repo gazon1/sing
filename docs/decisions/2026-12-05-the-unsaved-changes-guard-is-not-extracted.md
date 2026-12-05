@@ -56,7 +56,7 @@ in `core/ui` holding a callback that only a feature can implement.
 | **Back entry point** | `guardedBack: () -> Unit` (:117) | `guardedBack: () -> Unit` (:88) | shape only |
 | **Ladder** | `when { isNavigatingBack -> Unit; state.isSaving -> Unit; state.isDirty -> showDiscard = true; else -> navigator.back() }` (:118-123) | `when { state.saving -> nav.back(); state.isDirty -> showDiscard = true; else -> nav.back() }` (:89-93) | **No** — see section 2 |
 | **Re-entrancy guard** | `isNavigatingBack` flag (:89), set before `navigator.back()` on `Saved` (:94) | none | **No** |
-| **Dialog wiring** | private `DiscardChangesDialogHost(visible = showDiscard, …)` wrapper (:137, :198) | inline `if (showDiscard) { DiscardChangesDialog(…) }` (:103-111) | same dialog, different plumbing |
+| **Dialog wiring** | private `DiscardChangesDialogHost(visible = showDiscard, …)` wrapper (:137, :198) | inline `if (showDiscard) { DiscardChangesDialog(…) }` (:103-111) | same dialog, different plumbing — and a third copy in Saved Agenda (§6) |
 | **Discard side effect** | `vm.onIntent(TaskCreateIntent.Discard)` **then** `navigator.back()` (:141-142) — the intent clears the persisted draft under the autosave lock | `nav.back()` only (:107) — nothing to clear, the project is saved explicitly | **No** |
 | **Post-save exit** | `Saved` event → `isNavigatingBack = true` → `navigator.back()` (:93-96) | `ProjectEditorUiEvent.NavigateBack` → `Notification.NavigateBack` → `onNavigateBack = onBack` → **the same `guardedBack`** (:143, :476) | **No** — Project Editor routes its exit *through* the guard |
 | **Dirty source** | `state.isDirty` from the draft state | `state.isDirty` from a baseline comparison in `ProjectEditorUiState` | shape only |
@@ -78,15 +78,20 @@ Project Editor's arm is not a different choice about the same situation — it i
 `saving = true` (:143) and, on success, emits `ProjectEditorUiEvent.NavigateBack`
 (:161 create mode, :179 edit mode) **without ever clearing `saving`** — the only
 `saving = false` writes are the two failure handlers (:158 / :168). The screen maps that event to `Notification.NavigateBack`
-(:476), `NotificationHost` invokes `onNavigateBack` (:143), and `onNavigateBack`
-*is* `guardedBack`. So the exit from a successful save travels the
+(:476), `NotificationHost` invokes `onNavigateBack`
+(`core/ui/components/NotificationHost.kt:213`), and `onNavigateBack` *is*
+`guardedBack` — the screen wires it to the same lambda at
+`ProjectEditorScreen.kt:143`. So the exit from a successful save travels the
 `state.saving -> nav.back()` arm. If that arm were `Unit` — Task Create's semantics —
 the screen would never leave after a successful save. If it were `showDiscard = true`,
 it would ask "discard changes?" about changes that were just saved.
 
 Task Create has no such need: it exits on its own `Saved` event (:93-96) and
-deliberately ignores Back while saving, because its save writes a draft that a competing
-Back would abort.
+deliberately ignores Back while saving. The two writes it is in the middle of are
+different ones — the save creates the task (`persist` → `createFromDraft`,
+`TaskCreateViewModel.kt:88-92`) while the autosave writes the draft to the store
+(`TaskCreateViewModel.kt:56-57`) — and the screen waits for the save rather than
+navigate underneath it.
 
 A shared ladder would therefore need *two* variants of the same arm — ignore, or
 navigate — selected by a caller-supplied lambda. That is the same divergence with one
@@ -126,15 +131,21 @@ will propose. Both are *dialog* extractions: a shared host renders
 side effect. They differ in what the host decides.
 
 The plain `visible`-flag host — the one that renders the dialog and decides
-nothing — needs no `isSaving`. Promoting Task Create's private
-`DiscardChangesDialogHost` wrapper (`TaskCreateScreen.kt:197-209`) and Project
-Editor's inline block (`ProjectEditorScreen.kt:103-111`) into one shared host
-would delete about twenty lines of dialog wiring — most of what section 5 counts
-as residual. Those lines are real, and it still does not pay for itself: both
-ladders stay in their screens, so the *dialog wiring* is now in three places
-(two screens and a shared host) instead of two, while the back policy — the
-decision this ADR is about — stays in exactly the two places it is in now and is
-untouched.
+nothing — needs no `isSaving`, and it has real duplication behind it: the same
+trivial wrapper is written three times. Task Create has a private
+`DiscardChangesDialogHost` (`TaskCreateScreen.kt:197-209`), Project Editor an
+inline block (`ProjectEditorScreen.kt:103-111`), and Saved Agenda a private
+`ConfirmDiscardDialog` (`SavedAgendaScreen.kt:241-253`). One shared host would
+delete about thirty-five lines of wrapper across three screens.
+
+That is a real cleanup, and it is *not* the guard this issue asks about: it
+touches no arm of either ladder, and the back policy stays in the two screens
+where it is today. It is also a change to a shared `core/ui` component's API and
+to three screens — a different size of change than an evaluation. #3376 asks for
+a minimal shared guard or a documented no-op, and this is neither, so the honest
+place for it is its own change, not a side effect of this one. A reader who wants
+it should take the three wrappers and the shared `DiscardChangesDialog` from this
+entry, and leave the ladders alone.
 
 The other variant — a host that also owns the dirty-arm decision — is ruled out
 on its own terms. It would fire that decision ahead of the screen's own saving
@@ -144,14 +155,14 @@ branch, which changes behavior: Task Create must ignore Back while saving
 divergence of section 4, which is the API this decision rejects.
 
 Both variants also rest on already-shared ground. The dialog either one renders
-is `core/ui/components/DiscardChangesDialog.kt`, and it is already shared by both
-editors; what the variants would share on top of it is a wrapper. The back
+is `core/ui/components/DiscardChangesDialog.kt`, and it is already shared by every
+call site; what the variants would share on top of it is a wrapper. The back
 handler whose callback leads to opening the dialog,
 `core/ui/components/ImeAwareBackHandler.kt`, is already shared too — but it stays
 where it is, in the screens (`TaskCreateScreen.kt:135`,
-`ProjectEditorScreen.kt:101`), because it is a *back* concern and the variants are
-dialog extractions. The ladder — the decision this ADR is about — likewise stays
-in each screen.
+`ProjectEditorScreen.kt:101`, `SavedAgendaScreen.kt:147`), because it is a *back*
+concern and the variants are dialog extractions. The ladder — the decision this
+ADR is about — likewise stays in each screen.
 
 ### 4. What a shared component would actually have to look like
 
@@ -183,7 +194,7 @@ while holding a lambda whose only meaningful implementation is in a feature — 
 ### 5. The size of what is left over
 
 The residual duplication is a `when` block — four arms in Task Create, three in
-Project Editor — plus the dialog wiring, in two screens, in a codebase where the *components* involved
+Project Editor — plus three copies of the dialog wrapper, in a codebase where the *components* involved
 (`DiscardChangesDialog`, `ImeAwareBackHandler`) are already shared and already used
 by both. The predecessor ADR measured the same residue and reached the same verdict
 from the Task Editor side ([#3311](https://github.com/gazon1/sing/issues/3311)).
@@ -193,20 +204,24 @@ API surface to maintain.
 Two smaller extractions are worth naming, because they are the honest alternatives
 to "no extraction" — and neither is the guard this issue asks about:
 
-- a shared **dialog host** would delete Task Create's private
-  `DiscardChangesDialogHost` (13 lines) and Project Editor's inline block
-  (9 lines), and leave both ladders in place. It is a tidy ~20-line win on the
-  dialog wiring alone; section 3 says why the back policy would then live in
-  three places instead of two;
+- a shared **dialog host** would delete the three visible-flag wrappers —
+  Task Create's private `DiscardChangesDialogHost` (13 lines), Project Editor's
+  inline block (9 lines), and Saved Agenda's private `ConfirmDiscardDialog`
+  (13 lines) — and leave every ladder in place. It is a ~35-line win on the
+  dialog wiring alone, and it is the one honest alternative to "no extraction"
+  in this entry; section 3 says why it belongs in its own change rather than in
+  this one;
 - a shared **`when` ladder** would move the decision logic into
   `core/ui` — minus the half of it that has to stay in the features as the
   divergence lambda of section 4 — and section 2 says why the two ladders are
   not the same ladder.
 
-Either is a smaller change than a shared guard. Neither is worth doing on its own
-for the reason that applies to both: the components underneath are already
-shared, and the decision that is actually duplicated is the one the two features
-make differently.
+Either is a smaller change than a shared guard. The ladder is not worth
+extracting on its own: the components underneath are already shared, and the
+decision that is actually duplicated is the one the two features make
+differently. The dialog host is a genuine three-copy duplication and deserves its
+own change — but it is a different change from the one this issue asks about,
+and it touches no ladder.
 
 ### 6. The third consumer does not help either
 
@@ -214,6 +229,12 @@ make differently.
 a different mechanism entirely — its own `DialogState` with
 `ActiveDialog.ConfirmDiscard`, no `saving` arm, and no separate discard side effect.
 A third consumer with a *third* mechanism is evidence for the opposite of extraction.
+
+The same file cuts the other way for the smaller variant: its private
+`ConfirmDiscardDialog` (`SavedAgendaScreen.kt:241-253`) is the third copy of the
+visible-flag wrapper, so the *wrapper* is duplicated three times. That makes the
+dialog host a stronger candidate than section 3 first suggests — and still not
+the guard.
 
 ### 7. What would change this decision
 
@@ -225,6 +246,8 @@ A third consumer with a *third* mechanism is evidence for the opposite of extrac
   behavioral change to Project Editor and out of scope here.
 - Task Create's draft clearing being moved out of the discard path would remove the
   ownership difference — but the issue explicitly forbids moving it.
+- A shared **dialog host** would not change this decision: it is a separate
+  change, with its own scope, its own review and its own test pass.
 
 ## Consequences
 
@@ -240,6 +263,11 @@ A third consumer with a *third* mechanism is evidence for the opposite of extrac
 - The next editor that needs this guard should copy the arm structure that matches its
   own semantics and cite this entry, rather than adding a parameter to a shared
   component until it fits.
+- The three visible-flag wrappers around `DiscardChangesDialog`
+  (`TaskCreateScreen.kt:197-209`, `ProjectEditorScreen.kt:103-111`,
+  `SavedAgendaScreen.kt:241-253`) are left in place. One shared host would
+  delete about thirty-five lines; that is a separate change, and section 3 says
+  why it is not part of this one.
 
 ## Links
 
@@ -249,5 +277,7 @@ A third consumer with a *third* mechanism is evidence for the opposite of extrac
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/screen/TaskCreateScreen.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/projects/presentation/screen/ProjectEditorScreen.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/projects/presentation/viewmodel/ProjectEditorViewModel.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/TaskCreateViewModel.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/agenda/presentation/screen/SavedAgendaScreen.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/DiscardChangesDialog.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/ImeAwareBackHandler.kt`
