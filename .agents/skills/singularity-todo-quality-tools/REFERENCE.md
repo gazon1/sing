@@ -138,13 +138,13 @@ the gates themselves:
 ## Reading CI test failures
 
 A red CI run prints only `See the report at: <workspace path>` — a path that
-lives on the runner. `scripts/fetch-ci-failures.sh` downloads the run's test
+lives on the runner. `scripts/fetch-ci-failures.py` downloads the run's test
 artifacts and prints the failing test names with their stack frames:
 
 ```bash
-scripts/fetch-ci-failures.sh                 # latest CI run on this branch
-scripts/fetch-ci-failures.sh 37201155917     # a specific run
-scripts/fetch-ci-failures.sh --keep          # keep the extracted files
+scripts/fetch-ci-failures.py                 # latest CI run on this branch
+scripts/fetch-ci-failures.py 37201155917     # a specific run
+scripts/fetch-ci-failures.py --keep          # keep the extracted files
 ```
 
 Exit code `1` means failing tests were found (the summary is still printed),
