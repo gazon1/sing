@@ -11,21 +11,24 @@ with the model the build reports:
 * every production source set of a mapped module that has a directory is in
   the inventory;
 * every entry of the inventory names a module and a source set the build
-  really has, and a root that belongs to that module.
+  really has, a source set the build calls production, and a root that holds
+  the directories the build compiles that source set from — and nothing else.
 
 The model arrives as a file, written by the Gradle task
 `writeSourceRootsModel`:
 
-    :shared<TAB>shared<TAB>commonMain,androidMain,jvmMain
+    :shared<TAB>shared<TAB>commonMain<TAB>yes<TAB>shared/src/commonMain/kotlin
 
-One line per MODULE: the module, the directory of the module, and the names of
-its source sets. A module with no source sets of its own is a line with an
-empty third field — it is a module of the build, and the inventory has to say
-whether it maps it or excludes it.
+One line per SOURCE SET: the module, the directory of the module, the source
+set, whether the build calls it production, and the directories it is
+compiled from. A module with no source sets of its own is a line with `-` in
+the source set field — it is a module of the build, and the inventory has to
+say whether it maps it or excludes it.
 
-The DIRECTORY of a source set is not in the model: it is a fact of the file
-system, and the judge reads it from the tree it runs in — a model cached by the
-configuration cache cannot go stale that way.
+The DIRECTORIES are the build's own answer: the judge does not guess where
+the code of a source set lives, and it does not read the file system for it
+either. A source set whose directories are not there holds no code, so the
+inventory does not have to map it.
 
 The split is the point: the task REPORTS what the build has, and this script
 JUDGES it. A rule that lives inside a `doLast` block cannot be tested at all —
@@ -96,6 +99,32 @@ class Report:
         return '\n'.join(lines).rstrip() + '\n'
 
 
+def _inside(root_path: str, directory: str) -> bool:
+    """Is this directory the root itself, or a directory inside it?"""
+    return directory == root_path or directory.startswith(root_path + '/')
+
+
+def _foreign_directories(
+    module: source_roots.BuildModule,
+    source_set: str,
+    root_path: str,
+) -> str:
+    """Whose code the root holds besides the source set it names.
+
+    A root that holds the code of two source sets maps both of them at once,
+    and the selector would treat a change in one of them as a change in the
+    other.
+    """
+    foreign: list[str] = []
+    for other in module.source_sets:
+        if other.name == source_set:
+            continue
+        for directory in other.directories:
+            if _inside(root_path, directory):
+                foreign.append(f'{other.name} ({directory})')
+    return ', '.join(sorted(foreign))
+
+
 def compare(
     inventory: source_roots.Inventory,
     model: source_roots.BuildModel,
@@ -118,21 +147,53 @@ def compare(
                 'neither maps it nor excludes it',
             )
 
-    # Every entry of the inventory names something the build has.
+    # Every entry of the inventory names something the build has, and the root
+    # it names holds the code the build compiles.
     #
     # The file's own facts — the format, the duplicates, the existence of a
-    # root, the ownership of a root, whether a source set is a production one
-    # — are the LOADER's business (`source_roots.load`), and they are checked
-    # before this point: a broken inventory never reaches the comparison. What
-    # is left here is what only the BUILD can answer.
+    # root, the ownership of a root, the shape of a path — are the LOADER's
+    # business (`source_roots.load`), and they are checked before this point:
+    # a broken inventory never reaches the comparison. What is left here is
+    # what only the BUILD can answer.
     for source_root in inventory.roots:
         label = source_root.label
         module = model.module(source_root.module)
         if module is None:
             report.stale.append(f'{label} — the build has no such module')
             continue
-        if not module.has(source_root.source_set):
-            report.invalid.append((label, 'The build declares no such source set of that module.'))
+        build_set = module.source_set(source_root.source_set)
+        if build_set is None:
+            report.stale.append(f'{label} — the build declares no such source set')
+            continue
+        if not build_set.production:
+            report.invalid.append(
+                (label, 'The build does not compile it into production code.'),
+            )
+            continue
+        if not build_set.has_directories:
+            report.invalid.append(
+                (label, 'The build compiles it from no directory that is there.'),
+            )
+            continue
+        outside = [
+            directory
+            for directory in build_set.directories
+            if not _inside(source_root.path, directory)
+        ]
+        if outside:
+            report.invalid.append(
+                (
+                    label,
+                    f'The build compiles it from {", ".join(outside)}, '
+                    f'which is not inside `{source_root.path}`.',
+                ),
+            )
+            continue
+        foreign = _foreign_directories(module, source_root.source_set, source_root.path)
+        if foreign:
+            report.invalid.append(
+                (label, f'`{source_root.path}` also holds the code of {foreign}.'),
+            )
 
     # Every production source set of a mapped module that HAS a directory is
     # in the inventory. A source set without a directory has nothing to map:
@@ -140,14 +201,11 @@ def compare(
     for module in model.modules:
         if module.path == ':' or module.path in excluded:
             continue
-        for source_set in module.source_sets:
-            if not source_roots.is_production(source_set):
+        for build_set in module.production_source_sets():
+            if not build_set.has_directories:
                 continue
-            path = f'{module.directory}/src/{source_set}'
-            if not (root / path).is_dir():
-                continue
-            if (module.path, source_set) not in known:
-                report.missing.append(f'{module.path} / {source_set}')
+            if (module.path, build_set.name) not in known:
+                report.missing.append(f'{module.path} / {build_set.name}')
 
     # An exclusion of a module the build does not have is stale — unless the
     # module is behind a flag (`:pro`), which this build does not take by
