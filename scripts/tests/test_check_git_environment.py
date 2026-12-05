@@ -176,6 +176,32 @@ SHELL_GLOBAL = """\
 git config --global user.name "someone"
 """
 
+# A config write behind a runner seam: the script spells the command out and
+# hands it to a runner of its own. The seam hides the CALL, not the command.
+CONFIG_BEHIND_A_SEAM = """\
+#!/usr/bin/env python3
+import subprocess
+
+def run(args, cwd=None):
+    return subprocess.run(list(args), cwd=cwd, capture_output=True, text=True, check=False)
+
+def set_value(key, value, cwd):
+    run(['git', 'config', key, value], cwd=cwd)
+"""
+
+# The same write, declared.
+CONFIG_BEHIND_A_SEAM_MARKED = """\
+#!/usr/bin/env python3
+import subprocess
+
+def run(args, cwd=None):
+    return subprocess.run(list(args), cwd=cwd, capture_output=True, text=True, check=False)
+
+def set_value(key, value, cwd):
+    # git-config-shared: the CI clone has one checkout and no worktree to damage
+    run(['git', 'config', key, value], cwd=cwd)
+"""
+
 # A shell script that drops the environment through the sanctioned helper. The
 # helper is in scripts/git-env.sh, and the script sources it.
 SHELL_VIA_HELPER = """\
@@ -387,6 +413,23 @@ class SharedConfigWriteRuleTest(unittest.TestCase):
     def test_a_read_is_not_a_violation(self):
         """`git config --get key` reads. It must stay exactly as it was."""
         self._write('reads.py', CONFIG_READ)
+        self.assertEqual([], self._violations())
+
+    def test_a_write_behind_a_runner_seam_is_a_write(self):
+        """A seam hides the CALL, not the command.
+
+        A script that hands its command to a runner of its own still says
+        what that command is, and a write the gate cannot read is a write the
+        gate cannot keep out of the shared config.
+        """
+        self._write('writes.py', CONFIG_BEHIND_A_SEAM)
+        violations = self._violations()
+        self.assertEqual(1, len(violations), violations)
+        self.assertIn('scripts/writes.py', violations[0])
+
+    def test_a_marked_write_behind_a_runner_seam_is_declared(self):
+        """The marker is the declaration, wherever the command is run."""
+        self._write('writes.py', CONFIG_BEHIND_A_SEAM_MARKED)
         self.assertEqual([], self._violations())
 
     def test_a_shell_write_with_file_names_its_destination(self):
