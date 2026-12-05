@@ -161,7 +161,7 @@ class FormatStepTest(unittest.TestCase):
                 # The other half of the contract: a missing ktlint is a failure
                 # that names the command that installs it.
                 self.assertIn(
-                    "setup-local-tools.sh",
+                    "setup-local-tools.py",
                     output,
                     "a missing ktlint must be reported with the command that installs it",
                 )

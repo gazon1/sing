@@ -122,7 +122,7 @@ class MissingTools(unittest.TestCase):
     def test_the_failure_message_names_the_installer(self):
         result = self.fixture.run(path='/nonexistent')
 
-        self.assertIn('scripts/ci/setup-local-tools.sh', result.stderr)
+        self.assertIn('scripts/ci/setup-local-tools.py', result.stderr)
 
 
 class HkVersionLockstep(unittest.TestCase):

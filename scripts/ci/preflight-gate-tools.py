@@ -138,7 +138,7 @@ def missing_tools_message(count: int) -> str:
     return f"""
 {count} tool(s) the gate suite needs are missing. Install them with:
 
-    bash scripts/ci/setup-local-tools.sh
+    python3 scripts/ci/setup-local-tools.py
     export PATH="$HOME/.venvs/{VENV_NAME}/bin:$PATH"
 
 A venv belongs to the checkout it was installed from: the gate CLI is an
@@ -162,7 +162,7 @@ If the sgate on PATH belongs to another checkout of this repository, install thi
 one over it — the venv holds an editable install, so it points at the checkout it
 was installed from:
 
-    bash scripts/ci/setup-local-tools.sh
+    python3 scripts/ci/setup-local-tools.py
     export PATH="$HOME/.venvs/{VENV_NAME}/bin:$PATH"
 
 The sgate command "whereami" prints the checkout the running sgate belongs to.

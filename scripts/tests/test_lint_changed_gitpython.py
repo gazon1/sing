@@ -90,7 +90,7 @@ class EnsureGitPythonTest(unittest.TestCase):
                     with self.assertRaises(SystemExit) as failure:
                         lint_changed.ensure_gitpython()
         message = str(failure.exception)
-        self.assertIn("setup-local-tools.sh", message)
+        self.assertIn("setup-local-tools.py", message)
         self.assertIn(str(venv / "bin"), message)
 
 

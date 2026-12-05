@@ -1,4 +1,4 @@
-"""Tests for `scripts/ci/setup-local-tools.sh` — the gate tooling comes from mise.
+"""Tests for `scripts/ci/setup-local-tools.py` — the gate tooling comes from mise.
 
 The script does not install the external binaries: mise does, from the pins in
 `mise.toml`. What the script does is make them reachable from the checkout's
@@ -27,22 +27,21 @@ import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'ci' / 'setup-local-tools.sh'
+SCRIPT = REPO_ROOT / 'scripts' / 'ci' / 'setup-local-tools.py'
 
 #: The binaries the script expects on PATH. mise installs them; the script
 #: only checks that they are there and links them into the venv.
 TOOLS = ('actionlint', 'shellcheck', 'yamllint', 'lychee', 'ktlint', 'rumdl')
 
 #: The PATH the script runs under: the stubs, and the system directories the
-#: shell needs (`#!/usr/bin/env bash`, `env` itself). The developer's own PATH
-#: is deliberately not inherited — mise's shims live there, and a test that
-#: finds the real `lychee` cannot see what the script would see on a machine
-#: that has not installed it.
+#: interpreter needs. The developer's own PATH is deliberately not inherited —
+#: mise's shims live there, and a test that finds the real `lychee` cannot
+#: see what the script would see on a machine that has not installed it.
 SYSTEM_PATH = '/usr/bin:/bin'
 
 #: The stand-in for uv. It does what the script needs of it and nothing more:
 #: make the venv (with a bin/ inside it) and accept the editable install.
-STUB_UV = """#!/usr/bin/env bash
+STUB_UV = '''#!/usr/bin/env bash
 set -euo pipefail
 command="${1:-}"
 shift || true
@@ -54,7 +53,7 @@ case "$command" in
     :
     ;;
 esac
-"""
+'''
 
 
 class SetupLocalToolsTest(unittest.TestCase):
@@ -81,7 +80,7 @@ class SetupLocalToolsTest(unittest.TestCase):
             path = f"{self.stubs}:{SYSTEM_PATH}"
         else:
             # A PATH without one of the tools: the file is still there, the
-            # shell just cannot find it. The other tools and uv stay
+            # interpreter just cannot find it. The other tools and uv stay
             # reachable, so the failure is about the missing tool and nothing
             # else.
             hidden = self.tmp / 'hidden'
@@ -95,7 +94,7 @@ class SetupLocalToolsTest(unittest.TestCase):
         env['HOME'] = str(self.home)
         env['PATH'] = path
         return subprocess.run(
-            ['bash', str(SCRIPT)],
+            ['python3', str(SCRIPT)],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
