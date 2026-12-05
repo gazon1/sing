@@ -78,8 +78,9 @@ Where the rule reads the commands
 The rule reads the git commands a script runs. In shell that is the text of
 the line; in Python it is the command a call spells out — including a command
 the script hands to a runner of its own: a seam hides the CALL, not the
-command. A command built at run time — the arguments in a variable — is still
-not read, and the rule does not pretend to see it.
+command. A command ASSEMBLED AT RUN TIME — the tool name in a variable, the
+arguments built as the call happens — is still not read: the source does not
+say what the command is, and the rule does not pretend to see it.
 
 How the tree is decided — and what the rule cannot see
 ------------------------------------------------------
@@ -97,8 +98,10 @@ passes, a directory the script changed into.
 
 Two things the rule cannot see from the source, and does not pretend to:
 
-  - a command built at run time (``subprocess.run(cmd)`` where ``cmd`` is a
-    variable) — the call site is not a literal, so it is not read;
+  - a command assembled at run time (``subprocess.run(cmd)`` where ``cmd`` is
+    a variable) — the call names no literal command, so the tree rule does not
+    read it; the config rule may still read the command itself, which needs no
+    tree;
   - a command that runs wherever the caller put the process — no ``cwd``, no
     ``-C``, no ``cd``. The caller owns that choice, and in this repository the
     caller is a CI job or the pre-push hook, which runs every script it calls

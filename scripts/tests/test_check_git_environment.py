@@ -202,6 +202,49 @@ def set_value(key, value, cwd):
     run(['git', 'config', key, value], cwd=cwd)
 """
 
+# The same command, spelled out in a tuple rather than a list. The shape is
+# not the point: the command is what the rule reads.
+CONFIG_AS_A_TUPLE = """\
+#!/usr/bin/env python3
+def run(args):
+    return args
+
+def set_value(key, value):
+    run(('git', 'config', key, value))
+"""
+
+# The same command, spelled out inside a call that is itself inside a call.
+CONFIG_IN_A_NESTED_CALL = """\
+#!/usr/bin/env python3
+def run(args, cwd=None):
+    return args
+
+def set_value(key, value):
+    return run(run(['git', 'config', key, value]))
+"""
+
+# A command assembled at run time: the tool name is in a variable, so the
+# source does not say what the command is.
+CONFIG_ASSEMBLED_AT_RUN_TIME = """\
+#!/usr/bin/env python3
+import subprocess
+
+def set_value(tool, key, value):
+    command = [tool, 'config', key, value]
+    return subprocess.run(command, check=False)
+"""
+
+# Lists that are not git commands at all.
+ORDINARY_LISTS = """\
+#!/usr/bin/env python3
+import subprocess
+
+def list_files(directory):
+    return subprocess.run(['ls', '-la', directory], check=False)
+
+TOOLS = ['actionlint', 'shellcheck', 'yamllint']
+"""
+
 # A shell script that drops the environment through the sanctioned helper. The
 # helper is in scripts/git-env.sh, and the script sources it.
 SHELL_VIA_HELPER = """\
@@ -516,6 +559,85 @@ class SharedConfigWriteRuleTest(unittest.TestCase):
         self._write('reads.py', CONFIG_READ)
         violations, _sensitive = mod.scan_tree_reads(self.tmp)
         self.assertEqual([], violations)
+
+
+class SpelledCommandRuleTest(unittest.TestCase):
+    """The command a script spells out is read, whatever runs it.
+
+    A runner seam hides the CALL, not the command. The rule reads the command
+    a file writes down — a literal list or tuple whose first element is
+    `git` — so a write the gate cannot read is not a write the gate can keep
+    out of the shared config.
+
+    And the limit stays where it is: a command assembled at run time is not
+    read. The source does not say what the command is, and the rule does not
+    pretend to see it.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='check-git-spelled-'))
+        self.addCleanup(self._remove)
+        (self.tmp / 'scripts').mkdir()
+
+    def _remove(self) -> None:
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, name: str, source: str) -> pathlib.Path:
+        path = self.tmp / 'scripts' / name
+        path.write_text(textwrap.dedent(source), encoding='utf-8')
+        return path
+
+    def _violations(self) -> list[str]:
+        violations, _sites = mod.scan_config_writes(self.tmp)
+        return violations
+
+    def test_a_subprocess_call_that_spells_the_command_is_read(self):
+        """`subprocess.run(["git", ...])` — the shape the shell rule had."""
+        self._write('writes.py', CONFIG_PLAIN)
+        violations = self._violations()
+        self.assertEqual(1, len(violations), violations)
+        self.assertIn('scripts/writes.py', violations[0])
+
+    def test_a_command_handed_to_a_runner_of_its_own_is_read(self):
+        """The seam hides the call, not the command."""
+        self._write('writes.py', CONFIG_BEHIND_A_SEAM)
+        violations = self._violations()
+        self.assertEqual(1, len(violations), violations)
+        self.assertIn('scripts/writes.py', violations[0])
+
+    def test_a_command_spelled_as_a_tuple_is_read(self):
+        """A tuple says the same thing as a list."""
+        self._write('writes.py', CONFIG_AS_A_TUPLE)
+        violations = self._violations()
+        self.assertEqual(1, len(violations), violations)
+        self.assertIn('scripts/writes.py', violations[0])
+
+    def test_a_command_spelled_in_a_nested_call_is_read(self):
+        """The command is written down, however deeply it sits."""
+        self._write('writes.py', CONFIG_IN_A_NESTED_CALL)
+        violations = self._violations()
+        self.assertEqual(1, len(violations), violations)
+        self.assertIn('scripts/writes.py', violations[0])
+
+    def test_a_command_assembled_at_run_time_is_not_read(self):
+        """The limit stays where it is: the source does not say what it is.
+
+        The tool name is in a variable, so the command is not written down —
+        and a rule that guessed "git" about it would cry wolf on the first
+        command that turned out to be something else.
+        """
+        self._write('writes.py', CONFIG_ASSEMBLED_AT_RUN_TIME)
+        self.assertEqual([], self._violations())
+
+    def test_an_ordinary_list_is_not_a_git_command(self):
+        """Lists that are not git commands must not be reported as git ones."""
+        self._write('lists.py', ORDINARY_LISTS)
+        self.assertEqual([], self._violations())
+
+    def test_the_limit_is_still_written_down(self):
+        """What the rule cannot see is said out loud, in the rule itself."""
+        self.assertIn('ASSEMBLED AT RUN TIME', mod.__doc__)
 
 
 class RealRepositoryTest(unittest.TestCase):
