@@ -35,6 +35,7 @@ import contextlib
 import importlib.util
 import io
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -782,6 +783,129 @@ class MviLibraryRootsTest(unittest.TestCase):
             impact._is_production(path),
             f'{path} holds tests, not production code',
         )
+
+
+class BuildFileTest(unittest.TestCase):
+    """A build file is a build file at any depth.
+
+    The `buildFiles` tree covered the root `build.gradle.kts` and
+    `settings.gradle.kts` and not a module's own build script, so a change to
+    `shared/build.gradle.kts` selected NOTHING — while the module-level plan
+    selected eleven tasks for the same path. The two strategies disagreed
+    exactly where a build file changed, and a false empty is indistinguishable
+    from a change that breaks nothing.
+    """
+
+    def test_a_module_build_file_selects_the_build_file_tree(self):
+        """The module's build script is the same tree as the root's.
+
+        The assertion is against the repository's own tree: a promise about a
+        tree nobody looked at is a promise about a tree that does not exist.
+        """
+        tests = impact.test_classes()
+        root, _ = impact.map_tests(['build.gradle.kts'], tests)
+        module, _ = impact.map_tests(['shared/build.gradle.kts'], tests)
+        self.assertTrue(module, 'a module build file selects no test class')
+        self.assertEqual(root, module)
+
+    def test_the_settings_script_is_a_build_file(self):
+        """The root's own build scripts are the tree they always were."""
+        self.assertEqual({'buildFiles'}, impact._roots_for_path('settings.gradle.kts'))
+        self.assertEqual({'buildFiles'}, impact._roots_for_path('build.gradle.kts'))
+
+    def test_a_build_area_is_a_build_file(self):
+        """The wrapper, the properties, the catalogue and the build logic.
+
+        The module-level plan calls these the build areas and says that a
+        change in one of them affects everything downstream. The map said that
+        nothing claims them — the same false empty the module's own build
+        script produced.
+        """
+        for path in (
+            'gradle.properties',
+            'gradle/libs.versions.toml',
+            'gradle/wrapper/gradle-wrapper.properties',
+            'build-logic/build.gradle.kts',
+            'gradlew',
+        ):
+            self.assertEqual({'buildFiles'}, impact._roots_for_path(path), path)
+
+    def test_the_rule_is_the_name_of_the_file(self):
+        """The build script of every module is a build file.
+
+        A source file that happens to carry a similar name is not one: the
+        rule is the name the build gives the file, not the shape of it.
+        """
+        self.assertEqual(
+            {'buildFiles'},
+            impact._roots_for_path('core-base/build.gradle.kts'),
+        )
+        self.assertIsNone(
+            impact._roots_for_path('docs/BuildFileNames.kt'),
+        )
+
+
+class SourceRootsInventoryTest(unittest.TestCase):
+    """The production roots are written down once, and the build agrees.
+
+    The inventory is `config/source-roots.properties`: one file the selector
+    reads, instead of a list in the selector that can disagree with the build.
+    A module that is missing from it is a module the map does not know, and a
+    change in it selects nothing.
+    """
+
+    def _included_modules(self) -> set[str]:
+        build = (impact.ROOT / 'settings.gradle.kts').read_text(encoding='utf-8')
+        return {
+            module.lstrip(':')
+            for module in re.findall(r'include\("([^"]+)"\)', build)
+        }
+
+    def test_the_inventory_is_not_empty(self):
+        self.assertTrue(impact.production_roots())
+
+    def test_every_root_in_the_inventory_exists(self):
+        """A root that is not on disk is a typo, and a typo is a silent hole."""
+        for module, root in impact.production_roots().items():
+            self.assertTrue(
+                (impact.ROOT / root).is_dir(),
+                f'{module} names the root {root}, which does not exist',
+            )
+
+    def test_every_module_in_the_inventory_is_a_module_of_the_build(self):
+        """The inventory cannot name a module the build does not have."""
+        included = self._included_modules()
+        for module in impact.production_roots():
+            self.assertIn(module, included, f'{module} is not a module of the build')
+
+    def test_every_kmp_module_of_the_build_is_in_the_inventory(self):
+        """A new KMP module without a registered root fails here.
+
+        A module the inventory does not name is a module the map does not
+        know: a change in it selects nothing, and nothing says so.
+        """
+        included = self._included_modules()
+        for module in sorted(included):
+            if not (impact.ROOT / module / 'src' / 'commonMain').is_dir():
+                continue
+            self.assertIn(
+                module,
+                impact.production_roots(),
+                f'{module} holds production code and is not in the inventory',
+            )
+
+    def test_a_root_in_the_inventory_is_production(self):
+        """The map recognises the roots the inventory names."""
+        for module, root in impact.production_roots().items():
+            path = f'{root}/kotlin/com/singularity/todo/X.kt'
+            self.assertTrue(impact._is_production(path), f'{path} is production code')
+
+    def test_the_inventory_feeds_the_common_main_tree(self):
+        """The tree of `commonMain` is the inventory, not a second list."""
+        for module, root in impact.production_roots().items():
+            if not root.endswith('commonMain'):
+                continue
+            self.assertIn(f'{root}/', impact.TREE_PATHS['commonMain'])
 
 
 if __name__ == '__main__':

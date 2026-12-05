@@ -129,6 +129,13 @@ ARCH_SUITE = arch_suite.directory_marker()
 #: These are the CALLS, not the names of the classes under test: a gate that
 #: names `java.io.File` in a list of forbidden imports mentions `File` without
 #: reading every file that uses it.
+#:
+#: Four of these markers also appear in `ROOT_MARKERS`, and the overlap is
+#: deliberate rather than a duplication: this table says the gate reads EVERY
+#: tree, that one says WHICH tree it names. `Konsist.scopeFromExternalDirectory`
+#: is both — a gate that reads the whole of `commonMain` — and the two facts
+#: cannot be one table, because a marker that reads every tree is not the same
+#: marker as one that names a root.
 TREE_WIDE_MARKERS: tuple[str, ...] = (
     'walkTopDown()',
     'Files.walk',
@@ -139,21 +146,6 @@ TREE_WIDE_MARKERS: tuple[str, ...] = (
     'Konsist.scopeFromExternalDirectory',
     'TextFieldShapeScan.',
     'SelectableTextScan.',
-)
-
-#: Trees whose files a gate reads, and which the Kotlin rules below never see:
-#: `MaestroFlowTagsTest` walks every flow and fails on one without `tags:`, and
-#: `BackupRulesTest` reads the Android backup rules. A change to a file in one
-#: of these can break such a gate, so it selects the tree-wide gates too.
-#:
-#: `core-database/schemas/` is NOT here, and the omission is deliberate rather than an
-#: oversight: the migration tests that read the exports reach them through
-#: `applyExportedSchema(N, …)`, a helper in another file, and they are
-#: `@Tag("slow")` — so no rule here selects them, and listing the directory
-#: would select only gates that never open it. That gap is recorded in the ADR.
-READ_TREES: tuple[str, ...] = (
-    'Maestro/',
-    'androidApp/src/main/res/',
 )
 
 #: The tree a gate reads, and the marker in the gate's own source that says so.
@@ -207,16 +199,83 @@ ROOT_MARKERS: tuple[tuple[str, str], ...] = (
     ('build.gradle.kts', 'buildFiles'),
 )
 
+#: The file that names the production source roots of the repository — the
+#: ONE inventory the map reads, instead of keeping its own list of roots.
+SOURCE_ROOTS_FILE = 'config/source-roots.properties'
+
+
+def _source_set_of(path: str) -> str | None:
+    """The source set a path lives in — `jvmMain` for `mvi/src/jvmMain/…`.
+
+    None when the path does not sit in a module's `src` directory.
+    """
+    parts = path.split('/')
+    if len(parts) < 3 or parts[1] != 'src':
+        return None
+    return parts[2]
+
+
+def production_roots() -> dict[str, str]:
+    """The production source roots, read from the inventory: module -> root.
+
+    The inventory is the one place the production roots are written down. A
+    root written down twice is a root the two places can disagree about — and
+    the one that loses is the one nobody looks at.
+
+    A module that is missing from the inventory is a module the map does not
+    know, and a change in it selects nothing — so a test asserts that every
+    KMP module of the build is in it.
+    """
+    roots: dict[str, str] = {}
+    path = ROOT / SOURCE_ROOTS_FILE
+    if not path.is_file():
+        return roots
+    for line in path.read_text(encoding='utf-8').splitlines():
+        line = line.split('#', 1)[0].strip()
+        if not line or '=' not in line:
+            continue
+        module, _, root_path = line.partition('=')
+        roots[module.strip()] = root_path.strip()
+    return roots
+
+
+#: The production roots of the Kotlin Multiplatform modules — the tree of
+#: `commonMain`. A source set that holds production code ends in `Main`, and
+#: a module's platform source sets (`jvmMain`, `androidMain`) belong to the
+#: tree of its `commonMain`: it is the same production code, and a gate that
+#: reads one can be broken by the other.
+KMP_PRODUCTION_ROOTS: tuple[str, ...] = tuple(
+    f'{root}/'
+    for _, root in sorted(production_roots().items())
+    if (_source_set_of(root) or '').endswith('Main')
+)
+
+#: The production roots that do NOT follow the KMP layout — `src/main`. The
+#: Android application and the MCP server keep their code there.
+PLAIN_PRODUCTION_ROOTS: tuple[str, ...] = tuple(
+    root
+    for _, root in sorted(production_roots().items())
+    if not (_source_set_of(root) or '').endswith('Main')
+)
+
 #: The paths each tree is made of. A change touches a tree when it touches one
 #: of its paths.
+#:
+#: `commonMain` is not written down here: it is the production roots of the
+#: KMP modules, and those live in the inventory the build declares
+#: (`config/source-roots.properties`).
+#:
+#: The build files are not here either: a module's build script is at any
+#: depth, so that tree is matched by the NAME of the file
+#: (`BUILD_FILE_NAMES`) and not by a path.
+#:
+#: `core-database/schemas/` is NOT a tree, and the omission is deliberate
+#: rather than an oversight: the migration tests that read the exports reach
+#: them through `applyExportedSchema(N, …)`, a helper in another file, and they
+#: are `@Tag("slow")` — so no rule here selects them, and listing the directory
+#: would select only gates that never open it. That gap is recorded in the ADR.
 TREE_PATHS: dict[str, tuple[str, ...]] = {
-    'commonMain': (
-        'shared/src/commonMain/',
-        'core-database/src/commonMain/',
-        'core-domain/src/commonMain/',
-        'mvi/src/commonMain/',
-        'mvi-consumer/src/commonMain/',
-    ),
+    'commonMain': KMP_PRODUCTION_ROOTS,
     'testSources': ('shared/src/jvmTest/', 'shared/src/commonTest/'),
     'testResources': ('shared/src/jvmTest/resources/',),
     'maestro': ('Maestro/',),
@@ -226,8 +285,33 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
     'mcpServerTests': ('mcp-server/src/test/',),
     'searchGrammar': ('docs/specs/search-query-grammar.md',),
     'androidRes': ('androidApp/src/main/res/',),
-    'buildFiles': ('build.gradle.kts', 'settings.gradle.kts'),
 }
+
+#: The build files the build declares — the root build script, the settings
+#: script, and the build script of every module.
+#:
+#: The build-file tree is matched by the NAME of the file and not by a path:
+#: a module's own build script sits at `shared/build.gradle.kts`, and the root
+#: script at `build.gradle.kts` — the same tree, at two depths. A change to a
+#: module's build file used to select NOTHING while the module-level plan
+#: selected eleven tasks for the same path, so the two strategies disagreed
+#: exactly where a build file changed.
+BUILD_FILE_NAMES: tuple[str, ...] = (
+    'build.gradle.kts',
+    'settings.gradle.kts',
+)
+
+#: The paths that change the build itself: the wrapper, the properties, the
+#: version catalogue and the build logic. The module-level plan calls these
+#: the build areas, and a change in one of them affects everything downstream —
+#: so the map answers about them and does not say that nothing claims them.
+BUILD_AREAS: tuple[str, ...] = (
+    'gradle/',
+    'build-logic/',
+    'gradle.properties',
+    'gradlew',
+    'gradlew.bat',
+)
 
 #: The Gradle property that switches the coverage agent off. The property
 #: DEFAULTS to on (`settings.gradle.kts`), so a run that does not name it is
@@ -259,12 +343,9 @@ TEST_SOURCE_DIRS: dict[str, str] = {
 #: platform root exists, the map does not know it, and the change that breaks
 #: the published surface selects nothing.
 #:
-#: The roots below are the ones that break the layout: the Android application
-#: and the MCP server keep their code in `src/main`.
-PRODUCTION_SOURCE_DIRS: tuple[str, ...] = (
-    'androidApp/src/main',
-    'mcp-server/src/main',
-)
+#: The roots that break the layout — the Android application and the MCP
+#: server keep their code in `src/main` — are read from the inventory.
+PRODUCTION_SOURCE_DIRS: tuple[str, ...] = PLAIN_PRODUCTION_ROOTS
 
 #: The tree the production code of the KMP modules belongs to.
 KMP_TREE = 'commonMain'
@@ -501,21 +582,6 @@ def roots_read_by(test: TestClass) -> set[str] | None:
     return found or None
 
 
-def _reads_changed_tree(test: TestClass, paths: list[str]) -> bool:
-    """Does this test read any of the trees the change touches?
-
-    A test that reads an unnamed tree reads everything, so it always qualifies.
-    """
-    roots = roots_read_by(test)
-    if roots is None:
-        return True
-    for path in paths:
-        for root in roots:
-            if any(path.startswith(prefix) for prefix in TREE_PATHS[root]):
-                return True
-    return False
-
-
 def _roots_for_path(path: str) -> set[str] | None:
     """The trees a change to this file touches, or None when it touches one
     this map does not name.
@@ -532,6 +598,10 @@ def _roots_for_path(path: str) -> set[str] | None:
     for root, prefixes in TREE_PATHS.items():
         if any(path.startswith(prefix) for prefix in prefixes):
             return {root}
+    if path.startswith(BUILD_AREAS) or path.rsplit('/', 1)[-1] in BUILD_FILE_NAMES:
+        # A build file is a build file at any depth: the root script and a
+        # module's own script belong to the same tree.
+        return {'buildFiles'}
     if _is_kmp_production(path):
         return {KMP_TREE}
     return None
@@ -699,17 +769,6 @@ def _declared_names(path: str) -> list[str]:
         return []
     text = file_path.read_text(encoding='utf-8', errors='replace')
     return [name for name, _ in _class_blocks(text)]
-
-
-def _source_set_of(path: str) -> str | None:
-    """The source set a path lives in — `jvmMain` for `mvi/src/jvmMain/…`.
-
-    None when the path does not sit in a module's `src` directory.
-    """
-    parts = path.split('/')
-    if len(parts) < 3 or parts[1] != 'src':
-        return None
-    return parts[2]
 
 
 def _is_kmp_production(path: str) -> bool:
