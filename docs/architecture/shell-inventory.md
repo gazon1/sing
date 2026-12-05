@@ -69,6 +69,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/setup-gradle-home.sh` | 203 lines of Bash | MIGRATE | tooling | `scripts/setup-gradle-home.py`: it builds the worktree-private Gradle home, keeps the daemon state private, shares the heavy caches and keeps the configuration-cache keystore per worktree. The layout is a nested tree of links, and the rules for it are policy — a policy a shell cannot unit-test. |
 | `scripts/ci/detekt-auto-fix.sh` | 97 lines of Bash | MIGRATE | CI | `scripts/ci/detekt-auto-fix.py`: it asks the build which modules to judge, corrects them in one Gradle invocation, commits the result onto a branch of the run and pushes it. The verdict still comes from the separate diff step; the script exits 0 unless the push failed. |
 | `scripts/ci/setup-local-tools.sh` | 59 lines of Bash | MIGRATE | tooling | `scripts/ci/setup-local-tools.py`: the external binaries come from mise, but the venv does not — it belongs to the checkout that installed it, and the script refuses to take over one that serves another checkout. That refusal is policy, and policy a shell cannot unit-test, so the disposition moved from the planned DIRECT to MIGRATE. |
+| `scripts/lint-autofix.sh` | 182 lines of Bash | MIGRATE | CI | `scripts/lint-autofix.py`: it asks the build which modules to judge, corrects them one module at a time (a task option on the command line reaches only the last matching task) and reports the files that changed. The shell's inline Python heredoc is gone — the module graph is loaded by path, as the other gates load it. |
 
 ## Entrypoints that remain
 
@@ -94,7 +95,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/ram-bench.sh` | 89 | MIGRATE (deferred) | tooling | Measures and parses memory. |
 | `scripts/setup-local-supabase.sh` | 93 | MIGRATE (deferred) | tooling | Orchestrates the local Supabase stack. |
 | `scripts/fetch-ci-failures.sh` | 132 | MIGRATE (deferred) | CI | Downloads artifacts and parses JUnit XML — the repository already has a JUnit reader. |
-| `scripts/lint-autofix.sh` | 182 | MIGRATE (deferred) | CI | Applies the auto-fixes and reports. |
 | `scripts/ci/provision-avd.sh` | 209 | MIGRATE (deferred) | emulator | Creates a system image and an AVD, idempotently. |
 | `scripts/release/install-and-smoke.sh` | 101 | MIGRATE (deferred) | release | Installs a packaged build and runs it. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |

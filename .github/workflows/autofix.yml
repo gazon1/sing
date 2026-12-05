@@ -33,7 +33,7 @@ jobs:
       - name: Run detekt --auto-correct
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: bash scripts/lint-autofix.sh
+        run: python3 scripts/lint-autofix.py
 
       # The formatter, pinned: the same version the gate and the local run
       # use, so the tree this job pushes is formatted the way the gate expects.
