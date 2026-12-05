@@ -25,6 +25,21 @@ by the predecessor decision
 extraction were justified. This entry answers that conditional. No production code
 changed to produce it.
 
+How the two entries relate, so that nobody reads the predecessor as an outstanding
+recommendation:
+
+- #3311 identified a *candidate* abstraction from the consumers it knew about at
+  the time, and named `core/ui/components/UnsavedChangesGuard.kt` as the smallest
+  seam **if** extraction were justified;
+- #3376 tested that candidate against Project Editor's actual behavior, and the two
+  semantics are incompatible (section 2);
+- the candidate is rejected, so the predecessor's *conditional* guard recommendation
+  is closed — a reader should not carry it forward as a pending architectural
+  recommendation;
+- the predecessor is **not** invalidated wholesale: its other finding — the
+  `OverlayState` / `DialogState` duplication in `core/ui` — is untouched and remains
+  open (see Consequences).
+
 ## Idea
 
 1. **Extract** a shared `UnsavedChangesGuard` component into `core/ui/components/` and
@@ -57,7 +72,7 @@ in `core/ui` holding a callback that only a feature can implement.
 | **Ladder** | `when { isNavigatingBack -> Unit; state.isSaving -> Unit; state.isDirty -> showDiscard = true; else -> navigator.back() }` (:118-123) | `when { state.saving -> nav.back(); state.isDirty -> showDiscard = true; else -> nav.back() }` (:89-93) | **No** — see section 2 |
 | **Re-entrancy guard** | `isNavigatingBack` flag (:89), set before `navigator.back()` on `Saved` (:94) | none | **No** |
 | **Dialog wiring** | private `DiscardChangesDialogHost(visible = showDiscard, …)` wrapper (:137, :198) | inline `if (showDiscard) { DiscardChangesDialog(…) }` (:103-111) | same dialog, different plumbing — and a third copy in Saved Agenda (§6) |
-| **Discard side effect** | `vm.onIntent(TaskCreateIntent.Discard)` **then** `navigator.back()` (:141-142) — the intent clears the persisted draft under the autosave lock | `nav.back()` only (:107) — nothing to clear, the project is saved explicitly | **No** |
+| **Discard side effect** | `vm.onIntent(TaskCreateIntent.Discard)` **then** `navigator.back()` (:141-142) — the intent flags the draft as discarded and *schedules* the draft clear under the autosave lock (asynchronous); navigation does not wait for it | `nav.back()` only (:107) — nothing to clear, the project is saved explicitly | **No** |
 | **Post-save exit** | `Saved` event → `isNavigatingBack = true` → `navigator.back()` (:93-96) | `ProjectEditorUiEvent.NavigateBack` → `Notification.NavigateBack` → `onNavigateBack = onBack` → **the same `guardedBack`** (:143, :476) | **No** — Project Editor routes its exit *through* the guard |
 | **Dirty source** | `state.isDirty` from the draft state | `state.isDirty` from a baseline comparison in `ProjectEditorUiState` | shape only |
 | **Shared primitives** | `ImeAwareBackHandler` (:135), `DiscardChangesDialog` | `ImeAwareBackHandler` (:101), `DiscardChangesDialog` (:104) | **Yes — already shared** |
@@ -102,21 +117,32 @@ A shared ladder would therefore need *two* variants of the same arm — ignore, 
 navigate — selected by a caller-supplied lambda. That is the same divergence with one
 more parameter, not less code.
 
-A consequence worth naming, because it is what makes the arm load-bearing rather
-than merely odd: a Back press *during* an in-flight save in Project Editor leaves
-the screen while the save is still running. That is existing behavior, not
-something this decision changes, and it is not a defect report — but it shows the
-arm is carrying two different intentions at once ("leave now" for the user, "leave
-because the save finished" for the ViewModel), and a shared guard would have to
-carry both of them too.
+Two different things travel this one arm, and both have to keep working:
+
+1. **The user presses Back during an in-flight save.** The screen navigates away
+   while the save is still running. That is existing behavior — this decision does
+   not change it, and it is not a defect report — but it is an allowance worth
+   naming, and section 9 records the question of whether it was intended.
+2. **The save succeeded.** The ViewModel emits `NavigateBack` while `saving` is
+   still `true`, and the screen's own `guardedBack` handles it — the same arm.
+
+So the arm carries two intentions at once ("leave now" for the user, "leave because
+the save finished" for the ViewModel), and the flag that separates them is cleared
+on *failure*, not on success (:158 / :168). A shared guard would have to preserve
+both behaviors, which is why it needs the caller-supplied `onSavingBack` of
+section 4 rather than one answer to one question.
 
 ### 3. The discard arm is feature-owned, and the issue says it must stay that way
 
 Task Create's discard is not a navigation event; it is a **state mutation**. The screen
-sends `TaskCreateIntent.Discard` (:141), and the ViewModel
-(`TaskCreateViewModel.kt`) sets `isDiscarded = true` and clears the persisted draft
-under the autosave lock before the screen navigates. Project Editor has nothing to clear
-— it saves explicitly and keeps no draft.
+sends `TaskCreateIntent.Discard` (:141) and navigates away on the next line (:142).
+The ViewModel sets `isDiscarded = true` synchronously and then *schedules* the
+cleanup: it captures the draft being thrown away and launches
+`forgetPendingAutosave(discarded) { clearDrafts() }` in the ViewModel's scope
+(`TaskCreateViewModel.kt:250-273`), so the pending autosave is cancelled and the
+persisted draft cleared under the autosave lock — **asynchronously**. Navigation
+does not wait for it. Project Editor has nothing to clear — it saves explicitly and
+keeps no draft.
 
 The acceptance criteria of #3376 require exactly this to stay feature-owned, and forbid
 a draft-lifecycle abstraction. So the shared component would have to be handed a
@@ -244,7 +270,29 @@ visible-flag wrapper, so the *wrapper* is duplicated three times. That makes the
 dialog host a stronger candidate than section 3 first suggests — and still not
 the guard.
 
-### 7. What would change this decision
+### 7. The reuse levels, and the boundary this decision leaves
+
+There are four levels of reuse in this area, and only two of them are candidates:
+
+| Level | Verdict |
+|---|---|
+| `DiscardChangesDialog` (`core/ui/components/`) | Already shared — keep |
+| `ImeAwareBackHandler` (`core/ui/components/`) | Already shared — keep |
+| The Back decision ladder | **Rejected** — sections 2 and 4 |
+| A shared visible-flag dialog host | Optional, separate change — section 3 |
+
+The boundary this leaves:
+
+- the **feature screen** owns the dirty / saving / back decisions, the discard side
+  effects, and the navigation;
+- **`core/ui`** owns `DiscardChangesDialog` and `ImeAwareBackHandler`, and nothing
+  else from this area.
+
+A shared dialog host is an optional tidy-up, not a prerequisite for this
+architecture: no new abstraction is required to complete #3376, and adding one
+would not change any decision this entry makes.
+
+### 8. What would change this decision
 
 - A **fourth** editor with the exact ladder of one of these two — same `saving` arm
   outcome, same discard ownership — would make the shared component pay for itself.
@@ -256,6 +304,30 @@ the guard.
   ownership difference — but the issue explicitly forbids moving it.
 - A shared **dialog host** would not change this decision: it is a separate
   change, with its own scope, its own review and its own test pass.
+
+### 9. Open questions this change does not answer
+
+Two questions surfaced while writing this entry. Both are recorded rather than
+fixed, because fixing either would change production behavior that this issue does
+not touch.
+
+- **Is Task Create's discard cleanup guaranteed to finish? No — and it now has
+  its own issue ([#3380](https://github.com/gazon1/sing/issues/3380)).** `isDiscarded`
+  is set synchronously, but the autosave cancellation and the draft clear are
+  launched in the ViewModel's scope (`TaskCreateViewModel.kt:260-265`) while the
+  screen navigates away on the next line, and that scope's `Job` is cancelled by the
+  ViewModel at teardown (`MviViewModel.kt:122-141`). Every Nav3 entry owns a
+  `ViewModelStore` (`Nav3State.kt:171`), so the store is cleared — and the cleanup
+  cancelled with it — when the entry is removed. The teardown usually comes after
+  the transition and the clear usually wins that race, but nothing orders them: the
+  discard carries no guarantee, and a cancelled clear leaves the thrown-away draft
+  in the store. That is a correctness question about scope lifetime, not about the
+  guard, and it is [#3380](https://github.com/gazon1/sing/issues/3380).
+- **Should a user-initiated Back be allowed during an in-flight save in Project
+  Editor?** The arm navigates away, which is defensible (the save continues) and
+  also surprising (the screen leaves while the save is still running). This entry
+  leaves the behavior exactly as it is; whether it was intended is a separate
+  question.
 
 ## Consequences
 
