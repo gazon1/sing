@@ -15,7 +15,8 @@ issue: "#3376"
 two flows side by side, decide whether a shared component removes meaningful duplication,
 and either migrate both consumers to a minimal shared API or record an explicit
 no-extraction decision. The issue names its own escape hatch: "If the two flows are not
-sufficiently identical, close the investigation with a no-op decision" (the issue's own framing, in the thread that opened it).
+sufficiently identical, close the investigation with a no-op decision" (the issue's own
+framing, in the thread that opened it).
 
 The premise of the issue — that a shared guard might be extracted — was already scoped
 by the predecessor decision
@@ -142,8 +143,8 @@ cleanup: it captures the draft being thrown away and launches
 (`TaskCreateViewModel.kt:250-266`), so the pending autosave write is suppressed
 by the `clearingDrafts` marker (`DraftMviViewModel.kt:662`) and the persisted
 draft cleared under the autosave lock — **asynchronously**. Navigation does not
-wait for it. Project Editor has nothing to clear — it saves explicitly and
-keeps no draft.
+wait for it. Project Editor has nothing to clear — it saves explicitly and keeps
+no draft.
 
 The acceptance criteria of #3376 require exactly this to stay feature-owned, and forbid
 a draft-lifecycle abstraction. So the shared component would have to be handed a
@@ -320,10 +321,11 @@ not touch.
   screen navigates away on the next line, and that scope's `Job` is cancelled by the
   ViewModel at teardown (`MviViewModel.kt:122-141`). Every Nav3 entry owns a
   `ViewModelStore` (`Nav3State.kt:171`), so the store is cleared — and the cleanup
-  cancelled with it — when the entry is removed. Nothing orders the teardown against the
-  transition, so the discard carries no guarantee: a cancelled clear leaves the
-  thrown-away draft in the store. That is a correctness question about scope lifetime, not about the
-  guard, and it is [#3380](https://github.com/gazon1/sing/issues/3380).
+  cancelled with it — when the entry is removed. Nothing orders the teardown against
+  the transition, so the discard carries no guarantee: a cancelled clear leaves the
+  thrown-away draft in the store. That is a correctness question about scope
+  lifetime, not about the guard, and it is
+  [#3380](https://github.com/gazon1/sing/issues/3380).
 - **Should a user-initiated Back be allowed during an in-flight save in Project
   Editor?** The arm navigates away, which is defensible (the save continues) and
   also surprising (the screen leaves while the save is still running). This entry
