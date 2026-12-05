@@ -67,6 +67,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `rm` | 92 lines of Bash | MIGRATE | tooling | `rm` is a Python entrypoint now: it binds the checkout, refuses a package that resolves elsewhere and hands over to the Maestro, emulator or traceability entry point. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`. |
 | `sg` | 55 lines of Bash | MIGRATE | tooling | `sg` is a Python entrypoint now: it binds the checkout and hands over to the gate CLI. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`, which the entrypoint loads by path. |
 | `scripts/setup-gradle-home.sh` | 203 lines of Bash | MIGRATE | tooling | `scripts/setup-gradle-home.py`: it builds the worktree-private Gradle home, keeps the daemon state private, shares the heavy caches and keeps the configuration-cache keystore per worktree. The layout is a nested tree of links, and the rules for it are policy — a policy a shell cannot unit-test. |
+| `scripts/ci/detekt-auto-fix.sh` | 97 lines of Bash | MIGRATE | CI | `scripts/ci/detekt-auto-fix.py`: it asks the build which modules to judge, corrects them in one Gradle invocation, commits the result onto a branch of the run and pushes it. The verdict still comes from the separate diff step; the script exits 0 unless the push failed. |
 
 ## Entrypoints that remain
 
@@ -93,7 +94,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/setup-local-supabase.sh` | 93 | MIGRATE (deferred) | tooling | Orchestrates the local Supabase stack. |
 | `scripts/fetch-ci-failures.sh` | 132 | MIGRATE (deferred) | CI | Downloads artifacts and parses JUnit XML — the repository already has a JUnit reader. |
 | `scripts/lint-autofix.sh` | 182 | MIGRATE (deferred) | CI | Applies the auto-fixes and reports. |
-| `scripts/ci/detekt-auto-fix.sh` | 97 | MIGRATE (deferred) | CI | Runs detekt --auto-correct, commits and pushes. |
 | `scripts/ci/provision-avd.sh` | 209 | MIGRATE (deferred) | emulator | Creates a system image and an AVD, idempotently. |
 | `scripts/ci/setup-local-tools.sh` | 59 | DIRECT (deferred) | tooling | It installs the gate package and the external binaries — that is mise's job. |
 | `scripts/release/install-and-smoke.sh` | 101 | MIGRATE (deferred) | release | Installs a packaged build and runs it. |
