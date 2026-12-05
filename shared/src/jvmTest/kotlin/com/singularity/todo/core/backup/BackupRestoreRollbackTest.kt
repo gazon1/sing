@@ -5,6 +5,8 @@ package com.singularity.todo.core.backup
 import co.touchlab.kermit.CommonWriter
 import co.touchlab.kermit.Logger
 import co.touchlab.kermit.loggerConfigInit
+import com.singularity.todo.core.attachments.AttachmentDao
+import com.singularity.todo.core.attachments.AttachmentEntity
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
@@ -14,6 +16,10 @@ import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
@@ -255,6 +261,101 @@ class BackupRestoreRollbackTest {
             )
         }
 
+    /**
+     * A cancelled restore gives the files back.
+     *
+     * A cancelled coroutine is not a failed one: what was written before the
+     * cancellation stays written unless something gives it back. The
+     * compensation therefore runs where it runs on both paths - a finally,
+     * under NonCancellable - and not only in the branch that handles a
+     * failure.
+     */
+    @Test
+    fun `a cancelled restore gives the files back`() =
+        runTest {
+            val bytes = "the bytes of the attachment".encodeToByteArray()
+            val source = File(fixture.directory(), "attachment-1.dat")
+            source.writeBytes(bytes)
+
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        attachments = listOf(attachmentRow()),
+                    ),
+                    "base.zip",
+                    attachments = listOf("attachment-1.dat" to source.absolutePath),
+                )
+            val change = delta(payload(notes = listOf(noteRow())))
+
+            val job =
+                launch {
+                    importer(cancelOnAttachment = true)
+                        .import(
+                            ImportOptions(
+                                sourcePath = base,
+                                targetUserId = owner,
+                                entries = listOf(change),
+                            ),
+                        )
+                }
+            job.join()
+
+            assertTrue(job.isCancelled, "the restore was cancelled")
+            assertEquals(
+                emptyList(),
+                db.attachmentDao().listAllForUser(owner.value).map { it.id },
+                "the row is rolled back with the rest of the chain",
+            )
+            assertFalse(
+                attachmentStorage.fileExists(attachmentStorage.localPathFor("task-1", "attachment-1", "")),
+                "the file the cancelled restore wrote is given back",
+            )
+        }
+
+    /**
+     * A failed restore puts the file it overwrote back.
+     *
+     * The account had a file for this attachment, and the archive carries
+     * another one under the same name. The restore writes the archive's file
+     * over the account's, and then a change fails. The row goes back - but
+     * the file does not, unless the restore takes a copy of it before it
+     * writes: the account is left with a file the database no longer
+     * describes.
+     */
+    @Test
+    fun `a failed restore puts the file it overwrote back`() =
+        runTest {
+            val accountBytes = "the bytes the account had".encodeToByteArray()
+            val archiveBytes = "the bytes the archive carries".encodeToByteArray()
+            val accountPath =
+                attachmentStorage
+                    .saveBytes("task-1", "attachment-1", accountBytes, "")
+                    .getOrThrow()
+            val source = File(fixture.directory(), "attachment-1.dat")
+            source.writeBytes(archiveBytes)
+
+            val base =
+                writeArchive(
+                    payload(
+                        tasks = listOf(taskRow("task-1")),
+                        attachments = listOf(attachmentRow()),
+                    ),
+                    "base.zip",
+                    attachments = listOf("attachment-1.dat" to source.absolutePath),
+                )
+            val failing = delta(payload(notes = listOf(noteWithoutItsProject())))
+
+            val restored = restore(base, entries = listOf(failing))
+
+            assertTrue(restored.isFailure, "the restore must fail: the note points at a project that is not there")
+            assertEquals(
+                accountBytes.toList(),
+                fs.readBytes(accountPath).toList(),
+                "the file the account had is back: the archive's file does not replace it",
+            )
+        }
+
     // \u2500\u2500 the fixture \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
     /** A task row of the archive. */
@@ -272,6 +373,16 @@ class BackupRestoreRollbackTest {
             id = "attachment-1",
             taskId = "task-1",
             type = "file",
+            createdAt = now,
+            updatedAt = now,
+        )
+
+    /** A note of the archive. */
+    private fun noteRow() =
+        NoteDto(
+            id = "note-1",
+            title = "A note",
+            projectId = null,
             createdAt = now,
             updatedAt = now,
         )
@@ -349,7 +460,7 @@ class BackupRestoreRollbackTest {
     // \u2500\u2500 the restore \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
     /** The restore under test. */
-    private fun importer() =
+    private fun importer(cancelOnAttachment: Boolean = false) =
         BackupImporter(
             log = Logger(loggerConfigInit(CommonWriter()), "backup-rollback"),
             taskDao = db.taskDao(),
@@ -365,7 +476,12 @@ class BackupRestoreRollbackTest {
             timeEntryDao = db.timeEntryDao(),
             profileDao = db.profileDao(),
             agendaViewDao = db.agendaViewDao(),
-            attachmentDao = db.attachmentDao(),
+            attachmentDao =
+                if (cancelOnAttachment) {
+                    CancellingAttachmentDao(db.attachmentDao())
+                } else {
+                    db.attachmentDao()
+                },
             annotationDao = db.annotationDao(),
             attachmentStorage = attachmentStorage,
             codec = JvmBackupCodec(),
@@ -389,4 +505,19 @@ class BackupRestoreRollbackTest {
                 keepExistingRows = keepExisting,
             ),
         )
+
+    /**
+     * The attachment rows of the restore, and the cancellation that follows
+     * the first of them.
+     *
+     * The cancellation is the point: it arrives while the transaction is open
+     * and after the file of the attachment is on the disk, which is exactly
+     * the window the compensation has to cover.
+     */
+    private class CancellingAttachmentDao(private val delegate: AttachmentDao) : AttachmentDao by delegate {
+        override suspend fun upsert(entity: AttachmentEntity) {
+            delegate.upsert(entity)
+            currentCoroutineContext().cancel(CancellationException("the restore was cancelled"))
+        }
+    }
 }

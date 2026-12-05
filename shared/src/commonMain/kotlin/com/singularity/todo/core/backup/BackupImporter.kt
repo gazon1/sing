@@ -26,6 +26,8 @@ import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.tasks.TasksSettingsRepository
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
 /**
@@ -139,14 +141,19 @@ class BackupImporter(
             // state the restore found, not the archive's own earlier entry — the
             // base and the changes behind it stay one story, in their own order.
             val kept = BackupKeptRows()
-            // The files this restore is about to write, and whether they were
-            // there before it. SQLite's rollback does not reach the disk, so a
-            // restore that fails has to give the files back itself.
-            val plannedFiles = plannedAttachmentFiles(attachmentStorage, migrated, read.attachments)
+            // The files this restore is about to write, and the copies of the
+            // ones the account already has. SQLite's rollback does not reach
+            // the disk, so a restore that fails has to give the files back
+            // itself - and a file the account had is put back the way it was.
+            val attachmentPlan = planRestoreFiles(attachmentStorage, migrated, read.attachments, log)
+            // The compensation belongs where it runs on both paths: a
+            // cancellation and a commit that did not make it are not less
+            // of a failure than an exception in the middle of the chain.
+            var landed = false
             val (outcome, merged) =
-                unitOfWork.write {
+                try {
                     val applied =
-                        runCatchingCancellable {
+                        unitOfWork.write {
                             applyChain(
                                 options = options,
                                 migrated = migrated,
@@ -156,10 +163,16 @@ class BackupImporter(
                                 kept = kept,
                             )
                         }
-                    if (applied.isFailure) {
-                        discardAttachmentFiles(attachmentStorage, plannedFiles)
+                    landed = true
+                    applied
+                } finally {
+                    withContext(NonCancellable) {
+                        if (landed) {
+                            attachmentPlan.release(attachmentStorage, log)
+                        } else {
+                            attachmentPlan.giveBack(attachmentStorage, log)
+                        }
                     }
-                    applied.getOrThrow()
                 }
 
             clearSeriesRepairMarker(options.targetUserId.value, tasksSettings, log)
@@ -918,42 +931,6 @@ private fun planChainExclusions(
 }
 
 /**
- * The attachment files a restore is about to write.
- *
- * The files are written inside the transaction, but the transaction does not
- * reach the disk: SQLite rolls back the rows and leaves the files behind. So
- * the restore has to know which files it is about to create, and which of
- * them were already there - a file that was there before the restore belongs
- * to the account and is not the restore's to delete.
- */
-private suspend fun plannedAttachmentFiles(
-    storage: AttachmentStorage,
-    payload: BackupPayload,
-    attachmentBytes: Map<String, ByteArray>,
-): List<String> =
-    payload.attachments
-        .filter { attachmentBytes["${it.id}.dat"] != null }
-        .map { att ->
-            val ext = att.mimeType?.substringAfterLast('/') ?: ""
-            storage.localPathFor(att.taskId, att.id, ext)
-        }.filterNot { storage.fileExists(it) }
-
-/**
- * Gives back the files a failed restore wrote.
- *
- * A file that is not there is not an error: the restore may have failed
- * before it wrote anything.
- */
-private suspend fun discardAttachmentFiles(
-    storage: AttachmentStorage,
-    paths: List<String>,
-) {
-    for (path in paths) {
-        storage.deleteFile(path)
-    }
-}
-
-/**
  * Clears the recurring-series repair marker for [scope], best-effort.
  *
  * A restored archive can contain rows from before the series model: a rule with
@@ -977,31 +954,4 @@ private suspend fun clearSeriesRepairMarker(
         .onFailure { error ->
             log.w(error) { "The recurring-series repair marker was not cleared for $scope" }
         }
-}
-
-/**
- * Whether the bytes in the archive are the bytes the row describes.
- *
- * The payload carries the size and the checksum of every attachment, and
- * neither was checked: an entry that was truncated on the way in was written
- * to the disk and counted as restored. "Present" is not "intact" — the record
- * that says how big the file is and what it hashes to is in the same row as
- * the entry, and it was sitting there unused.
- *
- * A row that says nothing about the file cannot say it is damaged, so only
- * the emptiness of the entry is a verdict in that case — an entry with no
- * bytes is a truncated one.
- */
-
-private fun isIntact(
-    att: AttachmentDto,
-    bytes: ByteArray,
-): Boolean {
-    if (bytes.isEmpty()) return false
-    val expectedChecksum = att.checksum
-    if (expectedChecksum != null) {
-        return BackupDomain.sha256Hex(bytes).equals(expectedChecksum, ignoreCase = true)
-    }
-    val expectedSize = att.fileSizeBytes
-    return expectedSize <= 0L || bytes.size.toLong() == expectedSize
 }

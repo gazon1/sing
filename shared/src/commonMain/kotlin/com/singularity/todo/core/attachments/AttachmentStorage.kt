@@ -55,6 +55,66 @@ class AttachmentStorage(private val fs: FileSystem, private val dir: String) {
         ext: String,
     ): String = AttachmentDomain.buildLocalPath(dir, taskId, id, ext)
 
+    /**
+     * The path a copy of an attachment file is kept at while a restore runs.
+     *
+     * A restore that writes over a file the account already has has to be able
+     * to put the original back when the restore does not land, so the copy
+     * needs a path of its own - a path under the attachment directory that
+     * nothing points at, and that the restore removes when it is done with it.
+     */
+    fun restoreBackupPathFor(
+        taskId: String,
+        id: String,
+        ext: String,
+    ): String = AttachmentDomain.buildLocalPath("$dir/.restore", taskId, id, ext)
+
+    /**
+     * Copies the file at [from] to [to], in pieces.
+     *
+     * The copy is streamed rather than read into memory: an attachment is a
+     * photo or a document, and a restore that holds every attachment of an
+     * account in memory twice is a restore that can fall over on a big
+     * account.
+     *
+     * Returns `false` when there was nothing to copy.
+     */
+    suspend fun copyFile(
+        from: String,
+        to: String,
+    ): Result<Boolean> =
+        runCatchingCancellable {
+            if (!fs.exists(from)) return@runCatchingCancellable false
+            val parent = to.substringBeforeLast('/', "")
+            if (parent.isNotEmpty()) fs.ensureDir(parent)
+            val source = fs.openRead(from)
+            val sink = fs.openWrite(to)
+            try {
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = source.read(buffer, 0, buffer.size)
+                    if (read < 0) break
+                    sink.write(buffer, 0, read)
+                }
+            } finally {
+                source.close()
+                sink.close()
+            }
+            true
+        }
+
+    /**
+     * Moves the file at [from] over the file at [to].
+     *
+     * The move is a rename, so the target is replaced in one step: a reader
+     * never finds the file missing in between, and what is at [to] afterwards
+     * is the whole of [from] and nothing else.
+     */
+    suspend fun moveFile(
+        from: String,
+        to: String,
+    ): Result<Unit> = runCatchingCancellable { fs.move(from, to) }
+
     /** Returns the size in bytes of the file at [path], or 0 if it does not exist. */
     suspend fun fileSize(path: String): Long = fs.stat(path)?.sizeBytes ?: 0L
 

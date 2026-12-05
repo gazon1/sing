@@ -11,7 +11,7 @@ issue: "#3334"
 ## Context
 
 `BackupImporter` restores an archive: a base and the changes that follow it,
-applied in order, in one transaction. The promise is the account\u0027s: either
+applied in order, in one transaction. The promise is the account's: either
 the snapshot and the changes together land, or the account stays as it was.
 
 The importer did not promise that unconditionally. It took the database as an
@@ -54,12 +54,15 @@ The transaction is a parameter, and there is no way to leave it out.
   A restore that wrote a file and then failed leaves the file behind, and a
   file that nothing points at is an orphan. So the importer knows which files
   it is about to write, and a failed restore gives back the files that were
-  not there before it. A file that was already there belongs to the account
-  and is not the restore\u0027s to delete.
-- A cancelled restore is the one failure that is not compensated: the
-  cancellation propagates out of the transaction before the cleanup runs.
-  The rows are rolled back; the files are left. It is recorded here rather
-  than hidden, because a cancellation is not a report the restore makes.
+  not there before it. A file that was already there belongs to the account:
+  the restore takes a copy of it before it writes over it, and puts the copy
+  back when the restore does not land. The file the account had is the
+  account's, and the archive's version of it does not replace it.
+- The compensation does not wait for a failure to be reported. It runs in a
+  `finally` under `NonCancellable`, around the whole transaction: a restore
+  that is cancelled, and a transaction whose commit fails, are paths the
+  files are given back on too. A cancelled coroutine is not a failed one,
+  and a change that writes several files writes all of them or none of them.
 
 ## Rationale
 
@@ -78,6 +81,11 @@ The transaction is a parameter, and there is no way to leave it out.
   it does not roll back the disk. A restore that claims atomicity and leaves
   orphans behind is half atomic, and the half is the part that fills up the
   device.
+- The compensation sits where it runs on both paths, not in the branch that
+  handles a failure. A cancellation is not a failure the restore can report,
+  and a commit that did not make it happens outside the code that applies the
+  chain - so both are covered by a `finally` that does not need the coroutine
+  to be alive.
 
 ## Consequences
 
@@ -90,10 +98,10 @@ The transaction is a parameter, and there is no way to leave it out.
 - The rollback of a chain is covered: a failure in a middle change takes the
   base and the changes before it with it, and a failure in the last change
   takes the whole chain.
-- The files a failed restore wrote are given back, and the files that were
-  already there are left alone.
-- A cancelled restore still leaves the files it wrote. The cancellation is
-  the one failure the importer does not compensate.
+- The files a failed restore wrote are given back, and a file the account
+  already had is put back the way it was.
+- A cancelled restore gives the files back as well: the compensation runs
+  under `NonCancellable`, so it does not need the coroutine to be alive.
 
 ## Links
 
@@ -103,7 +111,11 @@ The transaction is a parameter, and there is no way to leave it out.
 - `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/UnitOfWork.kt` —
   the transaction boundary, and its Room implementation.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/attachments/AttachmentStorage.kt` —
-  `localPathFor`, the path a file is written to.
+  `localPathFor`, the path a file is written to, and `copyFile` and `moveFile`,
+  the copy and the rename the compensation is made of.
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/backup/RestoreAttachmentPlan.kt` —
+  the files a restore is about to write, and the copies of the ones the
+  account already has.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/backup/BackupRestoreRollbackTest.kt` —
   the rollback of a chain, and the files a failed restore gave back.
 - `docs/decisions/2026-12-04-a-restore-keeps-a-series-through-the-whole-chain.md` —
