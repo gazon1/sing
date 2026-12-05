@@ -18,9 +18,9 @@ stop-all dry_run="":
     # would try to download the distribution, and "stop the daemons" must not
     # be an operation that reaches the network.
     if [ "{{dry_run}}" = "--dry-run" ]; then
-        ./scripts/gradle-stop-all.sh --dry-run
+        ./scripts/gradle-stop-all.py --dry-run
     else
-        ./scripts/gradle-stop-all.sh --force
+        ./scripts/gradle-stop-all.py --force
     fi
 
 [group('gradle')]
@@ -29,4 +29,4 @@ stop-all dry_run="":
 status:
     #!/bin/bash
     set -euo pipefail
-    ./scripts/gradle-slot.sh --status
+    ./scripts/gradle-slot.py --status

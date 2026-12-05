@@ -59,7 +59,7 @@ jobs:
       cache_key: ${{ steps.ctx.outputs.cache_key }}
       cache_key_prefix: ${{ steps.ctx.outputs.cache_key_prefix }}
     steps:
-      # The provisioning logic lives in scripts/ci/provision-avd.sh so that the
+      # The provisioning logic lives in scripts/ci/provision-avd.py so that the
       # producer and the consumers run the same code. It used to be inline here,
       # and the consumers had their own idea of what "provisioned" meant — which
       # is how the emulator binary went missing in one job while another job was
@@ -131,7 +131,7 @@ jobs:
           #
           # It is an optimisation and not a guarantee. A cache entry can be
           # evicted, and the consumers re-provision with
-          # scripts/ci/provision-avd.sh when the entry is not there — so a
+          # scripts/ci/provision-avd.py when the entry is not there — so a
           # missing cache costs time, not a red build.
           # Only the immutable SDK content travels. The AVD does not: its
           # `userdata.img` is a sparse, mutable image, and it did not survive
@@ -141,7 +141,7 @@ jobs:
           # Carrying a mutable image between runners was never working; what it
           # did do was make the entry look like it carried the AVD.
           #
-          # The AVD is created where it is used, by scripts/ci/provision-avd.sh.
+          # The AVD is created where it is used, by scripts/ci/provision-avd.py.
           #
           # `platform-tools` is not among them: the runner image ships it, and
           # the image's copy is root-owned, so restoring over it made tar fail
@@ -172,13 +172,13 @@ jobs:
           # avdmanager honours ANDROID_AVD_HOME — so setting it first is what
           # makes the producer and the consumers agree on where the AVD lives.
           # The AVD is created where it is used: the cache carries the SDK, and
-          # scripts/ci/provision-avd.sh creates the AVD on each runner.
+          # scripts/ci/provision-avd.py creates the AVD on each runner.
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_OUTPUT"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
 
-          bash scripts/ci/provision-avd.sh
+          python3 scripts/ci/provision-avd.py
 
           # Put emulator and platform-tools on PATH for subsequent steps.
           {

@@ -18,7 +18,7 @@ if [[ -f "docs/decisions/DIGEST.md" ]]; then
 fi
 
 # Prepare this worktree's private Gradle user home.
-if ! home="$(./scripts/setup-gradle-home.sh 2>&1)"; then
+if ! home="$(./scripts/setup-gradle-home.py 2>&1)"; then
     echo "post-checkout: could not set up the private Gradle user home:" >&2
     echo "$home" >&2
     echo "post-checkout: builds still work, but they will share ~/.gradle with other worktrees." >&2

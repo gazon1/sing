@@ -127,7 +127,7 @@ desktopApp/src/main/kotlin/com/singularity/todo/
 └── main.kt                            # CHANGED: add acpModule() via list composition
 
 scripts/
-└── probe-packaged-tool-server.sh      # NEW: the reproducible delivery probe (D-13)
+└── probe-packaged-tool-server.py      # NEW: the reproducible delivery probe (D-13)
 ```
 
 **Structure decision**: the existing KMP layout is kept unchanged. The one structural rule this feature introduces is that **the ACP SDK is touched in exactly one file** (`AcpClient.kt`), so an SDK upgrade is a single-file diff; every adapter concern (event mapping, permissions, process ownership) sits in files that do not import the SDK. Part A touches existing files only — it adds no new surface.

@@ -38,7 +38,7 @@ install of *another* clone, and the gate then checks that clone's code while
 calling it its own. Install it once per clone:
 
 ```bash
-bash scripts/ci/setup-local-tools.sh          # uv venv + editable install of scripts/src
+python3 scripts/ci/setup-local-tools.py     # uv venv + editable install of scripts/src
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
 sgate whereami                                 # the path must match this clone
 ```
@@ -114,7 +114,7 @@ fix commit via the autofix.ci GitHub App. The App must be installed on the repo 
 nothing is pushed. It is not part of the `CI gate` job graph — it is a convenience,
 not a verdict.
 
-The correction runs via `bash scripts/lint-autofix.sh`, which discovers modules from
+The correction runs via `python3 scripts/lint-autofix.py`, which discovers modules from
 `changed-modules.py --detekt-tasks`, runs detekt `--auto-correct` once per module, and
 reports the changed files. Do not inline a task list and do not collapse it into one
 invocation — `--auto-correct` only reaches the last detekt task of an invocation.

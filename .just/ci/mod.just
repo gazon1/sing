@@ -122,7 +122,7 @@ detekt:
     # and it says so.
     #
     # The auto-fix is NOT here: the job's first step runs
-    # `scripts/ci/detekt-auto-fix.sh`, which commits and pushes a correction
+    # `scripts/ci/detekt-auto-fix.py`, which commits and pushes a correction
     # branch — a CI action with a branch of its own. Locally the correction is
     # the pre-push hook's `--auto-correct` run.
         ./gw --continue --no-parallel \

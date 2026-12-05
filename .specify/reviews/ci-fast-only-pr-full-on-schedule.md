@@ -75,7 +75,7 @@ code rather than to run the build.
    a deliberate fast-only run.
 
 5. **note — the nested call in the slot pool inherited the lock descriptor.**
-   The header of `scripts/gradle-slot.sh` promises that the child never inherits the
+   The header of `scripts/gradle-slot.py` promises that the child never inherits the
    descriptor, but the nested path (`SINGULARITY_GRADLE_SLOT_HELD=1`) started the
    child without closing it. Only the direct child sets that flag today, so the
    impact was latent.

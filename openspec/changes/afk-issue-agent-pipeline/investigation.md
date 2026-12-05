@@ -53,17 +53,17 @@ contract with a named format**, not a convention.
 
 ### 2. The worktree recipe
 
-`scripts/setup-worktree.sh:5-8` states the contract in its own header: "Run once per worktree,
+`scripts/setup-worktree.py` states the contract in its own header: "Run once per worktree,
 right after creating it." The script performs four repairs, each with a stated reason:
 
-- `scripts/setup-worktree.sh:182-183` — writes `core.bare = false` and `core.hooksPath = .githooks`
+- `scripts/setup-worktree.py` — writes `core.bare = false` and `core.hooksPath = .githooks`
   into the *per-worktree* config, by `--file`, never `--worktree` (`:51-69`).
-- `scripts/setup-worktree.sh:268-286` — copies `.env` from the canonical checkout, refusing to
+- `scripts/setup-worktree.py` — copies `.env` from the canonical checkout, refusing to
   overwrite one that already exists.
-- `scripts/setup-worktree.sh:311-333` — creates a per-checkout Python venv for the gate tooling.
-- `scripts/setup-worktree.sh:335` — resolves the worktree-private `GRADLE_USER_HOME`.
+- `scripts/setup-worktree.py` — creates a per-checkout Python venv for the gate tooling.
+- `scripts/setup-worktree.py` — resolves the worktree-private `GRADLE_USER_HOME`.
 
-`gw:84-85` is the other half: `./gw` exports `GRADLE_USER_HOME` from `scripts/setup-gradle-home.sh`
+`gw:84-85` is the other half: `./gw` exports `GRADLE_USER_HOME` from `scripts/setup-gradle-home.py`
 when it is not already set.
 
 ### 3. The agent-review gate
@@ -310,12 +310,12 @@ Every item below was read in the code or observed in a command's output.
    wontfix`, with `needs-info` returning to `needs-triage`. (`.agents/skills/triage/SKILL.md:33-45`)
 6. The agent brief is the authoritative specification and has four binding rules plus a fixed
    template. (`.agents/skills/triage/AGENT-BRIEF.md:3,9-68`)
-7. `scripts/setup-worktree.sh` is documented as mandatory once per worktree and performs the
+7. `scripts/setup-worktree.py` is documented as mandatory once per worktree and performs the
    `core.bare` repair, the `core.hooksPath` repair, the `.env` copy, the per-checkout venv and the
-   private Gradle home. (`scripts/setup-worktree.sh:5-8,182-183,268-286,311-333,335`)
+   private Gradle home. (`scripts/setup-worktree.py`)
 8. `core.hooksPath` is set **per worktree** via `git config --file`, never `--worktree`, and the
    extension `extensions.worktreeConfig` is switched on last.
-   (`scripts/setup-worktree.sh:51-69,197-209`)
+   (`scripts/setup-worktree.py`)
 9. `./gw` exports a worktree-private `GRADLE_USER_HOME` when one is not already set. (`gw:84-85`)
 10. The agent-review marker must be the **first non-blank line** of the comment; a comment that
     quotes the format is not a review. (`scripts/ci/check-agent-review.py:164-178`)
@@ -429,7 +429,7 @@ These are the load-bearing corrections. Each is stated as *the plan says X; the 
   --help` says `--provider <agent>  Agent id such as codex, claude, or gemini` — `gemini` is
   offered, and the plan's list omits it. The plan's exact set is not confirmable from the CLI.
 - **D7 — `orca worktree create` has a setup policy the plan ignores.** The plan says orca "makes
-  its own checkout; it does not run this repo's `scripts/setup-worktree.sh`" (`:153-156`). The
+  its own checkout; it does not run this repo's `scripts/setup-worktree.py`" (`:153-156`). The
   command has `--setup run|skip|inherit` ("Setup policy for repo-defined setup hooks") and
   `--run-hooks`. Whether either reaches *this* repository's script is unverified — but the
   statement as written ignores the flags that exist to do exactly that.
@@ -495,7 +495,7 @@ here.
   out.** (plan `:118`)
   *Confirms:* the free model answers and the defaults do not, in the same environment.
   *Refutes:* both behave the same.
-- **H4 — `orca worktree create --setup run` executes this repository's `scripts/setup-worktree.sh`.**
+- **H4 — `orca worktree create --setup run` executes this repository's `scripts/setup-worktree.py`.**
   *Confirms:* after the command, the created worktree answers
   `git rev-parse --is-bare-repository` → `false` and has a `.env`. *Refutes:* the worktree is
   still treated as bare, or has no `.env`.
@@ -594,9 +594,9 @@ competes with the author's for the machine's Gradle slots.
 (`.agents/skills/code-review-pr-workflow/SKILL.md:175-180`) The review has a 25-minute budget and
 must state its start time. (`:230-246`)
 
-**Worktrees need `scripts/setup-worktree.sh`, and Gradle needs `./gw`.** Every worktree gets its
+**Worktrees need `scripts/setup-worktree.py`, and Gradle needs `./gw`.** Every worktree gets its
 own `GRADLE_USER_HOME`, its own daemon registry, its own `.env` and its own gate-tooling venv.
-(`scripts/setup-worktree.sh:5-8,268-333`, `gw:84-85`) Two Gradle invocations at once is the
+(`scripts/setup-worktree.py`, `gw:84-85`) Two Gradle invocations at once is the
 prohibition the plan already respects (`AGENTS.md`, "Два Gradle-вызова одновременно не запускай").
 
 **One issue per run, one process.** The plan's "a crash loses one issue, not the queue" is the
@@ -652,10 +652,10 @@ Files read in this repository:
 - `openspec/specs/MODULE-INDEX.md` — spec coverage
 - `docs/CONTEXT.md` — domain vocabulary
 - `docs/decisions/2026-10-04-one-gate-recipe.md` — the ADR that owns `just gate`
-- `docs/decisions/2026-10-04-gradle-daemon-isolation.md` — referenced by `scripts/setup-worktree.sh:78`
-- `docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md` — referenced by `scripts/setup-worktree.sh:79`
-- `scripts/setup-worktree.sh` — the worktree recipe
-- `gw`, `scripts/setup-gradle-home.sh` — the private Gradle home
+- `docs/decisions/2026-10-04-gradle-daemon-isolation.md` — referenced by `scripts/setup-worktree.py`
+- `docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md` — referenced by `scripts/setup-worktree.py`
+- `scripts/setup-worktree.py` — the worktree recipe
+- `gw`, `scripts/setup-gradle-home.py` — the private Gradle home
 - `check.sh` — the local gate
 - `justfile`, `.just/tests/mod.just` — `just gate`
 - `scripts/ci/static-gates.sh`, `scripts/src/sgate/gate_manifest.py` — the gate registry

@@ -162,7 +162,7 @@ COUNT_RE = re.compile(r"\b\d+ file")
 #: The id in the parentheses is the test's own name.
 #:
 #: A sub-test prints its parameters after the id — `FAIL: test_x
-#: (module.Class.test_x) (consumer=setup-local-tools.sh)` — and the id is still
+#: (module.Class.test_x) (consumer=setup-local-tools.py)` — and the id is still
 #: the test's own. The line is therefore read up to the first parentheses: a
 #: line that does not match is a line whose failure cannot be attributed to a
 #: test, and a failure that cannot be attributed is not evidence that the base

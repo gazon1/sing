@@ -112,7 +112,7 @@ class AcpClientProcessTest {
      * with a real bridge, and it would never show the reader anything.
      *
      * The fake sends both, because the bridge sends both: the shapes come from the
-     * transcript of `scripts/acp-bridge-probe.sh`, run against
+     * transcript of `scripts/acp-bridge-probe.py`, run against
      * `@agentclientprotocol/claude-agent-acp`.
      *
      * The commands notification is sent *during* the turn, which is the window in which

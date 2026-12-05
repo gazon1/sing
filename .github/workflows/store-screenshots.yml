@@ -148,7 +148,7 @@ jobs:
           DEVICE: ${{ env.DEVICE }}
         run: |
           set -euo pipefail
-          GPU_MODE=host bash scripts/ci/provision-avd.sh
+          GPU_MODE=host python3 scripts/ci/provision-avd.py
 
       # The emulator, booted by the repository's own launcher. `./rm emulator`
       # prints the serial on stdout and everything else on stderr, so

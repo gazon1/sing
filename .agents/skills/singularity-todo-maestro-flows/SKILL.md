@@ -34,7 +34,7 @@ the checkout that installed them (`~/.venvs/singularity-todo-<checkout>/bin`):
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
 ```
 
-`bash scripts/ci/setup-local-tools.sh` creates that venv. `just ui-maestro` and
+`python3 scripts/ci/setup-local-tools.py` creates that venv. `just ui-maestro` and
 `just gate-maestro` call `run-maestro` by name, so the same PATH applies to
 them.
 

@@ -44,7 +44,7 @@ RESOLVER = ROOT / "scripts" / "toolchain-version.py"
 #: The install paths. Neither may repeat a version: the tools come from mise,
 #: and mise reads the pin out of mise.toml.
 CONSUMERS = (
-    ROOT / "scripts" / "ci" / "setup-local-tools.sh",
+    ROOT / "scripts" / "ci" / "setup-local-tools.py",
     ROOT / ".github" / "actions" / "setup-python-tools" / "action.yml",
 )
 

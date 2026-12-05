@@ -54,7 +54,7 @@ def tooling_venv() -> pathlib.Path:
     """The tooling venv of this checkout — the one that has GitPython.
 
     The installer names the venv after the checkout
-    (`scripts/ci/setup-local-tools.sh`), and `SINGULARITY_TOOLS_VENV` says
+    (`scripts/ci/setup-local-tools.py`), and `SINGULARITY_TOOLS_VENV` says
     where it puts it when the default place is not wanted.
     """
     override = os.environ.get("SINGULARITY_TOOLS_VENV")
@@ -75,7 +75,7 @@ def ensure_gitpython() -> None:
     not of the system python. The local hook runs `python3 scripts/lint-changed.py`
     with whatever python the shell has, so on a machine where the venv is not on
     PATH the import of `git` fails before the lint even starts. The venv that
-    `scripts/ci/setup-local-tools.sh` installs is the one that has it, so this
+    `scripts/ci/setup-local-tools.py` installs is the one that has it, so this
     re-runs the script with that interpreter instead of failing on an import.
     """
     if gitpython_is_importable():
@@ -90,7 +90,7 @@ def ensure_gitpython() -> None:
         )
     raise SystemExit(
         "lint-changed.py needs GitPython, which lives in the tooling venv:\n"
-        "    bash scripts/ci/setup-local-tools.sh\n"
+        "    python3 scripts/ci/setup-local-tools.py\n"
         f'    export PATH="{venv / "bin"}:$PATH"'
     )
 

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Tests for `./wait-for` — wait for a line in a log, then print the tail once.
 
 The defect: a long run was watched with a loop of "sleep 30 && tail -20". Each
@@ -17,6 +18,10 @@ So the tool is what the tests pin:
 
 The waits in these tests are short: the tool's own timeout is what is being
 tested, and a test that waits out a real timeout is a slow test.
+
+The tool is a Python program since the migration of the shell entrypoints
+(issue #3370), so the tests drive the same command line the callers use: the
+file is executed, not imported — the contract is what the shell sees.
 """
 
 import json
@@ -61,6 +66,11 @@ def _instrumented_run_seconds() -> float:
 
 
 def _run(*arguments: str) -> subprocess.CompletedProcess:
+    """Run the tool.
+
+    @param arguments the command line, without the program name.
+    @return the finished process.
+    """
     return subprocess.run(
         [str(TOOL), *arguments],
         capture_output=True,
@@ -172,5 +182,144 @@ class WaitForTest(unittest.TestCase):
         self.assertIn("DONE", stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class ReportShapeTest(unittest.TestCase):
+    """The report is the whole point: one output, in a known shape."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory(prefix="wait-for-shape-")
+        self.log = pathlib.Path(self.directory.name) / "build.log"
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_the_header_names_the_log_the_wait_and_the_pattern(self) -> None:
+        self.log.write_text("BUILD SUCCESSFUL\n", encoding="utf-8")
+
+        result = _run(str(self.log), "BUILD SUCCESSFUL", "--timeout", "5", "--interval", "1")
+
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn(
+            f"=== {self.log.name} — waited 0s, pattern: BUILD SUCCESSFUL ===",
+            result.stdout,
+        )
+
+    def test_the_matching_lines_are_numbered_like_the_tool_always_did(self) -> None:
+        self.log.write_text("first\nsecond\nBUILD SUCCESSFUL\n", encoding="utf-8")
+
+        result = _run(str(self.log), "BUILD SUCCESSFUL", "--timeout", "5", "--interval", "1")
+
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("--- matching lines ---", result.stdout)
+        self.assertIn("3:BUILD SUCCESSFUL", result.stdout)
+
+    def test_only_the_last_twenty_matching_lines_are_printed(self) -> None:
+        self.log.write_text("\n".join(f"hit {index}" for index in range(40)) + "\n", encoding="utf-8")
+
+        result = _run(str(self.log), "hit", "--timeout", "5", "--interval", "1")
+
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("40:hit 39", result.stdout)
+        self.assertNotIn("1:hit 0\n", result.stdout)
+
+    def test_the_timeout_report_says_the_pattern_never_appeared(self) -> None:
+        self.log.write_text("one\ntwo\n", encoding="utf-8")
+
+        result = _run(str(self.log), "absent", "--timeout", "2", "--interval", "1")
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("--- the pattern never appeared ---", result.stdout)
+        self.assertNotIn("--- matching lines ---", result.stdout)
+
+    def test_the_tail_is_printed_in_the_timeout_case_too(self) -> None:
+        """A timeout is a verdict, not a hang — and a verdict carries evidence.
+
+        The reader who is told "the run did not finish" needs to see how far it
+        got; a report without the tail is a report without an answer.
+        """
+        self.log.write_text("progress 1\nprogress 2\n", encoding="utf-8")
+
+        result = _run(str(self.log), "absent", "--timeout", "2", "--interval", "1")
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("--- last 40 lines ---", result.stdout)
+        self.assertIn("progress 2", result.stdout)
+
+    def test_the_missing_log_is_named_in_the_report(self) -> None:
+        missing = pathlib.Path(self.directory.name) / "gone.log"
+
+        result = _run(str(missing), "anything", "--timeout", "2", "--interval", "1")
+
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn(f"(the log '{missing}' does not exist)", result.stdout)
+
+
+class OptionsTest(unittest.TestCase):
+    """The three numbers are the tool's only knobs, and they are checked."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory(prefix="wait-for-options-")
+        self.log = pathlib.Path(self.directory.name) / "run.log"
+        self.log.write_text("one\ntwo\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_the_lines_option_counts_the_tail(self) -> None:
+        self.log.write_text("\n".join(f"line {index}" for index in range(30)) + "\n", encoding="utf-8")
+
+        result = _run(str(self.log), "line 29", "--timeout", "5", "--interval", "1", "--lines", "3")
+
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("--- last 3 lines ---", result.stdout)
+        self.assertIn("line 29", result.stdout)
+        self.assertNotIn("line 26\n", result.stdout)
+
+    def test_the_timeout_option_bounds_the_wait(self) -> None:
+        started = time.monotonic()
+
+        result = _run(str(self.log), "absent", "--timeout", "2", "--interval", "1")
+
+        elapsed = time.monotonic() - started
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertLess(elapsed, 30, "the timeout did not bound the wait")
+
+    def test_the_interval_option_has_to_be_a_second_or_more(self) -> None:
+        result = _run(str(self.log), "one", "--timeout", "5", "--interval", "0")
+
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("interval", result.stderr)
+
+    def test_the_numbers_have_to_be_whole_and_non_negative(self) -> None:
+        for option, value in (("--timeout", "-1"), ("--timeout", "1.5"), ("--interval", "x"),
+                               ("--lines", "-3"), ("--lines", "2.5")):
+            with self.subTest(option=option, value=value):
+                result = _run(str(self.log), "one", option, value)
+
+                self.assertEqual(2, result.returncode, result.stdout)
+                self.assertIn("whole numbers", result.stderr)
+
+    def test_an_unknown_option_is_refused_with_the_usage(self) -> None:
+        result = _run(str(self.log), "one", "--nonsense")
+
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("unknown option", result.stderr)
+        self.assertIn("usage: ./wait-for", result.stderr)
+
+    def test_too_many_positional_arguments_are_refused(self) -> None:
+        result = _run(str(self.log), "one", "two")
+
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("too many arguments", result.stderr)
+        self.assertIn("usage: ./wait-for", result.stderr)
+
+    def test_a_missing_pattern_is_refused(self) -> None:
+        result = _run(str(self.log))
+
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("usage: ./wait-for", result.stderr)
+
+    def test_the_help_is_printed_on_stdout_and_exits_zero(self) -> None:
+        result = _run("--help")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("usage: ./wait-for", result.stdout)

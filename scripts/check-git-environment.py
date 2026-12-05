@@ -73,6 +73,15 @@ Reads are not writes. ``--get``, ``--get-all``, ``--get-regexp``,
 is about the setting of one. (The removal forms do write the shared config
 too; they are out of this rule's scope, not out of git's.)
 
+Where the rule reads the commands
+-----------------------------------
+The rule reads the git commands a script runs. In shell that is the text of
+the line; in Python it is the command a call spells out — including a command
+the script hands to a runner of its own: a seam hides the CALL, not the
+command. A command ASSEMBLED AT RUN TIME — the tool name in a variable, the
+arguments built as the call happens — is still not read: the source does not
+say what the command is, and the rule does not pretend to see it.
+
 How the tree is decided — and what the rule cannot see
 ------------------------------------------------------
 The tree a command reads is the directory it is pointed at:
@@ -89,8 +98,10 @@ passes, a directory the script changed into.
 
 Two things the rule cannot see from the source, and does not pretend to:
 
-  - a command built at run time (``subprocess.run(cmd)`` where ``cmd`` is a
-    variable) — the call site is not a literal, so it is not read;
+  - a command assembled at run time (``subprocess.run(cmd)`` where ``cmd`` is
+    a variable) — the call names no literal command, so the tree rule does not
+    read it; the config rule may still read the command itself, which needs no
+    tree;
   - a command that runs wherever the caller put the process — no ``cwd``, no
     ``-C``, no ``cd``. The caller owns that choice, and in this repository the
     caller is a CI job or the pre-push hook, which runs every script it calls
@@ -384,6 +395,65 @@ def _python_sites(path: pathlib.Path, source: str) -> list[Site]:
             visit(child, local)
 
     visit(tree, frozenset())
+    return sites
+
+
+def _python_spelled_sites(path: pathlib.Path, source: str) -> list[Site]:
+    """The git commands a Python file spells out, whatever runs them.
+
+    A command the file writes down — `['git', 'config', key, value]` — is a
+    command the gate can read: a runner seam hides the CALL, not the command.
+    A script that hands its command to a helper of its own still says what
+    that command is, and the rule is about what the command does.
+
+    The tree the command reads is a different question, and a spelled-out
+    command does not answer it — the `cwd` of the call that runs it is not
+    part of the command. So these sites carry no tree, and the rule about
+    trees does not read them; the rule about config writes does.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+
+    sites: list[Site] = []
+
+    def handle(node: ast.expr, call: ast.Call | None) -> None:
+        """The command a list literal spells out, if it spells out a git one."""
+        if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+            return
+        first = node.elts[0]
+        if not (isinstance(first, ast.Constant) and first.value == 'git'):
+            return
+        tail = tuple(_words(source, list(node.elts))[1:])
+        subcommand, pointed = _split_command(list(tail))
+        if not subcommand:
+            return
+        # The line the command is reported on is the line of the CALL that
+        # runs it — a comment about a command sits above the call, not above
+        # the literal inside it.
+        line = call.lineno if call is not None else node.lineno
+        end = (call.end_lineno or call.lineno) if call is not None else (node.end_lineno or node.lineno)
+        sites.append(Site(path, line, subcommand, pointed, False, tail, end))
+
+    def visit(node: ast.AST, call: ast.Call | None) -> None:
+        if isinstance(node, ast.Call):
+            for argument in node.args:
+                if isinstance(argument, (ast.List, ast.Tuple)):
+                    handle(argument, node)
+                    for element in ast.iter_child_nodes(argument):
+                        visit(element, node)
+                else:
+                    visit(argument, node)
+            for keyword in node.keywords:
+                visit(keyword.value, node)
+            return
+        if isinstance(node, (ast.List, ast.Tuple)):
+            handle(node, call)
+        for child in ast.iter_child_nodes(node):
+            visit(child, call)
+
+    visit(tree, None)
     return sites
 
 
@@ -827,6 +897,13 @@ def scan_config_writes(root: pathlib.Path) -> tuple[list[str], list[Site]]:
             file_sites = _shell_sites(path, source)
         else:
             file_sites = _python_sites(path, source)
+            # A command the file spells out is a command this rule can read,
+            # even when a seam of the script's own is what runs it.
+            seen = {(site.lineno, site.words) for site in file_sites}
+            file_sites += [
+                site for site in _python_spelled_sites(path, source)
+                if (site.lineno, site.words) not in seen
+            ]
         relative = path.relative_to(root).as_posix()
         for site in file_sites:
             writes, key, safe = _config_write(site.words)

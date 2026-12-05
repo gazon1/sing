@@ -118,7 +118,7 @@ def main(argv: list[str]) -> int:
     if binary is None:
         message = (
             'ktlint is not installed — the formatting check did not run.\n'
-            'Install it: bash scripts/ci/setup-local-tools.sh '
+            'Install it: python3 scripts/ci/setup-local-tools.py '
             '(and put the venv on PATH).'
         )
         if args.require:

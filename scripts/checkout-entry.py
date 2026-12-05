@@ -3,7 +3,7 @@
 `./sg` and `./rm` are the two commands of the worktree loop, and both were the
 same accident waiting to happen: the console scripts on `PATH` belong to an
 editable install, and the install belongs to whichever checkout ran
-`pip install -e scripts/src/` — or `setup-local-tools.sh` — last. A gate run or
+`pip install -e scripts/src/` — or `setup-local-tools.py` — last. A gate run or
 a Maestro run that measures another tree is not a red run; it is a green run
 about somebody else's code, and the only symptom is that its findings make no
 sense.

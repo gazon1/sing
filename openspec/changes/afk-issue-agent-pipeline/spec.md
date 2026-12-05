@@ -87,7 +87,7 @@ the formats this repository owns, and the extension's reliance on them:
 | a review opens with `<!-- agent-review -->` and carries a verdict line | `scripts/ci/check-agent-review.py:137-238` |
 | `agent-reviewed` re-counts the review gate | `.github/PULL_REQUEST_TEMPLATE.md:38-39` |
 | a landed change carries a registry entry and a verdict file | `scripts/check-issue-registry.py:28-35`, `scripts/check-review-verdicts.py:19-29` |
-| a worktree needs `scripts/setup-worktree.sh` | `scripts/setup-worktree.sh:5-8` |
+| a worktree needs `scripts/setup-worktree.py` | `scripts/setup-worktree.py` |
 
 The operational isolation the plan wants is preserved regardless of which repository holds the
 code: the runner never runs in the main checkout, it works in a throwaway worktree, and it pushes
@@ -151,7 +151,7 @@ Facts, cited.
   `scripts/src/sgate/gatekit/verdicts.py:195-220`).
 - The worktree recipe is mandatory once per worktree and performs the `core.bare` repair, the
   per-worktree `core.hooksPath`, the `.env` copy, the per-checkout venv and the private Gradle
-  home (`scripts/setup-worktree.sh:5-8`, `:182-183`, `:268-333`, `:335`). `./gw` exports the
+  home (`scripts/setup-worktree.py`, , , ). `./gw` exports the
   private `GRADLE_USER_HOME` (`gw:84-85`).
 - `gh issue list` returns **30** results by default; `--search '-label:X'` excludes a label while
   `--search 'no:label:X'` returns zero results; there is no `--filter` flag.
@@ -181,7 +181,7 @@ Decisions, not facts.
    worktree, so that a human watching the tracker sees which issue is in flight, and so that a
    later run's selection skips it.
 4. **Isolation.** The runner works in a git worktree created from `origin/main` on a branch named
-   `agent/issue-<N>`, and runs this repository's `scripts/setup-worktree.sh` inside it before any
+   `agent/issue-<N>`, and runs this repository's `scripts/setup-worktree.py` inside it before any
    other command. The runner never modifies the main checkout.
 5. **The agent runs in the worktree, in a session the runner owns.** The runner creates the agent
    session with the worktree as its working directory and drives it through the session's own
@@ -395,7 +395,7 @@ distinction between **handled** and **unhandled** termination is the whole of th
   (`openspec/specs/change-review-integrity/spec.md:59-71`). The runner does not report CI status
   at all — it opens a pull request and stops — so it makes no such claim and changes nothing
   about REQ-2.
-- **The worktree recipe keeps its contract.** `scripts/setup-worktree.sh` is run, not
+- **The worktree recipe keeps its contract.** `scripts/setup-worktree.py` is run, not
   reimplemented, and the runner does not change what it does.
 - **The gate suite is untouched.** The runner is not a gate, is not registered in the gate
   registry, and changes no gate's behaviour.
@@ -419,7 +419,7 @@ distinction between **handled** and **unhandled** termination is the whole of th
       `Verification:` `runner.test.ts::test_claim_precedes_worktree_creation` —
       `npx vitest run test/runner.test.ts -t test_claim_precedes_worktree_creation`
 - [ ] **AC-04:** When the worktree is created, it must be created from `origin/main` on the branch
-      `agent/issue-<N>`, and `scripts/setup-worktree.sh` must have run in it before any other
+      `agent/issue-<N>`, and `scripts/setup-worktree.py` must have run in it before any other
       command executes there.
       `Verification:` `runner.test.ts::test_worktree_comes_from_origin_main_with_the_setup_script_run` —
       `npx vitest run test/runner.test.ts -t test_worktree_comes_from_origin_main_with_the_setup_script_run`
@@ -552,7 +552,7 @@ distinction between **handled** and **unhandled** termination is the whole of th
 - `scripts/ci/check-agent-review.py` — the gate the review comment must satisfy
 - `scripts/check-review-verdicts.py` — the verdict-file gate and the digest the runner records
 - `scripts/check-issue-registry.py` — the registry entry a landed change carries
-- `scripts/setup-worktree.sh` — the worktree recipe the runner runs
+- `scripts/setup-worktree.py` — the worktree recipe the runner runs
 - `scripts/prune-merged-branches.py` and `openspec/specs/branch-hygiene/spec.md` — the
   precedent: a standalone tool in `scripts/` with its own unit test and its own capability spec
 - `docs/architecture/tests.md` — where the script tests live and the single entry point

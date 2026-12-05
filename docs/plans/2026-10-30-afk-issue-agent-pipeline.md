@@ -28,7 +28,7 @@ four steps are already solved by things that are installed and running:
 |---|---|
 | Read issues from a repo | `gh issue list --label ready-for-agent` (the label exists and **76** open issues carry it) |
 | Run "my own agent harness" | the Pi **SDK** — `createAgentSession`, `prompt()`, `steer()`, `abort()`, typed events |
-| Create a worktree from `origin/main` | `git worktree add` + the repo's own `scripts/setup-worktree.sh` |
+| Create a worktree from `origin/main` | `git worktree add` + the repo's own `scripts/setup-worktree.py` |
 | Open a PR with a review that passes CI | `gh pr create` + the repo's `code-review-pr-workflow` skill |
 
 The draft's instinct was right about the language and about the framework, and
@@ -55,7 +55,7 @@ task format, and the review contract are already written and already
 maintained.** A pipeline that invents its own label and its own prompt format
 would be a second, drifting copy of them.
 
-**A worktree recipe exists.** `scripts/setup-worktree.sh` handles what a bare
+**A worktree recipe exists.** `scripts/setup-worktree.py` handles what a bare
 `git worktree add` does not in this repo: the `core.bare` repair, the
 per-worktree `core.hooksPath`, copying `.env` from the canonical checkout, and
 creating the per-worktree Python venv and Gradle home. It is documented as
@@ -127,7 +127,7 @@ this host: there is no `orca agent list` command to enumerate providers
 describes `--provider <agent>` as "Agent id such as codex, claude, or gemini" —
 `pi` is not an Orca provider at all. Second, `orca worktree create`
 makes its own checkout, and the bare-main-entry layout means a worktree it
-creates is not usable until `scripts/setup-worktree.sh` runs in it. Note that
+creates is not usable until `scripts/setup-worktree.py` runs in it. Note that
 the command *does* have hooks for exactly that: `--setup run|skip|inherit`
 ("Setup policy for repo-defined setup hooks") and `--run-hooks`. Whether either
 reaches **this** repository's setup script is not verified — it is the first
@@ -188,7 +188,7 @@ Every version and download count below was read from the npm registry on 2026-10
 | 6 | **The guard** (what must never be touched) | `@gotgenes/pi-permission-system` | v42.0.0 | 10 648 | the protected paths |
 | 7 | **Live lint and format feedback** | `pi-lens` | v4.4.7 | 26 609 | which checks the gates run |
 | 8 | **Cron, isolated runs, the run store** | `agents-cron` | v0.15.0 | 2 152 | the selection query |
-| 9 | **The worktree** | `@signalridge/pi-worktree` | v1.4.5 | 47 | the branch name, `setup-worktree.sh` |
+| 9 | **The worktree** | `@signalridge/pi-worktree` | v1.4.5 | 47 | the branch name, `setup-worktree.py` |
 | 10 | **The pull request and its checks** | `@narumitw/pi-github-pr` | v0.49.8 | 93 | the body, `Fixes #N`, the registry entry |
 | 11 | **The verdict as structured output** | `examples/extensions/structured-output.ts` | ships with Pi | — | the two verdict values |
 | 12 | **The commit** | `examples/extensions/auto-commit-on-exit.ts` | ships with Pi | — | the message convention |
@@ -299,7 +299,7 @@ down on both sides:
 | a review is a comment opening with `<!-- agent-review -->` and a verdict line | `scripts/ci/check-agent-review.py:137-238` |
 | `agent-reviewed` re-counts the review gate | `.github/PULL_REQUEST_TEMPLATE.md:38-39` |
 | a landed change carries a registry entry and a verdict file | `scripts/check-issue-registry.py:28-35`, `scripts/check-review-verdicts.py:19-29` |
-| a worktree needs `scripts/setup-worktree.sh` | `scripts/setup-worktree.sh:5-8` |
+| a worktree needs `scripts/setup-worktree.py` | `scripts/setup-worktree.py` |
 
 #### The package
 
@@ -454,11 +454,11 @@ behind.
 #### The work
 
 A worktree on `agent/issue-<N>` from the base commit — the mechanics come
-from `@signalridge/pi-worktree` — and then `scripts/setup-worktree.sh` run in
+from `@signalridge/pi-worktree` — and then `scripts/setup-worktree.py` run in
 it before any other command there, because that script does what a generic
 worktree extension cannot: the `core.bare` repair, the per-worktree
 `core.hooksPath`, the `.env` copy and the private Gradle home
-(`scripts/setup-worktree.sh:5-8,182-183,268-333`). The agent commits locally;
+(`scripts/setup-worktree.py`). The agent commits locally;
 the runner pushes, fast-forwarding the branch from the base to the agent's
 commits.
 

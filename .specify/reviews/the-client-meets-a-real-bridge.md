@@ -14,7 +14,7 @@ The change that puts the application's ACP client against a bridge that is not o
 - `shared/src/jvmMain/kotlin/com/singularity/todo/feature/ai/acp/AcpBridgeProbe.kt` — the
   probe: a `main` that spawns a real bridge, drives the real client, and copies the
   bridge's bytes underneath the protocol's reader.
-- `scripts/acp-bridge-probe.sh` and `:shared:acpBridgeProbe` — the way in, and the task
+- `scripts/acp-bridge-probe.py` and `:shared:acpBridgeProbe` — the way in, and the task
   that runs it.
 - `shared/src/jvmTest/kotlin/com/singularity/todo/feature/ai/acp/FakeAcpAgent.kt` — the
   fake, taught the bridge's shapes.

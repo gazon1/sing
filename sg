@@ -1,55 +1,125 @@
-#!/usr/bin/env bash
-#
-# ./sg — the gate suite of THIS checkout.
-#
-#   ./sg whereami
-#   ./sg gate-costs
-#   ./sg host-load
-#   ./sg checkout-state
-#
-# WHY
-#
-# `sgate` on PATH is an editable install, and the install belongs to whichever
-# checkout ran `setup-local-tools.sh` last. On this machine it pointed at
-# another clone for a whole afternoon: the gates ran against *that* tree, every
-# finding they produced was about a repository nobody was working on, and the
-# only symptom was that the findings made no sense.
-#
-# `scripts/checkout-entry.py` is where that is answered: it drops any editable
-# finder and puts this checkout's `scripts/src` first, through
-# `scripts/package-binding.py`. This wrapper says only which entry point it
-# serves — the gate CLI — and hands over to it.
-#
-# WHAT IT PROVES
-#
-#   ./sg whereami        # the checkout this sgate belongs to
-#
-# If that prints a path outside this repository, the wrapper is broken and the
-# gates are measuring somebody else's tree.
-set -euo pipefail
+#!/usr/bin/env python3
+"""sg — the gate suite of THIS checkout.
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export SGATE_CHECKOUT="$root"
+    ./sg whereami
+    ./sg gate-costs
+    ./sg host-load
+    ./sg checkout-state
 
-exec "${SGATE_PYTHON:-python3}" - "$@" <<'PYTHON'
+WHY
+
+`sgate` on PATH is an editable install, and the install belongs to whichever
+checkout ran `setup-local-tools.py` last. On this machine it pointed at
+another clone for a whole afternoon: the gates ran against *that* tree, every
+finding they produced was about a repository nobody was working on, and the
+only symptom was that the findings made no sense.
+
+`scripts/checkout-entry.py` is where that is answered: it drops any editable
+finder and puts this checkout's `scripts/src` first, through
+`scripts/package-binding.py`. This wrapper says only which entry point it
+serves — the gate CLI — and hands over to it.
+
+WHAT IT PROVES
+
+    ./sg whereami        # the checkout this sgate belongs to
+
+If that prints a path outside this repository, the wrapper is broken and the
+gates are measuring somebody else's tree.
+"""
+
+from __future__ import annotations
+
 import importlib.util
 import os
+import shutil
+import sys
+import types
 
-root = os.environ["SGATE_CHECKOUT"]
+#: The environment variable that names this checkout to the gate CLI.
+CHECKOUT_VARIABLE = "SGATE_CHECKOUT"
 
-# The runner is loaded by path for the same reason it loads the binding that
-# way: the packages may be the thing that is broken, so the thing that repairs
-# them cannot be imported from them. A loader cannot load itself, so these few
-# lines are the wrapper's own — everything else it needs is in that one file.
-spec = importlib.util.spec_from_file_location(
-    "checkout_entry", os.path.join(root, "scripts", "checkout-entry.py")
-)
-runner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(runner)
+#: The environment variable that chooses the interpreter this wrapper runs
+#: under. The shebang asks for `python3`; this asks for another one.
+PYTHON_VARIABLE = "SGATE_PYTHON"
 
-runner.bind(root)
+#: The runner this wrapper hands over to, relative to the checkout. It is
+#: loaded by path, never imported: the packages may be the thing that is
+#: broken, so the thing that repairs them cannot be imported from them.
+RUNNER = ("scripts", "checkout-entry.py")
 
-# The gate CLI answers "which checkout is this?" itself (`./sg whereami`), so
-# this wrapper offers no answer of its own and hands over unchecked.
-runner.run_entry_point("sgate", "sgate.cli")
-PYTHON
+
+def checkout_root() -> str:
+    """The checkout this wrapper lives in.
+
+    @return the directory that holds the wrapper, with the directory's own
+        symlinks resolved.
+    """
+    return os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
+
+
+def use_requested_interpreter(root: str) -> None:
+    """Re-exec under the interpreter the caller asked for.
+
+    The shebang picks `python3`. `SGATE_PYTHON` is the older way of asking
+    for a different one, and it still works: the wrapper hands itself over to
+    that interpreter before it does anything else. The variable is dropped
+    from the environment on the way, so the interpreter the caller asked for
+    runs the wrapper exactly once.
+
+    @param root the checkout this wrapper belongs to.
+    """
+    requested = os.environ.get(PYTHON_VARIABLE)
+    if not requested:
+        return
+    resolved = shutil.which(requested)
+    if resolved is None:
+        sys.stderr.write(f"{requested}: interpreter not found\n")
+        raise SystemExit(127)
+    if os.path.realpath(resolved) == os.path.realpath(sys.executable):
+        return
+    os.environ[CHECKOUT_VARIABLE] = root
+    os.environ.pop(PYTHON_VARIABLE, None)
+    os.execv(resolved, [resolved, os.path.abspath(__file__), *sys.argv[1:]])
+
+
+def load_runner(root: str) -> types.ModuleType:
+    """The runner of this checkout, loaded by path.
+
+    The runner is loaded by path for the same reason it loads the binding
+    that way: the packages may be the thing that is broken, so the thing that
+    repairs them cannot be imported from them. A loader cannot load itself,
+    so these few lines are the wrapper's own — everything else it needs is in
+    that one file.
+
+    @param root the checkout the entry point belongs to.
+    @return the loaded runner module.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "checkout_entry", os.path.join(root, *RUNNER)
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def main(argv: list[str]) -> int:
+    """Bind the checkout and hand over to the gate CLI.
+
+    @param argv the arguments, without the program name.
+    @return the exit code.
+    """
+    root = checkout_root()
+    os.environ[CHECKOUT_VARIABLE] = root
+    use_requested_interpreter(root)
+
+    runner = load_runner(root)
+    runner.bind(root)
+
+    # The gate CLI answers "which checkout is this?" itself (`./sg whereami`),
+    # so this wrapper offers no answer of its own and hands over unchecked.
+    runner.run_entry_point("sgate", "sgate.cli", arguments=argv)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

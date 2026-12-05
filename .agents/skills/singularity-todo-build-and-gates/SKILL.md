@@ -153,7 +153,7 @@ checkout it is (the `sgate` line; `FOREIGN` — not yours). Own venv per
 checkout:
 
 ```bash
-bash scripts/ci/setup-local-tools.sh
+python3 scripts/ci/setup-local-tools.py
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
 ```
 

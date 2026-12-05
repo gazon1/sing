@@ -1,5 +1,5 @@
 {
-  "purpose": "What a checkout of this repository must be able to do, and the values that say it. The gate (scripts/check-checkout-invariants.py) compares the live checkout against this declaration, and scripts/doctor.sh reads the same file to diagnose a checkout that has drifted. One declaration, two readers — a gate and a doctor that disagree are two policies.",
+  "purpose": "What a checkout of this repository must be able to do, and the values that say it. The gate (scripts/check-checkout-invariants.py) compares the live checkout against this declaration, and scripts/doctor.py reads the same file to diagnose a checkout that has drifted. One declaration, two readers — a gate and a doctor that disagree are two policies.",
 
   "bare": false,
   "hooks_path": ".githooks",

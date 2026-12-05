@@ -1637,7 +1637,7 @@ val exportToolSurface =
 //
 // It is a task and not a test because it needs a real `npx`, a real network and a
 // real bridge: a test that cannot run is a skipped test, and this repository does not
-// allow skipped tests. `scripts/acp-bridge-probe.sh` is the way in.
+// allow skipped tests. `scripts/acp-bridge-probe.py` is the way in.
 //
 // The task does not fail the build on a failed probe: the probe's verdict is its exit
 // code, and the script is what reports it. A task that failed the build would make

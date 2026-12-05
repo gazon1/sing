@@ -280,8 +280,8 @@ whether they agree with the protocol, because the protocol is written by somebod
 **The probe puts the two side by side.**
 
 ```bash
-scripts/acp-bridge-probe.sh                                   # the Claude bridge
-scripts/acp-bridge-probe.sh npx -y @agentclientprotocol/codex-acp
+scripts/acp-bridge-probe.py                                   # the Claude bridge
+scripts/acp-bridge-probe.py npx -y @agentclientprotocol/codex-acp
 ```
 
 It starts the bridge, drives **this application's own client** against it, and prints

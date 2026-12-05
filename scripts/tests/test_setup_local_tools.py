@@ -1,4 +1,4 @@
-"""Tests for `scripts/ci/setup-local-tools.sh` — the gate tooling comes from mise.
+"""Tests for `scripts/ci/setup-local-tools.py` — the gate tooling comes from mise.
 
 The script does not install the external binaries: mise does, from the pins in
 `mise.toml`. What the script does is make them reachable from the checkout's
@@ -27,22 +27,21 @@ import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'ci' / 'setup-local-tools.sh'
+SCRIPT = REPO_ROOT / 'scripts' / 'ci' / 'setup-local-tools.py'
 
 #: The binaries the script expects on PATH. mise installs them; the script
 #: only checks that they are there and links them into the venv.
 TOOLS = ('actionlint', 'shellcheck', 'yamllint', 'lychee', 'ktlint', 'rumdl')
 
 #: The PATH the script runs under: the stubs, and the system directories the
-#: shell needs (`#!/usr/bin/env bash`, `env` itself). The developer's own PATH
-#: is deliberately not inherited — mise's shims live there, and a test that
-#: finds the real `lychee` cannot see what the script would see on a machine
-#: that has not installed it.
+#: interpreter needs. The developer's own PATH is deliberately not inherited —
+#: mise's shims live there, and a test that finds the real `lychee` cannot
+#: see what the script would see on a machine that has not installed it.
 SYSTEM_PATH = '/usr/bin:/bin'
 
 #: The stand-in for uv. It does what the script needs of it and nothing more:
 #: make the venv (with a bin/ inside it) and accept the editable install.
-STUB_UV = """#!/usr/bin/env bash
+STUB_UV = '''#!/usr/bin/env bash
 set -euo pipefail
 command="${1:-}"
 shift || true
@@ -54,7 +53,7 @@ case "$command" in
     :
     ;;
 esac
-"""
+'''
 
 
 class SetupLocalToolsTest(unittest.TestCase):
@@ -76,12 +75,31 @@ class SetupLocalToolsTest(unittest.TestCase):
         stub.write_text(body, encoding='utf-8')
         stub.chmod(0o755)
 
-    def _run(self, *, without: str | None = None) -> subprocess.CompletedProcess:
+    def _make_venv(self, path: pathlib.Path, origin: str | None) -> pathlib.Path:
+        """Make a venv directory, and the python that answers the origin probe.
+
+        @param path: the venv directory to make.
+        @param origin: the package directory the venv's python claims to hold
+            the gate CLI from — None for a venv that holds no gate CLI at all.
+        @return: the venv directory.
+        """
+        (path / 'bin').mkdir(parents=True, exist_ok=True)
+        if origin is None:
+            return path
+        python = path / 'bin' / 'python'
+        python.write_text(
+            f'#!/usr/bin/env bash\necho "{origin}"\n', encoding='utf-8'
+        )
+        python.chmod(0o755)
+        return path
+
+    def _run(self, *, without: str | None = None, venv: pathlib.Path | None = None) \
+            -> subprocess.CompletedProcess:
         if without is None:
             path = f"{self.stubs}:{SYSTEM_PATH}"
         else:
             # A PATH without one of the tools: the file is still there, the
-            # shell just cannot find it. The other tools and uv stay
+            # interpreter just cannot find it. The other tools and uv stay
             # reachable, so the failure is about the missing tool and nothing
             # else.
             hidden = self.tmp / 'hidden'
@@ -94,8 +112,10 @@ class SetupLocalToolsTest(unittest.TestCase):
         env = dict(os.environ)
         env['HOME'] = str(self.home)
         env['PATH'] = path
+        if venv is not None:
+            env['SINGULARITY_TOOLS_VENV'] = str(venv)
         return subprocess.run(
-            ['bash', str(SCRIPT)],
+            ['python3', str(SCRIPT)],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
@@ -128,6 +148,42 @@ class SetupLocalToolsTest(unittest.TestCase):
                     os.path.realpath(self.stubs / tool),
                     f'{tool} in the venv is not the tool on PATH',
                 )
+
+    def test_a_venv_the_script_cannot_prove_is_its_own_is_never_cleared(self):
+        """An environment that says nothing about its owner is not destroyed.
+
+        `uv venv --clear` wipes the directory, so a venv the developer named
+        in SINGULARITY_TOOLS_VENV and that holds no gate CLI of this checkout
+        would be taken away by a script that merely guessed. Nothing about
+        such an environment is this checkout's, so the script refuses it.
+        """
+        venv = self._make_venv(self.tmp / 'someone-elses-venv', None)
+        keeper = venv / 'precious.txt'
+        keeper.write_text('not yours to delete\n', encoding='utf-8')
+        result = self._run(venv=venv)
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertTrue(keeper.exists(), 'the venv was cleared')
+        self.assertIn('refusing to clear', result.stderr)
+
+    def test_a_venv_that_serves_another_checkout_is_refused(self):
+        """The gate CLI inside it belongs to another checkout."""
+        venv = self._make_venv(
+            self.tmp / 'other-venv', '/somewhere/else/scripts/src/sgate'
+        )
+        result = self._run(venv=venv)
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn('another checkout', result.stderr)
+
+    def test_a_venv_of_this_checkout_is_taken_over(self):
+        """The venv this checkout made is this checkout's to clear."""
+        venv = self._make_venv(
+            self.tmp / 'own-venv', str(REPO_ROOT / 'scripts' / 'src' / 'sgate')
+        )
+        result = self._run(venv=venv)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.assertTrue((venv / 'bin' / tool).is_symlink())
 
     def test_the_linked_tool_is_the_one_that_runs(self):
         """The link is not decoration: the tool behind it is the shared copy."""

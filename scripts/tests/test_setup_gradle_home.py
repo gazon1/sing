@@ -1,4 +1,4 @@
-"""Tests for `scripts/setup-gradle-home.sh` — the worktree's private Gradle home.
+"""Tests for `scripts/setup-gradle-home.py` — the worktree's private Gradle home.
 
 The script builds a per-worktree `GRADLE_USER_HOME` and links back into the
 real `~/.gradle` for everything that is safe to share. The split exists because
@@ -14,7 +14,7 @@ The script has no test until now: it was verified by hand in a sandbox. The
 properties pinned here are the ones a rewrite would break first:
 
   - the private home is created and its path is printed on stdout, so
-    `GRADLE_USER_HOME="$(scripts/setup-gradle-home.sh)"` keeps working;
+    `GRADLE_USER_HOME="$(scripts/setup-gradle-home.py)"` keeps working;
   - `wrapper`, `jdks` and the shared entries of `caches/` are links, not copies;
   - `cc-keystore` is a real local directory, never a link, even when the shared
     home carries one;
@@ -33,21 +33,32 @@ The repository's own `.gradle-user-home` is never the subject of a run; one
 test says so explicitly.
 """
 
+from __future__ import annotations
+
+import importlib.util
+import io
 import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / 'scripts' / 'setup-gradle-home.sh'
+SCRIPTS = REPO_ROOT / 'scripts'
+SCRIPT = SCRIPTS / 'setup-gradle-home.py'
 
 #: The private home the script builds inside its own tree.
 PRIVATE_DIR_NAME = '.gradle-user-home'
 
 #: A Gradle version directory, as the script names it.
 VERSION = '8.14'
+
+_spec = importlib.util.spec_from_file_location('setup_gradle_home', SCRIPT)
+assert _spec is not None and _spec.loader is not None
+setup_gradle_home = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(setup_gradle_home)
 
 
 def tree_snapshot(root: pathlib.Path) -> dict[str, tuple[str, str | None]]:
@@ -143,7 +154,7 @@ class SetupGradleHomeTest(unittest.TestCase):
         # `.gradle-user-home` is then out of reach.
         self.root = self.tmp / 'worktree'
         (self.root / 'scripts').mkdir(parents=True)
-        self.script = self.root / 'scripts' / 'setup-gradle-home.sh'
+        self.script = self.root / 'scripts' / 'setup-gradle-home.py'
         self.script.write_text(SCRIPT.read_text(encoding='utf-8'), encoding='utf-8')
         self.script.chmod(0o755)
 
@@ -159,13 +170,26 @@ class SetupGradleHomeTest(unittest.TestCase):
         env = dict(os.environ)
         env['HOME'] = str(home if home is not None else self.home)
         return subprocess.run(
-            ['bash', str(self.script)],
+            [sys.executable, str(self.script)],
             cwd=str(self.root),
             capture_output=True,
             text=True,
             env=env,
             check=False,
         )
+
+    def _build(self, *, home: pathlib.Path | None = None) -> tuple[str, str]:
+        """Build the layout in-process and return what it printed.
+
+        The module is driven directly here: the logic takes the private home
+        and the shared home as arguments, so no Gradle, no network and no
+        second process are needed to exercise it.
+        """
+        out = io.StringIO()
+        err = io.StringIO()
+        shared = (home if home is not None else self.home) / '.gradle'
+        setup_gradle_home.build_private_home(self.private, shared, out, err)
+        return out.getvalue(), err.getvalue()
 
     def _make_shared(self, relative: str) -> pathlib.Path:
         """Create a directory in the shared home and return it."""
@@ -195,9 +219,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         self._make_shared('caches/modules-2')
         self._make_shared(f'caches/{VERSION}/jars')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertTrue(self.private.is_dir(), 'the private home was not created')
 
         self._assert_links_to(self.private / 'wrapper', self.shared / 'wrapper')
@@ -214,7 +237,7 @@ class SetupGradleHomeTest(unittest.TestCase):
         self.assertFalse(keystore.is_symlink(), 'the keystore is a link — it must be private')
 
     def test_the_private_home_path_is_printed_on_stdout(self):
-        """`GRADLE_USER_HOME="$(scripts/setup-gradle-home.sh)"` must keep working."""
+        """`GRADLE_USER_HOME="$(scripts/setup-gradle-home.py)"` must keep working."""
         result = self._run()
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -234,13 +257,11 @@ class SetupGradleHomeTest(unittest.TestCase):
         self._make_shared('caches/modules-2')
         self._make_shared(f'caches/{VERSION}/jars')
 
-        first = self._run()
-        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+        self._build()
         before = tree_snapshot(self.private)
 
-        second = self._run()
+        self._build()
 
-        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
         self.assertEqual(before, tree_snapshot(self.private))
 
     # ── what is already at a link position ─────────────────────────────────
@@ -252,9 +273,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         (self.private / 'caches').mkdir(parents=True)
         (self.private / 'caches/modules-2').symlink_to(stale)
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self._assert_links_to(self.private / 'caches/modules-2', self.shared / 'caches/modules-2')
 
     def test_a_real_directory_at_a_link_position_is_kept_and_reported(self):
@@ -264,12 +284,11 @@ class SetupGradleHomeTest(unittest.TestCase):
         local_wrapper.mkdir(parents=True)
         self._write(local_wrapper / 'mine.txt', 'mine\n')
 
-        result = self._run()
+        _, err = self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(local_wrapper.is_symlink(), 'the local directory was replaced by a link')
         self.assertEqual('mine\n', (local_wrapper / 'mine.txt').read_text(encoding='utf-8'))
-        self.assertIn('left 1 existing entries alone', result.stderr)
+        self.assertIn('left 1 existing entries alone', err)
 
     def test_a_broken_link_at_a_link_position_is_replaced_by_a_working_one(self):
         """A dangling link is still a link: it is replaced, not kept."""
@@ -277,9 +296,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         self.private.mkdir(parents=True)
         (self.private / 'wrapper').symlink_to(self.tmp / 'gone')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         link = self.private / 'wrapper'
         self.assertTrue(link.is_symlink(), 'the broken link was not replaced by a link')
         self.assertTrue(link.exists(), 'the link still points at nothing')
@@ -293,9 +311,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         self.private.mkdir(parents=True)
         (self.private / 'caches').symlink_to(self.shared / 'caches')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         local_caches = self.private / 'caches'
         self.assertFalse(local_caches.is_symlink(), 'the old link to caches/ was kept')
         self.assertTrue(local_caches.is_dir(), 'the local caches/ directory was not created')
@@ -312,9 +329,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         (self.private / 'caches').mkdir(parents=True)
         (self.private / 'caches' / VERSION).symlink_to(self.shared / f'caches/{VERSION}')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         local_version = self.private / 'caches' / VERSION
         self.assertFalse(
             local_version.is_symlink(),
@@ -340,9 +356,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         self.private.mkdir(parents=True)
         (self.private / 'caches').symlink_to(self.shared / 'caches')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         local_caches = self.private / 'caches'
         self.assertFalse(local_caches.is_symlink(), 'the old link to caches/ was kept')
         self.assertTrue(local_caches.is_dir(), 'the local caches/ directory was not created')
@@ -356,9 +371,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         (self.private / 'caches').mkdir(parents=True)
         (self.private / 'caches' / VERSION).symlink_to(self.shared / f'caches/{VERSION}')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         local_caches = self.private / 'caches'
         self.assertEqual(
             [],
@@ -374,9 +388,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         local_version = self.private / 'caches' / '9.0'
         self._write(local_version / 'gradle-tools/keep.txt', 'keep\n')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         shared_version = self.shared / 'caches/9.0'
         self.assertTrue(shared_version.is_dir(), 'the shared home did not gain the version')
         self.assertEqual(
@@ -393,9 +406,8 @@ class SetupGradleHomeTest(unittest.TestCase):
         self._make_shared(f'caches/{VERSION}/cc-keystore')
         self._write(self.shared / f'caches/{VERSION}/cc-keystore/stale.bin', 'stale\n')
 
-        result = self._run()
+        self._build()
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         keystore = self.private / 'caches' / VERSION / 'cc-keystore'
         self.assertTrue(keystore.is_dir(), 'the keystore directory is missing')
         self.assertFalse(keystore.is_symlink(), 'the keystore is a link — it must be private')
@@ -409,15 +421,13 @@ class SetupGradleHomeTest(unittest.TestCase):
         """The keystore is the state Gradle locks: the script must not disturb it."""
         self._make_shared(f'caches/{VERSION}')
 
-        first = self._run()
-        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+        self._build()
 
         keystore = self.private / 'caches' / VERSION / 'cc-keystore'
         self._write(keystore / 'keystore.bin', 'secret\n')
 
-        second = self._run()
+        self._build()
 
-        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
         self.assertTrue(keystore.is_dir(), 'the keystore directory is gone')
         self.assertFalse(keystore.is_symlink(), 'the keystore is a link — it must be private')
         self.assertEqual(
@@ -425,6 +435,28 @@ class SetupGradleHomeTest(unittest.TestCase):
             (keystore / 'keystore.bin').read_text(encoding='utf-8'),
             'the keystore content did not survive the second run',
         )
+
+    # ── the refusal path ───────────────────────────────────────────────────
+
+    def test_a_version_the_shared_home_cannot_take_stays_local_and_is_reported(self):
+        """A shared entry in the way of the version directory is a refusal."""
+        self._make_shared('caches')
+        self._write(self.shared / 'caches/9.0', 'in the way\n')
+
+        _, err = self._build()
+
+        self.assertIn('the shared home has no 9.0 and cannot be given one', err)
+        self.assertTrue((self.private / 'caches/9.0').is_dir(), 'the local version is missing')
+
+    def test_a_private_home_that_cannot_be_created_is_a_failure(self):
+        """The path of the private home is taken by something else."""
+        self.private.write_text('in the way\n', encoding='utf-8')
+
+        result = self._run()
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn('setup-gradle-home: ', result.stderr)
+        self.assertEqual('', result.stdout)
 
     # ── across a filesystem boundary ───────────────────────────────────────
 
@@ -443,10 +475,9 @@ class SetupGradleHomeTest(unittest.TestCase):
         local_version = self.private / 'caches' / '9.0'
         self._write(local_version / 'gradle-tools/keep.txt', 'keep\n')
 
-        result = self._run(home=home)
+        _, err = self._build(home=home)
 
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertIn('another filesystem', result.stderr)
+        self.assertIn('another filesystem', err)
         local_child = local_version / 'gradle-tools'
         self.assertTrue(local_child.is_dir(), 'the local content is gone')
         self.assertFalse(local_child.is_symlink(), 'the local content was linked away')
@@ -472,7 +503,7 @@ class SetupGradleHomeTest(unittest.TestCase):
         env['HOME'] = str(self.home)
         processes = [
             subprocess.Popen(
-                ['bash', str(self.script)],
+                [sys.executable, str(self.script)],
                 cwd=str(self.root),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

@@ -389,11 +389,13 @@ jobs:
               src=(desktopApp/build/compose/binaries/main/deb/*.deb)
               image=ubuntu:24.04
               install='apt-get update -qq; apt-get install -y --no-install-recommends ./app.deb'
+              bootstrap='apt-get update -qq && apt-get install -y --no-install-recommends python3'
               ;;
             rpm)
               src=(desktopApp/build/compose/binaries/main/rpm/*.rpm)
               image=fedora:41
               install='dnf install -y ./app.rpm'
+              bootstrap='dnf install -y python3'
               ;;
           esac
           if (( ! ${#src[@]} )); then
@@ -405,10 +407,17 @@ jobs:
           # The checkout is not mounted into the container — only the package and the
           # one script that reads it. Mounting the workspace would let the install see
           # a Gradle tree and measure the runner instead of the package.
+          #
+          # The script that reads it is Python, and neither image carries a Python:
+          # ubuntu:24.04 and fedora:41 are package-manager images with no interpreter
+          # in them. So the container installs python3 first — in the same `docker run`,
+          # before the smoke script starts — and then execs it. The install of python3
+          # is the image's own package manager and cannot touch the package under test,
+          # which is not installed until the script runs.
           docker run --rm -v /tmp/smoke:/w -v "$GITHUB_WORKSPACE/scripts/release:/s:ro" -w /w \
             -e INSTALL_CMD="$install" -e PKG_FORMAT="$FMT" -e EXPECT_VERSION="$VERSION" \
             -e PACKAGE="/w/app.$FMT" \
-            "$image" bash /s/install-and-smoke.sh
+            "$image" bash -c "$bootstrap && exec python3 /s/install-and-smoke.py"
 
       - uses: actions/upload-artifact@v7
         with:

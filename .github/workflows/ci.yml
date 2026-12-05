@@ -592,7 +592,7 @@ jobs:
       # already-fixed tree. See
       # docs/decisions/2026-10-17-detekt-auto-fix-ci-commit.md.
       - name: Detekt auto-correct (commit + push)
-        run: bash scripts/ci/detekt-auto-fix.sh "detekt" "${{ github.run_id }}"
+        run: python3 scripts/ci/detekt-auto-fix.py "detekt" "${{ github.run_id }}"
 
       # The formatting check, after the correction: a tree that detekt rewrote
       # is a tree nobody has formatted yet. Blocking — a soft step here would

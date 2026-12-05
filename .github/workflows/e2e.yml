@@ -284,7 +284,7 @@ jobs:
             ${{ needs.setup-avd.outputs.cache_key_prefix }}
 
       # What the cache carried, and whether it carried anything at all. The
-      # payload sizes are printed by scripts/ci/provision-avd.sh further down,
+      # payload sizes are printed by scripts/ci/provision-avd.py further down,
       # which reports the same two paths the producer caches; this line ties
       # those sizes to the restore, so a diff between two runs shows a cache
       # that grew. The producer's own log carries the same report, because the
@@ -357,7 +357,7 @@ jobs:
           DEVICE: ${{ needs.setup-avd.outputs.device }}
           SDK_ROOT: ${{ needs.setup-avd.outputs.sdk_root }}
           ANDROID_AVD_HOME: ${{ needs.setup-avd.outputs.android_avd_home }}
-        run: bash scripts/ci/provision-avd.sh
+        run: python3 scripts/ci/provision-avd.py
 
       # The whole lifecycle (boot + APK install + Maestro run) lives in
       # run_maestro_e2e.py so the emulator stays up for the full duration.

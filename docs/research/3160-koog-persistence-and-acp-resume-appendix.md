@@ -67,7 +67,7 @@ The facts that decide the question:
   `npm pack @agentclientprotocol/claude-agent-acp@0.112.0 @agentclientprotocol/codex-acp@2.12.0`,
   then `grep -n "async loadSession" claude/package/dist/v1/acp-agent.js` (→ `:879`) and
   `grep -n "session/load" codex/package/dist/index.js` (→ `:5444`).
-- A live handshake against a real bridge: `scripts/acp-bridge-probe.sh npx -y @agentclientprotocol/claude-agent-acp`
+- A live handshake against a real bridge: `scripts/acp-bridge-probe.py npx -y @agentclientprotocol/claude-agent-acp`
   (the probe prints the `initialize` frame, capabilities included; on 2026-11-25 it then failed with
   `$.status` — see the note).
 - The SDK/bridge shape mismatch:

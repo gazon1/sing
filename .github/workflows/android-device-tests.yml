@@ -250,7 +250,7 @@ jobs:
           DEVICE: ${{ needs.setup-avd.outputs.device }}
           SDK_ROOT: ${{ needs.setup-avd.outputs.sdk_root }}
           ANDROID_AVD_HOME: ${{ needs.setup-avd.outputs.android_avd_home }}
-        run: bash scripts/ci/provision-avd.sh
+        run: python3 scripts/ci/provision-avd.py
 
       # loguru, pydantic and click — the emulator module's own dependencies. The
       # same action the static job uses, with the two linters it installs turned

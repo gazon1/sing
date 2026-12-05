@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-scheduled-maintenance
-description: Runtime measurement and periodic health checks for the Singularity Todo desktop (JVM) app. Use when memory grows over a session, when startup feels slow, when a change might have made the UI janky, or as a periodic check before a release. Wraps scripts/ram-bench.sh and says what the numbers mean.
+description: Runtime measurement and periodic health checks for the Singularity Todo desktop (JVM) app. Use when memory grows over a session, when startup feels slow, when a change might have made the UI janky, or as a periodic check before a release. Wraps scripts/ram-bench.py and says what the numbers mean.
 ---
 
 # Scheduled maintenance (runtime)
@@ -23,8 +23,8 @@ session, and startup cost as the DI graph grows.
 ```bash
 # Launch the desktop app first, then:
 ./gradlew :desktopApp:run &          # or the already-running process
-./scripts/ram-bench.sh               # finds the pid via pgrep
-./scripts/ram-bench.sh <pid>         # explicit pid when there are several
+./scripts/ram-bench.py               # finds the pid via pgrep
+./scripts/ram-bench.py <pid>         # explicit pid when there are several
 ```
 
 Four numbers matter, and they mean different things:

@@ -35,7 +35,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 PRODUCER = WORKFLOWS / "_setup-avd.yml"
 CONSUMERS = (WORKFLOWS / "e2e.yml", WORKFLOWS / "android-device-tests.yml")
-PROVISIONER = ROOT / "scripts" / "ci" / "provision-avd.sh"
+PROVISIONER = ROOT / "scripts" / "ci" / "provision-avd.py"
 
 
 def _load(path: pathlib.Path) -> dict:
@@ -259,13 +259,13 @@ class ProvisioningIsAvailableTest(unittest.TestCase):
         self.assertTrue(PROVISIONER.is_file())
         self.assertTrue(
             os.access(PROVISIONER, os.X_OK),
-            "scripts/ci/provision-avd.sh must be executable — the workflows call it directly",
+            "scripts/ci/provision-avd.py must be executable — the workflows call it directly",
         )
 
     def test_producer_and_consumers_all_run_the_same_script(self):
         for path in (PRODUCER, *CONSUMERS):
             with self.subTest(path=path.name):
-                self.assertIn("scripts/ci/provision-avd.sh", path.read_text())
+                self.assertIn("scripts/ci/provision-avd.py", path.read_text())
 
 
 class AvdNameReachesTheEmulatorTest(unittest.TestCase):

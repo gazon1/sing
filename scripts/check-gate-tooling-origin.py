@@ -120,7 +120,7 @@ def cli(quiet: bool) -> None:
     click.echo("Give this checkout its own venv (the gate CLI is an editable install of")
     click.echo("scripts/src/, so a venv made elsewhere measures that other checkout):")
     click.echo("")
-    click.echo("    bash scripts/ci/setup-local-tools.sh")
+    click.echo("    python3 scripts/ci/setup-local-tools.py")
     click.echo(f'    export PATH="{venv}/bin:$PATH"')
     click.echo("")
     click.echo("The installer names the venv after this checkout and refuses to take over a")

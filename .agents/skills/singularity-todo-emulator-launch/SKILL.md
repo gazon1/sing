@@ -46,7 +46,7 @@ into the gate tooling venv of the checkout that installed them —
 export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
 ```
 
-`bash scripts/ci/setup-local-tools.sh` creates the venv. The command is not on
+`python3 scripts/ci/setup-local-tools.py` creates the venv. The command is not on
 PATH by default, and a checkout with no venv of its own has no
 `ensure-emulator` at all — which is the right way round: the command belongs to
 the tree it came from.

@@ -1,63 +1,232 @@
-#!/usr/bin/env bash
-#
-# singularity-adr — запустить ADR-CLI в текущем checkout.
-#
-# Зачем обёртка, а не симлинк на один готовый бинарь:
-#
-#  * Воркtree'ев много, и у каждого свой `adr-cli/build/`. Симлинк на чужой
-#    воркtree указывал бы на сборку того воркtree'а — а он может быть
-#    переключён на другую ветку или снесён `gradle clean`.
-#  * ADR-CLI находит корпус по текущему каталогу, а не по своему расположению.
-#    Значит бинарь должен соответствовать тому checkout, из которого вызвали.
-#
-# Почему пересборка условная, а не на каждый вызов:
-#
-# Безусловный `:adr-cli:installDist` инкрементален, но всё равно стоит ~600 мс —
-# это утраивает время команды, которая сама работает 250 мс. При этом выигрыш
-# не в том, что бинарь всегда свежий, а в том, что его не нужно обновлять
-# руками: забытый `installDist` даёт CLI, который тихо отвечает по старым
-# правилам, и это хуже, чем полсекунды.
-#
-# Поэтому сравниваются mtime. `:adr-cli` зависит только от `:adr-core`,
-# `:core-base` и каталога версий — этого списка достаточно, чтобы поймать любую
-# правку, способную изменить поведение. Всё, что не попало в пересборку, попадёт
-# при следующем вызове: список покрывает ровно дерево зависимостей модуля.
-set -euo pipefail
+#!/usr/bin/env python3
+"""singularity-adr — запустить ADR-CLI в текущем checkout.
 
-root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
-  echo "singularity-adr: не внутри git-репозитория — запускайте из воркtree" >&2
-  exit 2
-}
+Зачем обёртка, а не симлинк на один готовый бинарь:
 
-dist="$root/adr-cli/build/install/singularity-adr/bin/singularity-adr"
+  * Воркtree'ев много, и у каждого свой `adr-cli/build/`. Симлинк на чужой
+    воркtree указывал бы на сборку того воркtree'а — а он может быть
+    переключён на другую ветку или снесён `gradle clean`.
+  * ADR-CLI находит корпус по текущему каталогу, а не по своему расположению.
+    Значит бинарь должен соответствовать тому checkout, из которого вызвали.
 
-# Ищем первый файл новее бинаря. Список — дерево зависимостей `:adr-cli`.
-needs_build=0
-if [[ ! -x "$dist" ]]; then
-  needs_build=1
-else
-  # Отдельные файлы проверяем по имени, а не по расширению: `libs.versions.toml`
-  # не совпал бы ни с `*.kt`, ни с `*.kts`, и смена версии зависимости прошла
-  # бы незамеченной.
-  for f in "$root/adr-cli/build.gradle.kts" "$root/gradle/libs.versions.toml"; do
-    if [[ "$f" -nt "$dist" ]]; then needs_build=1; break; fi
-  done
-fi
+Почему пересборка условная, а не на каждый вызов:
 
-if ((needs_build == 0)) && [[ -x "$dist" ]]; then
-  newer="$(find "$root/adr-cli/src" "$root/adr-core/src" "$root/core-base/src" \
-               -type f \( -name '*.kt' -o -name '*.kts' \) -newer "$dist" \
-               -print -quit 2>/dev/null || true)"
-  [[ -n "$newer" ]] && needs_build=1
-fi
+Безусловный `:adr-cli:installDist` инкрементален, но всё равно стоит ~600 мс —
+это утраивает время команды, которая сама работает 250 мс. При этом выигрыш
+не в том, что бинарь всегда свежий, а в том, что его не нужно обновлять
+руками: забытый `installDist` даёт CLI, который тихо отвечает по старым
+правилам, и это хуже, чем полсекунды.
 
-if ((needs_build)); then
-  "$root/gradlew" -p "$root" :adr-cli:installDist --quiet >&2
-  # Gradle не переписывает лаунчер-скрипт, если тот не изменился, — значит его
-  # mtime остаётся старше правки, которая вызвала сборку. Без этой метки
-  # следующий вызов увидит «источник новее бинаря» и пересоберётся снова, то
-  # есть всегда. Метка ставится только после успешной сборки.
-  touch "$dist"
-fi
+Поэтому сравниваются mtime. `:adr-cli` зависит только от `:adr-core`,
+`:core-base` и каталога версий — этого списка достаточно, чтобы поймать любую
+правку, способную изменить поведение. Всё, что не попало в пересборку, попадёт
+при следующем вызове: список покрывает ровно дерево зависимостей модуля.
 
-exec "$dist" "$@"
+Что изменилось при переносе на Python:
+решение о пересборке вынесено в чистую функцию `decide_staleness()` — её
+проверяют без Gradle, без бинаря и без сети. Сборка, метка на бинаре и запуск
+ADR-CLI остались прежними; отличается только то, что бинарь запускается
+дочерним процессом, а не через `exec` — код возврата тот же.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import pathlib
+import subprocess
+import sys
+from collections.abc import Sequence
+
+#: Путь к бинарю дистрибутива относительно корня репозитория.
+DIST_RELATIVE = pathlib.PurePosixPath(
+    'adr-cli/build/install/singularity-adr/bin/singularity-adr',
+)
+
+#: Каталоги исходников — дерево зависимостей модуля `:adr-cli`.
+SOURCE_DIRS = ('adr-cli/src', 'adr-core/src', 'core-base/src')
+
+#: Файлы сборки, изменение которых инвалидирует дистрибутив.
+BUILD_FILES = ('adr-cli/build.gradle.kts', 'gradle/libs.versions.toml')
+
+#: Расширения исходников, по которым судят о свежести бинаря.
+SOURCE_SUFFIXES = ('.kt', '.kts')
+
+
+@dataclasses.dataclass(frozen=True)
+class Staleness:
+    """Решение о пересборке.
+
+    @param needs_build нужно ли пересобирать дистрибутив.
+    @param reason почему: `dist-unusable`, `build-file-newer`, `source-newer`
+        или `fresh`.
+    """
+
+    needs_build: bool
+    reason: str
+
+
+def decide_staleness(
+    dist_mtime: float | None,
+    build_file_mtimes: Sequence[float | None],
+    source_mtime: float | None,
+) -> Staleness:
+    """Решение о пересборке — чистая функция, Gradle не нужен.
+
+    @param dist_mtime время изменения бинаря; None, если бинаря нет или он не
+        запускаем.
+    @param build_file_mtimes времена изменения файлов сборки.
+    @param source_mtime время изменения самого свежего исходника дерева
+        зависимостей.
+    @return решение: нужно ли пересобирать и почему.
+    """
+    if dist_mtime is None:
+        return Staleness(True, 'dist-unusable')
+    for mtime in build_file_mtimes:
+        if mtime is not None and mtime > dist_mtime:
+            return Staleness(True, 'build-file-newer')
+    if source_mtime is not None and source_mtime > dist_mtime:
+        return Staleness(True, 'source-newer')
+    return Staleness(False, 'fresh')
+
+
+def mtime(path: pathlib.Path) -> float | None:
+    """Время изменения файла.
+
+    @param path путь к файлу.
+    @return время изменения в секундах, или None, если файла нет.
+    """
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def dist_mtime(dist: pathlib.Path) -> float | None:
+    """Время изменения бинаря, если он пригоден для запуска.
+
+    @param dist путь к бинарю.
+    @return время изменения, или None, если бинаря нет или он не запускаем.
+    """
+    if not dist.is_file() or not os.access(dist, os.X_OK):
+        return None
+    return mtime(dist)
+
+
+def build_file_mtimes(root: pathlib.Path) -> list[float | None]:
+    """Времена изменения файлов сборки.
+
+    @param root корень репозитория.
+    @return времена в порядке `BUILD_FILES`; None для отсутствующего файла.
+    """
+    return [mtime(root / relative) for relative in BUILD_FILES]
+
+
+def newest_source_mtime(root: pathlib.Path) -> float | None:
+    """Время изменения самого свежего исходника дерева зависимостей.
+
+    @param root корень репозитория.
+    @return время изменения, или None, если исходников нет.
+    """
+    newest: float | None = None
+    for relative in SOURCE_DIRS:
+        directory = root / relative
+        if not directory.is_dir():
+            continue
+        for path in directory.rglob('*'):
+            if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
+                continue
+            stamp = mtime(path)
+            if stamp is not None and (newest is None or stamp > newest):
+                newest = stamp
+    return newest
+
+
+def repo_root() -> pathlib.Path | None:
+    """Корень репозитория, из которого вызвали.
+
+    @return путь к корню, или None, если вызвали не из git-репозитория.
+    """
+    result = subprocess.run(
+        ['git', 'rev-parse', '--show-toplevel'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    toplevel = result.stdout.strip()
+    return pathlib.Path(toplevel) if toplevel else None
+
+
+def rebuild(root: pathlib.Path) -> int:
+    """Пересобрать дистрибутив.
+
+    Вывод Gradle уходит в stderr: stdout принадлежит ADR-CLI, и его вывод
+    не должен смешиваться с выводом сборки.
+
+    @param root корень репозитория.
+    @return код возврата Gradle; 0 — сборка удалась.
+    """
+    gradlew = root / 'gradlew'
+    if not gradlew.is_file():
+        print(f'singularity-adr: {gradlew} не найден.', file=sys.stderr)
+        return 127
+    result = subprocess.run(
+        [str(gradlew), '-p', str(root), ':adr-cli:installDist', '--quiet'],
+        stdout=sys.stderr,
+        stderr=sys.stderr,
+        check=False,
+    )
+    return result.returncode
+
+
+def run_dist(dist: pathlib.Path, args: Sequence[str]) -> int:
+    """Запустить бинарь дистрибутива.
+
+    @param dist путь к бинарю.
+    @param args аргументы, которые получает ADR-CLI.
+    @return код возврата бинаря.
+    """
+    try:
+        result = subprocess.run([str(dist), *args], check=False)
+    except OSError as failure:
+        print(f'singularity-adr: не удалось запустить {dist}: {failure}', file=sys.stderr)
+        return 126
+    return result.returncode
+
+
+def main(argv: Sequence[str]) -> int:
+    """Запустить ADR-CLI.
+
+    @param argv аргументы, которые получает ADR-CLI.
+    @return код возврата ADR-CLI; 2 — вызов не из git-репозитория.
+    """
+    root = repo_root()
+    if root is None:
+        print(
+            'singularity-adr: не внутри git-репозитория — запускайте из воркtree',
+            file=sys.stderr,
+        )
+        return 2
+
+    dist = root / DIST_RELATIVE
+    staleness = decide_staleness(
+        dist_mtime(dist),
+        build_file_mtimes(root),
+        newest_source_mtime(root),
+    )
+    if staleness.needs_build:
+        code = rebuild(root)
+        if code != 0:
+            return code
+        # Gradle не переписывает лаунчер-скрипт, если тот не изменился, — значит его
+        # mtime остаётся старше правки, которая вызвала сборку. Без этой метки
+        # следующий вызов увидит «источник новее бинаря» и пересоберётся снова, то
+        # есть всегда. Метка ставится только после успешной сборки.
+        dist.touch()
+    return run_dist(dist, argv)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1:]))
