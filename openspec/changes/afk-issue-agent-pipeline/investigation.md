@@ -63,7 +63,7 @@ right after creating it." The script performs four repairs, each with a stated r
 - `scripts/setup-worktree.py` — creates a per-checkout Python venv for the gate tooling.
 - `scripts/setup-worktree.py` — resolves the worktree-private `GRADLE_USER_HOME`.
 
-`gw:84-85` is the other half: `./gw` exports `GRADLE_USER_HOME` from `scripts/setup-gradle-home.sh`
+`gw:84-85` is the other half: `./gw` exports `GRADLE_USER_HOME` from `scripts/setup-gradle-home.py`
 when it is not already set.
 
 ### 3. The agent-review gate
@@ -655,7 +655,7 @@ Files read in this repository:
 - `docs/decisions/2026-10-04-gradle-daemon-isolation.md` — referenced by `scripts/setup-worktree.py`
 - `docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md` — referenced by `scripts/setup-worktree.py`
 - `scripts/setup-worktree.py` — the worktree recipe
-- `gw`, `scripts/setup-gradle-home.sh` — the private Gradle home
+- `gw`, `scripts/setup-gradle-home.py` — the private Gradle home
 - `check.sh` — the local gate
 - `justfile`, `.just/tests/mod.just` — `just gate`
 - `scripts/ci/static-gates.sh`, `scripts/src/sgate/gate_manifest.py` — the gate registry

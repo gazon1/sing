@@ -519,7 +519,7 @@ The suite lives at `test/runner.test.ts` in the extension's repository, and runs
   test that fails on a busy machine.
 - **No mocks.** The collaborators are stubs — a stub `gh` that records its calls and answers from a
   fixture, a stub session that emits a fixed event sequence, and a stub
-  `setup-gradle-home.sh` — and real `git` inside the sandbox. This is the pattern
+  `setup-gradle-home.py` — and real `git` inside the sandbox. This is the pattern
   `scripts/tests/test_setup_worktree.py:41-46` and `scripts/tests/test_check_agent_review.py:54-62`
   already use; the repository's own rule is that fakes are used for state and mocks only for
   outgoing calls that are asserted on (`docs/architecture/tests.md:65-73`).

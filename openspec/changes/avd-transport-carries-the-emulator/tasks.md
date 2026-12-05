@@ -13,7 +13,7 @@
       knob and changes nothing.
 - [x] Pass `AVD` to the emulator from the producer's `avd_name` output. The
       module's default (`Medium_Phone`) is an AVD this workflow never creates.
-- [x] Extract `scripts/ci/provision-avd.sh`: one definition of "provisioned",
+- [x] Extract `scripts/ci/provision-avd.py`: one definition of "provisioned",
       idempotent, failing loudly, run by the producer and by every consumer.
       A cache miss now costs time instead of the build.
 - [x] Verify the provisioning script in both directions — a cold machine

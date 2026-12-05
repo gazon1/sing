@@ -70,7 +70,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/ci/detekt-auto-fix.sh` | 97 lines of Bash | MIGRATE | CI | `scripts/ci/detekt-auto-fix.py`: it asks the build which modules to judge, corrects them in one Gradle invocation, commits the result onto a branch of the run and pushes it. The verdict still comes from the separate diff step; the script exits 0 unless the push failed. |
 | `scripts/ci/setup-local-tools.sh` | 59 lines of Bash | MIGRATE | tooling | `scripts/ci/setup-local-tools.py`: the external binaries come from mise, but the venv does not — it belongs to the checkout that installed it, and the script refuses to take over one that serves another checkout. That refusal is policy, and policy a shell cannot unit-test, so the disposition moved from the planned DIRECT to MIGRATE. |
 | `scripts/lint-autofix.sh` | 182 lines of Bash | MIGRATE | CI | `scripts/lint-autofix.py`: it asks the build which modules to judge, corrects them one module at a time (a task option on the command line reaches only the last matching task) and reports the files that changed. The shell's inline Python heredoc is gone — the module graph is loaded by path, as the other gates load it. |
-| `config/git-layout.sh` | 244 lines of Bash | MIGRATE | tooling | `scripts/git_layout.py`: the layout of the checkout, resolved by reading the files rather than by asking Git — a checkout Git already considers bare answers no questions. The two shell callers are adapted, not migrated: they read the facts through `--exports` and eval them, so the knowledge lives in one place until they are migrated themselves. |
+| `config/git-layout.sh` | 244 lines of Bash | MIGRATE | tooling | `scripts/git_layout.py`: the layout of the checkout, resolved by reading the files rather than by asking Git — a checkout Git already considers bare answers no questions. Both callers are Python now and import the module by path, so the knowledge lives in one place: the doctor that judges a checkout and the script that prepares one read the same answer. The `--exports` CLI stays — it is the module's shell interface, and the tests hold it. |
 | `scripts/ram-bench.sh` | 89 lines of Bash | MIGRATE | tooling | `scripts/ram-bench.py`: it measures the running desktop app — RSS, peak, swap, threads, the JVM heap and the native memory — and prints the report. The parsing of the /proc and pmap tables is the part that was untestable in shell, and it is unit-tested now. |
 | `scripts/gradle-daemons.sh` | 62 lines of Bash | MIGRATE | local loop | `scripts/gradle-daemons.py`: it prints one line per Gradle daemon — pid, age, version, worktree — and a total. It reads `/proc` itself instead of shelling out to `pgrep`, which matched the grepping shell as well. |
 | `scripts/gradle-stop-all.sh` | 153 lines of Bash | MIGRATE | local loop | `scripts/gradle-stop-all.py`: it finds the Gradle daemon registries across the worktrees and stops the daemons of the private homes only. The confirmation prompt, the dry run and the refusal to stop a daemon that belongs to a running build are the same, and the output was diffed byte for byte against the shell version. |
@@ -81,6 +81,8 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/acp-bridge-probe.sh` | 91 lines of Bash | MIGRATE | tooling | `scripts/acp-bridge-probe.py`: it starts a bridge and drives this application's own client against it, and the exit code is the verdict. Three answers stay apart — the build failed, the probe did not finish, the handshake completed — because the build's own failure code is not the probe's verdict. The command line travels into a file, one argument per line: the daemon's environment is not the shell's. |
 | `scripts/setup-local-supabase.sh` | 93 lines of Bash | MIGRATE | tooling | `scripts/setup-local-supabase.py`: it clones the stack, generates the .env with the JWT keys the stack verifies, fetches the database init files, starts compose, applies this repository's migrations and prints the anon key. The .env generation was an inline Python heredoc inside a Bash script — a Python program no test could reach; it is the script now. The `| tail` pipes are gone: a pipe into `tail` kills `docker compose` with SIGPIPE, and the pipeline exit code is `tail's, not the command's. |
 | `scripts/release/install-and-smoke.sh` | 101 lines of Bash | MIGRATE | release | `scripts/release/install-and-smoke.py`: it installs the packaged build in a throwaway container and proves four things — the package manager installs the file, the launcher is where the package database says it is, the launcher runs, and it reports the tag's version. The container installs python3 first: `ubuntu:24.04` and `fedora:41` carry no interpreter. |
+| `scripts/setup-worktree.sh` | 338 lines of Bash | MIGRATE | tooling | `scripts/setup-worktree.py`: it repairs the per-worktree config (bare flag, hooks path), copies the .env from the canonical checkout, creates the per-checkout venv and resolves the private Gradle home. The order of the repairs is the contract -- the extension is switched on last -- and a script cannot hold an order it does not check, so the sequence is now in the code and in the tests. |
+| `scripts/doctor.sh` | 464 lines of Bash | MIGRATE | tooling | `scripts/doctor.py`: the diagnosis report -- bare checkout, lost hooks path, lost keepalive, missing remote, shared Gradle wrapper, gate tooling that serves another checkout -- with a data model and a repair that writes this worktree's own config and never the shared one. The report is data, not text: the shell version could only print it. |
 
 ## Entrypoints that remain
 
@@ -95,8 +97,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
 | `scripts/git-env.sh` | 32 | KEEP | tooling | The sanctioned way to drop the git environment a hook exports. `scripts/check-git-environment.py` enforces its use; the hooks are Python now, so this stays only for shell that still needs it. |
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
-| `scripts/setup-worktree.sh` | 338 lines of Bash | MIGRATE | tooling | `scripts/setup-worktree.py`: it repairs the per-worktree config (bare flag, hooks path), copies the .env from the canonical checkout, creates the per-checkout venv and resolves the private Gradle home. The order of the repairs is the contract -- the extension is switched on last -- and a script cannot hold an order it does not check, so the sequence is now in the code and in the tests. |
-| `scripts/doctor.sh` | 464 lines of Bash | MIGRATE | tooling | `scripts/doctor.py`: the diagnosis report -- bare checkout, lost hooks path, lost keepalive, missing remote, shared Gradle wrapper, gate tooling that serves another checkout -- with a data model and a repair that writes this worktree's own config and never the shared one. The report is data, not text: the shell version could only print it. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
 | `build-investigation/**/*.sh` (7 files) | 408 | OUT OF SCOPE | — | Investigation artifacts, not tooling anyone runs. |
@@ -105,22 +105,26 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 
 ## The deferred migrations
 
-The rows marked `MIGRATE (deferred)` are not finished work. They are the honest
-remainder of #3355: each one is a shell file whose logic belongs in Python, and each
-one is tracked in [#3370](https://github.com/gazon1/sing/issues/3370). The decision
-that created this inventory is
+There are none left. #3355 left a remainder: every shell file whose logic belongs in
+Python, tracked in [#3370](https://github.com/gazon1/sing/issues/3370). That
+follow-up is finished — each of those files became a tested Python implementation or
+a direct invocation of the tool it wrapped, one file per change, and the table above
+says where each of them went. The decision that created this inventory is
 `docs/decisions/2026-12-04-the-shell-surface-has-a-disposition.md`.
 
-The rule for the follow-up: one file per change, each with its own tests, and no
-mechanical translation — several of these files shrink to a direct CLI invocation
-rather than to a Python file.
+What is left in this file is the shell that earned its place: the environment glue,
+the two wrappers whose reason is a defect in a standard tool, and the files the
+inventory marks `OUT OF SCOPE` because the repository does not own them.
 
 ## What was deliberately not done
 
 - **No mechanical translation.** `check-detekt-registrations.sh` and
   `preflight-gate-tools.sh` became Python because they were policy. The four
   thin wrappers became direct invocations instead, because a wrapper around a
-  command is not worth a file.
+  command is not worth a file. The same rule held in the follow-up: the ktlint
+  installer became a direct invocation of mise, while `setup-local-tools.sh`
+  moved from the planned `DIRECT` to `MIGRATE` -- the per-checkout venv is
+  policy, and policy a shell cannot unit-test.
 - **No new orchestration framework.** The gate registry, the verdict writer and the
   ratchet were already Python (`scripts/src/sgate/`); the Bash layers duplicated
   their policy, and the duplication is gone rather than re-implemented.

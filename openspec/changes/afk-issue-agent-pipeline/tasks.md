@@ -94,7 +94,7 @@ are sequential for that reason.
       repository's `scripts/setup-worktree.py` runs in it before any other command there, because
       that script does what a generic extension cannot: the `core.bare` repair, the per-worktree
       `core.hooksPath`, the `.env` copy and the private Gradle home. The checkout's layout is
-      resolved through `config/git-layout.sh` rather than re-derived.
+      resolved through `scripts/git_layout.py` rather than re-derived.
       - Files: `src/runner.ts`, `src/git.ts`, `test/runner.test.ts`
       - Depends on: T003
       - Verification: `runner.test.ts::test_worktree_comes_from_origin_main_with_the_setup_script_run` —

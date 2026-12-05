@@ -10,7 +10,7 @@ produce the AVD on its own when the transport delivers nothing.
 
 Concretely: the SDK root and the cache key are resolved once in the producer and
 published as outputs; both consumers restore those outputs verbatim; a shared
-script (`scripts/ci/provision-avd.sh`) defines what "provisioned" means and runs
+script (`scripts/ci/provision-avd.py`) defines what "provisioned" means and runs
 in the producer *and* in every consumer; each consumer enables KVM on its own
 runner; a gate reports any `${{ env.X }}` in a workflow whose name the file does
 not define; and the emulator module asks `emulator -list-avds` what exists
