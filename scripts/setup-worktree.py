@@ -124,14 +124,18 @@ def die(message: str) -> NoReturn:
     raise SystemExit(1)
 
 
-def run_git(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+def run_git(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
     """Run a git command in this checkout.
 
-    @param arguments: the git arguments, without the `git` itself.
+    The command is spelled out at the call site — `['git', 'config', …]` — so
+    the gate that reads the git commands of this repository can read this one
+    too: a command assembled at run time is a command the gate cannot see.
+
+    @param command: the whole command, `git` included.
     @return: the completed process; the caller decides what a failure means.
     """
     return subprocess.run(
-        ['git', *arguments],
+        list(command),
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -146,7 +150,7 @@ def config_get(config_file: pathlib.Path, key: str) -> str:
     @param key: the key to read.
     @return: the value, stripped; an empty string when the key is absent.
     """
-    result = run_git(['config', '--file', str(config_file), '--get', key])
+    result = run_git(['git', 'config', '--file', str(config_file), '--get', key])
     return result.stdout.strip() if result.returncode == 0 else ''
 
 
@@ -162,7 +166,7 @@ def config_set(config_file: pathlib.Path, key: str, value: str) -> None:
     @param value: the value to write.
     """
     config_file.parent.mkdir(parents=True, exist_ok=True)
-    result = run_git(['config', '--file', str(config_file), key, value])
+    result = run_git(['git', 'config', '--file', str(config_file), key, value])
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
         die(f'could not write {key} into {config_file}: {detail}')
@@ -174,7 +178,7 @@ def config_unset(config_file: pathlib.Path, key: str) -> None:
     @param config_file: the config file to write.
     @param key: the key to remove.
     """
-    run_git(['config', '--file', str(config_file), '--unset', key])
+    run_git(['git', 'config', '--file', str(config_file), '--unset', key])
 
 
 def effective_config(key: str) -> str:
@@ -183,7 +187,7 @@ def effective_config(key: str) -> str:
     @param key: the key to read.
     @return: the effective value, stripped; an empty string when it is unset.
     """
-    result = run_git(['config', '--get', key])
+    result = run_git(['git', 'config', '--get', key])
     return result.stdout.strip() if result.returncode == 0 else ''
 
 
@@ -192,7 +196,7 @@ def is_bare_repository() -> str:
 
     @return: `true`, `false`, or `unknown` when Git cannot answer.
     """
-    result = run_git(['rev-parse', '--is-bare-repository'])
+    result = run_git(['git', 'rev-parse', '--is-bare-repository'])
     if result.returncode != 0:
         return 'unknown'
     return result.stdout.strip() or 'unknown'
@@ -298,7 +302,7 @@ def enable_worktree_config(shared_config: pathlib.Path) -> None:
     # git-config-shared: the extension is a repo-wide switch — it belongs in the
     # shared config of the whole repository, and the ADR that describes it says
     # so: docs/decisions/2026-10-23-the-bare-flag-lives-in-the-worktree-config.md
-    result = run_git(['config', 'extensions.worktreeConfig', 'true'])
+    result = run_git(['git', 'config', 'extensions.worktreeConfig', 'true'])
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
         die(f'could not enable extensions.worktreeConfig: {detail}')
