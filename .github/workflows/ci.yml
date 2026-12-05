@@ -563,6 +563,21 @@ jobs:
           with-link-lint: 'false'
           with-kt-lint: 'true'
 
+      # The source roots inventory against the build that declares them.
+      #
+      # The inventory (`config/source-roots.tsv`) is what the affected-test
+      # selector reads, and the model it is checked against comes from Gradle —
+      # the projects and the source sets the build really has. So the step
+      # lives HERE and not in the static lane: the static lane has no Gradle
+      # home, and a check that cannot run looks exactly like a check that has
+      # nothing to report.
+      #
+      # A production source set that appears without an entry in the inventory
+      # is a change the selector silently stops seeing — and the failure mode
+      # of a stale inventory is a SMALLER selection, not a red build.
+      - name: Source roots inventory matches the build
+        run: ./gradlew verifySourceRootsInventory --quiet
+
       # Correct first, measure second — and do not let the correction hide the debt.
       #
       # `--auto-correct` works; the claim that it was inert is superseded by

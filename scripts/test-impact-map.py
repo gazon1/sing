@@ -90,6 +90,16 @@ if _SCRIPTS_DIR not in sys.path:
 import scanning  # noqa: E402 — the path entry above is the reason for the late import
 import arch_suite  # noqa: E402 — the path entry above is the reason for the late import
 
+#: The model of the source roots inventory, shared with the judge that
+#: checks it against the build (`scripts/check-source-roots.py`). Both
+#: readers use ONE copy of the rules: a rule written down twice is a rule
+#: that can disagree with itself.
+_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / 'src')
+if _SCRIPTS_SRC not in sys.path:
+    sys.path.insert(0, _SCRIPTS_SRC)
+
+import source_roots  # noqa: E402 — the path entry above is the reason for the late import
+
 #: The directory the arch suite lives in. A test there is a statement about the
 #: TREE, not about one class: `CommonMainJvmApiTest` walks every file of
 #: `commonMain`, `TestTagCoverageTest` walks every test root, and the Konsist and
@@ -199,83 +209,20 @@ ROOT_MARKERS: tuple[tuple[str, str], ...] = (
     ('build.gradle.kts', 'buildFiles'),
 )
 
-#: The file that names the production source roots of the repository — the
-#: ONE inventory the map reads, instead of keeping its own list of roots.
-SOURCE_ROOTS_FILE = 'config/source-roots.properties'
-
-
-def _source_set_of(path: str) -> str | None:
-    """The source set a path lives in — `jvmMain` for `mvi/src/jvmMain/…`.
-
-    None when the path does not sit in a module's `src` directory.
-    """
-    parts = path.split('/')
-    if len(parts) < 3 or parts[1] != 'src':
-        return None
-    return parts[2]
-
-
-def production_roots() -> dict[str, str]:
-    """The production source roots, read from the inventory: module -> root.
-
-    The inventory is the one place the production roots are written down. A
-    root written down twice is a root the two places can disagree about — and
-    the one that loses is the one nobody looks at.
-
-    A module that is missing from the inventory is a module the map does not
-    know, and a change in it selects nothing — so a test asserts that every
-    KMP module of the build is in it.
-    """
-    roots: dict[str, str] = {}
-    path = ROOT / SOURCE_ROOTS_FILE
-    if not path.is_file():
-        return roots
-    for line in path.read_text(encoding='utf-8').splitlines():
-        line = line.split('#', 1)[0].strip()
-        if not line or '=' not in line:
-            continue
-        module, _, root_path = line.partition('=')
-        roots[module.strip()] = root_path.strip()
-    return roots
-
-
-#: The production roots of the Kotlin Multiplatform modules — the tree of
-#: `commonMain`. A source set that holds production code ends in `Main`, and
-#: a module's platform source sets (`jvmMain`, `androidMain`) belong to the
-#: tree of its `commonMain`: it is the same production code, and a gate that
-#: reads one can be broken by the other.
-KMP_PRODUCTION_ROOTS: tuple[str, ...] = tuple(
-    f'{root}/'
-    for _, root in sorted(production_roots().items())
-    if (_source_set_of(root) or '').endswith('Main')
-)
-
-#: The production roots that do NOT follow the KMP layout — `src/main`. The
-#: Android application and the MCP server keep their code there.
-PLAIN_PRODUCTION_ROOTS: tuple[str, ...] = tuple(
-    root
-    for _, root in sorted(production_roots().items())
-    if not (_source_set_of(root) or '').endswith('Main')
-)
-
-#: The paths each tree is made of. A change touches a tree when it touches one
-#: of its paths.
+#: The paths each tree is made of, apart from the tree of the production code.
 #:
-#: `commonMain` is not written down here: it is the production roots of the
-#: KMP modules, and those live in the inventory the build declares
-#: (`config/source-roots.properties`).
-#:
-#: The build files are not here either: a module's build script is at any
-#: depth, so that tree is matched by the NAME of the file
-#: (`BUILD_FILE_NAMES`) and not by a path.
+#: The tree of `commonMain` is not written down here: it is the production
+#: roots of the modules, and those live in the inventory the build declares
+#: (`config/source-roots.tsv`). The build files are not here either: a
+#: module's build script is at any depth, so that tree is matched by the NAME
+#: of the file (`BUILD_FILE_NAMES`) and not by a path.
 #:
 #: `core-database/schemas/` is NOT a tree, and the omission is deliberate
 #: rather than an oversight: the migration tests that read the exports reach
 #: them through `applyExportedSchema(N, …)`, a helper in another file, and they
 #: are `@Tag("slow")` — so no rule here selects them, and listing the directory
 #: would select only gates that never open it. That gap is recorded in the ADR.
-TREE_PATHS: dict[str, tuple[str, ...]] = {
-    'commonMain': KMP_PRODUCTION_ROOTS,
+STATIC_TREE_PATHS: dict[str, tuple[str, ...]] = {
     'testSources': ('shared/src/jvmTest/', 'shared/src/commonTest/'),
     'testResources': ('shared/src/jvmTest/resources/',),
     'maestro': ('Maestro/',),
@@ -285,6 +232,44 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
     'mcpServerTests': ('mcp-server/src/test/',),
     'searchGrammar': ('docs/specs/search-query-grammar.md',),
     'androidRes': ('androidApp/src/main/res/',),
+}
+
+#: The trees the map knows. A root of the inventory names the trees it
+#: belongs to, and a name that is not in this list is a typo that would take
+#: the root out of every tree — the root would keep existing and stop being
+#: read.
+KNOWN_TREES: frozenset[str] = frozenset(STATIC_TREE_PATHS) | {'commonMain', 'buildFiles'}
+
+#: The production source roots of the repository — the ONE inventory the map
+#: reads, instead of keeping its own list of roots.
+#:
+#: The inventory is a FILE and not a rule, because a rule cannot be checked
+#: against the build: "a source set whose name ends in `Main` is production"
+#: covers the platforms of today and says nothing about a module the rule
+#: never reaches, and nothing about a platform that appears tomorrow. The
+#: file says which root belongs to which module and to which source set, and
+#: the Gradle task (`verifySourceRootsInventory`) compares it with the model
+#: the build reports — so a new production source set cannot drop out of the
+#: inventory silently.
+#:
+#: It is read AT IMPORT TIME, and not on every call: the hot path of the
+#: selector has to stay fast, and the inventory does not change while the
+#: process runs. A broken inventory is a loud failure and not an empty one:
+#: the problems travel with the module, and `main()` refuses to answer over
+#: them — an inventory nobody wrote selects fewer tests and says nothing.
+INVENTORY: source_roots.Inventory
+INVENTORY_PROBLEMS: tuple[str, ...] = ()
+try:
+    INVENTORY = source_roots.load(ROOT, known_trees=set(KNOWN_TREES))
+except source_roots.InventoryError as error:
+    INVENTORY = source_roots.Inventory()
+    INVENTORY_PROBLEMS = error.problems
+
+#: The paths each tree is made of. A change touches a tree when it touches one
+#: of its paths.
+TREE_PATHS: dict[str, tuple[str, ...]] = {
+    'commonMain': INVENTORY.tree_roots('commonMain'),
+    **STATIC_TREE_PATHS,
 }
 
 #: The build files the build declares — the root build script, the settings
@@ -301,13 +286,25 @@ BUILD_FILE_NAMES: tuple[str, ...] = (
     'settings.gradle.kts',
 )
 
-#: The paths that change the build itself: the wrapper, the properties, the
-#: version catalogue and the build logic. The module-level plan calls these
-#: the build areas, and a change in one of them affects everything downstream —
-#: so the map answers about them and does not say that nothing claims them.
+#: The build areas — the DIRECTORIES that change the build itself: the version
+#: catalogue and the build logic. The module-level plan calls these the build
+#: areas, and a change in one of them affects everything downstream — so the
+#: map answers about them and does not say that nothing claims them.
+#:
+#: A directory carries its trailing slash, because a prefix match is not a
+#: path match: `gradle/` is the catalogue, and `gradle-wrapper` is not it.
 BUILD_AREAS: tuple[str, ...] = (
     'gradle/',
     'build-logic/',
+)
+
+#: The FILES at the repository root that change the build itself: the wrapper
+#: and the properties. They are matched EXACTLY, because a prefix match is
+#: not a file match: `gradlew-wrapper` is not the wrapper, and
+#: `gradle.properties.backup` is not the properties file. A look-alike that
+#: lands in the build tree widens the selection for a file that changes
+#: nothing.
+BUILD_ROOT_FILES: tuple[str, ...] = (
     'gradle.properties',
     'gradlew',
     'gradlew.bat',
@@ -332,23 +329,13 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'mcp-server/src/test': 'mcp-server',
 }
 
-#: The source roots that hold production code and do NOT follow the KMP layout.
+#: The source roots that hold production code — every root of the
+#: inventory, the platform sets included.
 #:
-#: A KMP module keeps its code in `<module>/src/<sourceSet>`, and a source set
-#: that holds production code is named by the RULE rather than by a list: it
-#: ends in `Main` — `commonMain`, `jvmMain`, `androidMain` — and a source set
-#: that holds tests ends in `Test`. The rule is what keeps this map honest when
-#: a platform is added: a list written down here goes stale the day a platform
-#: appears, and a stale list is a map that quietly stopped looking — the
-#: platform root exists, the map does not know it, and the change that breaks
-#: the published surface selects nothing.
-#:
-#: The roots that break the layout — the Android application and the MCP
-#: server keep their code in `src/main` — are read from the inventory.
-PRODUCTION_SOURCE_DIRS: tuple[str, ...] = PLAIN_PRODUCTION_ROOTS
-
-#: The tree the production code of the KMP modules belongs to.
-KMP_TREE = 'commonMain'
+#: The roots come from the inventory and not from a rule, because a rule is
+#: what the build cannot check: which source sets hold production code is a
+#: fact of the build, and the build says which ones they are.
+PRODUCTION_SOURCE_DIRS: tuple[str, ...] = INVENTORY.production_paths()
 
 #: The areas where a change is a change to the *gates*, not to the app.
 GATE_AREAS: tuple[str, ...] = (
@@ -590,21 +577,47 @@ def _roots_for_path(path: str) -> set[str] | None:
     every gate that reads a tree is a candidate. A file the map knows is read
     by exactly the gates that read that tree.
 
-    A platform source set of a KMP module — `mvi/src/jvmMain` — belongs to the
-    tree of the module's `commonMain`: it is the same production code, and a
-    gate that reads one can be broken by the other. The rule covers a platform
-    root added tomorrow, which a list of paths would not.
+    A platform source set of a KMP module — `core-base/src/androidMain` —
+    belongs to the tree of the module's `commonMain`: it is the same
+    production code, and a gate that reads one can be broken by the other.
+    Which roots those are is the inventory's fact (`config/source-roots.tsv`),
+    and the Gradle task checks the inventory against the build — so a platform
+    root that appears tomorrow is a missing entry the build reports, and not a
+    change the map silently stops seeing.
     """
     for root, prefixes in TREE_PATHS.items():
         if any(path.startswith(prefix) for prefix in prefixes):
             return {root}
-    if path.startswith(BUILD_AREAS) or path.rsplit('/', 1)[-1] in BUILD_FILE_NAMES:
+    if _is_build_file(path):
         # A build file is a build file at any depth: the root script and a
         # module's own script belong to the same tree.
         return {'buildFiles'}
-    if _is_kmp_production(path):
-        return {KMP_TREE}
     return None
+
+
+def _is_build_file(path: str) -> bool:
+    """Is this path a file that changes the build?
+
+    Three rules, and each of them is exact:
+
+    * a build AREA — a directory of the build — matched by its path WITH the
+      trailing slash, so `gradle/` is the version catalogue and
+      `gradle-wrapper` is not it;
+    * a build file at the repository ROOT — `gradlew`, `gradle.properties` —
+      matched exactly, so `gradlew-wrapper` and `gradle.properties.backup`
+      are not the files they look like;
+    * a build SCRIPT, matched by its NAME at any depth, because a module's
+      own build script sits at `shared/build.gradle.kts` and the root script
+      at `build.gradle.kts` — the same tree, at two depths.
+
+    A prefix match is not a path match, and a look-alike that lands in the
+    build tree widens the selection for a file that changes nothing.
+    """
+    if path in BUILD_ROOT_FILES:
+        return True
+    if path.startswith(BUILD_AREAS):
+        return True
+    return path.rsplit('/', 1)[-1] in BUILD_FILE_NAMES
 
 
 def _reads_roots(test: TestClass, roots: set[str] | None) -> bool:
@@ -771,21 +784,13 @@ def _declared_names(path: str) -> list[str]:
     return [name for name, _ in _class_blocks(text)]
 
 
-def _is_kmp_production(path: str) -> bool:
-    """Is this path in the production source set of a KMP module?
-
-    The rule is the name of the source set: one that holds production code ends
-    in `Main` — `commonMain`, `jvmMain`, `androidMain` — and one that holds
-    tests ends in `Test`. It is the rule the library's own API scan uses to
-    find the library's production source sets, so the map and the scan cannot
-    disagree about what "production" means.
-    """
-    source_set = _source_set_of(path)
-    return source_set is not None and source_set.endswith('Main')
-
-
 def _is_production(path: str) -> bool:
-    return _is_kmp_production(path) or any(
+    """Is this path in the production code of the repository?
+
+    The roots are the inventory's — every production source set of every
+    module the selector maps, the platform sets included.
+    """
+    return any(
         path.startswith(directory) for directory in PRODUCTION_SOURCE_DIRS
     )
 
@@ -1000,6 +1005,21 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
                               'local recipe passes the private wrapper (./gw), '
                               'not the shared ~/.gradle.'))
     args = parser.parse_args(argv)
+
+    # The inventory of the production roots is the map's INPUT, and a broken
+    # input is not an empty answer: a malformed line, a duplicate or a root
+    # that does not exist would leave the map selecting fewer tests and say
+    # nothing about it. The problems are reported, and the run refuses to
+    # answer over them.
+    if INVENTORY_PROBLEMS:
+        print(
+            'test-impact-map: the source roots inventory is broken, and the map '
+            'cannot answer over it:',
+            file=sys.stderr,
+        )
+        for problem in INVENTORY_PROBLEMS:
+            print(f'  {problem}', file=sys.stderr)
+        return 2
 
     try:
         population = args.population or default_population()

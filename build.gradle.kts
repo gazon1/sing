@@ -1,6 +1,9 @@
+import com.android.build.api.dsl.ApplicationExtension
+import com.android.build.api.dsl.LibraryExtension
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.extensions.DetektExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
 import java.io.File
 
 plugins {
@@ -875,3 +878,102 @@ tasks.register<KoverMarkdownTableTask>("koverMarkdownTable") {
 // What stays here is the report READING: the markdown table below renders
 // build/reports/kover/report.xml, which is the aggregate the floors above are
 // checked against.
+
+// ---------------------------------------------------------------------------
+// The source roots inventory
+// ---------------------------------------------------------------------------
+//
+// `config/source-roots.tsv` is the list of the production source roots the
+// affected-test selector reads. A list nobody checks drifts, so the build
+// checks it — and the check is split in two:
+//
+//   * the tasks below REPORT what the build has: the modules, and the source
+//     sets of each;
+//   * `scripts/check-source-roots.py` JUDGES the file against that report and
+//     says what is missing, stale or invalid.
+//
+// The split is the point. A rule inside a `doLast` block cannot be tested
+// without breaking the build on purpose, and the judge has a test of its own
+// (`scripts/tests/test_check_source_roots.py`).
+//
+// The model is collected at CONFIGURATION time — the source sets of a module
+// are known only after that module's build script has run — and the task
+// action only reads what it was given: `org.gradle.configuration-cache=true`
+// forbids touching the project while a task runs.
+
+val sourceRootsModel = mutableListOf<String>()
+
+subprojects {
+    afterEvaluate {
+        val modulePath = path
+        val moduleDirectory =
+            rootProject.projectDir
+                .toPath()
+                .relativize(projectDir.toPath())
+                .toString()
+                .replace(File.separatorChar, '/')
+        val sourceSets = sortedSetOf<String>()
+
+        // The Kotlin extension: the source sets of a multiplatform module —
+        // `commonMain`, `androidMain`, `jvmMain`, and the ones a platform
+        // adds later.
+        extensions
+            .findByType(KotlinProjectExtension::class.java)
+            ?.sourceSets
+            ?.forEach { sourceSet -> sourceSets += sourceSet.name }
+
+        // The Android extensions: the application module keeps its code in
+        // `src/main`, and AGP's source sets are NOT in the Kotlin extension —
+        // a Kotlin-only reading of the model would miss the Android app.
+        extensions
+            .findByType(ApplicationExtension::class.java)
+            ?.sourceSets
+            ?.forEach { sourceSet -> sourceSets += sourceSet.name }
+        extensions
+            .findByType(LibraryExtension::class.java)
+            ?.sourceSets
+            ?.forEach { sourceSet -> sourceSets += sourceSet.name }
+
+        // One row per MODULE, with its source sets in the third field. A
+        // module with no source sets of its own (the container of the KSP
+        // processor) has to be visible too: it is a module of the build, and
+        // the inventory has to say whether it maps it or excludes it.
+        sourceRootsModel += "$modulePath\t$moduleDirectory\t${sourceSets.joinToString(",")}"
+    }
+}
+
+val writeSourceRootsModel =
+    tasks.register("writeSourceRootsModel") {
+        group = "verification"
+        description = "Writes the source sets of the build for the source roots inventory."
+        val rows = sourceRootsModel
+        val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
+        outputs.file(modelFile)
+        // The model is a REPORT, not an artifact: it is rewritten every time, so
+        // a file left over from an earlier build can never be read as the build's
+        // answer.
+        outputs.upToDateWhen { false }
+        doLast {
+            val file = modelFile.get().asFile
+            file.parentFile.mkdirs()
+            file.writeText(
+                buildString {
+                    append("# The source sets of the build, as the build declares them.\n")
+                    append("# Written by the Gradle task `writeSourceRootsModel`.\n")
+                    append("# module\tdirectory\tsource sets\n")
+                    rows.forEach { row -> append(row).append('\n') }
+                },
+            )
+        }
+    }
+
+val verifySourceRootsInventory =
+    tasks.register<Exec>("verifySourceRootsInventory") {
+        group = "verification"
+        description = "Checks the source roots inventory against the build."
+        dependsOn(writeSourceRootsModel)
+        val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
+        val judge = rootDir.resolve("scripts/check-source-roots.py")
+        workingDir(rootDir)
+        commandLine("python3", judge.path, "--model", modelFile.get().asFile.path, "--quiet")
+    }

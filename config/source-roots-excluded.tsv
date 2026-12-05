@@ -1,0 +1,25 @@
+# The modules the affected-test selector does NOT map, and why.
+#
+# "Not covered" is a fact, and it is written down here rather than left to an
+# absence: a module that is in neither inventory file is a module the build
+# has and the inventory does not know, and the Gradle task
+# (verifySourceRootsInventory) says so.
+#
+# One module per line, two tab-separated fields:
+#
+#     <module> <TAB> <reason>
+#
+# The reason is the sentence a reader needs to judge the exclusion: what the
+# module is, and why the selector does not map it yet.
+#
+# Adding a root for one of these modules changes WHICH tests a change
+# selects — that decision belongs to #3285, which owns the canonical
+# inventory of every module.
+
+:desktopApp	the desktop application has its own tree and its own gate; its production code is not mapped yet
+:adr-cli	a command line tool, not application code
+:import-cli	a command line tool, not application code
+:detekt-rules	a detekt plugin, not application code
+:tools:unwritten-properties	a KSP processor, not application code
+:tools	the container of the KSP processor; it has no source of its own
+:pro	the source-available catalogue, included by the build only behind -PwithPro=true
