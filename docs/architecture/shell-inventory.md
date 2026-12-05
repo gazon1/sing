@@ -58,6 +58,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
 | `scripts/session-start-check.sh` | 17 lines of Bash | MIGRATE | tooling | `scripts/session-start-check.py`: it fetches `origin`, counts the divergence and asks `sgate` what the checkout carries. It is a report, not a gate — a checkout that cannot answer reports "?" instead of failing. |
+| `scripts/ci/install-ktlint.sh` | 55 lines of Bash | DIRECT | tooling | The autofix job asks mise for the pinned formatter (`jdx/mise-action` with `install_args: ktlint`) and calls `scripts/ktlint-lint.py --format`; the download script is gone, and the pin still lives in `mise.toml` only. |
 | `scripts/gw-progress.sh` | 36 lines of Bash | MIGRATE | local loop | `scripts/gw-progress.py`: it shows the running task and an elapsed-time counter while Gradle is quiet, and replays the build log on stdout. The teardown that removes the temporary log file is now in Python, where an interrupt cannot leave it behind. |
 | `wait-for` | 151 lines of Bash | MIGRATE | tooling | `wait-for` is a Python entrypoint now: it waits for the pattern, prints the tail once and reports the verdict. The default timeout is the measured cost of the longest run in this repository, not a round number. |
 | `rm` | 92 lines of Bash | MIGRATE | tooling | `rm` is a Python entrypoint now: it binds the checkout, refuses a package that resolves elsewhere and hands over to the Maestro, emulator or traceability entry point. The routing that was a Python heredoc inside Bash is `scripts/checkout-entry.py`. |
@@ -95,7 +96,6 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `scripts/ci/detekt-auto-fix.sh` | 97 | MIGRATE (deferred) | CI | Runs detekt --auto-correct, commits and pushes. |
 | `scripts/ci/provision-avd.sh` | 209 | MIGRATE (deferred) | emulator | Creates a system image and an AVD, idempotently. |
 | `scripts/ci/setup-local-tools.sh` | 59 | DIRECT (deferred) | tooling | It installs the gate package and the external binaries — that is mise's job. |
-| `scripts/ci/install-ktlint.sh` | 55 | DIRECT (deferred) | tooling | It installs a pinned jar — that is mise's job. |
 | `scripts/release/install-and-smoke.sh` | 101 | MIGRATE (deferred) | release | Installs a packaged build and runs it. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
