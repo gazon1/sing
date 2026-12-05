@@ -18,6 +18,14 @@ checkout: a different set of gates, reported green. The venv is therefore
 named after the checkout, and taking over a venv that serves another one is
 refused rather than silently done.
 
+An existing venv is taken over only when it is PROVED to be this checkout's
+own: the gate CLI inside it must come from this checkout's `scripts/src`. A
+venv that holds another checkout's gate CLI is refused — it serves that
+checkout. A venv that holds no gate CLI at all is refused too: nothing says
+whose it is, so it may be the developer's own environment, and clearing it
+would destroy something this script does not own. The way out is a path of
+its own, named in `SINGULARITY_TOOLS_VENV`.
+
 The venv's copies of the binaries are *links*, not copies: the binaries are
 large (lychee alone is 303 MB) and identical in every checkout.
 
@@ -48,6 +56,22 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 #: The binaries the script expects on PATH. mise installs them; the script
 #: only checks that they are there and links them into the venv.
 TOOLS = ('actionlint', 'shellcheck', 'yamllint', 'lychee', 'ktlint', 'rumdl')
+
+#: The states an existing venv directory can be in.
+#:
+#: OWNED — the venv holds this checkout's own gate CLI, so it may be cleared.
+#: FOREIGN — the venv holds the gate CLI of ANOTHER checkout: taking it over
+#: would leave that checkout measuring itself with the wrong code.
+#: UNKNOWN — the venv holds no gate CLI at all, so nothing says whose it is.
+VENV_OWNED = 'owned'
+VENV_FOREIGN = 'foreign'
+VENV_UNKNOWN = 'unknown'
+
+#: What to do when the venv at the path cannot be taken over.
+OWN_VENV_HINT = (
+    'give this checkout its own venv: SINGULARITY_TOOLS_VENV=/path/to/venv '
+    'python3 scripts/ci/setup-local-tools.py'
+)
 
 
 def venv_path() -> pathlib.Path:
@@ -91,6 +115,41 @@ def venv_origin(venv: pathlib.Path) -> str:
     return result.stdout.strip()
 
 
+def owned_by_this_checkout(origin: str) -> bool:
+    """Whether the installed package came from this checkout's own source.
+
+    The paths are compared as PATHS, not as strings: `startswith` says that
+    `…/scripts/src-other` lies inside `…/scripts/src`, and a directory whose
+    name begins with the source root's name is not this checkout's source.
+    Both sides are resolved first, so a symlink into the source root counts
+    and a symlink out of it does not.
+
+    @param origin: the directory the installed package lives in.
+    @return: True when the directory lies inside this checkout's `scripts/src`.
+    """
+    try:
+        source = (ROOT / 'scripts' / 'src').resolve()
+        package = pathlib.Path(origin).resolve()
+    except (OSError, RuntimeError):
+        return False
+    return package.is_relative_to(source)
+
+
+def venv_owner(venv: pathlib.Path) -> tuple[str, str]:
+    """Which checkout the venv at `venv` serves.
+
+    @param venv: the venv to ask about.
+    @return: the state (VENV_OWNED, VENV_FOREIGN or VENV_UNKNOWN) and the
+        directory the installed package came from — empty when there is none.
+    """
+    origin = venv_origin(venv)
+    if not origin:
+        return VENV_UNKNOWN, ''
+    if owned_by_this_checkout(origin):
+        return VENV_OWNED, origin
+    return VENV_FOREIGN, origin
+
+
 def run(command: list[str], env: dict[str, str] | None = None) -> int:
     """Run a command and report whether it worked.
 
@@ -122,12 +181,23 @@ def main() -> int:
 
     print(f'==> creating the venv at {venv}')
     if venv.is_dir():
-        origin = venv_origin(venv)
-        if origin and not origin.startswith(str(ROOT / 'scripts' / 'src')):
+        state, origin = venv_owner(venv)
+        if state == VENV_FOREIGN:
             print(f'venv at {venv} serves another checkout: {origin}', file=sys.stderr)
+            print(OWN_VENV_HINT, file=sys.stderr)
+            return 1
+        if state == VENV_UNKNOWN:
+            # Nothing says whose venv this is, so nothing may destroy it: the
+            # environment may well be the developer's own, and clearing it
+            # would take it away. A path of its own is the way out.
             print(
-                'give this checkout its own venv: SINGULARITY_TOOLS_VENV=... '
-                'python3 scripts/ci/setup-local-tools.py',
+                f'venv at {venv} holds no gate CLI of this checkout — refusing to clear '
+                f'it, because it may belong to something else entirely',
+                file=sys.stderr,
+            )
+            print(OWN_VENV_HINT, file=sys.stderr)
+            print(
+                'or remove that directory yourself, if it is yours and you want it gone',
                 file=sys.stderr,
             )
             return 1

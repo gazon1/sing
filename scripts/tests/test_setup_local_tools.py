@@ -75,7 +75,26 @@ class SetupLocalToolsTest(unittest.TestCase):
         stub.write_text(body, encoding='utf-8')
         stub.chmod(0o755)
 
-    def _run(self, *, without: str | None = None) -> subprocess.CompletedProcess:
+    def _make_venv(self, path: pathlib.Path, origin: str | None) -> pathlib.Path:
+        """Make a venv directory, and the python that answers the origin probe.
+
+        @param path: the venv directory to make.
+        @param origin: the package directory the venv's python claims to hold
+            the gate CLI from — None for a venv that holds no gate CLI at all.
+        @return: the venv directory.
+        """
+        (path / 'bin').mkdir(parents=True, exist_ok=True)
+        if origin is None:
+            return path
+        python = path / 'bin' / 'python'
+        python.write_text(
+            f'#!/usr/bin/env bash\necho "{origin}"\n', encoding='utf-8'
+        )
+        python.chmod(0o755)
+        return path
+
+    def _run(self, *, without: str | None = None, venv: pathlib.Path | None = None) \
+            -> subprocess.CompletedProcess:
         if without is None:
             path = f"{self.stubs}:{SYSTEM_PATH}"
         else:
@@ -93,6 +112,8 @@ class SetupLocalToolsTest(unittest.TestCase):
         env = dict(os.environ)
         env['HOME'] = str(self.home)
         env['PATH'] = path
+        if venv is not None:
+            env['SINGULARITY_TOOLS_VENV'] = str(venv)
         return subprocess.run(
             ['python3', str(SCRIPT)],
             cwd=REPO_ROOT,
@@ -127,6 +148,42 @@ class SetupLocalToolsTest(unittest.TestCase):
                     os.path.realpath(self.stubs / tool),
                     f'{tool} in the venv is not the tool on PATH',
                 )
+
+    def test_a_venv_the_script_cannot_prove_is_its_own_is_never_cleared(self):
+        """An environment that says nothing about its owner is not destroyed.
+
+        `uv venv --clear` wipes the directory, so a venv the developer named
+        in SINGULARITY_TOOLS_VENV and that holds no gate CLI of this checkout
+        would be taken away by a script that merely guessed. Nothing about
+        such an environment is this checkout's, so the script refuses it.
+        """
+        venv = self._make_venv(self.tmp / 'someone-elses-venv', None)
+        keeper = venv / 'precious.txt'
+        keeper.write_text('not yours to delete\n', encoding='utf-8')
+        result = self._run(venv=venv)
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertTrue(keeper.exists(), 'the venv was cleared')
+        self.assertIn('refusing to clear', result.stderr)
+
+    def test_a_venv_that_serves_another_checkout_is_refused(self):
+        """The gate CLI inside it belongs to another checkout."""
+        venv = self._make_venv(
+            self.tmp / 'other-venv', '/somewhere/else/scripts/src/sgate'
+        )
+        result = self._run(venv=venv)
+        self.assertNotEqual(0, result.returncode, result.stdout)
+        self.assertIn('another checkout', result.stderr)
+
+    def test_a_venv_of_this_checkout_is_taken_over(self):
+        """The venv this checkout made is this checkout's to clear."""
+        venv = self._make_venv(
+            self.tmp / 'own-venv', str(REPO_ROOT / 'scripts' / 'src' / 'sgate')
+        )
+        result = self._run(venv=venv)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.assertTrue((venv / 'bin' / tool).is_symlink())
 
     def test_the_linked_tool_is_the_one_that_runs(self):
         """The link is not decoration: the tool behind it is the shared copy."""
