@@ -92,7 +92,7 @@ private val DRAIN_POLL: Duration = 50.milliseconds
  * It needs a real `npx`, a real network and a real bridge. A test that cannot run is
  * a skipped test, and this repository does not allow skipped tests — a class that no
  * population selects is a class that stops running, silently. So this is a program,
- * run by hand through `scripts/acp-bridge-probe.sh`, and its verdict is a line of
+ * run by hand through `scripts/acp-bridge-probe.py`, and its verdict is a line of
  * output rather than a green tick.
  *
  * ## What it does not do

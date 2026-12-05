@@ -27,7 +27,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * ## Where its shapes come from
  *
  * From a real bridge. `@agentclientprotocol/claude-agent-acp` 0.95.0 was run against
- * this application's own client — `scripts/acp-bridge-probe.sh` — and what it sent was
+ * this application's own client — `scripts/acp-bridge-probe.py` — and what it sent was
  * written down: five permission modes, three configuration options (a mode, a model
  * and an effort level), an authentication status announced as a notification, and the
  * available commands announced as another one. This fake sends the same things,
@@ -224,7 +224,7 @@ private const val AUTH_STATUS_METHOD = "_auth/status_update"
  * client would fail without them.
  *
  * The five modes are the real bridge's, taken from the transcript of
- * `scripts/acp-bridge-probe.sh` against `@agentclientprotocol/claude-agent-acp`
+ * `scripts/acp-bridge-probe.py` against `@agentclientprotocol/claude-agent-acp`
  * 0.95.0, and so are the three configuration options — a mode, a model and an
  * effort level, each with the options it offers. They are session settings this
  * application does not show, and the fake sends them because the bridge sends

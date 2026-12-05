@@ -210,7 +210,7 @@ The registry is hard-coded Kotlin, not a config file
 Two facts the table does not carry: Gemini's dispatcher answers `session/resume` with *method not
 found*, because the agent object has no `unstable_resumeSession` — so the **default profile cannot
 resume**; and a **live handshake against the real Claude bridge** (the repository's own probe,
-`scripts/acp-bridge-probe.sh`, run on 2026-10-25 against 0.95.0) returned
+`scripts/acp-bridge-probe.py`, run on 2026-10-25 against 0.95.0) returned
 `"loadSession": true, "sessionCapabilities": {…, "resume": {}}` — the same shape the package source
 shows for 0.112.0.
 
@@ -219,7 +219,7 @@ Source line references for the three packages:
 
 ### The live probes of 2026-11-25: the pinned SDK cannot even decode the bridges' `initialize`
 
-The repository's own probe (`scripts/acp-bridge-probe.sh`) was run against the current Claude and
+The repository's own probe (`scripts/acp-bridge-probe.py`) was run against the current Claude and
 Codex bridges. Both captured a well-formed `initialize` **response frame** — and both then failed
 to complete the handshake against the pinned SDK, with the identical error:
 
