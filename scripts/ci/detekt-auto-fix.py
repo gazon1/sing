@@ -157,8 +157,13 @@ def commit(message: str, root: pathlib.Path, runner: Runner = run) -> None:
     @param root the checkout to commit in.
     @param runner the command runner.
     """
-    for key, value in COMMIT_IDENTITY.items():
-        runner(['git', 'config', key, value], cwd=root)
+    # git-config-shared: the CI clone has one checkout and no worktree to damage;
+    # the identity is the bot identity the commit needs, and the shared config of
+    # a throwaway runner clone is where it belongs.
+    runner(['git', 'config', 'user.email', COMMIT_IDENTITY['user.email']], cwd=root)
+    # git-config-shared: same clone, same reason — one marker per write, because a
+    # marker is only read where it sits.
+    runner(['git', 'config', 'user.name', COMMIT_IDENTITY['user.name']], cwd=root)
     runner(['git', 'add', '-A'], cwd=root)
     runner(['git', 'commit', '-m', message, '--allow-empty'], cwd=root)
 
