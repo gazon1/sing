@@ -19,7 +19,6 @@ from emulator.maestro._engine import (
     ENGINE_MAESTRO,
     ENGINE_MAESTRO_RUNNER,
     MAESTRO_RUNNER_VERSION,
-    engine_available,
     runner_version,
 )
 from emulator.maestro._fixtures import reset_orientation, reset_session, restore_orientation
@@ -340,22 +339,6 @@ def main(
     if engine not in ENGINES:
         logger.error(f"Unknown engine {engine!r}; known engines: {', '.join(ENGINES)}")
         return ctx.exit(EXIT_FAIL)
-    if not engine_available(engine):
-        if engine == ENGINE_MAESTRO_RUNNER:
-            logger.error(
-                "The maestro-runner engine is not usable here. It needs the "
-                "release distribution — the binary plus the drivers/ directory "
-                "next to it — on PATH or MAESTRO_RUNNER_HOME pointing at it; "
-                "a copy of the binary alone cannot drive a device. "
-                f"See Maestro/README.md, or run with --engine {ENGINE_MAESTRO}."
-            )
-        else:
-            logger.error(
-                f"The {engine} engine is not on PATH. Install it (mise installs it "
-                f"from mise.toml) or run with --engine {ENGINE_MAESTRO}."
-            )
-        return ctx.exit(EXIT_FAIL)
-
     if dry_run:
         flow_target = (ROOT / flow).resolve()
         all_flows = collect_flows(flow_target)
@@ -398,6 +381,37 @@ def main(
                 logger.info(f"  {f}")
 
         return ctx.exit(EXIT_PASS)
+
+    # The engine is checked here, after the dry run, and not before it.
+    #
+    # A dry run reads the flow files and prints what would run: it drives no
+    # device and reads no YAML through an engine, so it needs no engine. The
+    # check sat before it, and a dry run on a machine without the engine failed
+    # with "the engine is not on PATH" — a selection that was perfectly
+    # observable was reported as a broken run.
+    #
+    # The question asked is the bundle's, not the machine's: the real bundle
+    # binds the machine's own PATH and refuses a run it cannot make, while a
+    # bundle that fakes the runner runs the flow through the fake and needs no
+    # binary. The check sat on the machine's PATH for both, so the tests that
+    # drive the CLI through a fake runner failed on a machine without the
+    # engine — the CI job that runs the tooling's own tests installs neither
+    # engine, and those tests could not run there at all.
+    if not deps.engine_ready(engine):
+        if engine == ENGINE_MAESTRO_RUNNER:
+            logger.error(
+                "The maestro-runner engine is not usable here. It needs the "
+                "release distribution — the binary plus the drivers/ directory "
+                "next to it — on PATH or MAESTRO_RUNNER_HOME pointing at it; "
+                "a copy of the binary alone cannot drive a device. "
+                f"See Maestro/README.md, or run with --engine {ENGINE_MAESTRO}."
+            )
+        else:
+            logger.error(
+                f"The {engine} engine is not on PATH. Install it (mise installs it "
+                f"from mise.toml) or run with --engine {ENGINE_MAESTRO}."
+            )
+        return ctx.exit(EXIT_FAIL)
 
     # ── Bridge policy ───────────────────────────────────────────────────────────
     #

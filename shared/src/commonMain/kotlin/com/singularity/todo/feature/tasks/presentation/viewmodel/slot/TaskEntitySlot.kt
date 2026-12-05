@@ -21,13 +21,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * Task metadata: dates, priority, project, tags, kind, pin, recurrence, dependencies.
@@ -58,34 +55,6 @@ class TaskEntitySlot(
 ) : FeatureSlot<TaskEntityState, TaskEntityIntent> {
     private val _state = MutableStateFlow(TaskEntityState())
     override val state: StateFlow<TaskEntityState> = _state.asStateFlow()
-
-    /**
-     * Serialises every write to this task's tag set.
-     *
-     * All three paths — [setTags], [removeTag] and [restoreTag] — write the task's whole tag
-     * list, so they all belong to one consistency boundary and take one lock.
-     *
-     * The two deltas are not the only writers that can lose an edit. A delta reads the set
-     * and writes the result of that read, so a replacement landing *between* the read and
-     * the write is erased by it:
-     *
-     * ```
-     * 1. the task carries {A}
-     * 2. RemoveTag(A) reads {A}
-     * 3. SetTags({B}) writes {B}
-     * 4. RemoveTag(A) writes {} — from the read in step 2
-     * ```
-     *
-     * Tag B is gone, and both operations reported success. A replacement stating the whole
-     * set does not protect it: the stale delta overwrites the replacement, not the other way
-     * round. So [setTags] is inside the lock too, which orders a replacement against the
-     * deltas that straddle it.
-     *
-     * The lock is this slot's, so it orders the tag writes of one slot on one screen.
-     * Another screen's slot holds its own, and nothing here synchronises the two: a shared
-     * owner across ViewModels is tracked in #3280.
-     */
-    private val tagWriteLock = Mutex()
 
     init {
         scope.launch {
@@ -287,7 +256,7 @@ class TaskEntitySlot(
             }
 
             is TaskDetailIntent.Domain.RestoreTag -> {
-                restoreTag(intent.tagId)
+                restoreTag(task, intent.tagId)
             }
         }
     }
@@ -295,24 +264,21 @@ class TaskEntitySlot(
     /**
      * Puts a removed tag back on the task.
      *
-     * The tags are read from the repository rather than from the task the screen
-     * last saw: the write that removed the tag may not have come back through
-     * the flow yet, and a tag added to a stale list is a tag twice.
-     *
      * The write is the undo of a removal, not a fresh choice of tags: the AI stays
      * quiet about the tag the user took off, or the proposal would come straight
      * back over the tag the user just put back.
+     *
+     * The repository reads the current set inside the write, so the tag cannot land
+     * twice and cannot drop a tag another writer added since the screen last looked.
      */
-    private fun restoreTag(tagId: TagId) =
-        scope.launch {
-            tagWriteLock.withLock {
-                val current = core.taskRepo.getTagIds(taskId).first()
-                if (tagId in current) return@withLock
-                core.taskRepo
-                    .setTags(taskId, current + tagId, actor = TagEditActor.UserUndo)
-                    .onFailure { onError("Failed to set tags") }
-            }
-        }
+    private fun restoreTag(
+        task: Task,
+        tagId: TagId,
+    ) = scope.launch {
+        core.taskRepo
+            .addTags(task.id, listOf(tagId), actor = TagEditActor.UserUndo)
+            .onFailure { onError("Failed to set tags") }
+    }
 
     /**
      * Writes the tags of the task.
@@ -330,11 +296,9 @@ class TaskEntitySlot(
         task: Task,
         tagIds: List<TagId>,
     ) = scope.launch {
-        tagWriteLock.withLock {
-            core.taskRepo
-                .setTags(task.id, tagIds)
-                .onFailure { onError("Failed to set tags") }
-        }
+        core.taskRepo
+            .setTags(task.id, tagIds)
+            .onFailure { onError("Failed to set tags") }
     }
 
     /**
@@ -344,25 +308,22 @@ class TaskEntitySlot(
      * and the difference is only that the user is told what happened and given a
      * way back — a tap on a 14dp icon is a mis-tap as often as it is a decision.
      *
-     * The tags that are written are the ones the task carries *now*, read from the
-     * repository: the task the screen last saw is a snapshot, and a tag added to
-     * the task since that snapshot would be taken off with this one.
+     * The removal is a delta, and the repository reads the current set inside the
+     * write: the task the screen last saw is a snapshot, and a tag added to the
+     * task since that snapshot would be taken off with this one.
      */
     private fun removeTag(
         task: Task,
         tagId: TagId,
         tag: Tag?,
     ) = scope.launch {
-        tagWriteLock.withLock {
-            val current = core.taskRepo.getTagIds(task.id).first()
-            // The tag is not on the task any more — another device took it off, or the
-            // user tapped twice. There is nothing to remove, and nothing to undo.
-            if (tagId !in current) return@withLock
-            core.taskRepo
-                .setTags(task.id, current - tagId)
-                .onSuccess { if (tag != null) onUndoRemoveTag(tag) }
-                .onFailure { onError("Failed to set tags") }
-        }
+        core.taskRepo
+            .removeTags(task.id, listOf(tagId))
+            .onSuccess { changed ->
+                // The tag was not on the task any more — another device took it off, or
+                // the user tapped twice. There is nothing to remove, and nothing to undo.
+                if (changed && tag != null) onUndoRemoveTag(tag)
+            }.onFailure { onError("Failed to set tags") }
     }
 
     /**
@@ -385,8 +346,11 @@ class TaskEntitySlot(
         val seriesId = task.seriesId
         when {
             seriesId != null -> {
+                // The rule is a shared field, so it reaches the whole series — and
+                // the series is re-planned in the same transaction, so the rule and
+                // the occurrences of that rule land together.
                 core.updateSeries
-                    .updateSeries(seriesId) { it.copy(recurrence = spec) }
+                    .updateTaskOrSeries(task.id, spreadToSeries = true) { it.copy(recurrence = spec) }
                     .onFailure { onError("Failed to set recurrence") }
             }
 
@@ -419,10 +383,12 @@ class TaskEntitySlot(
         error: String = "Save failed",
         transform: Task.() -> Task,
     ) = scope.launch {
-        val seriesId = task.seriesId
-        if (seriesId != null && sharedFieldOf(intent) != null) {
+        // Whether the change is about the work is the caller's rule; which rows it
+        // reaches is the repository's — the series the task belongs to when the
+        // write happens, not the series the screen was holding.
+        if (sharedFieldOf(intent) != null) {
             core.updateSeries
-                .updateSeries(seriesId) { it.transform() }
+                .updateTaskOrSeries(task.id, spreadToSeries = true) { it.transform() }
                 .onFailure { onError(error) }
         } else {
             core
@@ -442,9 +408,9 @@ class TaskEntitySlot(
      */
     private fun applyToAllOccurrences(task: Task) =
         scope.launch {
-            val seriesId = task.seriesId ?: return@launch
+            if (task.seriesId == null) return@launch
             core.updateSeries
-                .updateSeries(seriesId) {
+                .updateTaskOrSeries(task.id, spreadToSeries = true) {
                     it.copy(dueTime = task.dueTime, isPinned = task.isPinned)
                 }.onFailure { onError("Failed to apply to all occurrences") }
         }

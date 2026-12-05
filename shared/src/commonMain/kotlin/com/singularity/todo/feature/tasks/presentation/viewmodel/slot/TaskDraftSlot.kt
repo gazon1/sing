@@ -408,7 +408,9 @@ class TaskDraftSlot(
         val seriesId = task.seriesId
         val result: Result<Unit> =
             if (seriesId != null) {
-                core.updateSeries.updateSeries(seriesId) { updated -> transform(updated) }.map { }
+                core.updateSeries
+                    .updateTaskOrSeries(task.id, spreadToSeries = true) { updated -> transform(updated) }
+                    .map { }
             } else {
                 core.updateTask(task.id) { updated -> transform(updated) }.map { }
             }

@@ -10,6 +10,7 @@ import com.singularity.todo.core.database.toEpochMillisOrNull
 import com.singularity.todo.core.database.toIsoOrNull
 import com.singularity.todo.core.database.toLocalTimeIsoOrNull
 import com.singularity.todo.core.database.toTask
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.platform.TimeConstants
 import com.singularity.todo.core.repository.assertCanWrite
@@ -27,7 +28,7 @@ import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.blockingDependencyIdsForUser
 import com.singularity.todo.feature.tasks.domain.TaskDomain
-import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesInvariants
+import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesDecisions
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesShape
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
@@ -36,7 +37,6 @@ import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
-import com.singularity.todo.feature.tasks.domain.model.TaskSharedField
 import com.singularity.todo.feature.tasks.domain.port.DependencyValidator
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.followUpDependencyIdsForUser
@@ -46,7 +46,6 @@ import com.singularity.todo.feature.tasks.withScopedExtras
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
@@ -65,6 +64,15 @@ class TaskRepositoryImpl(
     private val dependencyValidator: DependencyValidator,
     private val log: Logger = Logger.withTag("TaskRepository"),
 ) : TaskRepository {
+    private val writer: TaskWriterRepositoryImpl =
+        TaskWriterRepositoryImpl(
+            taskDao = taskDao,
+            currentUser = currentUser,
+            syncRepository = syncRepository,
+            unitOfWork = unitOfWork,
+            clock = clock,
+        )
+
     private val documentWriter: TaskDocumentWriter =
         TaskDocumentWriter(
             taskDao = taskDao,
@@ -262,7 +270,7 @@ class TaskRepositoryImpl(
                     updatedAt = now,
                     userId = uid.value,
                 )
-                orderedIds.forEach { id -> enqueueFresh(id) }
+                orderedIds.forEach { id -> writer.enqueueFresh(id) }
             }
         }
 
@@ -293,7 +301,7 @@ class TaskRepositoryImpl(
                 TaskSeriesShape.requireRuleLivesInSeries(item)
                 val toInsert = item.copy(userId = currentUid).withAssignedSubtaskSortOrder(currentUid)
                 taskDao.upsert(toInsert.toEntity())
-                saveOutgoingLinks(
+                writer.saveOutgoingLinks(
                     toInsert.id,
                     toInsert.description,
                     toInsert.descriptionHtml,
@@ -319,7 +327,7 @@ class TaskRepositoryImpl(
                 // a moment ago, and the edges it did not write are the ones the
                 // database does not have — an edge the caller carried but the create
                 // did not write would be a claim about an edge that is not there.
-                enqueueFresh(toInsert.id)
+                writer.enqueueFresh(toInsert.id)
                 toInsert.normalizedDescription()
             }
         }
@@ -327,50 +335,30 @@ class TaskRepositoryImpl(
     override suspend fun update(item: Task): Result<Task> =
         runCatchingCancellable {
             unitOfWork.write {
-                currentUser.assertCanWrite(entityId = item.syncId, entityUserId = item.userId)
-                // Read-before-write guard: reject updates to non-existent entities.
-                // Prevents silent data loss from upsert-on-missing.
-                taskDao.getByIdForUser(item.id.value, currentUser.scopedUserId.value.value)
-                    ?: throw IllegalArgumentException("Task not found: ${item.id.value}")
-                TaskSeriesShape.requireRuleLivesInSeries(item)
-                // Re-stamp after the guard, exactly as `create` does: the guard has just
-                // established that userId is either current or anonymous, so normalising
-                // anonymous -> current cannot lose information, whereas upserting the
-                // caller's anonymous id verbatim would orphan the row.
-                val toUpdate = item.copy(userId = currentUser.scopedUserId.value)
-                taskDao.upsert(toUpdate.toEntity())
-                saveOutgoingLinks(
-                    toUpdate.id,
-                    toUpdate.description,
-                    toUpdate.descriptionHtml,
-                    toUpdate.updatedAt.toEpochMilliseconds(),
-                )
-                // The tags are NOT written here, and that is a rule rather than an
-                // omission. The tags live in the cross-ref table, and the task this
-                // path is given was read through `get()` — which does not load them,
-                // because the caller that reads a task to edit it is not the caller
-                // that sets its tags. Writing them here would take the emptiness of
-                // the read for the truth about the work and strip the tags off the
-                // task.
-                //
-                // The tags are changed by `setTags`, which is the one path that knows
-                // what they should be. If `get()` ever starts loading them, this
-                // comment is the thing that has to be read again.
-                realignSeries(toUpdate)
-                // The push carries the state the database holds, not the state the
-                // caller held. The caller read the task through `get()`, which does
-                // not load the tags and the blocking edges — they live in cross-ref
-                // tables — so the task in hand carries two empty collections that
-                // say nothing about the work. On the wire an empty collection is a
-                // claim: "the work has no tags", "the work waits for nothing". The
-                // server applies the claim, and every other device loses the tags
-                // on the next pull. The same rule the local write follows — the
-                // emptiness of a read is not the truth about the work — has to
-                // follow the push.
-                enqueueFresh(toUpdate.id)
-                toUpdate.normalizedDescription()
+                val written = writer.writeWholeRow(item)
+                // The patch is enqueued here, in the transaction that wrote the row:
+                // the row and the patch that describes it commit together.
+                writer.enqueueFresh(written.id)
+                written
             }
         }
+
+    override suspend fun updateWith(
+        id: TaskId,
+        transform: (Task) -> Task,
+    ): Result<Task> = writer.updateWith(id, transform)
+
+    /**
+     * Writes [item] as a whole row — the row, its links, the series repair around it
+     * and the patch that describes it, as one unit of work.
+     *
+     * The caller of this function is inside a transaction; a caller that had to
+     * read the row first reads it through [updateWith], which reads it inside the
+     * same transaction.
+     *
+     * The patch that describes the row is enqueued by the caller, in that same
+     * transaction — the row and the patch that describes it commit together.
+     */
 
     override suspend fun createSeries(tasks: List<Task>): Result<List<Task>> =
         runCatchingCancellable {
@@ -391,7 +379,7 @@ class TaskRepositoryImpl(
                     currentUser.assertCanWrite(entityId = item.syncId, entityUserId = item.userId)
                     val toInsert = item.copy(userId = currentUid)
                     taskDao.upsert(toInsert.toEntity())
-                    saveOutgoingLinks(
+                    writer.saveOutgoingLinks(
                         toInsert.id,
                         toInsert.description,
                         toInsert.descriptionHtml,
@@ -413,7 +401,7 @@ class TaskRepositoryImpl(
                     // The push carries what the database holds — the row, the tags
                     // just written, and the edges the create did not write and the
                     // database therefore does not have.
-                    enqueueFresh(toInsert.id)
+                    writer.enqueueFresh(toInsert.id)
                     toInsert.normalizedDescription()
                 }
             }
@@ -422,199 +410,102 @@ class TaskRepositoryImpl(
     override suspend fun updateAll(tasks: List<Task>): Result<List<Task>> =
         runCatchingCancellable {
             unitOfWork.write {
-                val currentUid = currentUser.scopedUserId.value
-                // A batch that claims to be one series but carries two series ids is a
-                // mistake in the caller, and a mistake that is written is a series that
-                // cannot be described. The members are aligned to the first one before
-                // they are written, so a batch that drifted apart is repaired rather than
-                // written as two stories.
-                require(TaskSeriesShape.isOneSeriesOrStandalone(tasks)) {
-                    "A series write carries more than one series id: ${tasks.map { it.seriesId }}"
-                }
-                val aligned = TaskSeriesShape.alignedIfOneSeries(tasks)
-                aligned.forEach(TaskSeriesShape::requireRuleLivesInSeries)
-                val written =
-                    aligned.map { item ->
-                        currentUser.assertCanWrite(entityId = item.syncId, entityUserId = item.userId)
-                        // The same guard the single-row update has: an upsert onto a missing
-                        // row would create it, and a series edit must never invent a member.
-                        taskDao.getByIdForUser(item.id.value, currentUid.value)
+                // A batch write is a generic write of several rows: it edits the
+                // rows, it does not move them between series and it does not
+                // change the rule of a series. The rows are read inside the
+                // transaction that writes them, so the comparison is against
+                // the rows as the database holds them now.
+                val uid = currentUser.scopedUserId.value.value
+                tasks.forEach { item ->
+                    val stored =
+                        taskDao.getByIdForUser(item.id.value, uid)?.toTask()
                             ?: throw IllegalArgumentException("Task not found: ${item.id.value}")
-                        val toUpdate = item.copy(userId = currentUid)
-                        taskDao.upsert(toUpdate.toEntity())
-                        saveOutgoingLinks(
-                            toUpdate.id,
-                            toUpdate.description,
-                            toUpdate.descriptionHtml,
-                            toUpdate.updatedAt.toEpochMilliseconds(),
-                        )
-                        // The tags are a shared field of a series, and they live in the
-                        // cross-ref table rather than in the row. A batch write that carried
-                        // the tags in the task but not in the database would leave the
-                        // series saying two different things about the work — and the merge
-                        // of two series is exactly the write that changes them.
-                        writeTags(toUpdate.id, toUpdate.tags, currentUid.value)
-                        // The push carries the state the database holds. The batch
-                        // writes the tags — they are a shared field of a series — but it
-                        // does not write the blocking edges, and the task in hand may
-                        // carry no edges at all: a batch built from a task read through
-                        // `get()` holds none. On the wire an empty set is a claim, and
-                        // the server would apply it as "the work waits for nothing".
-                        enqueueFresh(toUpdate.id)
-                        toUpdate.normalizedDescription()
-                    }
-                // The batch is a series write, and a series write repairs the series:
-                // the members that were not in the batch follow the ones that were.
-                // The single-row update does the same, and the asymmetry was the
-                // kind of thing that reads as harmless until a partial batch left
-                // the series saying two things about the work.
-                //
-                // The batch has a claim about the tags: it wrote them a moment ago,
-                // and the repair propagates what the batch wrote. The claim is the
-                // one the caller gave the batch — a batch built from a task read
-                // through `get()` carries no tags, and writing that emptiness is
-                // the caller's mistake, the same one the single-row write refuses.
-                aligned.firstOrNull()?.let { source -> realignSeries(source, tagsClaimed = true) }
+                    TaskSeriesDecisions.requireMembershipUnchanged(stored, item)
+                    TaskSeriesDecisions.requireSeriesRuleUnchanged(stored, item)
+                }
+                val written = writer.writeSeriesBatch(tasks)
+                // The patches are enqueued in the transaction that wrote the rows:
+                // the rows and the patches that describe them commit together.
+                written.forEach { writer.enqueueFresh(it.id) }
                 written
             }
         }
 
+    override suspend fun updateTaskOrSeries(
+        taskId: TaskId,
+        then: suspend (List<Task>) -> Unit,
+        decide: (task: Task, members: List<Task>) -> List<Task>,
+    ): Result<List<Task>> = writer.updateTaskOrSeries(taskId, then, decide)
+
+    override suspend fun startRecurringSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        rule: RecurrenceSpec,
+    ): Result<Task> =
+        runCatchingCancellable {
+            writer.startRecurringSeries(taskId, seriesId, rule)
+        }
+
+    override suspend fun adoptIntoSeries(
+        taskId: TaskId,
+        seriesId: TaskSeriesId,
+        then: suspend (Task) -> Unit,
+    ): Result<Task> = writer.adoptIntoSeries(taskId, seriesId, then)
+
+    override suspend fun detachFromSeries(
+        taskId: TaskId,
+        decide: (task: Task, members: List<Task>) -> List<Task>,
+    ): Result<Task> = writer.detachFromSeries(taskId, decide)
+
     /**
-     * Realigns the other rows of the series to the row that was just written.
+     * The planned detach: the rows that leave the series as the materialisation
+     * decides it — the row that falls out of the window and the row the
+     * ceiling rotates out.
      *
-     * The fields that describe the work have to say the same thing on every row of
-     * a series — otherwise "apply to all of them" has no subject. The editor writes
-     * the whole series when a shared field changes, but the editor is not the only
-     * writer: an MCP tool renames one occurrence, a push from another device brings
-     * a row with another title. The row that was written is the row that says what
-     * the work is; the others follow it.
-     *
-     * Only the rows that actually differ are written, so changing an occurrence — a
-     * date, a completion — does not rewrite the whole series for nothing.
-     *
-     * @param tagsClaimed whether the writer had a claim about the tags. A writer
-     *   that did not — a document that carries no `tags` key — says nothing about
-     *   the tags of the other members either, so the repair leaves them alone.
-     *   Without this, the arrival of a row with no tags claim would take the tags
-     *   off every other member of its series: the absence of a claim about a row
-     *   that is new here would read as "the work has no tags".
+     * The rows are read inside the transaction that writes them, and the write
+     * is derived from the row the database holds: the caller names the rows,
+     * the repository decides what they become. A row that is not in the
+     * series is refused, and the refusal leaves the series as it was.
      */
-    private suspend fun realignSeries(
-        source: Task,
-        tagsClaimed: Boolean = true,
-    ) {
-        val seriesId = source.seriesId ?: return
-        // The rows that are realigned are the current profile's rows: a series is
-        // one account's work, and this device does not rewrite another account's
-        // rows — it stores what arrived and leaves the rest of that series alone.
-        val owner = currentUser.scopedUserId.value
-        val uid = owner.value
-        val members =
-            taskDao
-                .getSeriesForUser(seriesId.value, uid)
-                .filter { it.id != source.id.value }
-        if (members.isEmpty()) return
-
-        val tagRefs =
-            taskDao
-                .listAllTagsForUser(uid)
-                .groupBy { it.taskId }
-                .mapValues { (_, rows) -> rows.map { TagId.fromString(it.tagId) }.toSet() }
-
-        // The tags of the source are the ones the row carries in the database —
-        // not the ones the caller happened to hold in memory. A caller that read
-        // the task through `get()` holds no tags at all (they live in the
-        // cross-ref table), and treating that absence as the truth would strip
-        // the tags off every other member of the series.
-        val sourceTags =
-            taskDao
-                .getTagIdsForUser(source.id.value, uid)
-                .first()
-                .map { TagId.fromString(it) }
-                .toSet()
-        val sourceTask = source.copy(tags = sourceTags.toList())
-
-        // The rule lives in the domain: the members that already agree are not
-        // written at all, and the ones that disagree take the source's shared
-        // fields. The repository decides *when* the series is realigned; the
-        // invariants object decides *what the series says* — including which
-        // fields are shared, so a field added to the enumeration is covered here
-        // by construction.
-        //
-        // A writer with no claim about the tags repairs the other fields only:
-        // the tags of the members are not the source's to give away.
-        val fields: Collection<TaskSharedField> =
-            if (tagsClaimed) {
-                TaskSharedField.entries
-            } else {
-                TaskSharedField.entries - TaskSharedField.Tags
-            }
-        val memberTasks =
-            members.map { member ->
-                member.toTask(tags = tagRefs[member.id].orEmpty().toList())
-            }
-        val realigned = TaskSeriesInvariants.membersToRealign(memberTasks, sourceTask, fields)
-        if (realigned.isEmpty()) return
-
-        // The rows and the patches that describe them commit together. A row that
-        // says one thing and a patch that says another is the divergence this
-        // function exists to prevent, and the two halves of the write have to be
-        // one unit of work for that to hold.
-        unitOfWork.write {
-            for (member in realigned) {
-                val memberId = member.id.value
-                // The guard before the write: the whole-row upsert carries no
-                // owner in its query, so the guard is what says the row may be
-                // rewritten by this profile.
-                currentUser.assertCanWrite(entityId = memberId, entityUserId = member.userId)
-                // The repaired row is stamped with the time of the repair, and
-                // never earlier than the stamp the member already had: a member
-                // that was edited later than the source keeps its newer time, so
-                // the push cannot carry a stale one and lose that edit.
-                val repairedAt = maxOf(member.updatedAt, clock.now())
-                val stamped = member.copy(updatedAt = repairedAt)
-                // The member's row carries the *source's* links: the repair makes the
-                // members of a series say the same thing about the work, and the
-                // source is what they say it now. The mapper derives the links from
-                // the task's own description, which is not what this row carries.
-                taskDao.upsert(
-                    stamped.toEntity(outgoingLinks = linksJsonOf(source.description, source.descriptionHtml)),
-                )
-                saveOutgoingLinks(
-                    member.id,
-                    source.description,
-                    source.descriptionHtml,
-                    repairedAt.toEpochMilliseconds(),
-                )
-                val memberTags = tagRefs[memberId].orEmpty()
-                if (tagsClaimed && memberTags != sourceTags) {
-                    memberTags.forEach { tagId -> taskDao.removeTagRefForUser(memberId, tagId.value, uid) }
-                    sourceTags.forEach { tagId -> taskDao.upsertTagCrossRefForUser(memberId, tagId.value, uid) }
+    override suspend fun detachRowsFromSeries(
+        seriesId: TaskSeriesId,
+        rowIds: List<TaskId>,
+    ): Result<List<Task>> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                val uid = currentUser.scopedUserId.value
+                val rows =
+                    rowIds.map { id ->
+                        taskDao.freshTask(id.value, uid)
+                            ?: throw AppError.NotFound("Task $id not found", code = "task.not_found")
+                    }
+                rows.map { row ->
+                    // The timestamp moves with the work: the row is written as the
+                    // database holds it, with the membership and the rule gone.
+                    // The stamp the writer puts on it is the writer's business —
+                    // the detach itself changes where the row belongs, not what
+                    // it is.
+                    val detached = row.copy(seriesId = null, recurrence = null)
+                    // The rule is the one the user-driven detach holds to: the
+                    // row leaves the series and keeps the work.
+                    TaskSeriesDecisions.requirePlannedDetach(seriesId, row, detached)
+                    val written = writer.writeTask(detached)
+                    // The patch is enqueued here, in the transaction that wrote
+                    // the row: the row and the patch that describes it commit
+                    // together.
+                    writer.enqueueFresh(written.id)
+                    written
                 }
-                enqueueFresh(member.id)
             }
         }
-    }
 
-    /**
-     * Writes the tags of [task] over the tags the row carries.
-     *
-     * The tags live in the cross-ref table rather than in the row, so a write that
-     * carried them only in the task would leave the database saying something else
-     * about the work than the task does — and for a series that is the divergence
-     * this whole feature exists to prevent.
-     */
-    private suspend fun writeTags(
-        id: TaskId,
-        tags: List<TagId>,
-        uid: String,
-    ) {
-        val existing = taskDao.getTagIdsForUser(id.value, uid).first().toSet()
-        val wanted = tags.map { it.value }.toSet()
-        if (existing == wanted) return
-        existing.forEach { tagId -> taskDao.removeTagRefForUser(id.value, tagId, uid) }
-        wanted.forEach { tagId -> taskDao.upsertTagCrossRefForUser(id.value, tagId, uid) }
-    }
+    override suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> = writer.archiveSeries(seriesId)
+
+    override suspend fun mergeSeries(
+        seriesId: TaskSeriesId,
+        otherSeriesId: TaskSeriesId,
+        decide: (members: List<Task>, others: List<Task>) -> List<Task>,
+    ): Result<List<Task>> = writer.mergeSeries(seriesId, otherSeriesId, decide)
 
     override fun observeSeries(seriesId: TaskSeriesId): Flow<List<Task>> =
         currentUser.observeForCurrentUser { uid ->
@@ -626,6 +517,8 @@ class TaskRepositoryImpl(
                 dependenciesFlow = taskDao.observeDependencyCrossRefsOfSeries(seriesId.value, uid.value),
             )
         }
+
+    override suspend fun seriesMembers(seriesId: TaskSeriesId): List<Task> = writer.seriesMembers(seriesId)
 
     override suspend fun legacyRecurringTasks(): List<Task> {
         val uid = currentUser.scopedUserId.value.value
@@ -639,45 +532,6 @@ class TaskRepositoryImpl(
                 .groupBy { it.taskId }
                 .mapValues { (_, refs) -> refs.map { TagId.fromString(it.tagId) } }
         return rows.map { row -> row.toTask(tags = tagRefs[row.id].orEmpty()) }
-    }
-
-    /**
-     * Writes the outgoing links of [id] and stamps the row.
-     *
-     * The stamp is a parameter because the caller knows which time the row
-     * carries: a row that was just repaired by the series rule carries the time
-     * of the repair, not the time this helper happens to read from the clock.
-     */
-    private suspend fun saveOutgoingLinks(
-        id: TaskId,
-        description: String?,
-        descriptionHtml: String?,
-        updatedAt: Long,
-    ) {
-        val rows =
-            taskDao.setOutgoingLinksForUser(
-                id = id.value,
-                linksJson = linksJsonOf(description, descriptionHtml),
-                updatedAt = updatedAt,
-                userId = currentUser.scopedUserId.value.value,
-            )
-        require(rows > 0) { "Outgoing links not written for $id — not found or not owned by current user" }
-    }
-
-    /**
-     * Re-reads [id] together with its cross-refs and pushes that state to the sync
-     * outbox.
-     *
-     * The narrow field-update methods below write through a targeted `UPDATE` /
-     * cross-ref insert rather than a whole-row upsert, so the caller's copy of the
-     * task is stale by the time the write lands. Re-reading is what makes the pushed
-     * payload match what is actually in the database — including for deletes, which
-     * propagate as state (`archivedAt`) rather than as a tombstone. `buildPatch`
-     * already ships the full snapshot, so no protocol change is involved.
-     */
-    private suspend fun enqueueFresh(id: TaskId) {
-        val task = taskDao.freshTask(id.value, currentUser.scopedUserId.value) ?: return
-        syncRepository.enqueue(task).getOrThrow()
     }
 
     override suspend fun delete(id: TaskId): Result<Unit> = softDelete(id)
@@ -755,6 +609,10 @@ class TaskRepositoryImpl(
             // would leave the launch repair to clean up after the network.
             TaskSeriesShape.requireRuleLivesInSeries(task)
             if (task.userId == currentUser.scopedUserId.value) {
+                // The row as the database held it before the arrival: a remote
+                // membership change is told by the difference between the row
+                // that was there and the row that arrived.
+                val previous = taskDao.getByIdForUser(task.id.value, task.userId.value)?.toTask()
                 // The row that arrived.
                 taskDao.upsert(task.toEntity())
                 // The parts of the document that are not the row — and only the
@@ -769,7 +627,12 @@ class TaskRepositoryImpl(
                 // The tags are the exception when the document says nothing about them:
                 // the arrival of a row with no claim about the tags says nothing about
                 // the tags of the other members either, so the repair leaves them be.
-                realignSeries(task, tagsClaimed = document.tags != null)
+                writer.realignSeries(task, tagsClaimed = document.tags != null)
+                // The series the row left behind is the other half of the
+                // change: a series that keeps one member is a series the
+                // database cannot explain, and the detach rule says the
+                // remaining member leaves with the one that went.
+                repairSeriesLeftBehind(previous, task)
             } else {
                 // A row of another account — the lost-race path writes the row's own
                 // shadow — is that account's business: this device stores it and does
@@ -786,13 +649,49 @@ class TaskRepositoryImpl(
         return task
     }
 
+    /**
+     * Reconciles the series a remote row left behind.
+     *
+     * A remote document may change the membership of a row — that is what the
+     * other device decided, and the local write path is not what decides it.
+     * But the series the row left is the other half of that change, and the
+     * local database has to end up in a state it can explain: a series that
+     * keeps one member is a series the database cannot explain, and the detach
+     * rule says the remaining member leaves with the one that went.
+     *
+     * A series that keeps two or more members is still a series: there is
+     * nothing to reconcile. The member that is left is written and the patch
+     * that describes it is pushed, in the same transaction that applied the
+     * document.
+     *
+     * @param previous the row as the database held it before the arrival.
+     * @param incoming the row that arrived.
+     */
+    private suspend fun repairSeriesLeftBehind(
+        previous: Task?,
+        incoming: Task,
+    ) {
+        val left = previous?.seriesId ?: return
+        if (left == incoming.seriesId) return
+        val uid = currentUser.scopedUserId.value.value
+        val remaining = taskDao.getSeriesForUser(left.value, uid).filter { it.id != incoming.id.value }
+        // A series of two or more is still a series: nothing to reconcile.
+        if (remaining.size != 1) return
+        val member = remaining.single().toTask()
+        // The member leaves the way a planned detach leaves a row: it keeps the
+        // work and loses the series id and the rule that went with it.
+        val detached = member.copy(seriesId = null, recurrence = null)
+        writer.writeTask(detached)
+        writer.enqueueFresh(member.id)
+    }
+
     override suspend fun softDelete(id: TaskId): Result<Unit> =
         runCatchingCancellable {
             unitOfWork.write {
                 val ts = clock.now().toEpochMilliseconds()
                 val rows = taskDao.softDeleteForUser(id.value, ts, currentUser.scopedUserId.value.value)
                 require(rows > 0) { "Task $id not found or not owned by current user" }
-                enqueueFresh(id)
+                writer.enqueueFresh(id)
             }
         }
 
@@ -802,7 +701,7 @@ class TaskRepositoryImpl(
                 val ts = clock.now().toEpochMilliseconds()
                 val rows = taskDao.restoreForUser(id.value, ts, currentUser.scopedUserId.value.value)
                 require(rows > 0) { "Task $id not found, not owned by current user, or not archived" }
-                enqueueFresh(id)
+                writer.enqueueFresh(id)
             }
         }
 
@@ -821,7 +720,7 @@ class TaskRepositoryImpl(
                         taskDao.markCompleteIfNotBlockedForUser(id.value, ts, uid, DependencyVerb.BLOCKS.name)
                     }
                 if (rows > 0) {
-                    enqueueFresh(id)
+                    writer.enqueueFresh(id)
                     true
                 } else {
                     // Zero rows means either that the task is not ours (or is gone)
@@ -845,7 +744,7 @@ class TaskRepositoryImpl(
                 val ts = clock.now().toEpochMilliseconds()
                 val rows = taskDao.markIncompleteForUser(id.value, ts, uid)
                 require(rows > 0) { "Task $id not found or not owned by current user" }
-                enqueueFresh(id)
+                writer.enqueueFresh(id)
             }
         }
 
@@ -865,7 +764,7 @@ class TaskRepositoryImpl(
                         taskDao.markCompleteIfNotBlockedForUser(id.value, completedAt, uid, DependencyVerb.BLOCKS.name)
                     }
                 if (rows > 0) {
-                    enqueueFresh(id)
+                    writer.enqueueFresh(id)
                     true
                 } else {
                     // Zero rows means either that the task is not ours (or is gone)
@@ -893,7 +792,7 @@ class TaskRepositoryImpl(
                 val rows = taskDao.setDueDateForUser(id.value, nextDue.toIsoOrNull(), updatedAt, uid)
                 require(rows > 0) { "Task $id not found or not owned by current user" }
                 // dueDate is a serialised field of Task, so the roll-forward has to sync.
-                enqueueFresh(id)
+                writer.enqueueFresh(id)
             }
         }
 
@@ -920,7 +819,7 @@ class TaskRepositoryImpl(
                 val ts = clock.now().toEpochMilliseconds()
                 val rows = taskDao.setPinnedForUser(id.value, !task.isPinned, ts, currentUser.scopedUserId.value.value)
                 require(rows > 0) { "Task $id not found or not owned by current user" }
-                enqueueFresh(id)
+                writer.enqueueFresh(id)
             }
         }
 
@@ -947,77 +846,38 @@ class TaskRepositoryImpl(
     ): Result<Unit> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
-                // Touch the owning task first so a foreign id fails here rather than
-                // silently "succeeding" with zero cross-refs written.
-                val entity =
-                    taskDao.getByIdForUser(taskId.value, uid)
-                        ?: error("Task $taskId not found")
-                val existingTagStrings = taskDao.getTagIdsForUser(taskId.value, uid).first().toSet() // Set<String>
-                val existingTagIds = existingTagStrings.map { TagId.fromString(it) }.toSet() // Set<TagId>
-                val newTagIds = tagIds.toSet() // Set<TagId>
+                // A replacement states the whole set: what the caller says the task
+                // carries, whether or not it carried it before. The writer reads the
+                // set inside this transaction, writes it and enqueues the patch that
+                // describes it — the set and the patch commit together.
+                writer.writeTagSet(taskId, actor) { tagIds.toSet() }
+            }
+        }
 
-                val currentSuppressed =
-                    StableJson
-                        .decodeFromString(
-                            SetSerializer(String.serializer()),
-                            entity.aiSuppressedTagIds,
-                        ).toMutableSet()
+    override suspend fun addTags(
+        taskId: TaskId,
+        tagIds: Collection<TagId>,
+        actor: TagEditActor,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                // The set is read inside the transaction that writes it, so the delta
+                // is computed from the set the database holds at the moment of the
+                // write — not from the set it held before another writer changed it.
+                writer.writeTagSet(taskId, actor) { current -> current + tagIds }
+            }
+        }
 
-                // Honour suppressions on the AI path: a tag the user removed by hand must not
-                // come back through an AI proposal, even if the proposal names it.
-                val effectiveNewTagIds =
-                    if (actor == TagEditActor.AiProposal) {
-                        newTagIds.filterNot { it.value in currentSuppressed }.toSet()
-                    } else {
-                        newTagIds
-                    }
-                val removed = existingTagIds - effectiveNewTagIds
-                val added = effectiveNewTagIds - existingTagIds
-
-                // Nothing changed: the tags the row carries are the tags the caller
-                // asked for. Nothing is written and nothing is pushed — a write that
-                // changes nothing is not a claim, and a claim about a set that did
-                // not move says nothing new. Removing a tag the task does not carry
-                // lands here.
-                if (removed.isEmpty() && added.isEmpty()) return@write
-
-                // Apply cross-ref changes
-                existingTagStrings.forEach { tagId -> taskDao.removeTagRefForUser(taskId.value, tagId, uid) }
-                effectiveNewTagIds.forEach { tagId -> taskDao.upsertTagCrossRefForUser(taskId.value, tagId.value, uid) }
-
-                // Suppression logic only for User actor; AiProposal never touches suppressions
-                if (actor == TagEditActor.User) {
-                    // User removing a tag → record as suppressed
-                    currentSuppressed.addAll(removed.map { it.value })
-                    // User adding a tag → clear suppression for that tag
-                    added.forEach { currentSuppressed.remove(it.value) }
-                }
-                // AiProposal: suppressions unchanged
-
-                // Persist updated suppressions back to the entity
-                val updatedEntity =
-                    entity.copy(
-                        aiSuppressedTagIds =
-                            StableJson.encodeToString(
-                                SetSerializer(String.serializer()),
-                                currentSuppressed,
-                            ),
-                    )
-                taskDao.upsert(updatedEntity)
-
-                // `tags` is a serialised field of Task, so the cross-ref change is part of
-                // the synced state and must be pushed.
-                enqueueFresh(taskId)
-
-                // The tags are a shared field of a series: the rows of one series have to
-                // carry the same ones, or "apply to all of them" is a sentence about half
-                // the series. The row whose tags were just changed says what the work is
-                // tagged with; the others follow it.
-                val seriesId = entity.seriesId
-                if (seriesId != null) {
-                    realignSeries(updatedEntity.toTask(tags = newTagIds.toList()))
-                }
+    override suspend fun removeTags(
+        taskId: TaskId,
+        tagIds: Collection<TagId>,
+        actor: TagEditActor,
+    ): Result<Boolean> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                // Whether the set moved is what the undo needs to know: a write that
+                // changes nothing is not a claim.
+                writer.writeTagSet(taskId, actor) { current -> current - tagIds.toSet() }
             }
         }
 
@@ -1039,10 +899,7 @@ class TaskRepositoryImpl(
                 val desired = deps.map { it.value }.toSet()
                 val existingBlocking =
                     taskDao
-                        .observeTypedDependenciesForUser(taskId.value, uid)
-                        .first()
-                        .filter { it.verb == DependencyVerb.BLOCKS.name }
-                        .map { it.dependsOnTaskId }
+                        .getBlockingEdgeIdsForUserOnce(taskId.value, uid, DependencyVerb.BLOCKS.name)
                         .toSet()
 
                 (existingBlocking - desired).forEach { depId ->
@@ -1054,7 +911,7 @@ class TaskRepositoryImpl(
                 }
 
                 // Same as setTags: `blockedBy` is part of the synced payload.
-                enqueueFresh(taskId)
+                writer.enqueueFresh(taskId)
             }
         }
 
@@ -1082,7 +939,7 @@ class TaskRepositoryImpl(
                     // Removing an edge cannot close a cycle, so it needs no walk.
                     taskDao.removeDependencyForVerb(from.value, to.value, verb.name, uid)
                 }
-                enqueueFresh(from)
+                writer.enqueueFresh(from)
             }
         }
 
@@ -1100,7 +957,10 @@ class TaskRepositoryImpl(
                 // one is still a cycle.
                 dependencyValidator.assertNoCycles(taskId, relations.keys).getOrThrow()
 
-                val existingEdges = taskDao.observeTypedDependenciesForUser(taskId.value, uid).first()
+                // The edges are read once, inside the transaction that writes them:
+                // a Flow is observed outside it and cannot see what the transaction
+                // itself has written.
+                val existingEdges = taskDao.getTypedDependenciesForUserOnce(taskId.value, uid)
                 val existing = existingEdges.map { it.dependsOnTaskId }.toSet()
                 val desired = relations.keys.map { it.value }.toSet()
 
@@ -1115,28 +975,9 @@ class TaskRepositoryImpl(
                     taskDao.upsertDependencyForUser(taskId.value, depId, verb.name, uid)
                 }
 
-                enqueueFresh(taskId)
+                writer.enqueueFresh(taskId)
             }
         }
-}
-
-/**
- * The same task with the description pair made consistent before it is returned.
- *
- * A writer that only knows about plain text changes `description` and leaves the
- * old HTML behind; the database drops the stale HTML (see [toEntity]), and the
- * value the caller gets back must say the same thing.
- */
-private fun Task.normalizedDescription(): Task {
-    val plain = TaskDescriptionHtml.storedPlain(descriptionHtml, description)
-    val html = TaskDescriptionHtml.storedHtml(descriptionHtml, description)
-    return if (plain == description &&
-        html == descriptionHtml
-    ) {
-        this
-    } else {
-        copy(description = plain, descriptionHtml = html)
-    }
 }
 
 /**

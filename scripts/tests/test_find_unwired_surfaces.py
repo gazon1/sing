@@ -214,6 +214,25 @@ class TestDetectorTable(unittest.TestCase):
             findings,
         )
 
+    def test_a_production_composable_named_preview_is_not_a_preview(self):
+        # LinkPreviewCard, found by running this check against the real tree.
+        #
+        # The name-based preview shape is this project's own convention, and the
+        # convention is private. A *public* composable whose name contains "Preview"
+        # is shipped code: LinkPreview calls LinkPreviewCard in production, and the
+        # check reported the card as "called only from a @Preview" because it had
+        # blanked LinkPreview's body as if it were a preview function.
+        code = self._fake_code(
+            {
+                "LinkPreviewCard.kt": "@Composable\nfun LinkPreviewCard() = Unit\n",
+                "LinkPreview.kt": (
+                    "@Composable\nfun LinkPreview() { LinkPreviewCard() }\n"
+                ),
+            }
+        )
+        findings = fus._check_composable(code, self._corpus(code))
+        self.assertEqual([], [f for _, f in findings if "LinkPreviewCard" in f], findings)
+
     def test_a_caller_in_the_same_file_is_a_caller(self):
         # TagCard, found by running this check against the real tree.
         #

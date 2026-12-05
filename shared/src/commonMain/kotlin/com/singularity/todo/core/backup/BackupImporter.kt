@@ -1,6 +1,5 @@
 package com.singularity.todo.core.backup
 
-import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentStorage
@@ -19,6 +18,7 @@ import com.singularity.todo.core.database.SavedSearchEntity
 import com.singularity.todo.core.database.TagDao
 import com.singularity.todo.core.database.TagGroupDao
 import com.singularity.todo.core.database.TaskDao
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSourceFactory
 import com.singularity.todo.core.ids.UserId
@@ -26,6 +26,8 @@ import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.tasks.TasksSettingsRepository
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
 /**
@@ -63,12 +65,18 @@ class BackupImporter(
     private val clock: Clock,
     private val createFileSource: FileSourceFactory,
     private val tasksSettings: TasksSettingsRepository,
-    private val database: com.singularity.todo.core.database.AppDatabase? = null,
+    /**
+     * The transaction the restore runs in.
+     *
+     * The importer used to take the database and decide for itself whether to
+     * open a transaction - and a caller that passed nothing got a restore
+     * without one. A restore that can lose its atomicity is a restore nobody
+     * can reason about, so the boundary is a parameter: the caller says which
+     * transaction the restore runs in, and there is no way to say "none".
+     */
+    private val unitOfWork: UnitOfWork,
 ) : ArchiveImporter {
     private val json = StableJson
-
-    private suspend fun <T> runTransaction(block: suspend () -> T): T =
-        if (database != null) database.withWriteTransaction { block() } else block()
 
     /**
      * Restores the archive, and the changes that follow it.
@@ -133,61 +141,54 @@ class BackupImporter(
             // state the restore found, not the archive's own earlier entry — the
             // base and the changes behind it stay one story, in their own order.
             val kept = BackupKeptRows()
+            // The files this restore is about to write, and the copies of the
+            // ones the account already has. SQLite's rollback does not reach
+            // the disk, so a restore that fails has to give the files back
+            // itself - and a file the account had is put back the way it was.
+            //
+            // The copies are taken inside the transaction, right before the
+            // files are written. A copy is a snapshot of the file as the
+            // account has it, and the account has it as the last restore that
+            // landed left it: a snapshot taken before the transaction can be
+            // a snapshot of a file another restore has replaced in the
+            // meantime, and the restore that fails would put that stale file
+            // back where the account's newest one was.
+            var attachmentPlan: RestoreAttachmentPlan? = null
+            // The compensation belongs where it runs on both paths: a
+            // cancellation and a commit that did not make it are not less
+            // of a failure than an exception in the middle of the chain.
+            var landed = false
             val (outcome, merged) =
-                runTransaction {
-                    var merged = migrated
-                    val ownerId = options.ownerId ?: options.ownerUserId
-                    // Every task id this restore will write, base and changes
-                    // together: a parent link is resolved against all of them, so
-                    // a change may name a parent the base wrote.
-                    val knownTaskIds =
-                        (migrated.tasks + decodedChanges.flatMap { it.tasks })
-                            .mapTo(HashSet()) { it.id }
-                    val existing =
-                        if (options.keepExistingRows) existingRowKeys(options.targetUserId, ownerId) else null
-                    val outcome =
-                        applyPayload(
-                            migrated,
-                            options.targetUserId,
-                            ownerId,
-                            now,
-                            read.attachments,
-                            knownTaskIds,
-                            existing,
-                            kept,
-                        )
-                    for (changePayload in decodedChanges) {
-                        applyPayload(
-                            changePayload,
-                            options.targetUserId,
-                            ownerId,
-                            now,
-                            emptyMap(),
-                            knownTaskIds,
-                            existing,
-                            kept,
-                        )
-                        merged = merge(merged, changePayload)
+                try {
+                    val applied =
+                        unitOfWork.write {
+                            val plan = planRestoreFiles(attachmentStorage, migrated, read.attachments, log)
+                            attachmentPlan = plan
+                            applyChain(
+                                options = options,
+                                migrated = migrated,
+                                decodedChanges = decodedChanges,
+                                now = now,
+                                attachments = read.attachments,
+                                kept = kept,
+                            )
+                        }
+                    landed = true
+                    applied
+                } finally {
+                    withContext(NonCancellable) {
+                        val plan = attachmentPlan
+                        if (plan != null) {
+                            if (landed) {
+                                plan.release(attachmentStorage, log)
+                            } else {
+                                plan.giveBack(attachmentStorage, log)
+                            }
+                        }
                     }
-                    outcome to merged
                 }
 
-            // A restored archive can contain rows from before the series model: a
-            // rule with no series id. The launch repair is gated by a per-profile
-            // marker, and the profile it is restoring into may already carry that
-            // marker — a backup restored after the upgrade would otherwise leave
-            // the legacy rows unvisited forever. The marker is cleared here, so
-            // the next launch repairs the restored rows.
-            val scope = options.targetUserId.value
-            runCatchingCancellable { tasksSettings.setRecurringSeriesRepairVersion(scope, 0) }
-                .onFailure { error ->
-                    // The rows are already committed. A settings write that failed
-                    // must not turn a completed restore into a failed one — the
-                    // archive would be deleted by the caller — so the marker reset
-                    // is best-effort: a profile that keeps its marker pays one
-                    // skipped repair, not a lost restore.
-                    log.w(error) { "The recurring-series repair marker was not cleared for $scope" }
-                }
+            clearSeriesRepairMarker(options.targetUserId.value, tasksSettings, log)
 
             RestoreResult(
                 manifest = manifest,
@@ -197,6 +198,73 @@ class BackupImporter(
                 keptEntityCounts = kept.counts(),
             )
         }
+
+    /**
+     * The chain written into the database, and the state it merged into.
+     *
+     * The base goes in first and every change goes in after it, through the
+     * same path: a change carries whole rows, and whole rows are what the base
+     * carries too. What the account already holds, when the caller asked for it
+     * to be kept, is read once, before anything is written.
+     */
+    private suspend fun applyChain(
+        options: ImportOptions,
+        migrated: BackupPayload,
+        decodedChanges: List<BackupPayload>,
+        now: Long,
+        attachments: Map<String, ByteArray>,
+        kept: BackupKeptRows,
+    ): Pair<AttachmentOutcome, BackupPayload> {
+        val ownerId = options.ownerId ?: options.ownerUserId
+        val targetUser = options.targetUserId
+        val existing =
+            if (options.keepExistingRows) {
+                existingRows(
+                    taskDao = taskDao,
+                    ids = existingRowKeys(targetUser, ownerId),
+                    userId = targetUser,
+                )
+            } else {
+                null
+            }
+        planChainExclusions(migrated, decodedChanges, existing, kept)
+        // The tasks that are still there when the chain has run.
+        // The rules that decide that set are with the helper.
+        val survivingIds =
+            survivingIdsOf(
+                taskDao = taskDao,
+                userId = targetUser,
+                payloads = listOf(migrated) + decodedChanges,
+                existing = existing,
+                kept = kept,
+            )
+        val outcome =
+            applyPayload(
+                migrated,
+                targetUser,
+                ownerId,
+                now,
+                attachments,
+                survivingIds,
+                existing,
+                kept,
+            )
+        var merged = migrated
+        for (changePayload in decodedChanges) {
+            applyPayload(
+                changePayload,
+                targetUser,
+                ownerId,
+                now,
+                emptyMap(),
+                survivingIds,
+                existing,
+                kept,
+            )
+            merged = merge(merged, changePayload)
+        }
+        return outcome to merged
+    }
 
     /**
      * The rows of [payload], written into the database.
@@ -236,8 +304,8 @@ class BackupImporter(
         ownerId: UserId?,
         now: Long,
         attachmentBytes: Map<String, ByteArray>,
-        knownTaskIds: Set<String>,
-        existing: Map<BackupEntityKind, Set<String>>?,
+        survivingIds: Set<String>,
+        existing: BackupExistingRows?,
         kept: BackupKeptRows,
     ): AttachmentOutcome {
         // A restore that keeps existing rows narrows the payload before it is
@@ -245,7 +313,7 @@ class BackupImporter(
         // one path, and what it writes is exactly what the account did not have.
         val applied = if (existing == null) payload else withoutExistingRows(payload, existing, kept)
 
-        applyRows(applied, targetUserId, now, knownTaskIds)
+        applyRows(applied, targetUserId, now, survivingIds)
         applyLinks(applied)
         applyViews(applied, targetUserId, now)
         applyGroups(applied, targetUserId, now)
@@ -266,7 +334,7 @@ class BackupImporter(
         // The removals come from `applied`, not from the payload as it arrived: a
         // restore that keeps existing rows has already dropped them, and reading
         // the original here would delete exactly the rows the person asked to keep.
-        applyRemovals(applied.removals, targetUserId, ownerId)
+        applyRemovals(applied.removals, targetUserId, ownerId, survivingIds)
 
         return attachments
     }
@@ -294,10 +362,11 @@ class BackupImporter(
         removals: Map<BackupEntityKind, List<String>>,
         userId: UserId,
         ownerId: UserId?,
+        survivingIds: Set<String>,
     ) {
         for (phase in BackupRemovalPhase.entries) {
             for (kind in phase.kinds) {
-                removals[kind]?.forEach { key -> removeRow(kind, key, userId, ownerId) }
+                removals[kind]?.forEach { key -> removeRow(kind, key, userId, ownerId, survivingIds) }
             }
         }
     }
@@ -328,6 +397,7 @@ class BackupImporter(
         key: String,
         userId: UserId,
         ownerId: UserId?,
+        survivingIds: Set<String>,
     ) {
         when (kind) {
             BackupEntityKind.TASK_TAGS -> {
@@ -386,6 +456,22 @@ class BackupImporter(
             }
 
             BackupEntityKind.TASKS -> {
+                // The children of a task that is gone lose their link to it.
+                //
+                // The tasks table carries no foreign key and no cascade, so a
+                // child that keeps its link points at a task that is not there
+                // — and a dangling parent id hides the child from every list
+                // that asks for top-level tasks. The link is taken away for the
+                // children the restore did not write too: they are the account's
+                // own rows, and the restore is what took their parent away.
+                //
+                // A task the chain takes out and writes again is there at the
+                // end, so its children keep their link: the set says which tasks
+                // are there, and the set is the same one the parent links of
+                // the rows the restore writes are resolved against.
+                if (key !in survivingIds) {
+                    taskDao.clearParentLinksForUser(key, userId.value)
+                }
                 taskDao.deleteForUser(key, userId.value)
             }
 
@@ -466,11 +552,11 @@ class BackupImporter(
         payload: BackupPayload,
         userId: UserId,
         now: Long,
-        knownTaskIds: Set<String>,
+        survivingIds: Set<String>,
     ) {
         for (task in payload.tasks) {
             taskDao.upsert(
-                task.withResolvedParent(knownTaskIds).toEntity(userId.value).copy(
+                task.withResolvedParent(survivingIds).toEntity(userId.value).copy(
                     updatedAt = now,
                     createdAt = task.createdAt,
                 ),
@@ -745,32 +831,140 @@ class BackupImporter(
         return AttachmentOutcome(restored = restoredCount, missing = missingIds)
     }
 
-    /**
-     * Whether the bytes in the archive are the bytes the row describes.
-     *
-     * The payload carries the size and the checksum of every attachment, and
-     * neither was checked: an entry that was truncated on the way in was written
-     * to the disk and counted as restored. "Present" is not "intact" — the record
-     * that says how big the file is and what it hashes to is in the same row as
-     * the entry, and it was sitting there unused.
-     *
-     * A row that says nothing about the file cannot say it is damaged, so only
-     * the emptiness of the entry is a verdict in that case — an entry with no
-     * bytes is a truncated one.
-     */
-    private fun isIntact(
-        att: AttachmentDto,
-        bytes: ByteArray,
-    ): Boolean {
-        if (bytes.isEmpty()) return false
-        val expectedChecksum = att.checksum
-        if (expectedChecksum != null) {
-            return BackupDomain.sha256Hex(bytes).equals(expectedChecksum, ignoreCase = true)
-        }
-        val expectedSize = att.fileSizeBytes
-        return expectedSize <= 0L || bytes.size.toLong() == expectedSize
-    }
-
     /** What the attachment files did: how many landed, and which did not. */
     private class AttachmentOutcome(val restored: Int, val missing: List<String>)
+}
+
+/**
+ * The rows the account already holds, with the series of its task rows.
+ *
+ * The ids are what the filter matches on. The series of the task rows are what
+ * the group rule needs: a series is kept as a group, and the account holds a
+ * series even when the archive carries none of its members — the member the
+ * account has is the whole evidence there is.
+ *
+ * The snapshot is read once, before the restore writes anything, so every
+ * payload of the chain is filtered against the same answer.
+ */
+private suspend fun existingRows(
+    taskDao: TaskDao,
+    ids: Map<BackupEntityKind, Set<String>>,
+    userId: UserId,
+): BackupExistingRows =
+    BackupExistingRows(
+        ids = ids,
+        taskSeries =
+            taskDao
+                .listAllForUser(userId.value)
+                .mapNotNull { row -> row.seriesId?.let { row.id to it } }
+                .toMap(),
+    )
+
+/**
+ * The tasks that are there when the chain has run.
+ *
+ * A parent link is resolved against the tasks the restore leaves behind, not
+ * against the tasks the chain carries: a task the chain takes out is not there
+ * any more, and a child that keeps a link to it points at a task that is not
+ * there. The tasks table carries no foreign key and no cascade, so nothing
+ * takes such a link back.
+ *
+ * The set is the state of the whole chain, not the state of one payload: a
+ * removal in a later payload takes a task out of the base as well, and the
+ * base's children are written before that removal is seen.
+ *
+ * A task the plan leaves out is not written either, so it is not in the set:
+ * a child that keeps a link to it points at a task that is not there. A
+ * dangling parent id hides the child from every list that asks for top-level
+ * tasks.
+ *
+ * A restore that keeps the rows the account holds drops the removals whole —
+ * it was asked to leave what is there alone — so nothing is taken out of the
+ * set there.
+ *
+ * The set starts from the task rows the account already holds: a restore that
+ * does not take a row out leaves it alone, so a task the account holds is
+ * there at the end and is a parent a child can point at. The child of a
+ * parent that is right there in the account must not be pushed to the top
+ * level because the archive did not repeat the parent.
+ */
+private suspend fun survivingIdsOf(
+    taskDao: TaskDao,
+    userId: UserId,
+    payloads: List<BackupPayload>,
+    existing: BackupExistingRows?,
+    kept: BackupKeptRows,
+): Set<String> =
+    survivingTaskIds(
+        payloads = payloads,
+        removalsApply = existing == null,
+        accountTaskIds = accountTaskIds(taskDao, userId, existing),
+    ) - kept.excludedTasks()
+
+/**
+ * The task rows the account holds before the restore writes anything.
+ *
+ * These rows are there when the restore has run: a restore is additive
+ * everywhere but the removals, so a task the account holds is a parent a
+ * child can point at — the archive does not have to repeat it.
+ *
+ * The snapshot the restore already took is reused when it took one: a restore
+ * that keeps the rows the account holds has read the ids already, and reading
+ * them again would say the same thing twice.
+ */
+private suspend fun accountTaskIds(
+    taskDao: TaskDao,
+    userId: UserId,
+    existing: BackupExistingRows?,
+): Set<String> =
+    existing?.ids?.get(BackupEntityKind.TASKS)?.toSet()
+        ?: taskDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id }
+
+/**
+ * The task rows the whole chain leaves out, planned before the first write.
+ *
+ * The rows that hang off a task are filtered against the tasks the chain
+ * leaves out, and the answer has to be the same for the base and for every
+ * change behind it: a link in the base that names a task the change behind it
+ * leaves out is written before the change has been seen, and nothing takes it
+ * back. So the plan is computed over the whole chain here, and every payload
+ * of the chain is filtered against it.
+ *
+ * A restore that was not asked to keep the rows the account holds has no
+ * snapshot to plan against, and keeps nothing out.
+ */
+private fun planChainExclusions(
+    base: BackupPayload,
+    changes: List<BackupPayload>,
+    existing: BackupExistingRows?,
+    kept: BackupKeptRows,
+) {
+    if (existing == null) return
+    kept.planExclusions(planExcludedTasks(listOf(base) + changes, existing))
+}
+
+/**
+ * Clears the recurring-series repair marker for [scope], best-effort.
+ *
+ * A restored archive can contain rows from before the series model: a rule with
+ * no series id. The launch repair is gated by a per-profile marker, and the
+ * profile it is restoring into may already carry that marker — a backup
+ * restored after the upgrade would otherwise leave the legacy rows unvisited
+ * forever. The marker is cleared here, so the next launch repairs the restored
+ * rows.
+ *
+ * The rows are already committed. A settings write that failed must not turn a
+ * completed restore into a failed one — the archive would be deleted by the
+ * caller — so the marker reset is best-effort: a profile that keeps its marker
+ * pays one skipped repair, not a lost restore.
+ */
+private suspend fun clearSeriesRepairMarker(
+    scope: String,
+    tasksSettings: TasksSettingsRepository,
+    log: Logger,
+) {
+    runCatchingCancellable { tasksSettings.setRecurringSeriesRepairVersion(scope, 0) }
+        .onFailure { error ->
+            log.w(error) { "The recurring-series repair marker was not cleared for $scope" }
+        }
 }

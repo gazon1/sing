@@ -17,6 +17,7 @@ import com.singularity.todo.core.backup.importOptions
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.FtsDao
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.database.TaskEntity
 import com.singularity.todo.core.files.JvmFileSourceFactory
@@ -319,7 +320,7 @@ internal suspend fun restore(
             clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
-            database = db,
+            unitOfWork = RoomUnitOfWork(db),
         )
     val restored =
         importer.import(

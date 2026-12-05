@@ -34,7 +34,7 @@ import unittest
 import unittest.mock
 
 from emulator import _device, _startup
-from emulator.maestro import _artifacts, _fixtures, _provenance, _subprocess
+from emulator.maestro import _artifacts, _engine, _fixtures, _provenance, _subprocess
 from emulator.maestro import _device as maestro_device
 from emulator.maestro._types import DeviceDeps, _default_device_deps
 
@@ -62,6 +62,7 @@ _REAL_IMPLS = {
     "probe_device_health": _device.probe_device_health,
     "emulator_process_alive": _device.emulator_process_alive,
     "app_installed": maestro_device.app_installed,
+    "engine_ready": _engine.engine_available,
     "device_api_level": maestro_device.device_api_level,
 }
 

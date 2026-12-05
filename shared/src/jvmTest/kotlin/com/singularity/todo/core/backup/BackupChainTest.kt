@@ -16,6 +16,7 @@ import com.singularity.todo.test.fakes.FakeBackupBucket
 import com.singularity.todo.test.fakes.FakeDeviceKeyStore
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -649,6 +650,7 @@ class BackupChainTest {
             clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
+            unitOfWork = FakeUnitOfWork(),
         )
 
     /** The repository, with a bucket that keeps what was uploaded. */

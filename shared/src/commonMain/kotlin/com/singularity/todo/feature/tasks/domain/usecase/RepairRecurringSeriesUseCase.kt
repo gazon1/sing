@@ -1,6 +1,5 @@
 package com.singularity.todo.feature.tasks.domain.usecase
 
-import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.tasks.TasksSettingsRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -55,7 +54,6 @@ import kotlin.time.Clock
  * that profile active (FR-034).
  *
  * @param repo Task repository.
- * @param unitOfWork The transaction each adoption is one write inside.
  * @param clock Injected clock.
  * @param materialize Fills the window after the row joins a series.
  * @param settings The per-profile store that remembers the completed [VERSION].
@@ -63,7 +61,6 @@ import kotlin.time.Clock
  */
 class RepairRecurringSeriesUseCase(
     private val repo: TaskRepository,
-    private val unitOfWork: UnitOfWork,
     private val clock: Clock,
     private val materialize: MaterializeRecurringSeriesUseCase,
     private val settings: TasksSettingsRepository,
@@ -126,38 +123,51 @@ class RepairRecurringSeriesUseCase(
      * Adopts one legacy row into a series, or returns `null` when it cannot be.
      */
     private suspend fun repairOne(row: Task): Unit? {
-        val rule = row.recurrence ?: return null
         val seriesId = TaskSeriesId.generate()
 
-        // The row keeps its rule and gains the series id. Whether it is reopened is
-        // decided after the members are known: a row closed with a past date is
-        // history and stays closed.
-        val adopted = row.copy(seriesId = seriesId)
-        unitOfWork.write {
-            repo.update(adopted).getOrThrow()
-        }
+        // The adoption and the window it needs are one write. The row keeps its rule
+        // and gains the series id; the window is materialised beside it; and the row
+        // is reopened only when the series would otherwise have no open occurrence.
+        //
+        // One write is the point: a row that carries a series id with no occurrence
+        // in it is a row the repair will never pick up again — the candidate query
+        // asks for rows with a rule and *no* series id — and the repair is over.
+        val adopted =
+            repo
+                .adoptIntoSeries(row.id, seriesId) { adopted ->
+                    // A trashed row is adopted — it gains the series id so a restore
+                    // cannot resurrect a rule without a series — but its window is not
+                    // materialised: trashed work stays trashed, and materialising would
+                    // create live occurrences from a row the user threw away.
+                    if (adopted.isTrashed) return@adoptIntoSeries
 
-        // A trashed row is adopted — it gains the series id so a restore cannot
-        // resurrect a rule without a series — but its window is not materialised:
-        // trashed work stays trashed, and materialising would create live
-        // occurrences from a row the user threw away.
-        if (row.isTrashed) return Unit
+                    // The rule is the rule the row carries now: the plan is made from the
+                    // persisted row, not from the copy the candidate read took.
+                    val rule =
+                        adopted.recurrence
+                            ?: throw IllegalStateException(
+                                "The legacy row ${adopted.id} carries no rule to materialise from",
+                            )
 
-        // The anchor is the row's own date — the current occurrence of the series
-        // it just became. The window is materialised from there.
-        val anchor = anchorOf(row)
-        materialize(template = adopted, rule = rule, anchor = anchor).getOrThrow()
+                    // The anchor is the row's own date — the current occurrence of the
+                    // series it just became. The window is materialised from there.
+                    val anchor = anchorOf(adopted)
+                    materialize(template = adopted, rule = rule, anchor = anchor).getOrThrow()
 
-        // Reopen only when the series would otherwise have no open occurrence. A
-        // row the old roll-forward left closed with a *future* date is exactly that
-        // case — it is the current occurrence of the series it should become. A row
-        // closed with a *past* date is legitimate history and stays closed
-        // (FR-036): reopening it would resurrect finished work.
-        if (row.completedAt != null && anchor >= today()) {
-            unitOfWork.write {
-                repo.reopen(row.id).getOrThrow()
-            }
-        }
+                    // Reopen only when the series would otherwise have no open occurrence.
+                    // A row the old roll-forward left closed with a *future* date is
+                    // exactly that case — it is the current occurrence of the series it
+                    // should become. A row closed with a *past* date is legitimate history
+                    // and stays closed (FR-036): reopening it would resurrect finished
+                    // work.
+                    if (adopted.completedAt != null && anchor >= today()) {
+                        repo.reopen(adopted.id).getOrThrow()
+                    }
+                }.getOrThrow()
+
+        // A row that already carried a series id is another writer's work: it was
+        // not adopted here, and it is not a row this pass repaired.
+        if (adopted.seriesId != seriesId) return null
         return Unit
     }
 

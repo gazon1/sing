@@ -393,7 +393,7 @@ internal fun frameTimeRestoreModule(database: AppDatabase): Module =
                 get(),
                 createFileSource = get(),
                 tasksSettings = get(),
-                database = database,
+                unitOfWork = RoomUnitOfWork(database),
             )
         }
     }
