@@ -1,11 +1,14 @@
 package com.singularity.todo.feature.agenda.presentation.screen
 
 import com.singularity.todo.core.ui.components.entryFor
+import com.singularity.todo.core.ui.components.envelopeOf
 import com.singularity.todo.core.ui.components.overlayStateSaver
 import com.singularity.todo.core.ui.components.restoreEntry
 import com.singularity.todo.core.ui.components.roundTripSheet
+import com.singularity.todo.core.ui.components.savedEntry
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -32,6 +35,47 @@ class SavedAgendaDialogCodecTest {
         val dialog = SavedAgendaDialog.Delete(SavedAgendaViewId("view-1"), "Inbox")
 
         assertEquals(dialog, roundTripSheet(saver, dialog))
+    }
+
+    @Test
+    fun `the copy payload is written as the view id and nothing else`() {
+        val dialog = SavedAgendaDialog.Copy(SavedAgendaViewId("view-1"))
+
+        val envelope = envelopeOf(savedEntry(saver, dialog))
+
+        assertEquals("agenda/copy", envelope.variant)
+        assertEquals(setOf("viewId"), envelope.payload?.keys)
+        assertEquals(
+            "view-1",
+            envelope.payload
+                ?.get("viewId")
+                ?.jsonPrimitive
+                ?.content,
+        )
+    }
+
+    @Test
+    fun `the delete payload is written as the view id and the view name, and nothing else`() {
+        val dialog = SavedAgendaDialog.Delete(SavedAgendaViewId("view-1"), "Inbox")
+
+        val envelope = envelopeOf(savedEntry(saver, dialog))
+
+        assertEquals("agenda/delete", envelope.variant)
+        assertEquals(setOf("viewId", "viewName"), envelope.payload?.keys)
+        assertEquals(
+            "view-1",
+            envelope.payload
+                ?.get("viewId")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertEquals(
+            "Inbox",
+            envelope.payload
+                ?.get("viewName")
+                ?.jsonPrimitive
+                ?.content,
+        )
     }
 
     @Test

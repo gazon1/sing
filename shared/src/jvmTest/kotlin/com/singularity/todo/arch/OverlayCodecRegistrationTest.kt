@@ -37,6 +37,18 @@ import kotlin.test.assertTrue
  * hierarchy that carry fields. A `data object` carries none — it comes back by
  * the name of its class — and a variant with fields needs a codec to come back.
  *
+ * ## The third gap, and what closes it
+ *
+ * A codec in the tree is not a codec in use. The holder takes its codec as an
+ * argument, and a holder created without one falls back to saving the sheet by
+ * the name of its class — so a payload-bearing sheet whose holder forgot
+ * the codec is saved by class name and comes back as no sheet, while every
+ * codec test still passes.
+ *
+ * So the gate reads the holder calls too: for every payload-bearing hierarchy
+ * there is a production call that creates its holder, and every such call
+ * names the codec of that hierarchy.
+ *
  * ## What it reads, and why a scan
  *
  * A codec is a declaration that implements [com.singularity.todo.core.ui.components.OverlayCodec]
@@ -57,6 +69,10 @@ import kotlin.test.assertTrue
  * with no type written down — is not found, unless the hierarchy is also named
  * as the holder's type somewhere else. And a variant that carries its payload
  * through a secondary constructor only is read as carrying none.
+ *
+ * The codec has to be named in the holder's arguments. A codec passed through
+ * a variable is not seen, and the hierarchy is then reported as held without
+ * a codec — the gate fails closed on a reading it cannot make.
  */
 @Tag("fast")
 class OverlayCodecRegistrationTest {
@@ -121,6 +137,46 @@ class OverlayCodecRegistrationTest {
         )
     }
 
+    /**
+     * A codec in the tree is not a codec in use.
+     *
+     * The holder takes the codec as an argument, and a holder created without
+     * one falls back to saving the sheet by the name of its class. So a
+     * payload-bearing hierarchy whose holder forgot the codec is saved by class
+     * name and comes back as no sheet — while every codec test still passes,
+     * because the codec itself is fine.
+     *
+     * The gate reads the holder calls: every production call that creates a
+     * holder of a payload-bearing hierarchy has to name that hierarchy's
+     * codec.
+     */
+    @Test
+    fun `every production holder of a payload hierarchy passes its codec`() {
+        val codecs = codecsByHierarchy()
+        val carrying = payloadCarryingHierarchies()
+
+        val withoutHolder = carrying.filter { holderCalls(it).isEmpty() }
+        val withoutCodec =
+            carrying.flatMap { hierarchy ->
+                val codec = codecs[hierarchy] ?: return@flatMap emptyList()
+                holderCalls(hierarchy)
+                    .filterNot { codec in it.arguments }
+                    .map { hierarchy + " in " + it.file }
+            }
+
+        assertTrue(
+            withoutHolder.isEmpty(),
+            "these payload-bearing overlay hierarchies have no production holder call: " +
+                "$withoutHolder. A hierarchy nobody holds is a hierarchy nothing restores.",
+        )
+        assertTrue(
+            withoutCodec.isEmpty(),
+            "these production holders of a payload-bearing hierarchy do not pass its codec: " +
+                "$withoutCodec. A holder without a codec saves the sheet by the name of its " +
+                "class, and it comes back as no sheet.",
+        )
+    }
+
     @Test
     fun `the scan finds the codecs the tree has`() {
         // The control. Every assertion above passes trivially when the scan
@@ -166,10 +222,43 @@ class OverlayCodecRegistrationTest {
      * The comments are stripped before the text is read, so prose that names a
      * codec is documentation and not a registration.
      */
-    private fun registeredHierarchies(): Set<String> =
+    private fun registeredHierarchies(): Set<String> = codecsByHierarchy().keys
+
+    /**
+     * The codec each hierarchy is served by, by the name of the codec.
+     *
+     * The declaration says both: the object that implements the codec, and the
+     * hierarchy it serves. The name matters too — it is what the holder's call
+     * has to name for the codec to be in use.
+     */
+    private fun codecsByHierarchy(): Map<String, String> =
         SourceScan.productionSources
-            .flatMap { source -> CODEC_REGISTRATION.findAll(source.text).map { it.groupValues[1] } }
-            .toSet()
+            .flatMap { source ->
+                CODEC_REGISTRATION.findAll(source.text).map { it.groupValues[2] to it.groupValues[1] }
+            }.toMap()
+
+    /**
+     * Every production call that creates a holder of [hierarchy].
+     *
+     * The call is found by the type argument it names, and the arguments are
+     * read to the matching parenthesis — so what is checked is what the call
+     * really passes, not what the line looks like.
+     */
+    private fun holderCalls(hierarchy: String): List<HolderCall> =
+        SourceScan.productionSources
+            .flatMap { source ->
+                HOLDER_CALL
+                    .findAll(source.text)
+                    .filter { it.groupValues[1] == hierarchy }
+                    .mapNotNull { match ->
+                        val close = SourceScan.closingParen(source.text, match.range.last)
+                        if (close < 0) return@mapNotNull null
+                        HolderCall(source.file.name, source.text.substring(match.range.last + 1, close))
+                    }
+            }.toList()
+
+    /** One production holder call: the file it is in, and its arguments. */
+    private data class HolderCall(val file: String, val arguments: String)
 
     /**
      * The hierarchies the app holds as overlays.
@@ -274,7 +363,10 @@ class OverlayCodecRegistrationTest {
 
     private companion object {
         /** A declaration that implements the codec interface for one hierarchy. */
-        val CODEC_REGISTRATION = Regex("""\b(?:object|class)\s+\w+\s*:\s*OverlayCodec<(\w+)>""")
+        val CODEC_REGISTRATION = Regex("""\b(?:object|class)\s+(\w+)\s*:\s*OverlayCodec<(\w+)>""")
+
+        /** A production call that creates a holder of a named hierarchy. */
+        val HOLDER_CALL = Regex("""\brememberOverlayState<(\w+)>\s*\(""")
 
         /** A sealed hierarchy of overlay variants. */
         val SEALED_DECLARATION =

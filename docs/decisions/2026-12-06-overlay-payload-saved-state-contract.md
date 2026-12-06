@@ -442,6 +442,24 @@ held only through an inferred type argument, and a variant that carries its payl
 through a secondary constructor only. Every hierarchy the app owns that has no codec
 is made of `data object`s only, and the table above says so.
 
+### Why a codec in the tree is a codec in use
+
+A codec that exists is not a codec that runs. The holder takes the codec as an
+argument, and a holder created without one falls back to saving the sheet by the
+name of its class — so a payload-bearing hierarchy whose holder forgot the codec is
+saved by class name and comes back as no sheet, while every codec test still passes,
+because the codec itself is fine.
+
+So the gate reads the holder calls as well. For every payload-bearing hierarchy there
+is a production call that creates its holder, and every such call names the codec of
+that hierarchy. The call is found by the type argument it names, and its arguments
+are read to the matching parenthesis — so what the gate checks is what the call
+really passes, not what the line looks like.
+
+The check names the codec rather than asking whether *some* codec is passed, because
+the codec is per hierarchy: passing another hierarchy's codec would compile and
+would restore nothing.
+
 ### Why a payload carries no secret
 
 A saved entry is not a private notebook: it goes into the platform's
@@ -556,7 +574,10 @@ visibility change inside one module, and it is the only one this decision makes.
   added with a codec of its own cannot go unchecked. The overlay hierarchies are
   read out of the sources as well, with the payload their variants carry, so a
   hierarchy that is added with a payload-bearing variant and no codec of its own
-  cannot go unchecked either.
+  cannot go unchecked either. The gate reads the holder calls too: every
+  production holder of a payload-bearing hierarchy has to pass that hierarchy's
+  codec, so a codec that is written and never wired is a failing test rather
+  than a codec that quietly does nothing.
 - The name-based restore keeps its own coverage, and the holder's own suite says so:
   a name this build does not know comes back as no sheet, and the holder does not
   throw while it says so (`OverlayStateRestorationTest`).
