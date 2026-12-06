@@ -444,6 +444,17 @@ fun NoteEditorScreenContent(
             onDismiss = {
                 overlay.dismissSheet()
             },
+            // The query the person typed is the picker's payload: it is their own
+            // text, and it is the only thing the sheet needs to come back as it
+            // was. The field owns it while the sheet is open; the overlay keeps
+            // the copy the restore path reads, and the sheet that comes back is
+            // seeded with it.
+            initialQuery = internalPicker.query,
+            onQueryChange = { query ->
+                if (query != internalPicker.query) {
+                    overlay.show(NoteEditorSheet.InternalPicker(query))
+                }
+            },
         )
     }
 

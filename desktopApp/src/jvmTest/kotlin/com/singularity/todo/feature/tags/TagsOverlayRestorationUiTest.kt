@@ -8,9 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import com.singularity.todo.core.ids.UserId
@@ -24,6 +25,7 @@ import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.clickTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import org.junit.jupiter.api.Tag as JunitTag
@@ -84,7 +86,7 @@ class TagsOverlayRestorationUiTest {
     @Test
     fun `the rename dialog comes back with its tag after the composition is rebuilt`() =
         runIsolatedComposeTest {
-            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work")))
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home")))
             var registry by
                 mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
             var mounted by mutableStateOf(true)
@@ -99,7 +101,9 @@ class TagsOverlayRestorationUiTest {
             waitForIdle()
 
             // A person opens the dialog by pressing the pencil on the card.
-            clickTag(TestTags.tagRename("work"))
+            // The second tag is the one: with only one tag in the list, a
+            // dialog that named whichever tag came first would pass.
+            clickTag(TestTags.tagRename("home"))
             assertTextDisplayed("Rename Tag")
 
             // What a rotation hands to the next composition.
@@ -121,7 +125,15 @@ class TagsOverlayRestorationUiTest {
             // pressed: only the id was saved, so the name in the field is the
             // name the loaded list gives that id.
             assertTextDisplayed("Rename Tag")
-            onNode(hasSetTextAction()).assertTextContains("work")
+            assertEquals(
+                "home",
+                onNode(hasSetTextAction())
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.EditableText)
+                    ?.text,
+                "the restored dialog names the tag that was pressed",
+            )
 
             // The rebuild raises no snackbar: the undo-delete snackbar belongs
             // to the delete, and there was no delete.
@@ -131,7 +143,7 @@ class TagsOverlayRestorationUiTest {
     @Test
     fun `a rename whose tag is gone comes back as no dialog`() =
         runIsolatedComposeTest {
-            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work")))
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home")))
             var registry by
                 mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
             var mounted by mutableStateOf(true)

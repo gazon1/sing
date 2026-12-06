@@ -147,7 +147,21 @@ already loaded:
   colour;
 - the list is loaded and the tag is not in it → the overlay is closed: the person
   deleted the tag, and a rename dialog with nothing in it is worse than no dialog;
-- the list is still loading → the overlay waits.
+- the list is still loading, or the load failed → the overlay waits. A failed load is
+  not an empty list: an empty list is an answer, and a rename closed on it is a rename
+  that never comes back.
+
+### The picker's query
+
+`NoteEditorSheet.InternalPicker` carries the query the person typed. That query lives
+in the sheet's own field while the sheet is open — the field is the only place that can
+hold it while the person types — and the screen keeps a copy in the overlay holder.
+The sheet that comes back is seeded with that copy.
+
+The copy is not a second owner. The field stays *local*: the seed is applied once, when
+the sheet is composed, and nothing writes the text while the sheet is open, so the
+field never has to take a value back. That is the condition the text-field contract
+sets for a seeded local field — the sheet is composed fresh each time it opens.
 
 ## Rationale
 

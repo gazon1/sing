@@ -161,12 +161,20 @@ private fun TagDialogHost(
     onCreate: (name: String, color: Int) -> Unit,
     onRename: (id: TagId, name: String, color: Int) -> Unit,
 ) {
+    // The tags that are *known*: the loaded list, an empty list, or nothing at
+    // all when the list could not be read.
+    //
+    // A failed load is not an empty list. An empty list is an answer — there are
+    // no tags — and it closes a restored rename, because the tag it names is
+    // indeed not among them. A failed load is no answer, and a rename closed on
+    // it is a rename that never comes back: the tag is right there, the load
+    // just did not finish yet.
     val loadedTags: List<Tag>? =
         when (state) {
             is TagsUiState.Content -> state.tags
             is TagsUiState.Empty -> emptyList()
             is TagsUiState.Loading -> null
-            is TagsUiState.Error -> emptyList()
+            is TagsUiState.Error -> null
         }
     val pendingRename = overlay.sheet as? TagDialog.RenamePending
     LaunchedEffect(pendingRename, loadedTags) {

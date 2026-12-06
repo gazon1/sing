@@ -519,6 +519,7 @@ non-alphanumeric characters with `_`.
 | `Calendar.SELECTION_BAR` | `calendar_selection_bar` | |
 | `DESKTOP_DRAWER` | `desktop_drawer` | |
 | `EDITOR_SHEET_CLOSE` | `editor_sheet_close` | |
+| `INTERNAL_LINK_PICKER_QUERY` | `internal_link_picker_query` | |
 | `LINK_PREVIEW` | `link_preview` | |
 | `LINK_PREVIEW_DESCRIPTION` | `link_preview_description` | |
 | `LINK_PREVIEW_HIDE` | `link_preview_hide` | |

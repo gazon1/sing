@@ -1001,6 +1001,15 @@ object TestTags {
      */
     const val NOTE_EDITOR_SAVED_INDICATOR = "note_editor_saved_indicator"
 
+    /**
+     * The query field of the internal-link picker sheet.
+     *
+     * The picker is opened from the note editor's formatting bar, and the editor
+     * has a title field of its own with a text action — so the picker's field
+     * needs a tag to be addressed at all.
+     */
+    const val INTERNAL_LINK_PICKER_QUERY = "internal_link_picker_query"
+
     // ─── Note Preview ────────────────────────────────────────────────────────
     const val NOTES_BACKLINKS_BUTTON = "notes_backlinks_button"
 
