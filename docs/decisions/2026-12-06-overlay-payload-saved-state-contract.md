@@ -255,6 +255,14 @@ never chose.
 None of these throw: the holder reads the envelope inside `runCatching`, and a codec
 that throws is caught the same way. A dialog with an empty payload is never shown.
 
+An optional field that names a row is a **fallback**, not the truth. The saved agenda
+delete dialog carries the name of the view it is about, because the dialog is about a
+view and a dialog that says "this view" says less than one that names it. But the view
+may have been renamed while the composition was away, so the name the screen shows is
+the one the list gives the view now, and the saved name is what the screen falls back
+to when the list has not been read yet. The same split the entity references make —
+loaded, empty, still loading — is the split the name follows.
+
 ### An unresolved entity
 
 A payload that names an entity — a tag, a backup, a saved agenda view — is a

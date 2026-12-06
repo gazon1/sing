@@ -206,7 +206,12 @@ private fun DialogsOverlay(
         is SavedAgendaDialog.Delete -> {
             DeleteViewConfirmationDialog(
                 viewId = dialog.viewId,
-                viewName = dialog.viewName,
+                // The name the list gives the view now, when the list has been
+                // read: the view may have been renamed while this composition
+                // was away, and the dialog asks about the view that is there.
+                // The saved name is the fallback — a list that has not been
+                // read yet says nothing.
+                viewName = currentViewName(state, dialog.viewId) ?: dialog.viewName,
                 onConfirm = {
                     viewModel.onIntent(SavedAgendaListIntent.Delete(dialog.viewId))
                     overlay.dismissSheet()
@@ -299,12 +304,23 @@ private fun viewNameFor(
     state: SavedAgendaListState,
     viewId: SavedAgendaViewId,
 ): String =
+    currentViewName(state, viewId)?.ifBlank { "this view" }
+        ?: "this view"
+
+/**
+ * The name the list gives the view now, or null when the list does not say.
+ *
+ * A list that has not been read yet says nothing about the name; a list that
+ * has been read and does not carry the view says the view is gone.
+ */
+private fun currentViewName(
+    state: SavedAgendaListState,
+    viewId: SavedAgendaViewId,
+): String? =
     (state as? SavedAgendaListState.Loaded)
         ?.views
         ?.find { it.id == viewId }
         ?.name
-        ?.ifBlank { "this view" }
-        ?: "this view"
 
 @Composable
 private fun DeleteViewConfirmationDialog(

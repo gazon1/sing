@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.agenda.domain.model.SavedAgendaView
 import com.singularity.todo.feature.agenda.domain.port.SavedAgendaViewsRepository
@@ -18,6 +19,8 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeSavedAgendaViewsRepository
 import com.singularity.todo.test.helpers.ScreenWithOwners
 import com.singularity.todo.test.helpers.assertTagDisplayed
+import com.singularity.todo.test.helpers.assertTextDisplayed
+import com.singularity.todo.test.helpers.assertTextNotExists
 import com.singularity.todo.test.helpers.awaitTagGone
 import com.singularity.todo.test.helpers.buildDesktopAppKoin
 import com.singularity.todo.test.helpers.clickTagFirst
@@ -178,21 +181,86 @@ class SavedAgendaStaleDialogUiTest {
     private fun fakeRepo(): FakeSavedAgendaViewsRepository {
         val currentUser = FakeProfileAwareCurrentUser()
         val repo = FakeSavedAgendaViewsRepository(currentUser = currentUser)
-        repo.upsertSync(
-            SavedAgendaView(
-                id = SavedAgendaViewId("view-1"),
-                userId = currentUser.scopedUserId.value,
-                name = VIEW_NAME,
-                sectionsJson = "{}",
-                createdAt = Instant.fromEpochSeconds(0),
-                updatedAt = Instant.fromEpochSeconds(0),
-            ),
-        )
+        repo.upsertSync(viewNamed(VIEW_NAME, currentUser.scopedUserId.value))
         return repo
     }
 
+    /** The saved view the list carries, under the name it is given. */
+    private fun viewNamed(
+        name: String,
+        userId: UserId = UserId("test-user"),
+    ): SavedAgendaView =
+        SavedAgendaView(
+            id = SavedAgendaViewId("view-1"),
+            userId = userId,
+            name = name,
+            sectionsJson = "{}",
+            createdAt = Instant.fromEpochSeconds(0),
+            updatedAt = Instant.fromEpochSeconds(0),
+        )
+
+    /**
+     * The restored delete dialog names the view as the list names it now.
+     *
+     * The view may have been renamed while this composition was away — on
+     * another device, or by the person themselves. The dialog asks about the
+     * view that is there, so it takes the name from the list; the name that was
+     * saved with the dialog is the fallback for a list that has not been read
+     * yet, and not the answer for a list that has.
+     */
+    @Test
+    fun `the restored delete dialog names the view as the list names it now`() =
+        runIsolatedComposeTest {
+            val repo = fakeRepo()
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    KoinIsolatedContext(appFor(repo)) {
+                        ScreenWithOwners {
+                            PreviewAgendaNavigator {
+                                if (mounted) {
+                                    SavedAgendaListScreen()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+
+            assertTagDisplayed(TestTags.savedAgendaCard(VIEW_NAME))
+            clickText(OVERFLOW_GLYPH)
+            clickTagFirst(TestTags.SAVED_AGENDA_MENU_DELETE)
+            assertTagDisplayed(TestTags.Dialog.CONFIRM)
+
+            val saved = registry.performSave()
+            assertTrue(
+                saved.isNotEmpty(),
+                "the overlay holder saved nothing — it was downgraded to a plain remember",
+            )
+
+            // The view is renamed while this composition is away.
+            mounted = false
+            waitForIdle()
+            repo.upsertSync(viewNamed(RENAMED_NAME))
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            mounted = true
+            waitForIdle()
+
+            // The dialog asks about the view that is there, so it names it as
+            // the list names it now — the name it was saved with is stale.
+            assertTextDisplayed("\"$RENAMED_NAME\" will be permanently removed. This cannot be undone.")
+            assertTextNotExists(VIEW_NAME)
+        }
+
     private companion object {
         const val VIEW_NAME = "Weekly Review"
+
+        /** The name the view is given while the composition is away. */
+        const val RENAMED_NAME = "Renamed While Away"
 
         /** The glyph the card's overflow menu is drawn as. */
         const val OVERFLOW_GLYPH = "⋮"
