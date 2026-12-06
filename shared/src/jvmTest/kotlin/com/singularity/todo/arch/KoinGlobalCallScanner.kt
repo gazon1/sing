@@ -1,20 +1,12 @@
 package com.singularity.todo.arch
 
-import org.jetbrains.kotlin.K1Deprecation
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
-import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
-import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import java.io.File
 
@@ -34,11 +26,9 @@ import java.io.File
  *
  * An unqualified call needs the import, so the import rule covers it.
  *
- * The PSI environment is bootstrapped the way Konsist bootstraps its own, because
- * both need a Kotlin project to parse with. The extension storage setter is called
- * reflectively: it is not visible to Kotlin source outside the compiler module.
+ * The syntax tree comes from [KotlinPsi] — the compiler's own parser, shared
+ * with the other source-reading gates.
  */
-@OptIn(K1Deprecation::class, CompilerConfiguration.Internals::class, ExperimentalCompilerApi::class)
 internal object KoinGlobalCallScanner {
     /** The names the process-global Koin context is reached through. */
     private val FORBIDDEN_NAMES =
@@ -56,40 +46,6 @@ internal object KoinGlobalCallScanner {
     /** The package whose star import brings the global entry points in with it. */
     private const val KOIN_CONTEXT_PACKAGE = "org.koin.core.context"
 
-    private val project by lazy {
-        val configuration =
-            CompilerConfiguration().apply {
-                setExtensionsStorageIfSupported()
-            }
-        KotlinCoreEnvironment
-            .createForProduction(
-                Disposer.newDisposable("koin-global-guard"),
-                configuration,
-                EnvironmentConfigFiles.JVM_CONFIG_FILES,
-            ).project
-    }
-
-    private val psiFactory by lazy { KtPsiFactory(project, false) }
-
-    /**
-     * Kotlin 2.4 wants an extension storage in the compiler configuration; the setter
-     * is internal to the compiler module, so it is reached reflectively.
-     */
-    private fun CompilerConfiguration.setExtensionsStorageIfSupported() {
-        val setter =
-            runCatching {
-                Class
-                    .forName("org.jetbrains.kotlin.cli.FrontendConfigurationKeysKt")
-                    .getMethod(
-                        "setExtensionsStorage",
-                        CompilerConfiguration::class.java,
-                        CompilerPluginRegistrar.ExtensionStorage::class.java,
-                    )
-            }.getOrNull() ?: return
-
-        setter.invoke(null, this, CompilerPluginRegistrar.ExtensionStorage())
-    }
-
     /** The offences of one source file. */
     fun offencesIn(file: File): List<String> = offencesIn(file.readText(), file.name)
 
@@ -98,7 +54,7 @@ internal object KoinGlobalCallScanner {
         source: String,
         fileName: String = "Snippet.kt",
     ): List<String> {
-        val ktFile = psiFactory.createFile(fileName, source)
+        val ktFile = KotlinPsi.file(fileName, source)
         return (importedGlobalNames(ktFile) + qualifiedGlobalCalls(ktFile)).distinct()
     }
 

@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.height
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.theme.SingularityTheme
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
@@ -383,7 +383,7 @@ class TaskDetailFontScaleTest {
                         onDescriptionChange = {},
                         callbacks = editorCallbacks(),
                         now = NOW,
-                        sheets = rememberDialogState<TaskEditorSheet>(),
+                        sheets = rememberOverlayState<TaskEditorSheet>(),
                     )
                 }
             }

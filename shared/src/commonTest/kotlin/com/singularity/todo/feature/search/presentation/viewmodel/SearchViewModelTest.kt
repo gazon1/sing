@@ -3,7 +3,6 @@ package com.singularity.todo.feature.search.presentation.viewmodel
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.search.FreeTextRule
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.search.SearchContent
 import com.singularity.todo.feature.search.SearchIntent
@@ -11,15 +10,12 @@ import com.singularity.todo.feature.search.SearchUseCase
 import com.singularity.todo.feature.search.SearchViewModel
 import com.singularity.todo.feature.search.domain.SavedSearch
 import com.singularity.todo.feature.search.domain.SavedSearchId
-import com.singularity.todo.feature.search.domain.port.SavedSearchRepository
 import com.singularity.todo.feature.search.query.Condition
 import com.singularity.todo.feature.search.query.DefaultSearchQueryResolver
 import com.singularity.todo.feature.search.query.ProjectLookup
 import com.singularity.todo.feature.search.query.ProjectLookupResult
 import com.singularity.todo.feature.search.query.Query
 import com.singularity.todo.feature.search.query.QueryParseException
-import com.singularity.todo.feature.search.query.ResolvedSearchQuery
-import com.singularity.todo.feature.search.query.SearchQueryResolver
 import com.singularity.todo.feature.search.query.SimpleFilter
 import com.singularity.todo.feature.search.query.SingularityQueryParser
 import com.singularity.todo.feature.search.query.SortOrder
@@ -41,9 +37,6 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.TEST_TZ
 import com.singularity.todo.test.fakes.TestUsers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -83,27 +76,6 @@ class SearchViewModelTest {
     private val fakeTagsRepo = FakeTagsRepository()
     private val fakeSavedSearchRepo = FakeSavedSearchRepository()
 
-    /** Stub resolver that returns an empty resolved query — search returns empty results. */
-    private val stubResolver =
-        object : SearchQueryResolver {
-            override suspend fun resolve(
-                query: Query,
-                userId: String,
-                mode: SearchMode,
-            ): ResolvedSearchQuery =
-                ResolvedSearchQuery(
-                    taskFilter = null,
-                    dateRange = null,
-                    sortOrder = query.sortOrder,
-                    sortDescending = query.sortDescending,
-                    options = query.options,
-                    // The plan of an empty rule: the mode says what the index could
-                    // do for it, and the stub answers the same way the real
-                    // resolver does.
-                    textMatchPlan = FreeTextRule().plan(mode),
-                )
-        }
-
     @AfterTest
     fun cleanup() {
         fakeTaskRepo.clear()
@@ -116,28 +88,14 @@ class SearchViewModelTest {
         val authRepo = FakeAuthRepository(Session.Anonymous(UserId("user-a")))
         val currentUser = FakeProfileAwareCurrentUser(authRepo, scope = backgroundScope)
         advanceUntilIdle()
-        return SearchViewModel(
-            searchUseCase =
-                SearchUseCase(
-                    taskRepo = fakeTaskRepo,
-                    noteRepo = fakeNotesRepo,
-                    projectRepo = fakeProjectsRepo,
-                    tagRepo = fakeTagsRepo,
-                    textIndex =
-                        FakeSearchTextIndex(
-                            taskRepo = fakeTaskRepo,
-                            noteRepo = fakeNotesRepo,
-                            projectRepo = fakeProjectsRepo,
-                            tagRepo = fakeTagsRepo,
-                        ),
-                    queryResolver = stubResolver,
-                ),
-            savedSearchRepo = fakeSavedSearchRepo,
+        return searchViewModelUnderTest(
+            scope = backgroundScope,
             taskRepo = fakeTaskRepo,
+            noteRepo = fakeNotesRepo,
             projectRepo = fakeProjectsRepo,
+            tagRepo = fakeTagsRepo,
+            savedSearchRepo = fakeSavedSearchRepo,
             parseQuery = parseQuery,
-            clock = FakeClock(NOW),
-            scope = AutoCloseableCoroutineScope(backgroundScope.coroutineContext),
         )
     }
 
@@ -145,7 +103,7 @@ class SearchViewModelTest {
      * A VM wired the way production is: the real resolver and the real use case
      * over the fake repositories.
      *
-     * The stub resolver above can never return a task, so it cannot say what the
+     * The stub resolver can never return a task, so it cannot say what the
      * screen shows for a text query. These tests are the ones that hold the
      * search screen to its three states: the idle prompt, the no-results state
      * and the results.
@@ -880,47 +838,5 @@ class SearchViewModelTest {
                     name: String,
                 ): ProjectLookupResult? = null
             }
-
-        /**
-         * In-memory [SavedSearchRepository] for [SearchViewModel] tests.
-         * Only implements what the VM touches; the rest throws so a test that
-         * accidentally depends on an unimplemented method fails loudly.
-         */
-        class FakeSavedSearchRepository : SavedSearchRepository {
-            private val searches = MutableStateFlow<List<SavedSearch>>(emptyList())
-            val allSavedSearches: List<SavedSearch> get() = searches.value
-
-            fun seedSavedSearch(search: SavedSearch) {
-                searches.value = searches.value + search
-            }
-
-            fun clear() {
-                searches.value = emptyList()
-            }
-
-            override fun observeAll(): Flow<List<SavedSearch>> = searches
-
-            override suspend fun currentUserId(): String = "user-a"
-
-            override suspend fun get(id: SavedSearchId): SavedSearch? = searches.value.find { it.id == id }
-
-            override suspend fun upsert(search: SavedSearch): Result<SavedSearch> {
-                searches.value = searches.value.filterNot { it.id == search.id } + search
-                return Result.success(search)
-            }
-
-            override suspend fun delete(id: SavedSearchId): Result<Unit> {
-                searches.value = searches.value.filterNot { it.id == id }
-                return Result.success(Unit)
-            }
-
-            override suspend fun findByNameForUser(
-                userId: String,
-                name: String,
-            ): SavedSearch? = searches.value.find { it.name == name }
-
-            override fun observe(id: SavedSearchId): Flow<SavedSearch?> =
-                searches.let { flow -> flowOf(flow.value.find { it.id == id }) }
-        }
     }
 }

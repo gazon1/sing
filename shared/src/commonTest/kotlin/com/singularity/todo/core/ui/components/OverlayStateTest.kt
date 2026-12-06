@@ -3,113 +3,62 @@ package com.singularity.todo.core.ui.components
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /**
- * Tests for [OverlayState] — sheet/menu/snackbar coordinator.
+ * Tests for [OverlayState] — the single sheet/dialog holder.
  */
 @Tag("fast")
 class OverlayStateTest {
-    private sealed class Sheet {
-        data object PickColor : Sheet()
+    private sealed interface Sheet {
+        data object PickColor : Sheet
 
-        data object PickIcon : Sheet()
+        data class PickIcon(val value: String) : Sheet
     }
 
     private fun fresh() = OverlayState<Sheet>()
 
     @Test
-    fun `initial state is all nulls`() {
-        val s = fresh()
-        assertNull(s.sheet)
-        assertFalse(s.isOverflowOpen)
+    fun `initial state is no sheet`() {
+        assertNull(fresh().sheet)
     }
 
     @Test
-    fun `show sheet sets active and clears overflow`() {
+    fun `show sheet sets the active sheet`() {
         val s = fresh()
         s.show(Sheet.PickColor)
 
         assertEquals(Sheet.PickColor, s.sheet)
-        assertFalse(s.isOverflowOpen)
     }
 
     @Test
-    fun `show sheet while overflow open clears overflow first`() {
-        val s = fresh()
-        s.toggleOverflow()
-        assertTrue(s.isOverflowOpen)
-
-        s.show(Sheet.PickIcon)
-
-        assertEquals(Sheet.PickIcon, s.sheet)
-        assertFalse(s.isOverflowOpen)
-    }
-
-    @Test
-    fun `dismissSheet clears active`() {
+    fun `dismissSheet clears the active sheet`() {
         val s = fresh()
         s.show(Sheet.PickColor)
         s.dismissSheet()
 
         assertNull(s.sheet)
-        assertFalse(s.isOverflowOpen)
     }
 
     @Test
-    fun `toggleOverflow flips state`() {
-        val s = fresh()
-
-        s.toggleOverflow()
-        assertTrue(s.isOverflowOpen)
-
-        s.toggleOverflow()
-        assertFalse(s.isOverflowOpen)
-    }
-
-    @Test
-    fun `toggleOverflow opening clears active sheet`() {
+    fun `show replaces the previous sheet`() {
         val s = fresh()
         s.show(Sheet.PickColor)
+        s.show(Sheet.PickIcon("x"))
 
-        s.toggleOverflow()
-
-        // Opening overflow hides the sheet; overflow is now open
-        assertTrue(s.isOverflowOpen)
-        assertNull(s.sheet)
+        val sheet = s.sheet
+        assertIs<Sheet.PickIcon>(sheet)
+        assertEquals("x", sheet.value)
     }
 
     @Test
-    fun `dismissOverflow clears overflow only`() {
+    fun `payload is retained through show`() {
         val s = fresh()
-        s.show(Sheet.PickColor)
-        s.toggleOverflow() // opens overflow, clears sheet
+        s.show(Sheet.PickIcon("world"))
 
-        s.dismissOverflow()
-
-        // dismissOverflow only closes the overflow menu — sheet was already cleared
-        assertFalse(s.isOverflowOpen)
-        assertNull(s.sheet)
-    }
-
-    @Test
-    fun `dismissAll clears everything`() {
-        val s = fresh()
-        s.show(Sheet.PickIcon)
-        s.toggleOverflow()
-
-        s.dismissAll()
-
-        assertNull(s.sheet)
-        assertFalse(s.isOverflowOpen)
-    }
-
-    @Test
-    fun `snackbarHostState is always available`() {
-        val s = fresh()
-        // Just verify it doesn't throw and is the same instance
-        assertEquals(s.snackbarHostState, s.snackbarHostState)
+        val sheet = s.sheet
+        assertIs<Sheet.PickIcon>(sheet)
+        assertEquals("world", sheet.value)
     }
 }

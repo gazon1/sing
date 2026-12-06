@@ -22,6 +22,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,14 +32,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.refresh.RefreshableContent
+import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ConfirmActionDialog
 import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
+import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayState
+import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TopAppBar
+import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.ListPickerItem
@@ -58,6 +64,9 @@ import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.time.Instant
@@ -76,7 +85,7 @@ fun SavedAgendaListScreen(modifier: Modifier = Modifier) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val overlay = rememberOverlayState<SavedAgendaDialog>()
+    val overlay = rememberOverlayState<SavedAgendaDialog>(codec = SavedAgendaDialogCodec)
 
     NotificationHost<SavedAgendaListEvent>(
         events = viewModel.events,
@@ -149,6 +158,7 @@ fun SavedAgendaListScreen(modifier: Modifier = Modifier) {
     DialogsOverlay(
         overlay = overlay,
         viewModel = viewModel,
+        state = state,
     )
 }
 
@@ -158,7 +168,29 @@ fun SavedAgendaListScreen(modifier: Modifier = Modifier) {
 private fun DialogsOverlay(
     overlay: OverlayState<SavedAgendaDialog>,
     viewModel: SavedAgendaListViewModel,
+    state: SavedAgendaListState,
 ) {
+    // A restored dialog names a view that may be gone — deleted on another
+    // device while this one was away. A list that has not been read yet is not
+    // an answer, so the dialog waits for it; a list that has been read and does
+    // not carry the view is an answer, and the dialog closes itself rather than
+    // ask a person to delete something that is not there.
+    val pendingViewId =
+        when (val sheet = overlay.sheet) {
+            is SavedAgendaDialog.Copy -> sheet.viewId
+            is SavedAgendaDialog.Delete -> sheet.viewId
+            else -> null
+        }
+    val loadedViews = (state as? SavedAgendaListState.Loaded)?.views
+    LaunchedEffect(pendingViewId, loadedViews) {
+        if (pendingViewId != null &&
+            loadedViews != null &&
+            loadedViews.none { it.id == pendingViewId }
+        ) {
+            overlay.dismissSheet()
+        }
+    }
+
     when (val dialog = overlay.sheet) {
         is SavedAgendaDialog.Copy -> {
             ProfilePickerSheetHost(
@@ -174,7 +206,12 @@ private fun DialogsOverlay(
         is SavedAgendaDialog.Delete -> {
             DeleteViewConfirmationDialog(
                 viewId = dialog.viewId,
-                viewName = dialog.viewName,
+                // The name the list gives the view now, when the list has been
+                // read: the view may have been renamed while this composition
+                // was away, and the dialog asks about the view that is there.
+                // The saved name is the fallback — a list that has not been
+                // read yet says nothing.
+                viewName = currentViewName(state, dialog.viewId) ?: dialog.viewName,
                 onConfirm = {
                     viewModel.onIntent(SavedAgendaListIntent.Delete(dialog.viewId))
                     overlay.dismissSheet()
@@ -189,22 +226,101 @@ private fun DialogsOverlay(
     }
 }
 
-private sealed interface SavedAgendaDialog {
+internal sealed interface SavedAgendaDialog {
     data class Copy(val viewId: SavedAgendaViewId) : SavedAgendaDialog
 
     data class Delete(val viewId: SavedAgendaViewId, val viewName: String?) : SavedAgendaDialog
 }
 
+/**
+ * The saved-state contract of [SavedAgendaDialog]'s payload-bearing variants.
+ *
+ * Both payloads are the id of the view, and — for the delete dialog — the name
+ * the dialog shows: the id is what the screen acts on, the name is what the
+ * person reads.
+ */
+internal object SavedAgendaDialogCodec : OverlayCodec<SavedAgendaDialog> {
+    override fun encode(sheet: SavedAgendaDialog): OverlayEncoding =
+        when (sheet) {
+            is SavedAgendaDialog.Copy -> {
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "agenda/copy",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    SavedAgendaCopyPayload.serializer(),
+                                    SavedAgendaCopyPayload(sheet.viewId.raw),
+                                ).jsonObject,
+                    ),
+                )
+            }
+
+            is SavedAgendaDialog.Delete -> {
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "agenda/delete",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    SavedAgendaDeletePayload.serializer(),
+                                    SavedAgendaDeletePayload(viewId = sheet.viewId.raw, viewName = sheet.viewName),
+                                ).jsonObject,
+                    ),
+                )
+            }
+        }
+
+    override fun decode(
+        variantId: String,
+        payload: JsonObject?,
+    ): SavedAgendaDialog? =
+        when (variantId) {
+            "agenda/copy" -> {
+                decodePayload(payload, SavedAgendaCopyPayload.serializer())?.let {
+                    SavedAgendaDialog.Copy(SavedAgendaViewId(it.viewId))
+                }
+            }
+
+            "agenda/delete" -> {
+                decodePayload(payload, SavedAgendaDeletePayload.serializer())?.let {
+                    SavedAgendaDialog.Delete(SavedAgendaViewId(it.viewId), it.viewName)
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+}
+
+@Serializable
+private data class SavedAgendaCopyPayload(val viewId: String)
+
+@Serializable
+private data class SavedAgendaDeletePayload(val viewId: String, val viewName: String? = null)
+
 private fun viewNameFor(
     state: SavedAgendaListState,
     viewId: SavedAgendaViewId,
 ): String =
+    currentViewName(state, viewId)?.ifBlank { "this view" }
+        ?: "this view"
+
+/**
+ * The name the list gives the view now, or null when the list does not say.
+ *
+ * A list that has not been read yet says nothing about the name; a list that
+ * has been read and does not carry the view says the view is gone.
+ */
+private fun currentViewName(
+    state: SavedAgendaListState,
+    viewId: SavedAgendaViewId,
+): String? =
     (state as? SavedAgendaListState.Loaded)
         ?.views
         ?.find { it.id == viewId }
         ?.name
-        ?.ifBlank { "this view" }
-        ?: "this view"
 
 @Composable
 private fun DeleteViewConfirmationDialog(

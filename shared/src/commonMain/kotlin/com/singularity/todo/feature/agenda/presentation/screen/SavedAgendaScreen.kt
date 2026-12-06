@@ -26,13 +26,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.BackTopAppBar
 import com.singularity.todo.core.ui.components.ConfirmActionDialog
-import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.DiscardChangesDialog
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
 import com.singularity.todo.core.ui.components.ListPickerSheet
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.OverlayState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.DatePickerSheet
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.text.SelectableText
@@ -108,7 +108,7 @@ private fun SavedAgendaScreenBody(
         return
     }
 
-    val dialogs = rememberDialogState<ActiveDialog>()
+    val dialogs = rememberOverlayState<ActiveDialog>()
     var pendingTemplate by remember { mutableStateOf<SelectorTemplate?>(null) }
 
     LaunchedEffect(state) {
@@ -178,7 +178,7 @@ private fun SavedAgendaScreenBody(
 
 @Composable
 private fun DialogsHost(
-    dialogs: DialogState<ActiveDialog>,
+    dialogs: OverlayState<ActiveDialog>,
     pendingTemplate: SelectorTemplate?,
     onPendingTemplateChanged: (SelectorTemplate?) -> Unit,
     onDeleteConfirmed: () -> Unit,
@@ -186,25 +186,25 @@ private fun DialogsHost(
     onBack: () -> Unit,
 ) {
     ConfirmDeleteDialog(
-        isVisible = dialogs.active == ActiveDialog.ConfirmDelete,
+        isVisible = dialogs.sheet == ActiveDialog.ConfirmDelete,
         onConfirm = {
-            dialogs.dismiss()
+            dialogs.dismissSheet()
             onDeleteConfirmed()
         },
-        onDismiss = { dialogs.dismiss() },
+        onDismiss = { dialogs.dismissSheet() },
     )
 
     ConfirmDiscardDialog(
-        isVisible = dialogs.active == ActiveDialog.ConfirmDiscard,
+        isVisible = dialogs.sheet == ActiveDialog.ConfirmDiscard,
         onDiscard = onBack,
-        onKeepEditing = { dialogs.dismiss() },
+        onKeepEditing = { dialogs.dismissSheet() },
     )
 
     AddSectionSheet(
-        isVisible = dialogs.active == ActiveDialog.AddSection,
+        isVisible = dialogs.sheet == ActiveDialog.AddSection,
         onPendingTemplateChanged = onPendingTemplateChanged,
         onAddSection = onAddSection,
-        onDismiss = { dialogs.dismiss() },
+        onDismiss = { dialogs.dismissSheet() },
     )
 
     pendingTemplate?.let { template ->

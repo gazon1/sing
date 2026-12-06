@@ -15,8 +15,8 @@ import com.singularity.todo.core.notifications.NotificationPermissionRequester
 import com.singularity.todo.core.notifications.NotificationSettingsPort
 import com.singularity.todo.core.notifications.rememberNotificationPermissionRequester
 import com.singularity.todo.core.platform.TimeZoneProvider
-import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.Notification
+import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.localizedShortDateWithYear
 import com.singularity.todo.core.ui.linkpreview.LinkPreview
@@ -190,7 +190,7 @@ internal fun TaskDetailEditor(
 internal data class TaskDetailEditorState(
     val ui: TaskDetailUi,
     val coordinator: TaskDetailCoordinator,
-    val sheets: DialogState<TaskEditorSheet>,
+    val sheets: OverlayState<TaskEditorSheet>,
     val now: Instant,
     val timeZone: TimeZone,
     val notificationPermission: NotificationPermissionRequester,
