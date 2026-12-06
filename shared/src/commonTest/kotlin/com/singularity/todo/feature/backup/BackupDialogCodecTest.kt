@@ -46,6 +46,29 @@ class BackupDialogCodecTest {
     }
 
     @Test
+    fun `a cloud restore saved before the optional fields keeps what it must`() {
+        val entry =
+            entryFor(
+                "backup/cloud-restore",
+                buildJsonObject {
+                    put("ref", "user/backup.zip")
+                    put("name", "backup.zip")
+                },
+            )
+
+        assertEquals(
+            BackupDialog.CloudRestore(
+                RemoteBackup(
+                    ref = "user/backup.zip",
+                    name = "backup.zip",
+                ),
+            ),
+            restoreEntry(saver, entry),
+            "an archive saved without the bucket's date and size must still come back",
+        )
+    }
+
+    @Test
     fun `a cloud restore without a bucket path comes back as no sheet`() {
         val entry = entryFor("backup/cloud-restore", buildJsonObject { put("name", "backup.zip") })
 

@@ -416,6 +416,8 @@ private fun SearchSheetsHost(
     state: SearchUiState,
     onIntent: (SearchIntent) -> Unit,
 ) {
+    CloseWhenTheSearchIsGone(overlay = overlay, state = state)
+
     SearchSheetHosts(
         showFilterSheet = overlay.sheet is SearchDialog.Filter,
         showSaveDialog = overlay.sheet is SearchDialog.Save,
@@ -438,6 +440,30 @@ private fun SearchSheetsHost(
             overlay.dismissSheet()
         },
     )
+}
+
+/**
+ * Closes a rename dialog that names a saved search that is gone.
+ *
+ * The person would be asked to rename a saved search that is not there. A list
+ * that has not been read yet is not an answer, so the dialog waits for it
+ * rather than closing on a list nobody has looked at.
+ */
+@Composable
+private fun CloseWhenTheSearchIsGone(
+    overlay: OverlayState<SearchDialog>,
+    state: SearchUiState,
+) {
+    val renameDialog = overlay.sheet as? SearchDialog.Rename
+    LaunchedEffect(renameDialog, state.savedSearchesLoaded, state.savedSearches) {
+        val id = renameDialog?.pair?.first
+        if (id != null &&
+            state.savedSearchesLoaded &&
+            state.savedSearches.none { it.id == id }
+        ) {
+            overlay.dismissSheet()
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

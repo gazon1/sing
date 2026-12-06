@@ -283,10 +283,14 @@ two answer the question differently:
 
 That is why the screens that own a reference carry a loaded flag and not only a list:
 `BackupUiState.backupsLoaded` says "the list has been read", `SavedAgendaListState.Loaded`
-says the same for the saved agenda views, and the tags screen has `loadedTags` for the
-same reason. A screen that cannot tell "not loaded yet" from "empty" — the search
-dialog has no loaded flag — restores its overlay and lets the action itself handle the
-stale id safely.
+says the same for the saved agenda views, `SearchUiState.savedSearchesLoaded` says it
+for the saved searches, and the tags screen has `loadedTags` for the same reason. A
+screen that cannot tell "not loaded yet" from "empty" restores its overlay and lets the
+action itself handle the stale id safely — but that is the last resort, not the rule: a
+dialog that names a row nobody has any more is a dialog about nothing, and the person
+is asked to act on something that cannot happen. The search screen used to be that
+last resort; it now carries the flag like the others and closes the overlay when the
+saved search it names is gone.
 
 ### The picker's query
 
@@ -476,8 +480,15 @@ visibility change inside one module, and it is the only one this decision makes.
 - A payload that names a row of a loaded list is resolved by the screen that owns the
   list, and the screen closes the overlay when the row is gone — but only after the
   list has been read: an unread list is not an empty list, so the overlay waits.
-  `BackupUiState.backupsLoaded` and `SavedAgendaListState.Loaded` are what say
-  "the list has been read".
+  `BackupUiState.backupsLoaded`, `SearchUiState.savedSearchesLoaded` and
+  `SavedAgendaListState.Loaded` are what say "the list has been read".
+- The search screen is no longer the exception to that rule: it reads the saved
+  searches into `SearchUiState.savedSearchesLoaded`, and a restored rename dialog
+  that names a saved search which is gone closes itself. The branch is covered by a
+  mounted screen test (`SearchStaleSavedSearchUiTest`), the backup one by
+  (`BackupStaleArchiveUiTest`). The saved-agenda branch has the codec test but no
+  mounted screen test yet — the screen is reached through the shell's navigation, so
+  mounting it is a flow test rather than a screen test.
 - The holder tests prove the contract; a mounted screen test proves that a real screen
   wires its codec in — that is
   [#2264](https://github.com/gazon1/sing/issues/2264). It ships in this pull request:
