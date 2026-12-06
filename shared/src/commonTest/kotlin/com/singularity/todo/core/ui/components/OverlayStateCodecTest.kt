@@ -8,6 +8,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -164,6 +165,21 @@ class OverlayStateCodecTest {
             }
 
         assertNull(with(saver()) { SaverScope { true }.save(state) })
+    }
+
+    @Test
+    fun `the limit counts characters, not bytes`() {
+        // A character that takes two bytes in UTF-8 is still one character:
+        // the entry travels as a string, and the platform counts the string in
+        // the characters it stores.
+        val state =
+            OverlayState<Sheet>().apply {
+                show(Sheet.Rename("id-1", "é".repeat(3000)))
+            }
+
+        val saved = with(saver()) { SaverScope { true }.save(state) }
+
+        assertNotNull(saved)
     }
 
     @Test

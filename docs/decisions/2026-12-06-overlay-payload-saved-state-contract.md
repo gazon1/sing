@@ -120,7 +120,8 @@ that would have to be reloaded, because the dialog reads exactly those four fiel
 the bucket path is a path and not a credential.
 
 The bound is also stated once, for every payload: the saved entry may not be longer than
-`OVERLAY_ENTRY_MAX_LENGTH` (4 KiB), and an entry that is longer is not written at all.
+`OVERLAY_ENTRY_MAX_LENGTH` (4096 characters), and an entry that is longer is not written
+at all.
 See [Why the saved entry has a size limit](#why-the-saved-entry-has-a-size-limit).
 
 ### The variant id names its hierarchy
@@ -219,7 +220,8 @@ that can grow without anyone noticing.
 
 The limit is therefore one barrier in the core, not a field limit per codec: every
 payload passes through the same encoder, so a payload nobody thought of is bounded
-too. An entry over the limit is **not written** — the overlay does not come back. It
+too. It counts characters, not bytes: the entry travels as a string, and the platform
+counts the string in the characters it stores. An entry over the limit is **not written** — the overlay does not come back. It
 is not truncated: a truncated payload would restore a dialog about something the
 person never chose, which is the one outcome worse than losing the overlay.
 
@@ -268,9 +270,9 @@ visibility change inside one module, and it is the only one this decision makes.
 - The saved state of a payload-bearing overlay is a small JSON string; the saved state
   of a singleton is still a class name. Both are strings, so both fit the platform's
   saved-state registry unchanged.
-- A saved entry may not be longer than `OVERLAY_ENTRY_MAX_LENGTH` (4 KiB). An entry
-  that is longer is not written at all: the overlay does not come back, and the save
-  of the whole screen is not taken down with it.
+- A saved entry may not be longer than `OVERLAY_ENTRY_MAX_LENGTH` (4096 characters).
+  An entry that is longer is not written at all: the overlay does not come back, and
+  the save of the whole screen is not taken down with it.
 - The restore does no I/O and launches nothing: the codec is a pure function of the
   saved bytes.
 - Every variant id is namespaced by its hierarchy, so two hierarchies never answer to

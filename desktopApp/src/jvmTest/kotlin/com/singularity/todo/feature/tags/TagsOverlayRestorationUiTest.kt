@@ -114,10 +114,13 @@ class TagsOverlayRestorationUiTest {
             )
 
             // The composition is rebuilt from nothing, the way a rotation
-            // rebuilds it.
+            // rebuilds it — and the screen that comes back is a new screen with
+            // a new ViewModel, so the restored dialog has to resolve the saved
+            // id against a list that was loaded again.
             mounted = false
             waitForIdle()
             registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            viewModel = makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home"))
             mounted = true
             waitForIdle()
 
@@ -196,19 +199,33 @@ class TagsOverlayRestorationUiTest {
             viewModel.onIntent(TagsIntent.Delete(TagId("tg1")))
             assertTextDisplayed("Undo")
 
+            // And opens the rename dialog of another tag while the snackbar
+            // stands there, so that the saved entry carries an overlay.
+            clickTag(TestTags.tagRename("home"))
+            assertTextDisplayed("Rename Tag")
+            assertTextDisplayed("Undo")
+
             val saved = registry.performSave()
+            assertTrue(
+                saved.isNotEmpty(),
+                "the overlay holder saved nothing — it was downgraded to a plain remember",
+            )
 
             // The composition comes back to a screen that knows nothing of the
             // delete: the ViewModel is new, so the pending delete is gone.
             mounted = false
             waitForIdle()
             registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
-            viewModel = makeViewModel()
+            viewModel = makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home"))
             mounted = true
             waitForIdle()
 
-            // The rebuild raises no snackbar: the undo-delete snackbar belongs
-            // to the delete, and the delete did not survive the rebuild.
+            // The overlay comes back...
+            assertTextDisplayed("Rename Tag")
+
+            // ... and the rebuild raises no snackbar: the undo-delete snackbar
+            // belongs to the delete, and the delete did not survive the
+            // rebuild.
             onAllNodesWithText("Undo").assertCountEquals(0)
         }
 }

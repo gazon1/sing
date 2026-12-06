@@ -75,13 +75,15 @@ internal const val OVERLAY_ENTRY_MARKER = "overlay:"
 internal const val OVERLAY_FORMAT_VERSION = 1
 
 /**
- * The largest saved entry the holder writes.
+ * The largest saved entry the holder writes, in characters (UTF-16 code
+ * units) — the unit the platform counts the entry in, because the entry
+ * travels as a string.
  *
  * The saved state is not a database: the platform hands it over in a
  * transaction that has a size limit, and an entry that does not fit takes the
  * whole save down with it. A payload is an id, a name or a query — a few
- * hundred bytes — so a few kilobytes of headroom is generous, and the bound
- * is here for the payload nobody thought of.
+ * hundred characters — so a few thousand are generous, and the bound is here
+ * for the payload nobody thought of.
  */
 internal const val OVERLAY_ENTRY_MAX_LENGTH = 4096
 
