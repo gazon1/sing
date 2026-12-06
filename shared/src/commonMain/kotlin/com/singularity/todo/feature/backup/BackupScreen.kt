@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudUpload
@@ -51,22 +50,32 @@ import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.backup.BackupId
 import com.singularity.todo.core.backup.BackupMetadata
 import com.singularity.todo.core.backup.RemoteBackup
+import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ButtonSpinner
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
+import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
+import com.singularity.todo.core.ui.components.OverlayState
+import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.TopAppBar
+import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.formatFileSize
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.SelectableText
+import com.singularity.todo.core.ui.textfields.rememberSecretTextFieldState
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,7 +141,7 @@ fun BackupScreen(
     onAuthorizeScheduledBackup: (CharArray) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val overlay = rememberOverlayState<BackupDialog>()
+    val overlay = rememberOverlayState<BackupDialog>(codec = BackupDialogCodec)
 
     // The screen owns the single collection of the event bus. The bus is a
     // channel, and a channel has one consumer: a second collector on `events`
@@ -394,6 +403,8 @@ fun BackupScreen(
         }
     }
 
+    CloseWhenTheArchiveIsGone(overlay = overlay, state = state)
+
     when (val dialog = overlay.sheet) {
         is BackupDialog.Push -> {
             BackupPasswordDialog(
@@ -539,6 +550,29 @@ fun BackupListItem(
 }
 
 /**
+ * Closes a push dialog that names an archive that is gone.
+ *
+ * The person would be asked to seal an archive that is not there. A list that
+ * has not been read yet is not an answer, so the dialog waits for it rather
+ * than closing on a list nobody has looked at.
+ */
+@Composable
+private fun CloseWhenTheArchiveIsGone(
+    overlay: OverlayState<BackupDialog>,
+    state: BackupUiState,
+) {
+    val pushDialog = overlay.sheet as? BackupDialog.Push
+    LaunchedEffect(pushDialog, state.backupsLoaded, state.backups) {
+        if (pushDialog != null &&
+            state.backupsLoaded &&
+            state.backups.none { it.id == pushDialog.backupId }
+        ) {
+            overlay.dismissSheet()
+        }
+    }
+}
+
+/**
  * The "are you sure" dialog both destructive actions ask with.
  *
  * One dialog, not two: the two actions differ in wording and in the colour of the
@@ -586,6 +620,11 @@ private fun BackupConfirmDialog(
  * the keychain — a forgotten password means a lost archive, and that is the honest
  * price of a key the server never has.
  *
+ * "Not written to the state" includes the saved-instance-state bundle: the field's
+ * state is a plain [remember], not a saveable one, so a rotation brings the dialog
+ * back and asks for the password again. A password in that bundle is a password on
+ * disk, and the bundle outlives the process.
+ *
  * What the runtime keeps is the field's own text, for as long as the field lives,
  * and the immutable copy Compose makes of it. A secret in memory cannot be made to
  * vanish on demand — it can only stop being reachable — and what this feature
@@ -600,7 +639,7 @@ private fun BackupPasswordDialog(
     onConfirm: (CharArray) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val passwordState = rememberTextFieldState()
+    val passwordState = rememberSecretTextFieldState()
     AlertDialog(
         onDismissRequest = onDismiss,
         // A dialog is its own Android window, so the app-root
@@ -645,13 +684,100 @@ private fun BackupPasswordDialog(
     )
 }
 
-private sealed interface BackupDialog {
+internal sealed interface BackupDialog {
     data class Push(val backupId: BackupId) : BackupDialog
 
     data class CloudRestore(val remote: RemoteBackup) : BackupDialog
 
     data object Authorize : BackupDialog
 }
+
+/**
+ * The saved-state contract of [BackupDialog]'s payload-bearing variants.
+ *
+ * Both payloads are bounded: a backup id, and the four fields of the cloud
+ * listing entry the restore dialog reads. The bucket path is a path and not a
+ * credential — the bucket's own keys never leave the device.
+ */
+internal object BackupDialogCodec : OverlayCodec<BackupDialog> {
+    override fun encode(sheet: BackupDialog): OverlayEncoding =
+        when (sheet) {
+            is BackupDialog.Push -> {
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "backup/push",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    BackupPushPayload.serializer(),
+                                    BackupPushPayload(sheet.backupId.value),
+                                ).jsonObject,
+                    ),
+                )
+            }
+
+            is BackupDialog.CloudRestore -> {
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "backup/cloud-restore",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    CloudRestorePayload.serializer(),
+                                    CloudRestorePayload(
+                                        ref = sheet.remote.ref,
+                                        name = sheet.remote.name,
+                                        updatedAtEpochMillis = sheet.remote.updatedAtEpochMillis,
+                                        sizeBytes = sheet.remote.sizeBytes,
+                                    ),
+                                ).jsonObject,
+                    ),
+                )
+            }
+
+            BackupDialog.Authorize -> {
+                OverlayEncoding.ClassName
+            }
+        }
+
+    override fun decode(
+        variantId: String,
+        payload: JsonObject?,
+    ): BackupDialog? =
+        when (variantId) {
+            "backup/push" -> {
+                decodePayload(payload, BackupPushPayload.serializer())?.let { BackupDialog.Push(BackupId(it.backupId)) }
+            }
+
+            "backup/cloud-restore" -> {
+                decodePayload(payload, CloudRestorePayload.serializer())?.let {
+                    BackupDialog.CloudRestore(
+                        RemoteBackup(
+                            ref = it.ref,
+                            name = it.name,
+                            updatedAtEpochMillis = it.updatedAtEpochMillis,
+                            sizeBytes = it.sizeBytes,
+                        ),
+                    )
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+}
+
+@Serializable
+private data class BackupPushPayload(val backupId: String)
+
+@Serializable
+private data class CloudRestorePayload(
+    val ref: String,
+    val name: String,
+    val updatedAtEpochMillis: Long? = null,
+    val sizeBytes: Long? = null,
+)
 
 private fun formatDate(epochMillis: Long): String = formatBackupDate(epochMillis, TimeZone.currentSystemDefault())
 // ===== Preview =====

@@ -949,6 +949,20 @@ object TestTags {
     /** Dynamic tag of the form `tag_open_<slug>` — tapping a tag card opens its agenda. */
     fun tagOpen(tagName: String) = "tag_open_${slug(tagName)}"
 
+    /**
+     * Dynamic tag of the form `tag_color_swatch_<hex>` — one colour of the tag dialog's
+     * palette. The colour is an ARGB int, not a word a person typed, so it is written
+     * as hex rather than through [slug].
+     */
+    fun tagColorSwatch(color: Int) = "tag_color_swatch_${color.toUInt().toString(16)}"
+
+    /**
+     * Dynamic tag of the form `tag_color_selected_<hex>` — the check mark on the swatch
+     * that is picked. The mark is there for exactly one colour at a time, so the tag
+     * says which colour is picked.
+     */
+    fun tagColorSelected(color: Int) = "tag_color_selected_${color.toUInt().toString(16)}"
+
     /** Search field in the tags picker sheet. */
     const val TAGS_PICKER_SEARCH = "tags_picker_search"
 
@@ -1000,6 +1014,15 @@ object TestTags {
      * save races the write, and the row may never appear.
      */
     const val NOTE_EDITOR_SAVED_INDICATOR = "note_editor_saved_indicator"
+
+    /**
+     * The query field of the internal-link picker sheet.
+     *
+     * The picker is opened from the note editor's formatting bar, and the editor
+     * has a title field of its own with a text action — so the picker's field
+     * needs a tag to be addressed at all.
+     */
+    const val INTERNAL_LINK_PICKER_QUERY = "internal_link_picker_query"
 
     // ─── Note Preview ────────────────────────────────────────────────────────
     const val NOTES_BACKLINKS_BUTTON = "notes_backlinks_button"
@@ -1342,6 +1365,16 @@ object TestTags {
 
         /** Confirm button of the rename dialog — the marker that the dialog is up. */
         const val RENAME_DIALOG_CONFIRM = "search_rename_dialog_confirm"
+
+        /**
+         * Name field of the rename dialog — the text the person is editing.
+         *
+         * The save dialog's field has a tag of its own, and so does this one: a
+         * test that wants to say what the person typed has to be able to say
+         * *which* field they typed into, and the screen's own search field is
+         * on the screen at the same time.
+         */
+        const val RENAME_DIALOG_NAME = "search_rename_dialog_name"
 
         const val SAVE_CHIP = "search_save_chip"
         const val SAVE_DIALOG_CONFIRM = "search_save_dialog_confirm"

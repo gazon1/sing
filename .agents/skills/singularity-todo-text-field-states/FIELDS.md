@@ -28,7 +28,7 @@ Paths are relative to `shared/src/commonMain/kotlin/com/singularity/todo/`.
 | File | Shape | Field |
 |---|---|---|
 | `core/ui/components/ChatInputBar.kt` | local | the input bar's state — the bar takes the state, the screen creates it |
-| `core/ui/rich/InternalLinkPickerSheet.kt` | local | the link's text |
+| `core/ui/rich/InternalLinkPickerSheet.kt` | local | the search query — the sheet owns it and hands a copy to the caller, which seeds the sheet when it comes back |
 | `core/ui/rich/LinkUrlDialog.kt` | local | the URL |
 | `feature/agenda/presentation/screen/SavedAgendaContent.kt` | bridged | the saved view's name |
 | `feature/agenda/presentation/screen/SavedAgendaScreen.kt` | local | the regexp sheet's pattern |
@@ -71,10 +71,17 @@ Paths are relative to `shared/src/commonMain/kotlin/com/singularity/todo/`.
 | `feature/timetracking/presentation/components/TimeEntryEditorSheet.kt` | local | the note |
 
 A local field is still *seeded* from a parameter — the rename dialog's current name, the
-regexp sheet's pattern, the tag dialog's name. That is safe only because those
+regexp sheet's pattern, the tag dialog's name, the link picker's query. That is safe
+only because those
 composables are created fresh each time they open (`if (showDialog) { … }`, or a `let` on
 a nullable). A field that lives as long as the list does must not be seeded: the
 rename field of a saved search is the worked example, and it is anchored for that reason.
+
+The link picker's query is also *copied out*. The sheet owns the text while it is open
+and hands every edit to the caller, which keeps the copy in the screen's overlay holder
+so the sheet can come back with the query it had. The copy is a copy and not an owner:
+nothing writes the text while the sheet is open, so the field never has to take a value
+back — which is what keeps the shape `local` rather than `bridged`.
 
 ## Who may rewrite this field?
 

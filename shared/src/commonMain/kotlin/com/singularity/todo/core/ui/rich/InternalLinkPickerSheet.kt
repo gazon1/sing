@@ -30,16 +30,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.search.SearchMode
+import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
+import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import kotlinx.coroutines.FlowPreview
@@ -77,6 +81,13 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param onSelected Called with the chosen [LinkResult]. Caller handles URL
  *                   insertion and sheet dismissal.
  * @param onDismiss Called when the user dismisses the sheet.
+ * @param initialQuery The query the field starts with. It is the seed, and it is
+ *                   applied once: the sheet is composed fresh each time it opens,
+ *                   so a caller that keeps the query elsewhere can hand its copy
+ *                   back when the sheet comes back.
+ * @param onQueryChange Called with the query on every edit. A caller that has to
+ *                   survive the sheet being torn down — a rotation — keeps the
+ *                   query here and seeds the next sheet with it.
  */
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
@@ -84,13 +95,31 @@ fun InternalLinkPickerSheet(
     onSearch: suspend (String) -> List<LinkResult>,
     onSelected: (LinkResult) -> Unit,
     onDismiss: () -> Unit,
+    initialQuery: String = "",
+    onQueryChange: (String) -> Unit = {},
 ) {
     val sheetState = rememberAppSheetState(initialValue = SheetValue.Expanded)
-    val queryState = rememberTextFieldState()
+    // The sheet owns the query while it is open: the field is local, seeded once
+    // from the caller's copy, and every edit is handed back so the caller can
+    // keep a copy that outlives the sheet.
+    //
+    // The seed is safe because the sheet is composed fresh each time it opens —
+    // the caller decides whether the sheet is open at all. The caller's copy is
+    // a copy and not an owner: nothing writes the text while the sheet is open,
+    // so the field never has to take a value back.
+    val queryState = rememberTextFieldState(initialText = initialQuery)
+    val currentOnQueryChange by rememberUpdatedState(onQueryChange)
+    LaunchedEffect(queryState) {
+        snapshotFlow { queryState.text.toString() }
+            .collect { text -> currentOnQueryChange(text) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        // The sheet is a window of its own; without this the query field's tag
+        // does not cross the window boundary and stays unaddressable on device.
+        modifier = Modifier.mapTestTagsAsResourceIds(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Search field
@@ -107,7 +136,8 @@ fun InternalLinkPickerSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp)
+                        .testTag(TestTags.INTERNAL_LINK_PICKER_QUERY),
             )
 
             Spacer(Modifier.height(8.dp))

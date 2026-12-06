@@ -295,7 +295,7 @@ fun NoteEditorScreenContent(
 ) {
     // One overlay at a time: the AI action sheet and the two link sheets are
     // siblings, so they share a single holder rather than a flag each.
-    val overlay = rememberOverlayState<NoteEditorSheet>()
+    val overlay = rememberOverlayState<NoteEditorSheet>(codec = NoteEditorSheetCodec)
 
     if (noteNotFound) {
         return EmptyState(title = "Note not found")
@@ -443,6 +443,17 @@ fun NoteEditorScreenContent(
             },
             onDismiss = {
                 overlay.dismissSheet()
+            },
+            // The query the person typed is the picker's payload: it is their own
+            // text, and it is the only thing the sheet needs to come back as it
+            // was. The field owns it while the sheet is open; the overlay keeps
+            // the copy the restore path reads, and the sheet that comes back is
+            // seeded with it.
+            initialQuery = internalPicker.query,
+            onQueryChange = { query ->
+                if (query != internalPicker.query) {
+                    overlay.show(NoteEditorSheet.InternalPicker(query))
+                }
             },
         )
     }

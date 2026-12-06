@@ -37,15 +37,24 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.refresh.RefreshableContent
+import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ContentState
 import com.singularity.todo.core.ui.components.DeleteActionButton
+import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
+import com.singularity.todo.core.ui.components.OverlayState
+import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.StatefulContent
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
+import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.feature.tags.components.AddTagDialog
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
 /**
  * Tags list screen.
@@ -71,7 +80,7 @@ fun TagsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val overlay = rememberOverlayState<TagDialog>()
+    val overlay = rememberOverlayState<TagDialog>(codec = TagDialogCodec)
 
     // Show undo-delete snackbar and drive countdown via LaunchedEffect.
     LaunchedEffect(pendingDelete?.tagId) {
@@ -124,29 +133,85 @@ fun TagsScreen(
         }
     }
 
-    when (val dialog = overlay.sheet) {
+    TagDialogHost(
+        overlay = overlay,
+        state = state,
+        onCreate = { name, color ->
+            viewModel.onIntent(TagsIntent.Create(name, color))
+            overlay.dismissSheet()
+        },
+        onRename = { id, name, color ->
+            viewModel.onIntent(TagsIntent.Rename(id, name, color))
+            overlay.dismissSheet()
+        },
+    )
+}
+
+/**
+ * The tag dialogs of the screen.
+ *
+ * A rename that comes back from saved state names the tag and nothing else:
+ * the tag itself is looked up in the loaded list, because the restore path
+ * may not read anything. A tag that is gone closes the dialog instead of
+ * showing one with nothing in it.
+ */
+@Composable
+private fun TagDialogHost(
+    overlay: OverlayState<TagDialog>,
+    state: TagsUiState,
+    onCreate: (name: String, color: Int) -> Unit,
+    onRename: (id: TagId, name: String, color: Int) -> Unit,
+) {
+    // The tags that are *known*: the loaded list, an empty list, or nothing at
+    // all when the list could not be read.
+    //
+    // A failed load is not an empty list. An empty list is an answer — there are
+    // no tags — and it closes a restored rename, because the tag it names is
+    // indeed not among them. A failed load is no answer, and a rename closed on
+    // it is a rename that never comes back: the tag is right there, the load
+    // just did not finish yet.
+    val loadedTags: List<Tag>? =
+        when (state) {
+            is TagsUiState.Content -> state.tags
+            is TagsUiState.Empty -> emptyList()
+            is TagsUiState.Loading -> null
+            is TagsUiState.Error -> null
+        }
+    val pendingRename = overlay.sheet as? TagDialog.RenamePending
+    LaunchedEffect(pendingRename, loadedTags) {
+        if (pendingRename != null && loadedTags != null && loadedTags.none { it.id == pendingRename.tagId }) {
+            overlay.dismissSheet()
+        }
+    }
+
+    // The tag a rename is about: the one the person tapped, or the one the
+    // restored dialog names.
+    val renameTag: Tag? =
+        when (val sheet = overlay.sheet) {
+            is TagDialog.Rename -> sheet.tag
+            is TagDialog.RenamePending -> loadedTags?.firstOrNull { it.id == sheet.tagId }
+            else -> null
+        }
+
+    when (overlay.sheet) {
         is TagDialog.Add -> {
             AddTagDialog(
-                onConfirm = { name, color ->
-                    viewModel.onIntent(TagsIntent.Create(name, color))
-                    overlay.dismissSheet()
-                },
+                onConfirm = { name, color -> onCreate(name, color) },
                 onDismiss = { overlay.dismissSheet() },
             )
         }
 
-        is TagDialog.Rename -> {
-            AddTagDialog(
-                onConfirm = { name, color ->
-                    viewModel.onIntent(TagsIntent.Rename(dialog.tag.id, name, color))
-                    overlay.dismissSheet()
-                },
-                onDismiss = { overlay.dismissSheet() },
-                title = "Rename Tag",
-                initialName = dialog.tag.name,
-                initialColor = dialog.tag.color,
-                confirmLabel = "Save",
-            )
+        is TagDialog.Rename, is TagDialog.RenamePending -> {
+            if (renameTag != null) {
+                AddTagDialog(
+                    onConfirm = { name, color -> onRename(renameTag.id, name, color) },
+                    onDismiss = { overlay.dismissSheet() },
+                    title = "Rename Tag",
+                    initialName = renameTag.name,
+                    initialColor = renameTag.color,
+                    confirmLabel = "Save",
+                )
+            }
         }
 
         null -> {
@@ -155,11 +220,79 @@ fun TagsScreen(
     }
 }
 
-private sealed interface TagDialog {
+internal sealed interface TagDialog {
     data object Add : TagDialog
 
     data class Rename(val tag: Tag) : TagDialog
+
+    /**
+     * A rename that comes back from saved state.
+     *
+     * It names the tag and nothing else: the tag itself is looked up in the
+     * loaded list, because the restore path may not read anything.
+     */
+    data class RenamePending(val tagId: TagId) : TagDialog
 }
+
+/**
+ * The saved-state contract of [TagDialog]'s payload-bearing variant.
+ *
+ * Only the tag's id is saved. The name and the color the dialog shows are
+ * read from the loaded list when the composition is back.
+ */
+internal object TagDialogCodec : OverlayCodec<TagDialog> {
+    override fun encode(sheet: TagDialog): OverlayEncoding =
+        when (sheet) {
+            is TagDialog.Rename -> {
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "tags/rename",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    TagRenamePayload.serializer(),
+                                    TagRenamePayload(sheet.tag.id.value),
+                                ).jsonObject,
+                    ),
+                )
+            }
+
+            is TagDialog.RenamePending -> {
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "tags/rename",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    TagRenamePayload.serializer(),
+                                    TagRenamePayload(sheet.tagId.value),
+                                ).jsonObject,
+                    ),
+                )
+            }
+
+            TagDialog.Add -> {
+                OverlayEncoding.ClassName
+            }
+        }
+
+    override fun decode(
+        variantId: String,
+        payload: JsonObject?,
+    ): TagDialog? =
+        when (variantId) {
+            "tags/rename" -> {
+                decodePayload(payload, TagRenamePayload.serializer())?.let { TagDialog.RenamePending(TagId(it.tagId)) }
+            }
+
+            else -> {
+                null
+            }
+        }
+}
+
+@Serializable
+private data class TagRenamePayload(val tagId: String)
 
 private fun TagsUiState.toContentState(): ContentState<ImmutableList<Tag>> =
     when (this) {

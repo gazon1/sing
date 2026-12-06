@@ -39,12 +39,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.refresh.RefreshableContent
 import com.singularity.todo.core.ui.components.BlockedCompletionDialog
-import com.singularity.todo.core.ui.components.DialogState
 import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
+import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.formatDateCount
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.detail.SavedPillState
 import com.singularity.todo.core.ui.detail.rememberSavedPillState
 import com.singularity.todo.feature.tasks.domain.state.FirstRun
@@ -101,7 +101,7 @@ fun TaskDetailContent(
     // would mean every call site names a state it does not own.
     var showAiSheet by rememberSaveable { mutableStateOf(false) }
     var showTimeEntrySheet by rememberSaveable { mutableStateOf(false) }
-    val sheets = rememberDialogState<TaskEditorSheet>()
+    val sheets = rememberOverlayState<TaskEditorSheet>()
     // One collector, one owner.
     //
     // The events live in a channel, and a channel has one consumer: two
@@ -217,7 +217,7 @@ fun TaskDetailContent(
  */
 internal data class TaskDetailContext(
     val coordinator: TaskDetailCoordinator,
-    val sheets: DialogState<TaskEditorSheet>,
+    val sheets: OverlayState<TaskEditorSheet>,
     val notifications: Channel<Notification>,
     val snackbarHostState: SnackbarHostState,
     val savedPill: SavedPillState,

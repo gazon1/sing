@@ -60,6 +60,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param activeSavedSearchId The [SavedSearchId] currently loaded, or null if the
  *                             user is editing a free-form query.
  * @param savedSearches All saved searches for the current user.
+ * @param savedSearchesLoaded True once the saved searches have been read at
+ *                              least once. A list that has not been read is not
+ *                              an answer, so a restored overlay that names a
+ *                              saved search waits for it instead of closing.
  * @param results The latest search results.
  * @param isSearching True while a search is in flight.
  * @param mode The mode the free text is matched in — the escape-hatch the
@@ -76,6 +80,7 @@ data class SearchUiState(
     val activeFilter: SimpleFilter? = null,
     val activeSavedSearchId: SavedSearchId? = null,
     val savedSearches: ImmutableList<SavedSearch> = persistentListOf(),
+    val savedSearchesLoaded: Boolean = false,
     val results: SearchResults = SearchResults(emptyList(), emptyList(), emptyList(), emptyList()),
     val isSearching: Boolean = false,
     val mode: SearchMode = SearchMode.Word,
@@ -246,7 +251,7 @@ class SearchViewModel(
         // Observe saved searches
         vmScope.launch {
             savedSearchRepo.observeAll().collect { saved ->
-                updateState { it.copy(savedSearches = saved.toImmutableList()) }
+                updateState { it.copy(savedSearches = saved.toImmutableList(), savedSearchesLoaded = true) }
             }
         }
 

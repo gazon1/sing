@@ -40,9 +40,9 @@ There are **4 patterns**, picked based on WHO needs to know when the sheet opens
 **Pattern A — Screen owns state (most common)**
 
 ```
-Screen: val sheets = rememberDialogState<ActiveSheet>()
+Screen: val sheets = rememberOverlayState<ActiveSheet>()
          sheets.show(ActiveSheet.PickColor)
-         BottomSheetHost { <Feature>SheetsHost(sheets.active, currentContent, ...) }
+         BottomSheetHost { <Feature>SheetsHost(sheets.sheet, currentContent, ...) }
 ```
 
 Use when: only the screen reacts to the sheet result (typical for pickers).
@@ -62,7 +62,7 @@ Use when: the sheet state is purely an implementation detail of the content comp
 
 ```
 Content(model, callbacks, activeSheet, onShowSheet)
-Screen: Content(model, callbacks, sheets.active, { sheets.show(it) })
+Screen: Content(model, callbacks, sheets.sheet, { sheets.show(it) })
 ```
 
 Use when: the screen drives sheet state but the content needs to pass it deeper (e.g. into nested sections).

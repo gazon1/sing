@@ -13,7 +13,6 @@ import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -23,21 +22,19 @@ import kotlin.test.assertTrue
  *
  * ## What this pins
  *
- * [rememberOverlayState] has its own saver — it is not the same object as
- * [rememberDialogState]'s — so the restoration needs its own test: the two
- * savers are near-identical now, and nothing but a test keeps them that way.
- *
- * Three things are pinned:
+ * Four things are pinned:
  *
  * - a sheet that is an object comes back;
  * - a sheet that carries a payload cannot be rebuilt from a name, so it comes
  *   back as no sheet;
- * - the overflow menu is not restored: a menu that was open when the screen
- *   went away is not a menu the user came back to.
+ * - a name that resolves to a sheet of *another* hierarchy comes back as no
+ *   sheet: the class exists, the name is a name of a sheet all the same, and
+ *   the holder still has to refuse it;
+ * - a name this build does not know at all comes back as no sheet, and the
+ *   holder does not throw while it says so.
  *
- * The harness is the one from [DialogStateRestorationTest]: a real saved-state
- * registry, and a composition that is thrown away and built again the way a
- * rotation does it.
+ * The harness is a real saved-state registry, and a composition that is thrown
+ * away and built again the way a rotation does it.
  *
  * @see rememberOverlayState
  */
@@ -77,17 +74,118 @@ class OverlayStateRestorationTest {
     }
 
     @Test
-    fun `the overflow menu stays closed after the composition is rebuilt`() {
-        restoreAfterRebuild(
-            open = { it.toggleOverflow() },
-            verify = { overlay, _ ->
-                assertFalse(
-                    overlay.isOverflowOpen,
-                    "the overflow menu came back — a menu that was open is not a menu the user came back to",
+    fun `a sheet of another hierarchy comes back as no sheet`() {
+        var registry by mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+        var mounted by mutableStateOf(true)
+        var opened by mutableStateOf(false)
+        var overlay: OverlayState<Sheet>? = null
+
+        runIsolatedComposeTest {
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        val current = rememberOverlayState<Sheet>()
+                        SideEffect { overlay = current }
+                        LaunchedEffect(Unit) {
+                            if (!opened) {
+                                current.show(Sheet.Recurrence)
+                                opened = true
+                            }
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+
+            val saved = registry.performSave()
+            assertEquals(1, saved.size, "the sheet was not saved")
+
+            // The control: this holder restores the sheet it saved. Without it
+            // the case below would pass for the wrong reason — a registry that
+            // restores nothing at all.
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            mounted = true
+            waitForIdle()
+            assertEquals(Sheet.Recurrence, overlay?.sheet, "the open sheet did not come back")
+
+            // The saved value now names a sheet of another hierarchy: the class
+            // exists, it is a sheet all the same, and the name is a name of a
+            // sheet. The holder still has to refuse it, the way it refuses a
+            // name it cannot decode — the type it expects is checked, not
+            // assumed.
+            mounted = false
+            waitForIdle()
+            registry =
+                SaveableStateRegistry(
+                    restoredValues =
+                        mapOf(
+                            saved.keys.first() to
+                                listOf(OtherSheet.Recurrence::class.java.name),
+                        ),
+                    canBeSaved = { true },
                 )
-                assertNull(overlay.sheet, "the overflow menu left a sheet behind")
-            },
-        )
+            mounted = true
+            waitForIdle()
+
+            assertNull(
+                overlay?.sheet,
+                "a sheet of another hierarchy came back — the holder did not check the hierarchy",
+            )
+        }
+    }
+
+    @Test
+    fun `a name this build does not know comes back as no sheet`() {
+        var registry by mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+        var mounted by mutableStateOf(true)
+        var opened by mutableStateOf(false)
+        var overlay: OverlayState<Sheet>? = null
+
+        runIsolatedComposeTest {
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        val current = rememberOverlayState<Sheet>()
+                        SideEffect { overlay = current }
+                        LaunchedEffect(Unit) {
+                            if (!opened) {
+                                current.show(Sheet.Recurrence)
+                                opened = true
+                            }
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+
+            val saved = registry.performSave()
+            assertEquals(1, saved.size, "the sheet was not saved")
+
+            // The saved value now names a class this build does not have: a
+            // sheet that was renamed away, or one that belongs to a build the
+            // person never installed. The holder has to say "no sheet", and it
+            // has to say it without throwing while it says it.
+            mounted = false
+            waitForIdle()
+            registry =
+                SaveableStateRegistry(
+                    restoredValues =
+                        mapOf(
+                            saved.keys.first() to
+                                listOf(UNKNOWN_SHEET_NAME),
+                        ),
+                    canBeSaved = { true },
+                )
+            mounted = true
+            waitForIdle()
+
+            assertNull(
+                overlay?.sheet,
+                "a name this build does not know came back as a sheet",
+            )
+        }
     }
 
     /**
@@ -153,5 +251,24 @@ class OverlayStateRestorationTest {
         data object Recurrence : Sheet
 
         data class Copy(val rule: String) : Sheet
+    }
+
+    /**
+     * Another sheet hierarchy — a sheet of this one exists, and its name is a
+     * name of a sheet all the same, but it is not a [Sheet].
+     */
+    private sealed interface OtherSheet {
+        data object Recurrence : OtherSheet
+    }
+
+    private companion object {
+        /**
+         * The name of a sheet this build does not have.
+         *
+         * A name of a class that is not on the classpath at all: the sheet it
+         * named was renamed away, or it belongs to a build the person never
+         * installed.
+         */
+        const val UNKNOWN_SHEET_NAME = "com.singularity.todo.core.ui.components.SheetThisBuildDoesNotHave"
     }
 }
