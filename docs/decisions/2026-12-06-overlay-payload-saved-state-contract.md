@@ -437,7 +437,8 @@ So the hierarchy level is checked against the tree by a gate of its own
 declaration that implements `OverlayCodec` for a hierarchy, and compares that set
 with the inventory — in both directions. A codec the inventory does not cover fails
 the gate, and a covered hierarchy that carries a payload but has no codec fails it
-too.
+too. A hierarchy served by two codecs fails it as well: only the codec a holder names
+is used, and the other one is dead weight.
 
 The gate reads the *registrations*, not the variants. That is the line the decision
 draws: a variant is a thing the code says, and the sealed hierarchy is the code's own
@@ -451,10 +452,32 @@ that have fields — a `data object` has none, and comes back by the name of its
 A hierarchy that carries a payload and has no codec fails the gate, so it is not a
 defect a reviewer has to see but one a gate does.
 
-Two things the reading does not reach are named rather than left implied: a hierarchy
-held only through an inferred type argument, and a variant that carries its payload
-through a secondary constructor only. Every hierarchy the app owns that has no codec
-is made of `data object`s only, and the table above says so.
+One thing the reading does not reach is named rather than left implied: a variant that
+carries its payload through a secondary constructor only. Every hierarchy the app owns
+that has no codec is made of `data object`s only, and the table above says so.
+
+### Why the reading is the syntax tree, and not the text
+
+The reading used to be a regular expression over the sources. A regular expression
+cannot tell a call from a mention, and the rule that matters most here is exactly a
+question about a call: which codec does this holder really pass? The text of the
+arguments names a codec, and the argument that is really there may be another one — a
+choice between two codecs, a variable, a value from a function. A text scan that
+looks for the codec name in the text of the arguments says yes to a call that passes
+something else, and the gate that was meant to catch a forgotten codec would have
+passed it.
+
+So the reading is the compiler's own syntax tree (`KotlinPsi`), which the test
+classpath already carries for the Koin guard. The tree holds the argument as an
+expression: a reference names a codec, and anything else is not a reference the gate
+can check — so the gate refuses the call instead of passing it. The same tree answers
+the other two questions the rules ask: which variants a hierarchy has (its sealed
+subclasses, not the words near its name), and whether a variant carries a payload (the
+parameters of its constructor and the properties of its body, not the lines between
+its braces).
+
+The cost is a parse of the production tree, once per test run; the compiler is already
+there, so the cost is the parse and nothing else.
 
 Two rules of the reading were tightened when the gate was first reviewed. A variant
 carries a payload when it has fields, and a field is a parameter of the primary
@@ -624,12 +647,15 @@ visibility change inside one module, and it is the only one this decision makes.
   cannot go unchecked either. The gate reads the holder calls too: every
   production holder of a payload-bearing hierarchy has to pass that hierarchy's
   codec, so a codec that is written and never wired is a failing test rather
-  than a codec that quietly does nothing. The gate's own reading is proved by
-  fixtures (`OverlayCodecScanFixtureTest`): synthetic sources with a missing codec, a
-  wrong codec, a holder call without a hierarchy name, a payload that is a property of
-  the class body and a hierarchy nobody holds each have to be found, and a well-formed
-  source has to be found by none of them — a gate that cries into the void is not a
-  gate.
+  than a codec that quietly does nothing. The gate reads the syntax tree of the
+  sources, so the codec it checks is the codec the call really passes — a codec
+  passed through a variable is not a codec the gate can check, and it fails the
+  call rather than passing it. The gate's own reading is proved by fixtures
+  (`OverlayCodecScanFixtureTest`): synthetic sources with a missing codec, a wrong
+  codec, a codec the gate cannot read, a holder call without a hierarchy name, a
+  payload that is a property of the class body and a hierarchy nobody holds each have
+  to be found, and a well-formed source has to be found by none of them — a gate that
+  cries into the void is not a gate.
 - The name-based restore keeps its own coverage, and the holder's own suite says so:
   a name this build does not know comes back as no sheet, and the holder does not
   throw while it says so (`OverlayStateRestorationTest`).

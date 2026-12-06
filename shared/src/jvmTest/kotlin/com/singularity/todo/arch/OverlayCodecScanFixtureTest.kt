@@ -1,7 +1,6 @@
 package com.singularity.todo.arch
 
 import org.junit.jupiter.api.Tag
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -28,6 +27,8 @@ import kotlin.test.assertTrue
  *   codec anywhere in the tree;
  * - the codec is the wrong one — the holder passes a codec that does not
  *   serve the hierarchy it holds;
+ * - the codec is not a reference — the holder passes something the gate
+ *   cannot read, and it refuses the call rather than passing it;
  * - the holder names no hierarchy — the call leaves the type to the compiler,
  *   and the gate cannot check what codec such a call passes;
  * - the payload is a property of the class body — a variant that stores its
@@ -59,6 +60,19 @@ class OverlayCodecScanFixtureTest {
             OverlayCodecScan.holdersWithoutTheirCodec(sources),
             "a holder that passes another hierarchy's codec saves the sheet by the name of " +
                 "its class — the scan has to find it",
+        )
+    }
+
+    @Test
+    fun `the scan finds a holder that passes something the gate cannot read`() {
+        val sources = listOf(fixture(UNREADABLE_CODEC))
+
+        assertEquals(
+            listOf("WidgetDialog in Fixture.kt"),
+            OverlayCodecScan.holdersWithoutTheirCodec(sources),
+            "a holder that passes a codec the gate cannot read — a choice between two " +
+                "codecs, a variable, a value from a function — is a holder whose codec " +
+                "cannot be checked, and the gate has to refuse it rather than pass it",
         )
     }
 
@@ -143,8 +157,7 @@ class OverlayCodecScanFixtureTest {
     }
 
     /** One fixture source: a file name the findings are reported against. */
-    private fun fixture(text: String): SourceScan.StrippedSource =
-        SourceScan.StrippedSource(File("Fixture.kt"), KotlinText.stripComments(text))
+    private fun fixture(text: String): OverlayCodecScan.Source = OverlayCodecScan.Source("Fixture.kt", text)
 
     private companion object {
         /**
@@ -276,6 +289,36 @@ class OverlayCodecScanFixtureTest {
 
             internal sealed class WidgetDialog {
                 data class Pick(val id: String) : WidgetDialog()
+            }
+            """
+
+        /**
+         * The holder passes a codec the gate cannot read: a choice between two
+         * codecs, whose text names the right one and whose value may be the
+         * other one.
+         */
+        const val UNREADABLE_CODEC =
+            """
+            package fixture
+
+            internal object WidgetDialogCodec : OverlayCodec<WidgetDialog> {
+                override fun encode(sheet: WidgetDialog): OverlayEncoding = OverlayEncoding.ClassName
+            }
+
+            internal object OtherDialogCodec : OverlayCodec<OtherDialog> {
+                override fun encode(sheet: OtherDialog): OverlayEncoding = OverlayEncoding.ClassName
+            }
+
+            internal sealed interface OtherDialog
+
+            internal sealed class WidgetDialog {
+                data class Pick(val id: String) : WidgetDialog()
+            }
+
+            @Composable
+            private fun WidgetDialogHolder(useOther: Boolean) {
+                val codec = if (useOther) OtherDialogCodec else WidgetDialogCodec
+                val overlay = rememberOverlayState<WidgetDialog>(codec = codec)
             }
             """
     }

@@ -78,11 +78,18 @@ import kotlin.test.assertTrue
  *
  * ## Where the reading lives, and how it is known to work
  *
- * The reading is [OverlayCodecScan], and it is a thing of its own because a
- * gate that is only ever pointed at the tree cannot show that it finds
- * anything: a parser that matches nothing reports green. The fixtures in
- * [OverlayCodecScanFixtureTest] point the same reading at sources with a
- * defect written into them and say that the defect is found.
+ * The reading is [OverlayCodecScan], and it reads the SYNTAX TREE of the
+ * sources — the compiler's own parser, not a regular expression over the
+ * text. A text scan cannot tell a call from a mention, so it cannot say which
+ * codec a holder really passes: the text of the arguments names one, and the
+ * argument that is really there may be another. The tree holds the expression,
+ * and the gate reads it.
+ *
+ * The reading is a thing of its own because a gate that is only ever pointed at
+ * the tree cannot show that it finds anything: a reading that matches nothing
+ * reports green. The fixtures in [OverlayCodecScanFixtureTest] point the same
+ * reading at sources with a defect written into them and say that the defect
+ * is found.
  */
 @Tag("fast")
 class OverlayCodecRegistrationTest {
@@ -101,6 +108,24 @@ class OverlayCodecRegistrationTest {
             "these hierarchies have a codec but the overlay inventory does not cover them: " +
                 "$missing. A payload-bearing variant of an uncovered hierarchy is restored " +
                 "by the name of its class, and comes back as no sheet.",
+        )
+    }
+
+    /**
+     * One codec per hierarchy.
+     *
+     * The map of codecs keeps one codec per hierarchy and drops the rest, so
+     * a second codec for the same hierarchy would be invisible — and the
+     * holder that names one of them is what decides which one is used.
+     */
+    @Test
+    fun `no hierarchy is served by two codecs`() {
+        val duplicated = OverlayCodecScan.duplicatedCodecs(OverlayCodecScan.productionSources)
+
+        assertTrue(
+            duplicated.isEmpty(),
+            "these hierarchies are served by more than one codec: $duplicated. Only the " +
+                "codec the holder names is used, and the other one is dead weight.",
         )
     }
 
@@ -134,7 +159,7 @@ class OverlayCodecRegistrationTest {
      */
     @Test
     fun `every overlay hierarchy that carries a payload has a codec`() {
-        val withoutCodec = OverlayCodecScan.hierarchiesWithoutCodec(SourceScan.productionSources)
+        val withoutCodec = OverlayCodecScan.hierarchiesWithoutCodec(OverlayCodecScan.productionSources)
 
         assertTrue(
             withoutCodec.isEmpty(),
@@ -159,8 +184,8 @@ class OverlayCodecRegistrationTest {
      */
     @Test
     fun `every production holder of a payload hierarchy passes its codec`() {
-        val withoutHolder = OverlayCodecScan.hierarchiesWithoutHolder(SourceScan.productionSources)
-        val withoutCodec = OverlayCodecScan.holdersWithoutTheirCodec(SourceScan.productionSources)
+        val withoutHolder = OverlayCodecScan.hierarchiesWithoutHolder(OverlayCodecScan.productionSources)
+        val withoutCodec = OverlayCodecScan.holdersWithoutTheirCodec(OverlayCodecScan.productionSources)
 
         assertTrue(
             withoutHolder.isEmpty(),
@@ -189,7 +214,7 @@ class OverlayCodecRegistrationTest {
      */
     @Test
     fun `every production holder call names the hierarchy it holds`() {
-        val unnamed = OverlayCodecScan.unnamedHolderCalls(SourceScan.productionSources)
+        val unnamed = OverlayCodecScan.unnamedHolderCalls(OverlayCodecScan.productionSources)
 
         assertTrue(
             unnamed.isEmpty(),
@@ -219,7 +244,7 @@ class OverlayCodecRegistrationTest {
     fun `the scan finds the overlay hierarchies the tree has`() {
         // The control for the second scan: the hierarchies it reads must not
         // be empty either, or the rule above passes over nothing.
-        val hierarchies = OverlayCodecScan.overlayHierarchies(SourceScan.productionSources)
+        val hierarchies = OverlayCodecScan.overlayHierarchies(OverlayCodecScan.productionSources)
 
         assertTrue(
             hierarchies.isNotEmpty(),
@@ -230,7 +255,7 @@ class OverlayCodecRegistrationTest {
 
     @Test
     fun `the scan finds the payload-bearing overlay hierarchies the tree has`() {
-        val carrying = OverlayCodecScan.payloadCarryingHierarchies(SourceScan.productionSources)
+        val carrying = OverlayCodecScan.payloadCarryingHierarchies(OverlayCodecScan.productionSources)
 
         assertTrue(
             carrying.isNotEmpty(),
@@ -243,9 +268,9 @@ class OverlayCodecRegistrationTest {
      * The hierarchies the production codecs serve, read from the declarations
      * themselves.
      *
-     * The comments are stripped before the text is read, so prose that names a
-     * codec is documentation and not a registration.
+     * A registration is a declaration, so prose that names a codec is
+     * documentation and not a registration.
      */
     private fun registeredHierarchies(): Set<String> =
-        OverlayCodecScan.codecsByHierarchy(SourceScan.productionSources).keys
+        OverlayCodecScan.codecsByHierarchy(OverlayCodecScan.productionSources).keys
 }
