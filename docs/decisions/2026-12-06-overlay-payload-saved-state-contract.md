@@ -428,10 +428,19 @@ too.
 The gate reads the *registrations*, not the variants. That is the line the decision
 draws: a variant is a thing the code says, and the sealed hierarchy is the code's own
 answer; a registration is a declaration in a source file, and the source is what a
-scan can read. What the scan does not prove is stated rather than implied: a
-hierarchy with **no** codec and a payload-bearing variant inside it is a defect a
-reviewer has to see, because a name cannot carry a payload. Every hierarchy the app
-owns that has no codec is made of `data object`s only, and the table above says so.
+scan can read.
+
+What the registrations cannot say is who *carries* a payload, because a hierarchy with
+no codec has no registration at all. So the gate reads that from the sources too: the
+hierarchies the app holds through the holder, and the variants of those hierarchies
+that have fields — a `data object` has none, and comes back by the name of its class.
+A hierarchy that carries a payload and has no codec fails the gate, so it is not a
+defect a reviewer has to see but one a gate does.
+
+Two things the reading does not reach are named rather than left implied: a hierarchy
+held only through an inferred type argument, and a variant that carries its payload
+through a secondary constructor only. Every hierarchy the app owns that has no codec
+is made of `data object`s only, and the table above says so.
 
 ### Why a payload carries no secret
 
@@ -544,7 +553,10 @@ visibility change inside one module, and it is the only one this decision makes.
 - The set of hierarchies the inventory covers is checked against the tree itself
   (`OverlayCodecRegistrationTest`): every codec registration in the production
   sources is compared with the inventory, in both directions, so a hierarchy that is
-  added with a codec of its own cannot go unchecked.
+  added with a codec of its own cannot go unchecked. The overlay hierarchies are
+  read out of the sources as well, with the payload their variants carry, so a
+  hierarchy that is added with a payload-bearing variant and no codec of its own
+  cannot go unchecked either.
 - The name-based restore keeps its own coverage, and the holder's own suite says so:
   a name this build does not know comes back as no sheet, and the holder does not
   throw while it says so (`OverlayStateRestorationTest`).

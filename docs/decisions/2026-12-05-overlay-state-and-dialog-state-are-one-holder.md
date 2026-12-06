@@ -377,6 +377,19 @@ protects was kept anyway: Scope A has this record, Scope B has its own
 was reviewed on its own head, with the defects of the earlier rounds fixed and
 re-reviewed before the next round began.
 
+That is an explicit override of the boundary
+[#3383](https://github.com/gazon1/sing/issues/3383) sets — *no payload-restoration
+implementation in this change* — and it is a decision, not an accident. The pull
+request is the unit that is reviewed and merged, and the two scopes keep what the
+separation above protects: their own records, their own files (`OverlayCodec.kt` and
+the per-hierarchy codecs are Scope B's alone), their own tests and their own risk
+profile, so either half can be read and reviewed on its own.
+
+What the override does not give is a commit-level rollback. The implementation commit
+carries both halves, because the change was asked for as one commit, so reverting one
+half is a revert of the code rather than of a commit. The override is recorded on
+[#3383](https://github.com/gazon1/sing/issues/3383) itself, where the boundary is
+written.
 Scope B needs no new dependency: `rememberSaveable` and `Saver` are already here,
 and so is kotlinx.serialization — `shared` depends on `libs.kotlinx.serialization.json`
 (`shared/build.gradle.kts:218`) and `@Serializable` is used across `commonMain`. What
