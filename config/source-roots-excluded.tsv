@@ -1,0 +1,37 @@
+# The modules the affected-test selector does NOT map, and why.
+#
+# "Not covered" is a fact, and it is written down here rather than left to an
+# absence: a module that is in neither inventory file is a module the build
+# has and the inventory does not know, and the Gradle task
+# (verifySourceRootsInventory) says so.
+#
+# One module per line, two tab-separated fields:
+#
+#     <module> <TAB> <reason>
+#
+# The reason is the sentence a reader needs to judge the exclusion, and it
+# says WHICH of the three reasons it is — the three are not the same kind of
+# gap, and only one of them is a decision:
+#
+#   "not mapped by decision"   the module is deliberately out of the map: it
+#                              is not application code the selector protects.
+#   "not mapped yet"           the module HAS production code and the map
+#                              should cover it; the mapping is not implemented.
+#   "no production code"       the module holds no production code of its own.
+#
+# Adding a root for one of these modules changes WHICH tests a change
+# selects — that decision belongs to #3285, which owns the canonical
+# inventory of every module.
+
+:desktopApp	not mapped yet: the mapping is not implemented — the desktop application has its own tree and its own gate, and that gate does not by itself prove that a change to its production code is safe to leave unmapped
+:adr-cli	not mapped by decision: a command line tool, not application code
+:import-cli	not mapped by decision: a command line tool, not application code
+:detekt-rules	not mapped by decision: a detekt plugin, not application code
+:tools:unwritten-properties	not mapped by decision: a KSP processor, not application code
+:tools	no production code of its own: the container of the KSP processor
+:pro	not mapped by decision: the source-available catalogue, included by the build only behind -PwithPro=true
+:scripts:source-roots-fixtures:android	not mapped by decision: a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
+:scripts:source-roots-fixtures:kmp	not mapped by decision: a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
+:scripts:source-roots-fixtures:jvm	not mapped by decision: a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
+:scripts:source-roots-fixtures	no production code of its own: the container of the source roots fixtures
+:scripts	no production code of its own: the container of the source roots fixtures

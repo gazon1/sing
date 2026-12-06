@@ -563,6 +563,62 @@ jobs:
           with-link-lint: 'false'
           with-kt-lint: 'true'
 
+      # The source roots inventory against the build that declares them.
+      #
+      # The inventory (`config/source-roots.tsv`) is what the affected-test
+      # selector reads, and the model it is checked against comes from Gradle —
+      # the projects and the source sets the build really has. So the step
+      # lives HERE and not in the static lane: the static lane has no Gradle
+      # home, and a check that cannot run looks exactly like a check that has
+      # nothing to report.
+      #
+      # A production source set that appears without an entry in the inventory
+      # is a change the selector silently stops seeing — and the failure mode
+      # of a stale inventory is a SMALLER selection, not a red build.
+      - name: Source roots inventory matches the build
+        run: ./gradlew verifySourceRootsInventory --quiet
+
+      # The facts only the build can answer, checked against the model the
+      # gate above just wrote.
+      #
+      # Which source sets hold production code is the BUILD's answer, and a
+      # rule in Python could not tell a custom source set of the production
+      # compilation from a test one. These tests read the model of the real
+      # build, so they run HERE — right after the gate, with the model at
+      # hand — and not in the static lane.
+      - name: The build model says what the inventory assumes
+        # The model FIRST: the tests below read it, and a test that skips
+        # because the model is not there is a green test that checked
+        # nothing. `SOURCE_ROOTS_MODEL_REQUIRED=1` turns that skip into an
+        # error, and `-v` names every test that ran and every test that was
+        # skipped — the step report says which is which.
+        run: |
+          ./gradlew writeSourceRootsModel --quiet
+          SOURCE_ROOTS_MODEL_REQUIRED=1 python3 -m unittest discover -s scripts/tests -p 'test_source_roots_model.py' -t scripts/tests -v
+
+      # The cached configuration has to CARRY the model — twice in a row, in
+      # this job, so a collector that does not survive the cache fails here
+      # and not in a run that never reuses an entry.
+      - name: The configuration cache carries the model
+        run: python3 scripts/verify-source-roots-configuration-cache.py ./gradlew
+
+      # The collector against the FIXTURES - the source set shapes this build
+      # does not have.
+      #
+      # The gate above checks the inventory against THIS build, and this build
+      # has no flavors, no variant-specific source sets and no custom Kotlin
+      # compilations. A collector that broke on one of them would still agree
+      # with the inventory here - the map is narrow, not wrong, and nothing
+      # turns red. The fixtures are those shapes as modules, and this step is
+      # what says the collector classifies them.
+      #
+      # It lives HERE for the same reason as the gate above: the fixtures are
+      # Gradle projects, and a check that cannot run looks exactly like a check
+      # that has nothing to report.
+      - name: The collector classifies the source set fixtures
+        run: |
+          SOURCE_ROOTS_FIXTURES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_source_roots_fixtures.py' -t scripts/tests -v
+
       # Correct first, measure second — and do not let the correction hide the debt.
       #
       # `--auto-correct` works; the claim that it was inert is superseded by
