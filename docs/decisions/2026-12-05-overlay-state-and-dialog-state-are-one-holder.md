@@ -370,6 +370,13 @@ instance state, so it is a different change with its own design, its own tests a
 its own review; folding it into Scope A would make a mechanical rename carry the
 risk of a serialization contract nobody has designed yet.
 
+Both scopes shipped together in one pull request (#3390), at the requester's
+instruction to deliver the whole change as one commit. What the separation above
+protects was kept anyway: Scope A has this record, Scope B has its own
+([2026-12-06](2026-12-06-overlay-payload-saved-state-contract.md)), and each scope
+was reviewed on its own head, with the defects of the earlier rounds fixed and
+re-reviewed before the next round began.
+
 Scope B needs no new dependency: `rememberSaveable` and `Saver` are already here,
 and so is kotlinx.serialization — `shared` depends on `libs.kotlinx.serialization.json`
 (`shared/build.gradle.kts:218`) and `@Serializable` is used across `commonMain`. What

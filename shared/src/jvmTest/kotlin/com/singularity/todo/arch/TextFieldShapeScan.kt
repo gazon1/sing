@@ -14,7 +14,7 @@ import com.lemonappdev.konsist.api.declaration.KoPropertyDeclaration
  *
  * | Shape | Who owns the text | Helper |
  * |---|---|---|
- * | **local** | the field itself | `rememberTextFieldState` |
+ * | **local** | the field itself | `rememberTextFieldState`, `rememberSecretTextFieldState` |
  * | **bridged** | the field *and* a ViewModel-owned string, in sync | `rememberBridgedTextFieldState` |
  * | **anchored** | an outside value; the field only shows it | `rememberAnchoredTextFieldState` |
  *
@@ -129,6 +129,7 @@ internal object TextFieldShapeScan {
                 val shapes =
                     buildSet {
                         if (LOCAL_HELPER in imports) add(FieldShape.LOCAL)
+                        if (SECRET_HELPER in imports) add(FieldShape.LOCAL)
                         if (BRIDGED_HELPER in imports) add(FieldShape.BRIDGED)
                         if (ANCHORED_HELPER in imports) add(FieldShape.ANCHORED)
                     }
@@ -245,6 +246,15 @@ internal object TextFieldShapeScan {
 
     /** Compose's own state holder: the field owns its text. */
     private const val LOCAL_HELPER = "androidx.compose.foundation.text.input.rememberTextFieldState"
+
+    /**
+     * The state of a secret field: the field owns its text, and nobody else may.
+     *
+     * It is a local field that is deliberately not saveable — a secret must not
+     * reach the saved-instance-state bundle — so it is classified as local, with
+     * a helper of its own.
+     */
+    private const val SECRET_HELPER = "com.singularity.todo.core.ui.textfields.rememberSecretTextFieldState"
 
     /** The bridge: the field and a ViewModel-owned string, in sync. */
     private const val BRIDGED_HELPER = "com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState"

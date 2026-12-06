@@ -11,7 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.theme.SingularityTheme
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.helpers.awaitTag
@@ -139,7 +139,7 @@ class TaskEditorContentFlushTest {
             onDescriptionChange = { html -> draft.onDescription(html) },
             callbacks = callbacks(),
             now = NOW,
-            sheets = rememberDialogState(),
+            sheets = rememberOverlayState(),
         )
     }
 

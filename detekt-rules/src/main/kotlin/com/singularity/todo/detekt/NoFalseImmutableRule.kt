@@ -39,7 +39,7 @@ import org.jetbrains.kotlin.psi.KtProperty
  * Only `@Immutable` is checked. `@Stable` is a different promise — "the
  * instance may change, and Compose is not told about it" — and a `@Stable`
  * class with `private var by mutableStateOf(...)` is the ordinary pattern in
- * this repository (`DialogState`, `FormState`, `OverlayState`): the state is
+ * this repository (`FormState`, `OverlayState`): the state is
  * observable through the snapshot system, and the annotation is about the
  * *reference* being stable, not about the fields.
  *

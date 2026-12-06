@@ -18,6 +18,16 @@
             android:exported="false" />
 
         <!--
+          The host for the saved-state instrumentation test: it creates its
+          composition in onCreate, the way the production activity does, so the
+          platform's saveable-state registry is keyed the same way on both
+              sides of a recreation.
+        -->
+        <activity
+            android:name=".debug.OverlayTestHostActivity"
+            android:exported="false" />
+
+        <!--
           Debug-only host for the headless screen-inspector contract (#3074).
 
           `exported="true"` because `adb shell content call` is a different UID and could

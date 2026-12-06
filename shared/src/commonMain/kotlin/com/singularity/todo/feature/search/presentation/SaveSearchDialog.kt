@@ -92,7 +92,7 @@ fun RenameSearchDialog(
                 state = nameState,
                 label = { Text("Search name") },
                 lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag(TestTags.SavedSearches.RENAME_DIALOG_NAME),
             )
         },
         confirmButton = {

@@ -12,7 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.components.CollectEvents
 import com.singularity.todo.core.ui.components.DiscardChangesDialog
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
@@ -87,7 +87,7 @@ fun TaskCreateScreen(
 
     var showDiscard by remember { mutableStateOf(false) }
     var isNavigatingBack by remember { mutableStateOf(false) }
-    val sheets = rememberDialogState<TaskEditorSheet>()
+    val sheets = rememberOverlayState<TaskEditorSheet>()
 
     CollectEvents(vm.events) { event ->
         if (event is com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent.Saved) {

@@ -27,6 +27,7 @@ import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailIntent
 import com.singularity.todo.feature.projects.domain.state.ProjectDetailUiEvent
 import com.singularity.todo.feature.projects.presentation.components.ActiveSheet
+import com.singularity.todo.feature.projects.presentation.components.ActiveSheetCodec
 import com.singularity.todo.feature.projects.presentation.components.ConfirmBlockedCloseDialog
 import com.singularity.todo.feature.projects.presentation.components.CurrentProjectContent
 import com.singularity.todo.feature.projects.presentation.components.ProjectBriefSheet
@@ -59,7 +60,7 @@ fun ProjectDetailContent(
     val state = viewModel.stateFlow.collectAsStateWithLifecycle()
     val lastEditedAt by viewModel.lastEditedAt.collectAsStateWithLifecycle()
     val clock: Clock = viewModel.clock
-    val sheets = rememberOverlayState<ActiveSheet>()
+    val sheets = rememberOverlayState<ActiveSheet>(codec = ActiveSheetCodec)
     val snackbarHostState = remember { SnackbarHostState() }
     val draftState by viewModel.draftState.state.collectAsStateWithLifecycle()
     val recentEmojis by viewModel.recentEmojis.collectAsStateWithLifecycle(persistentListOf())

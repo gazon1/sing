@@ -26,7 +26,7 @@ import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.core.reminders.ReminderOffsetState
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.text.LinkifiedText
 import com.singularity.todo.core.ui.text.LocalInternalLinkHandler
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -612,7 +612,7 @@ class TaskDetailTitleAndCompletionTest {
             completedLabel = completedLabel,
             barTitle = title,
             now = NOW,
-            sheets = rememberDialogState<TaskEditorSheet>(),
+            sheets = rememberOverlayState<TaskEditorSheet>(),
         )
     }
 
