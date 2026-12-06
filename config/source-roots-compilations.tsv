@@ -36,3 +36,4 @@
 :mvi-consumer	hostTest	test
 :scripts:source-roots-fixtures:kmp	dev	production
 :scripts:source-roots-fixtures:kmp	integrationTest	test
+:scripts:source-roots-fixtures:ambiguous	ambiguous	production

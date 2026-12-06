@@ -2,6 +2,7 @@ import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.LibraryExtension
 import dev.detekt.gradle.Detekt
 import dev.detekt.gradle.extensions.DetektExtension
+import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
@@ -937,6 +938,10 @@ allprojects {
 // The rows of the model, and the model as the build hands it to the task: a
 // property, so the task reads data and not a project.
 val collectedRows = mutableListOf<String>()
+
+// The CUSTOM compilations of every module of the build: the roles file names
+// them, and a name the build does not have is a leftover.
+val collectedCustomCompilations = mutableMapOf<String, MutableSet<String>>()
 val sourceRootsModel = objects.property<String>()
 
 // The FIXTURE run writes its model to its own file: the fixtures are modules
@@ -1015,14 +1020,17 @@ fun variantDirectories(
 fun androidProductionSourceSets(
     module: Project,
     directories: Map<String, Set<String>>,
-): Set<String> {
+): Map<String, Set<String>> {
     val variants = androidVariants[module.path].orEmpty()
     if (variants.isEmpty()) {
         throw GradleException(
             "${module.path} applies an Android plugin, but the build declares no variant for it",
         )
     }
-    val production = mutableSetOf<String>()
+    // A source set and the VARIANTS that compile it: the map keeps the
+    // variants, so a source set that two classifications meet in can be
+    // named with them.
+    val production = sortedMapOf<String, MutableSet<String>>()
     variants.forEach { variant ->
         val compiled = variantDirectories(module, variant)
         directories.forEach { (name, dirs) ->
@@ -1032,7 +1040,7 @@ fun androidProductionSourceSets(
             // The source set takes part in the variant when the variant
             // compiles from one of its directories.
             if (dirs.any { directory -> directory in compiled }) {
-                production += name
+                production.getOrPut(name) { mutableSetOf() } += variant.name
             }
         }
     }
@@ -1074,6 +1082,23 @@ val compilationRoles: Map<String, Map<String, String>> =
             val module = fields[0]
             val compilation = fields[1]
             val role = fields[2]
+            if (module.isEmpty()) {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv line ${index + 1}: the module is empty",
+                )
+            }
+            if (!module.startsWith(":")) {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv line ${index + 1}: the module must be " +
+                        "a Gradle path like `:shared`, got `$module`",
+                )
+            }
+            if (compilation.isEmpty()) {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv line ${index + 1}: $module names no " +
+                        "compilation",
+                )
+            }
             if (role != "production" && role != "test") {
                 throw GradleException(
                     "config/source-roots-compilations.tsv line ${index + 1}: the role of " +
@@ -1099,7 +1124,14 @@ fun collectModule(module: Project) {
             .get()
             .asFile
     val directories = sortedMapOf<String, MutableSet<String>>()
-    val production = sortedSetOf<String>()
+    // A source set and the COMPILATIONS that classify it: the maps keep the
+    // compilations, so a source set that two classifications meet in can be
+    // named with them.
+    val production = sortedMapOf<String, MutableSet<String>>()
+    val testSets = sortedMapOf<String, MutableSet<String>>()
+    // The CUSTOM compilations of this module: the ones Kotlin does not call
+    // `main` or `test`. Their roles are written down in the roles file.
+    val customCompilations = mutableSetOf<String>()
 
     fun record(
         name: String,
@@ -1155,7 +1187,9 @@ fun collectModule(module: Project) {
                 record(sourceSet.name, sourceSet.java.directories.map { module.file(it) })
                 record(sourceSet.name, sourceSet.kotlin.directories.map { module.file(it) })
             }
-            production += androidProductionSourceSets(module, directories)
+            androidProductionSourceSets(module, directories).forEach { (name, variants) ->
+                production.getOrPut(name) { mutableSetOf() } += variants
+            }
         }
 
         isMultiplatform || isJvm -> {
@@ -1177,10 +1211,20 @@ fun collectModule(module: Project) {
                     else -> emptyList()
                 }
             val roles = compilationRoles[module.path].orEmpty()
-            val testSets = mutableSetOf<String>()
 
             fun setsOf(compilation: KotlinCompilation<*>): List<String> =
                 compilation.allKotlinSourceSets.map { it.name }
+
+            /** The source sets of [compilation], classified by [compilation]. */
+            fun classify(
+                sets: List<String>,
+                compilation: String,
+                into: MutableMap<String, MutableSet<String>>,
+            ) {
+                sets.forEach { set ->
+                    into.getOrPut(set) { mutableSetOf() } += compilation
+                }
+            }
 
             // The PLATFORM targets classify. A source set they compile into
             // production code is production; a source set they compile into a
@@ -1191,14 +1235,15 @@ fun collectModule(module: Project) {
                 .forEach { compilation ->
                     when (compilation.name) {
                         KotlinCompilation.MAIN_COMPILATION_NAME -> {
-                            production += setsOf(compilation)
+                            classify(setsOf(compilation), compilation.name, production)
                         }
 
                         KotlinCompilation.TEST_COMPILATION_NAME -> {
-                            testSets += setsOf(compilation)
+                            classify(setsOf(compilation), compilation.name, testSets)
                         }
 
                         else -> {
+                            customCompilations += compilation.name
                             val role =
                                 roles[compilation.name]
                                     ?: throw GradleException(
@@ -1208,13 +1253,33 @@ fun collectModule(module: Project) {
                                     )
                             val sets = setsOf(compilation)
                             if (role == "production") {
-                                production += sets
+                                classify(sets, compilation.name, production)
                             } else {
-                                testSets += sets
+                                classify(sets, compilation.name, testSets)
                             }
                         }
                     }
                 }
+
+            // A source set that is production code AND test code is
+            // classified TWICE OVER. The inventory has one flag for a source
+            // set, and a collector that quietly prefers production turns the
+            // ambiguity into a decision — and maps code the build does not
+            // ship. The build says so by name instead.
+            val ambiguous = production.keys.filter { it in testSets }
+            if (ambiguous.isNotEmpty()) {
+                val detail =
+                    ambiguous.joinToString("; ") { set ->
+                        "$set — production " +
+                            "(${production.getValue(set).sorted().joinToString(", ")}) and test " +
+                            "(${testSets.getValue(set).sorted().joinToString(", ")})"
+                    }
+                throw GradleException(
+                    "${module.path}: the source sets are classified twice over: $detail — " +
+                        "a source set is either production code or test code, and the " +
+                        "inventory has one flag for it",
+                )
+            }
 
             // The METADATA target is checked SEPARATELY: it compiles the
             // shared source sets, and it must not classify them by itself. A
@@ -1226,7 +1291,8 @@ fun collectModule(module: Project) {
                 .flatMap { it.compilations }
                 .forEach { compilation ->
                     val sets = setsOf(compilation)
-                    val unclassified = sets.filter { it !in production && it !in testSets }
+                    val unclassified =
+                        sets.filter { !production.containsKey(it) && !testSets.containsKey(it) }
                     if (unclassified.isNotEmpty()) {
                         throw GradleException(
                             "${module.path}: the metadata target compiles " +
@@ -1244,7 +1310,11 @@ fun collectModule(module: Project) {
                     if (expected != null) {
                         val wrong =
                             sets.filter { set ->
-                                if (expected == "production") set !in production else set in production
+                                if (expected == "production") {
+                                    !production.containsKey(set)
+                                } else {
+                                    production.containsKey(set)
+                                }
                             }
                         if (wrong.isNotEmpty()) {
                             throw GradleException(
@@ -1291,12 +1361,44 @@ fun collectModule(module: Project) {
         record(sourceSet.name, sourceSet.kotlin.srcDirs)
     }
 
+    // The JAVA directories of the module. A Kotlin/JVM module compiles Java
+    // sources too, and they live in directories of their own: `src/main/java`
+    // and `src/test/java` are roots of the SAME source set as
+    // `src/main/kotlin` and `src/test/kotlin`.
+    //
+    // The Java plugin is the source of truth for them. The Kotlin plugin
+    // MIRRORS the Java directories into its own source set — so the model
+    // would carry them anyway — but a mirroring of another plugin is a
+    // convention of that plugin, not a fact of this build, and the fact is
+    // read from the plugin that owns the directories.
+    //
+    // The model has ONE source set for a source set of the build, so the Java
+    // directories are recorded INTO the source set of the same name: a Java
+    // directory and a Kotlin directory of one source set are one root, not
+    // two.
+    //
+    // An Android module is left out: AGP has a source model of its own, and
+    // its Java source sets are not the source sets the build compiles from.
+    if (!isAndroid && module.plugins.hasPlugin("java")) {
+        val java = module.extensions.findByType(JavaPluginExtension::class.java)
+        java?.sourceSets?.forEach { sourceSet ->
+            // A Java source set the Kotlin model does not have is a source set
+            // of another model: it is not merged into anything.
+            if (sourceSet.name !in directories) {
+                return@forEach
+            }
+            record(sourceSet.name, sourceSet.java.srcDirs)
+        }
+    }
+
+    collectedCustomCompilations[module.path] = customCompilations
+
     val moduleDirectory = relativePathOf(module.projectDir).ifEmpty { "." }
     if (directories.isEmpty()) {
         collectedRows += "${module.path}\t$moduleDirectory\t-\t-\t-"
     } else {
         directories.forEach { (name, dirs) ->
-            val flag = if (name in production) "yes" else "no"
+            val flag = if (production.containsKey(name)) "yes" else "no"
             val listed = if (dirs.isEmpty()) "-" else dirs.sorted().joinToString(",")
             collectedRows += "${module.path}\t$moduleDirectory\t$name\t$flag\t$listed"
         }
@@ -1321,6 +1423,32 @@ gradle.projectsEvaluated {
     rootProject.allprojects
         .sortedBy { it.path }
         .forEach { module -> collectModule(module) }
+    // The roles file is a CONTRACT and not an allowlist: every entry names a
+    // custom compilation the build really has, and a name the build does
+    // not have is a leftover of a compilation that is gone.
+    compilationRoles.forEach { (module, roles) ->
+        val custom = collectedCustomCompilations[module]
+        if (custom == null) {
+            // A module behind a flag (`:pro`, the fixtures) is not in this
+            // build, and the build that has it judges it.
+            val directory = rootDirectory.resolve(module.removePrefix(":").replace(":", "/"))
+            if (directory.isDirectory) {
+                return@forEach
+            }
+            throw GradleException(
+                "config/source-roots-compilations.tsv: $module is not a module of this build — " +
+                    "the roles of its compilations are a leftover",
+            )
+        }
+        roles.forEach { (compilation, _) ->
+            if (compilation !in custom) {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv: $module / $compilation is not a custom " +
+                        "compilation of this build — the role is a leftover",
+                )
+            }
+        }
+    }
     sourceRootsModel.set(modelText(collectedRows))
 }
 

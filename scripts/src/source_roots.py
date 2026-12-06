@@ -52,7 +52,30 @@ NO_TREE = '-'
 ROOT_FIELDS = ('module', 'source set', 'root', 'trees')
 
 #: The fields of a line of the exclusions file.
-EXCLUDED_FIELDS = ('module', 'reason')
+EXCLUDED_FIELDS = ('module', 'category', 'reason')
+
+#: The categories an exclusion can have.
+#:
+#: They are not the same kind of gap, and only one of them is a decision:
+#:
+#:   "not mapped by decision"   the module is deliberately out of the map: it
+#:                              is not application code the selector protects.
+#:   "no production code"       the module holds no production code of its own
+#:                              - and the build says so, so the category is
+#:                              CHECKED and not a promise.
+#:   "not mapped yet"           the module HAS production code and the map
+#:                              should cover it; the mapping is not
+#:                              implemented. This is unfinished work, not an
+#:                              exclusion: the judge refuses it.
+EXCLUSION_CATEGORIES = (
+    'not mapped by decision',
+    'no production code',
+    'not mapped yet',
+)
+
+#: The category of an exclusion that is not an exclusion at all: the work is
+#: not done, and the gate says so instead of letting the hole pass.
+UNFINISHED = 'not mapped yet'
 
 
 @dataclass(frozen=True)
@@ -80,7 +103,13 @@ class Exclusion:
     """A module the selector deliberately does not map, and why."""
 
     module: str
+    category: str
     reason: str
+
+    @property
+    def label(self) -> str:
+        """How a diagnostic names this exclusion: `:core-base (no production code)`."""
+        return f'{self.module} ({self.category})'
 
 
 @dataclass(frozen=True)
@@ -287,7 +316,7 @@ def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[str]]:
                 f'({", ".join(EXCLUDED_FIELDS)}), got {len(fields)}',
             )
             continue
-        module, reason = (field.strip() for field in fields)
+        module, category, reason = (field.strip() for field in fields)
 
         if not module:
             problems.append(f'line {number}: the module is empty')
@@ -295,6 +324,15 @@ def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[str]]:
         if not is_module(module):
             problems.append(
                 f'line {number}: the module must be a Gradle path like `:shared`, got `{module}`',
+            )
+            continue
+        if not category:
+            problems.append(f'line {number}: {module} is excluded without a category')
+            continue
+        if category not in EXCLUSION_CATEGORIES:
+            problems.append(
+                f'line {number}: {module} is excluded with the category `{category}` '
+                f'- it is one of: {", ".join(EXCLUSION_CATEGORIES)}',
             )
             continue
         if not reason:
@@ -307,7 +345,7 @@ def read_exclusions(path: pathlib.Path) -> tuple[list[Exclusion], list[str]]:
             continue
 
         seen[module] = number
-        exclusions.append(Exclusion(module, reason))
+        exclusions.append(Exclusion(module, category, reason))
 
     return exclusions, problems
 

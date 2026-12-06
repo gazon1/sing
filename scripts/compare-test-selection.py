@@ -3,9 +3,11 @@
 
 The ADR claims a MEASUREMENT: over every tracked path of the repository the
 new selector selects the same test classes as the old one, except for the
-build files — which selected NOTHING before (the false empty #3371 was
-measured on) and now select the build-file tree. A claim like that is worth
-nothing without a way to make it again, and this script is that way.
+paths the change was ABOUT — the build files, which selected NOTHING before
+(the false empty #3371 was measured on) and now select the build-file tree,
+and the production roots the inventory grew into, which selected nothing
+before and now select the gates that can see them. A claim like that is
+worth nothing without a way to make it again, and this script is that way.
 
     python3 scripts/compare-test-selection.py --base origin/main
 
@@ -15,9 +17,16 @@ the history. Both versions are asked the same question about the SAME test
 classes — the ones of this checkout — so the only thing that differs is the
 selector.
 
-The build files are the EXPECTED difference: they are named as such, they
-are printed, and they do not fail the run. A difference that is not a build
-file is a difference nobody planned for, and it fails.
+A difference is EXPECTED when it is one of the two planned kinds — a build
+file, or a production path that selected nothing before and selects the
+gates now. Both are named as such, both are printed, and neither fails the
+run. A difference that is neither is a difference nobody planned for, and it
+fails.
+
+The run also states the verdict the whole change exists for: every
+production path of the repository selects AT LEAST one test class. A
+production path that selects nothing is the false empty — the change looks
+harmless and the gate that would have said otherwise never ran.
 
 Usage:
     python3 scripts/compare-test-selection.py [--base <ref>] [--paths <file>]
@@ -118,10 +127,43 @@ def _is_build_file(path: str, selector) -> bool:
     return path.rsplit('/', 1)[-1] in selector.BUILD_FILE_NAMES
 
 
+def _is_newly_covered(difference, selector) -> bool:
+    """A production path the old selector selected NOTHING for.
+
+    The inventory grew: the path is production code of the repository now,
+    and the old selector did not know it — so a change to it selected
+    nothing, which is the false empty this whole change exists to kill. A
+    planned difference of this kind is exactly that: nothing before,
+    something now. The other direction — something before, nothing now — is
+    NOT planned, and stays a failure.
+    """
+    return (
+        not difference.before
+        and bool(difference.after)
+        and selector._is_production(difference.path)
+    )
+
+
+def _coverage_kind(path: str, selector) -> str:
+    """Why the new selector selects this path."""
+    if not path.endswith('.kt') and selector._roots_for_path(path) is None:
+        return 'the conservative fallback'
+    return 'a production root the inventory covers'
+
+
+def category(difference, selector) -> str | None:
+    """The planned kind of this difference, or None when it is unplanned."""
+    if _is_build_file(difference.path, selector):
+        return 'a build file'
+    if _is_newly_covered(difference, selector):
+        return _coverage_kind(difference.path, selector)
+    return None
+
+
 def split(differences, selector):
     """The differences that were planned for, and the ones that were not."""
-    expected = [d for d in differences if _is_build_file(d.path, selector)]
-    unexpected = [d for d in differences if not _is_build_file(d.path, selector)]
+    expected = [d for d in differences if category(d, selector) is not None]
+    unexpected = [d for d in differences if category(d, selector) is None]
     return expected, unexpected
 
 
@@ -153,18 +195,22 @@ def main(argv: list[str]) -> int:
     tests = new.test_classes()
 
     differences: list[Difference] = []
+    silent_production: list[str] = []
     for path in paths:
         before, _ = old.map_tests([path], tests)
         after, _ = new.map_tests([path], tests)
         if before != after:
             differences.append(Difference(path, tuple(before), tuple(after)))
+        if new._is_production(path) and not after:
+            silent_production.append(path)
 
     expected, unexpected = split(differences, new)
 
     print(f'{len(paths)} paths compared, {len(differences)} of them select differently.')
     for difference in expected:
+        kind = category(difference, new)
         print(
-            f'  build file: {difference.path} — '
+            f'  {kind}: {difference.path} — '
             f'{len(difference.before)} classes before, {len(difference.after)} after',
         )
     for difference in unexpected:
@@ -176,12 +222,20 @@ def main(argv: list[str]) -> int:
         print('The selection is the same for every path.')
     if unexpected:
         print(
-            f'{len(unexpected)} path(s) changed the selection without being a build file.',
+            f'{len(unexpected)} path(s) changed the selection without being planned.',
         )
         return 1
     print(
-        f'{len(expected)} build file(s) changed the selection — the expected exception.',
+        f'{len(expected)} path(s) changed the selection — the planned exceptions.',
     )
+    if silent_production:
+        for path in silent_production:
+            print(f'  SILENT EMPTY: {path} — production code that selects nothing')
+        print(
+            f'{len(silent_production)} production path(s) select nothing — the false empty.',
+        )
+        return 1
+    print('Every production path selects at least one test class.')
     return 0
 
 

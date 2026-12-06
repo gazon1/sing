@@ -100,5 +100,141 @@ class DebugRootSelectionTest(unittest.TestCase):
         self.assertEqual(selected, [])
 
 
+#: The scenarios of the selector, end to end: a change in a production root,
+#: and the ACTUAL list of the tests it selects.
+#:
+#: The expected list is NOT hardcoded. It is computed from the repository's own
+#: test classes, so the assertion says what the rule is — "a change in this
+#: root selects the tree-wide gates and the tests of its scope" — and not what
+#: the repository happens to contain today. A hardcoded list has to be edited
+#: every time a test class is added, and an edited list stops being a check.
+SCENARIOS: tuple[tuple[str, str], ...] = (
+    (
+        'the desktop application',
+        'desktopApp/src/main/kotlin/com/singularity/todo/core/refresh/Foo.kt',
+    ),
+    (
+        'a KMP module',
+        'core-base/src/commonMain/kotlin/com/singularity/todo/core/base/Foo.kt',
+    ),
+    (
+        'a build type source set',
+        'androidApp/src/debug/kotlin/com/singularity/todo/Foo.kt',
+    ),
+    (
+        'the Android application',
+        'androidApp/src/main/kotlin/com/singularity/todo/core/refresh/Foo.kt',
+    ),
+    (
+        'the MCP server',
+        'mcp-server/src/main/kotlin/com/singularity/todo/Foo.kt',
+    ),
+)
+
+#: A production file that no tree of the map reads: the manifest of the
+#: Android application. It is production code of the repository, and it is in
+#: no tree — the tree of the Android resources is `androidApp/src/main/res`,
+#: and the manifest is beside it.
+MANIFEST_FILE = 'androidApp/src/main/AndroidManifest.xml'
+
+#: A build file: the tree of the build files is its own tree, and the gates
+#: that read it are the ones that have to run.
+BUILD_FILE = 'shared/build.gradle.kts'
+
+
+def expected_for(path: str, tests: list) -> set[str]:
+    """The tests a change in this production file selects, by the rule.
+
+    The rule of a production source file: the tree-wide gates — the gates that
+    read a whole tree — and the tests of the scope the file belongs to.
+    """
+    tree_wide = {test.qualified_name for test in tests if impact._is_tree_wide(test)}
+    scope = impact._scope_from_tail(path.split('/src/', 1)[-1])
+    scoped = {test.qualified_name for test in tests if scope and test.scope == scope}
+    return tree_wide | scoped
+
+
+class ProductionRootScenariosTest(unittest.TestCase):
+    """The scenarios of #3381: a change in a production root selects tests.
+
+    The assertion is about the ACTUAL list, not about the fact that the list
+    is not empty: a selection that is not empty but is the wrong one is just
+    as wrong as an empty one, and only the list says which.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tests = impact.test_classes()
+
+    def test_every_scenario_selects_the_tests_the_rule_names(self) -> None:
+        """Each production root selects the tree-wide gates and its scope."""
+        for name, path in SCENARIOS:
+            with self.subTest(scenario=name):
+                self.assertTrue(
+                    impact._is_production(path),
+                    f'{path} is not production code of the repository — the '
+                    f'inventory does not carry its root',
+                )
+                selected, reasons = impact.map_tests([path], self.tests)
+                self.assertEqual(
+                    selected,
+                    sorted(expected_for(path, self.tests)),
+                    f'a change in {path} selects a different list of tests',
+                )
+                self.assertTrue(
+                    any(path in reason for reason in reasons),
+                    f'no reason names the changed file: {reasons}',
+                )
+
+    def test_a_production_file_that_no_tree_claims_is_not_silently_empty(self) -> None:
+        """Production code in no tree falls back to the tree-wide gates.
+
+        The manifest of the Android application is production code, and no
+        tree of the map reads it. An empty selection would say "this change
+        breaks nothing" — and the change is in the manifest of the shipped
+        application. So the fallback is the widest selection the map knows for
+        production code: every tree-wide gate.
+        """
+        selected, reasons = impact.map_tests([MANIFEST_FILE], self.tests)
+        tree_wide = sorted(
+            test.qualified_name for test in self.tests if impact._is_tree_wide(test)
+        )
+        self.assertEqual(selected, tree_wide)
+        self.assertTrue(
+            any('the conservative fallback' in reason for reason in reasons),
+            f'the fallback is not reported: {reasons}',
+        )
+
+    def test_a_build_file_selects_the_gates_that_read_the_build(self) -> None:
+        """A change in a build file selects the gates that read the build."""
+        selected, _ = impact.map_tests([BUILD_FILE], self.tests)
+        expected = sorted(
+            test.qualified_name
+            for test in self.tests
+            if impact._is_tree_wide(test)
+            and impact._reads_roots(test, {'buildFiles'})
+        )
+        self.assertEqual(selected, expected)
+        self.assertTrue(expected, 'no gate reads the build files')
+
+    def test_every_production_root_selects_at_least_one_test(self) -> None:
+        """Every root of the inventory leads to a test, or to the fallback.
+
+        The acceptance criterion of the inventory: a change in a production
+        root selects at least one test, or falls back to the documented
+        conservative selection. A root that selects NOTHING is a hole in the
+        map, and the map has to be the place where the hole shows.
+        """
+        for root in impact.INVENTORY.roots:
+            with self.subTest(root=root.label):
+                path = f'{root.path}/kotlin/Foo.kt'
+                selected, _ = impact.map_tests([path], self.tests)
+                self.assertTrue(
+                    selected,
+                    f'a change in {path} selects no test class — the root is '
+                    f'production code, and a change in it can break a test',
+                )
+
+
 if __name__ == '__main__':
     unittest.main()

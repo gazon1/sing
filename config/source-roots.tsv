@@ -21,11 +21,12 @@
 # build compiles, not the "kotlin" directory inside it.
 #
 # The trees: "commonMain" is the tree of the production code of the KMP
-# modules — a platform source set belongs to it, because a gate that reads
-# the common code can be broken by the platform code. The Android application
-# and the MCP server keep their code in src/main, which belongs to no tree:
-# their code is selected by scope, not by a tree. androidApp/src/main/res is
-# the tree of the Android resources and lives in the selector's tree table.
+# modules - a platform source set belongs to it, because a gate that reads
+# the common code can be broken by the platform code. The Android
+# application, the desktop application and the MCP server keep their code in
+# src/main, which belongs to no tree: their code is selected by scope, not
+# by a tree. androidApp/src/main/res is the tree of the Android resources
+# and lives in the selector's tree table.
 #
 # A module that is not here is either in config/source-roots-excluded.tsv —
 # the selector does not map it on purpose — or a module the build has and
@@ -58,4 +59,5 @@
 :adr-core	commonMain	adr-core/src/commonMain	commonMain
 :androidApp	main	androidApp/src/main	-
 :androidApp	debug	androidApp/src/debug	-
+:desktopApp	main	desktopApp/src/main	-
 :mcp-server	main	mcp-server/src/main	-

@@ -66,3 +66,45 @@ class SplitTest(unittest.TestCase):
         differences = [COMPARE.Difference('gradle.properties', (), ('A',))]
         expected, unexpected = COMPARE.split(differences, SELECTOR)
         self.assertEqual(len(expected) + len(unexpected), len(differences))
+
+    def test_a_production_root_the_inventory_covers_is_expected(self):
+        """It selected nothing before — the false empty the change kills."""
+        difference = COMPARE.Difference(
+            'desktopApp/src/main/kotlin/com/singularity/todo/main.kt',
+            (),
+            ('A', 'B'),
+        )
+        expected, unexpected = COMPARE.split([difference], SELECTOR)
+        self.assertEqual([d.path for d in expected], [difference.path])
+        self.assertEqual(unexpected, [])
+        self.assertEqual(
+            COMPARE.category(difference, SELECTOR),
+            'a production root the inventory covers',
+        )
+
+    def test_the_conservative_fallback_is_its_own_kind(self):
+        difference = COMPARE.Difference(
+            'desktopApp/src/main/res/values/strings.xml',
+            (),
+            ('A',),
+        )
+        self.assertEqual(
+            COMPARE.category(difference, SELECTOR),
+            'the conservative fallback',
+        )
+
+    def test_a_production_path_that_lost_its_selection_is_unexpected(self):
+        difference = COMPARE.Difference(
+            'shared/src/commonMain/kotlin/Foo.kt',
+            ('A',),
+            (),
+        )
+        expected, unexpected = COMPARE.split([difference], SELECTOR)
+        self.assertEqual(expected, [])
+        self.assertEqual([d.path for d in unexpected], [difference.path])
+
+    def test_a_change_outside_the_production_code_is_unexpected(self):
+        difference = COMPARE.Difference('README.md', (), ('A',))
+        expected, unexpected = COMPARE.split([difference], SELECTOR)
+        self.assertEqual(expected, [])
+        self.assertEqual([d.path for d in unexpected], ['README.md'])

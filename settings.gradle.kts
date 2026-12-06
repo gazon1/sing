@@ -552,6 +552,11 @@ if (withPro) {
 //                                    with that module in it is a build that
 //                                    is supposed to FAIL: the metadata target
 //                                    must not classify a source set by itself.
+//   -PsourceRootsFixtures=ambiguous the fixtures PLUS a module whose source
+//                                    sets are classified as production AND
+//                                    as test code. That build is supposed to
+//                                    FAIL as well: an ambiguous source set
+//                                    must not be resolved silently.
 val sourceRootsFixtures: String =
     providers
         .gradleProperty("sourceRootsFixtures")
@@ -563,5 +568,8 @@ if (sourceRootsFixtures.isNotEmpty()) {
     include(":scripts:source-roots-fixtures:jvm")
     if (sourceRootsFixtures == "metadata") {
         include(":scripts:source-roots-fixtures:orphan")
+    }
+    if (sourceRootsFixtures == "ambiguous") {
+        include(":scripts:source-roots-fixtures:ambiguous")
     }
 }

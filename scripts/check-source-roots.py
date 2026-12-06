@@ -304,9 +304,13 @@ class Report:
         self.missing: list[str] = []
         self.stale: list[str] = []
         self.invalid: list[tuple[str, str]] = []
-        #: The production source sets that hold no code — checked, and they
+        #: The production source sets that hold no code - checked, and they
         #: need no root. This is the proof that an absent root is a fact.
         self.without_code: list[tuple[str, str]] = []
+        #: The modules the inventory leaves out ON PURPOSE. They are not a
+        #: finding, but they are not a silence either: the verdict names them,
+        #: so a reader sees which production code the selector does not map.
+        self.by_decision: list[tuple[str, str]] = []
 
     @property
     def empty(self) -> bool:
@@ -336,7 +340,25 @@ class Report:
         """The lines that say what was checked, when nothing was found."""
         lines = ['The source roots inventory matches the build.']
         lines.extend(self._without_code_lines())
+        lines.extend(self._by_decision_lines())
         return '\n'.join(lines) + '\n'
+
+    def _by_decision_lines(self) -> list[str]:
+        """The modules the selector does not map, and why.
+
+        A module left out on purpose is not a hole in the map - it is a
+        decision, and the decision is written down. The verdict names it
+        anyway: a reader of a green gate has to see WHICH production code the
+        selector does not protect, without having to open the file.
+        """
+        if not self.by_decision:
+            return []
+        lines = [
+            f'{len(self.by_decision)} modules the selector does not map, on purpose:',
+        ]
+        lines.extend(f'  {label} - {why}' for label, why in self.by_decision)
+        lines.append('')
+        return lines
 
     def _without_code_lines(self) -> list[str]:
         if not self.without_code:
@@ -514,15 +536,61 @@ def compare(
             if (module.path, build_set.name) not in known:
                 report.missing.append(f'{module.path} / {build_set.name}')
 
-    # An exclusion of a module the build does not have is stale — unless the
-    # module is behind a flag (`:pro`), which this build does not take by
-    # default and whose directory is still in the tree.
+    # Every exclusion is a CLAIM about a module, and the build is the answer
+    # to that claim. The three categories are not the same kind of claim:
+    #
+    #   'not mapped by decision'  a decision. The build cannot argue with it,
+    #                                 and the verdict NAMES it, so the reader
+    #                                 sees which production code the
+    #                                 selector does not protect.
+    #   'no production code'      a fact of the build, and the build is
+    #                                 checked for it: a module the build
+    #                                 compiles into production code cannot
+    #                                 hide behind the claim.
+    #   'not mapped yet'          unfinished work. It is NOT an exclusion:
+    #                                 the module holds production code and
+    #                                 the map has to cover it. A hole that
+    #                                 is written down is still a hole.
     for exclusion in inventory.excluded:
-        if model.module(exclusion.module) is not None:
+        module = model.module(exclusion.module)
+        if module is None:
+            # A module behind a flag (`:pro`, the fixtures) is
+            # not in this build, and its directory is still in the tree: this
+            # build cannot judge it, and the one that has it will.
+            if (root / source_roots.module_dir(exclusion.module)).is_dir():
+                continue
+            report.stale.append(
+                f'{exclusion.module} — excluded, but the build has no such module',
+            )
             continue
-        if (root / source_roots.module_dir(exclusion.module)).is_dir():
+        if exclusion.category == source_roots.UNFINISHED:
+            report.invalid.append(
+                (
+                    exclusion.label,
+                    'It is not an exclusion: it is work that is not done. The '
+                    'module holds production code, so the map has to cover it '
+                    '— or the decision to leave it out has to be written down '
+                    'as one.',
+                ),
+            )
             continue
-        report.stale.append(f'{exclusion.module} — excluded, but the build has no such module')
+        if exclusion.category == 'no production code':
+            production = [
+                build_set
+                for build_set in module.production_source_sets()
+                if build_set.has_code(root)
+            ]
+            if production:
+                report.invalid.append(
+                    (
+                        exclusion.label,
+                        'The build compiles '
+                        + ', '.join(build_set.name for build_set in production)
+                        + ' into production code, so the module holds some.',
+                    ),
+                )
+            continue
+        report.by_decision.append((exclusion.label, exclusion.reason))
 
     return report
 

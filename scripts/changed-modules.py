@@ -535,6 +535,7 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'scripts:source-roots-fixtures:kmp': [],
     'scripts:source-roots-fixtures:jvm': [],
     'scripts:source-roots-fixtures:orphan': [],
+    'scripts:source-roots-fixtures:ambiguous': [],
 }
 
 #: The modules the local loop does not compile, and why.
@@ -560,6 +561,10 @@ NOT_COMPILED_LOCALLY: dict[str, str] = {
         '-PsourceRootsFixtures build — the gate that uses them runs them itself'
     ),
     'scripts:source-roots-fixtures:orphan': (
+        'the fixtures of the source roots collector exist only in the '
+        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:source-roots-fixtures:ambiguous': (
         'the fixtures of the source roots collector exist only in the '
         '-PsourceRootsFixtures build — the gate that uses them runs them itself'
     ),

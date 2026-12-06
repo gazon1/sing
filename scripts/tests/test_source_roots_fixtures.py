@@ -126,6 +126,21 @@ class SourceRootsFixturesTest(unittest.TestCase):
             result.stdout + result.stderr,
         )
 
+    def test_a_source_set_classified_twice_fails_the_build(self) -> None:
+        """A source set that is production AND test is refused by name.
+
+        The classification of a source set is what the whole inventory rests
+        on: a source set that is both would be silently production, and the
+        inventory would say something the build does not say.
+        """
+        result = _gradle('writeSourceRootsModel', '-PsourceRootsFixtures=ambiguous')
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            'classified twice over',
+            result.stdout + result.stderr,
+        )
+        self.assertIn('jvmAmbiguous', result.stdout + result.stderr)
+
     def test_every_checked_source_set_holds_a_file(self) -> None:
         """A source set that holds no file proves nothing about the collector."""
         expectations = JUDGE.read_expectations(ROOT / JUDGE.EXPECTATIONS_FILE)[0]

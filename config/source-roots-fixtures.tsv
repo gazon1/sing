@@ -107,6 +107,7 @@ set	:scripts:source-roots-fixtures:jvm	test	no
 code	:scripts:source-roots-fixtures:jvm	main	yes
 code	:scripts:source-roots-fixtures:jvm	test	yes
 dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/main/java	yes
+dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/main/java-extra	yes
 dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/main/kotlin	yes
 dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/test/java	no
 dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/test/kotlin	no

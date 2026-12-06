@@ -228,10 +228,70 @@ class SourceRootsGateTest(unittest.TestCase):
     def test_an_excluded_module_is_not_missing(self) -> None:
         self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')
         self.fixture.source_dir('extra', 'main')
-        self.fixture.excluded.append(':extra\tthe module is not application code')
+        self.fixture.excluded.append(
+            ':extra\tnot mapped by decision\tthe module is not application code',
+        )
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+
+    def test_an_exclusion_with_the_unfinished_category_is_invalid(self) -> None:
+        """'not mapped yet' is not an exclusion: it is work that is not done."""
+        self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')
+        self.fixture.source_dir('extra', 'main')
+        self.fixture.excluded.append(
+            ':extra\tnot mapped yet\tthe module is not application code',
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn(':extra (not mapped yet)', result.stdout)
+        self.assertIn('it is work that is not done', result.stdout)
+
+    def test_an_exclusion_that_claims_no_production_code_is_checked(self) -> None:
+        """The build compiles the module into production code, so the claim is false."""
+        self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')
+        self.fixture.source_dir('extra', 'main')
+        self.fixture.excluded.append(
+            ':extra\tno production code\tthe module holds no application code',
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Invalid:', result.stdout)
+        self.assertIn(':extra (no production code)', result.stdout)
+        self.assertIn('so the module holds some', result.stdout)
+
+    def test_a_module_left_out_by_decision_is_named_in_the_verdict(self) -> None:
+        """A green gate still says which production code the selector does not map."""
+        self.fixture.model.append(':extra\textra\tmain\tyes\textra/src/main/kotlin')
+        self.fixture.source_dir('extra', 'main')
+        self.fixture.excluded.append(
+            ':extra\tnot mapped by decision\ta command line tool',
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('modules the selector does not map, on purpose', result.stdout)
+        self.assertIn(':extra (not mapped by decision) - a command line tool', result.stdout)
+
+    def test_an_exclusion_for_a_module_behind_a_flag_is_not_stale(self) -> None:
+        """A module this build does not have is judged by the build that has it."""
+        self.fixture.make_dir('flagged')
+        self.fixture.excluded.append(
+            ':flagged\tnot mapped by decision\tthe module is behind a flag',
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Stale:', result.stdout)
+
+    def test_an_exclusion_for_a_module_the_build_lacks_is_stale(self) -> None:
+        """An exclusion of a module nobody has is a leftover."""
+        self.fixture.excluded.append(
+            ':ghost\tnot mapped by decision\tthe module is not there',
+        )
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Stale:', result.stdout)
+        self.assertIn(':ghost', result.stdout)
     def test_an_entry_for_a_module_the_build_lacks_is_stale(self) -> None:
         self.fixture.roots.append(':ghost\tcommonMain\tghost/src/commonMain\tcommonMain')
         self.fixture.source_dir('ghost', 'commonMain')

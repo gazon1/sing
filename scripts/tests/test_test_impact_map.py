@@ -1148,7 +1148,7 @@ class InventoryValidationTest(unittest.TestCase):
     def _tree(
         self,
         roots: tuple[tuple[str, str, str, str], ...] = (),
-        excluded: tuple[tuple[str, str], ...] = (),
+        excluded: tuple[tuple[str, str, str], ...] = (),
         directories: tuple[str, ...] = ('app/src/commonMain',),
         write_roots: bool = True,
     ) -> pathlib.Path:
@@ -1187,7 +1187,7 @@ class InventoryValidationTest(unittest.TestCase):
         """The fixture of the other tests is a readable inventory."""
         root = self._tree(
             roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
-            excluded=((':other', 'a command line tool'),),
+            excluded=((':other', 'not mapped by decision', 'a command line tool'),),
         )
         inventory = source_roots.load(root)
         self.assertEqual(1, len(inventory.roots))
@@ -1302,11 +1302,25 @@ class InventoryValidationTest(unittest.TestCase):
         (root / 'config').mkdir()
         self._assert_says(root, 'config/source-roots-excluded.tsv is missing')
 
+    def test_an_exclusion_with_an_unknown_category_is_refused(self):
+        """A category nobody knows is a category nobody checks."""
+        root = self._tree(excluded=((':app', 'left out', 'because'),))
+        self._assert_says(root, 'is excluded with the category `left out`')
+
+    def test_an_exclusion_without_a_category_is_refused(self):
+        """The category is what makes the exclusion checkable."""
+        root = self._tree(excluded=((':app', '', 'because'),))
+        self._assert_says(root, ':app is excluded without a category')
+
+    def test_an_exclusion_without_a_reason_is_refused(self):
+        """A reader has to be able to judge the decision."""
+        root = self._tree(excluded=((':app', 'not mapped by decision', ''),))
+        self._assert_says(root, ':app is excluded without a reason')
     def test_a_module_that_is_mapped_and_excluded_is_refused(self):
         """A module cannot be covered and uncovered at the same time."""
         root = self._tree(
             roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
-            excluded=((':app', 'not mapped'),),
+            excluded=((':app', 'not mapped by decision', 'not mapped'),),
         )
         self._assert_says(root, 'is in the inventory and :app is excluded')
 

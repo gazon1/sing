@@ -17,3 +17,13 @@
 plugins {
     alias(libs.plugins.kotlinJvm)
 }
+
+// A Java directory the build adds BY HAND. The Java plugin is the source of
+// truth for the Java directories of a module, and the model has to carry
+// them: a Java directory that is not in the model is a production root the
+// inventory does not cover.
+java {
+    sourceSets.named("main") {
+        java.srcDir("src/main/java-extra")
+    }
+}

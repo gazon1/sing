@@ -24,7 +24,11 @@ The answer is computed, not guessed:
 * a changed test is a test that has to run — it may now say something different
   about the code it checks;
 * a change in the gates is not a change to the app, and the gate suite is what
-  has to run.
+  has to run;
+* a change in production code that no tree claims falls back to EVERY tree-wide
+  gate — an empty selection for production code is the failure this map refuses
+  to produce, because the change then looks harmless and the gate that would
+  have said otherwise never ran.
 
 Everything the map says is a **candidate**, not a verdict. The map is narrow
 where it can be and wide where it must be: it never claims that a test outside
@@ -855,7 +859,30 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
             # that reads `commonMain` and never opens the flows.
             roots = _roots_for_path(path)
             if roots is None:
-                reasons.append(f'{path} — no test class claims it')
+                if not _is_production(path):
+                    reasons.append(f'{path} — no test class claims it')
+                    continue
+                # PRODUCTION CODE THAT NO TREE CLAIMS — the conservative
+                # fallback. The file is production code of the repository (the
+                # inventory says so), and no tree of the map reads it: the
+                # desktop resources, for example, live in a source set the
+                # inventory covers and in no tree at all.
+                #
+                # An empty selection for production code is the failure this
+                # map refuses to produce: the change looks harmless, the
+                # suite is green, and the gate that would have said otherwise
+                # never ran. So the fallback is the WIDEST selection the map
+                # knows for production code — every tree-wide gate — and the
+                # report says that it is a fallback, so a reader can see that
+                # the tree table does not cover this root.
+                for test in tree_wide:
+                    selected.setdefault(
+                        test.qualified_name,
+                        f'{path} — production code no tree claims — the conservative fallback',
+                    )
+                reasons.append(
+                    f'{path} — production code that no tree claims — the conservative fallback',
+                )
                 continue
             for test in tree_wide:
                 if not _reads_roots(test, roots):
