@@ -267,6 +267,20 @@ before the screen reads it back. Three kinds of payload answer that differently.
 | an id that names a row of the list the screen has loaded | entity reference | closes the overlay: the person deleted the row, and a dialog about a row that is not there is worse than no dialog |
 | an id that names a context of the screen | context reference | restores the overlay without that context — the picker opens on the parent it had, and nothing is preselected |
 
+The bucket listing is the one payload that is a snapshot rather than a reference, and
+the difference is deliberate. The cloud archives live in the bucket, not in the
+person's database: another device may push one and another may delete one, and the
+listing the screen shows is read on demand — the person presses "Load cloud
+backups" — rather than kept in step with the bucket. A bucket object is therefore
+not a row of a list the screen owns, and a listing that does not carry it is not
+proof that it is gone. The restore dialog is also a window of its own, so the
+listing cannot be asked for again while the dialog is open. The dialog therefore
+restores the listing entry as it was, and if the archive has really gone the
+restore fails and says so: the person gets an answer, not a silent nothing. A
+dialog that disappeared on its own would say the archive is gone, and it may not
+be. The mounted test `BackupStaleArchiveUiTest` pins this: the restored cloud
+dialog still carries the archive it names.
+
 The restore may not read anything, so a reference is saved as its id and the screen
 resolves it after the composition is back. `TagDialog.Rename` comes back as
 `TagDialog.RenamePending(tagId)`, and the tags screen resolves it from the list it
