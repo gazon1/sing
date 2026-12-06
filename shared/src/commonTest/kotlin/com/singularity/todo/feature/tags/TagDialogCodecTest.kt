@@ -33,7 +33,14 @@ class TagDialogCodecTest {
 
     @Test
     fun `a rename without a tag id comes back as no sheet`() {
-        val entry = entryFor("rename", buildJsonObject { put("name", "work") })
+        val entry = entryFor("tags/rename", buildJsonObject { put("name", "work") })
+
+        assertNull(restoreEntry(saver, entry))
+    }
+
+    @Test
+    fun `a rename of another hierarchy comes back as no sheet`() {
+        val entry = entryFor("search/rename", buildJsonObject { put("id", "search-1") })
 
         assertNull(restoreEntry(saver, entry))
     }

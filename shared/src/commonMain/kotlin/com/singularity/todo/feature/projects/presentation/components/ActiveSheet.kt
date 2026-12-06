@@ -49,7 +49,7 @@ internal object ActiveSheetCodec : OverlayCodec<ActiveSheet> {
         when (sheet) {
             is ActiveSheet.PickParent -> {
                 OverlayVariant(
-                    id = "pick-parent",
+                    id = "projects/pick-parent",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -69,7 +69,7 @@ internal object ActiveSheetCodec : OverlayCodec<ActiveSheet> {
         payload: JsonObject?,
     ): ActiveSheet? =
         when (variantId) {
-            "pick-parent" -> {
+            "projects/pick-parent" -> {
                 decodePayload(payload, PickParentPayload.serializer())?.let {
                     ActiveSheet.PickParent(it.current?.let { current -> ProjectId(current) })
                 }

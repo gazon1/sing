@@ -244,7 +244,7 @@ internal object TagDialogCodec : OverlayCodec<TagDialog> {
         when (sheet) {
             is TagDialog.Rename -> {
                 OverlayVariant(
-                    id = "rename",
+                    id = "tags/rename",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -256,7 +256,7 @@ internal object TagDialogCodec : OverlayCodec<TagDialog> {
 
             is TagDialog.RenamePending -> {
                 OverlayVariant(
-                    id = "rename",
+                    id = "tags/rename",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -276,7 +276,7 @@ internal object TagDialogCodec : OverlayCodec<TagDialog> {
         payload: JsonObject?,
     ): TagDialog? =
         when (variantId) {
-            "rename" -> {
+            "tags/rename" -> {
                 decodePayload(payload, TagRenamePayload.serializer())?.let { TagDialog.RenamePending(TagId(it.tagId)) }
             }
 

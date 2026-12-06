@@ -214,7 +214,7 @@ internal object SavedAgendaDialogCodec : OverlayCodec<SavedAgendaDialog> {
         when (sheet) {
             is SavedAgendaDialog.Copy -> {
                 OverlayVariant(
-                    id = "copy",
+                    id = "agenda/copy",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -226,7 +226,7 @@ internal object SavedAgendaDialogCodec : OverlayCodec<SavedAgendaDialog> {
 
             is SavedAgendaDialog.Delete -> {
                 OverlayVariant(
-                    id = "delete",
+                    id = "agenda/delete",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -242,13 +242,13 @@ internal object SavedAgendaDialogCodec : OverlayCodec<SavedAgendaDialog> {
         payload: JsonObject?,
     ): SavedAgendaDialog? =
         when (variantId) {
-            "copy" -> {
+            "agenda/copy" -> {
                 decodePayload(payload, SavedAgendaCopyPayload.serializer())?.let {
                     SavedAgendaDialog.Copy(SavedAgendaViewId(it.viewId))
                 }
             }
 
-            "delete" -> {
+            "agenda/delete" -> {
                 decodePayload(payload, SavedAgendaDeletePayload.serializer())?.let {
                     SavedAgendaDialog.Delete(SavedAgendaViewId(it.viewId), it.viewName)
                 }

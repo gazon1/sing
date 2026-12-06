@@ -672,7 +672,7 @@ internal object BackupDialogCodec : OverlayCodec<BackupDialog> {
         when (sheet) {
             is BackupDialog.Push -> {
                 OverlayVariant(
-                    id = "push",
+                    id = "backup/push",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -684,7 +684,7 @@ internal object BackupDialogCodec : OverlayCodec<BackupDialog> {
 
             is BackupDialog.CloudRestore -> {
                 OverlayVariant(
-                    id = "cloud-restore",
+                    id = "backup/cloud-restore",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -709,11 +709,11 @@ internal object BackupDialogCodec : OverlayCodec<BackupDialog> {
         payload: JsonObject?,
     ): BackupDialog? =
         when (variantId) {
-            "push" -> {
+            "backup/push" -> {
                 decodePayload(payload, BackupPushPayload.serializer())?.let { BackupDialog.Push(BackupId(it.backupId)) }
             }
 
-            "cloud-restore" -> {
+            "backup/cloud-restore" -> {
                 decodePayload(payload, CloudRestorePayload.serializer())?.let {
                     BackupDialog.CloudRestore(
                         RemoteBackup(

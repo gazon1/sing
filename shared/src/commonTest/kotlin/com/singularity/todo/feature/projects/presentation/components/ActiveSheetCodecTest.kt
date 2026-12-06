@@ -36,7 +36,7 @@ class ActiveSheetCodecTest {
 
     @Test
     fun `a pick-parent without a project comes back as no sheet`() {
-        val entry = entryFor("pick-parent", buildJsonObject { put("name", "project-1") })
+        val entry = entryFor("projects/pick-parent", buildJsonObject { put("name", "project-1") })
 
         assertNull(restoreEntry(saver, entry))
     }

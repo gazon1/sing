@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The holder's contract for a sheet that carries a payload.
@@ -30,12 +31,16 @@ class OverlayStateCodecTest {
         data class Rename(val id: String, val name: String) : Sheet
     }
 
+    /**
+     * The id of a variant names the hierarchy it belongs to, so that two
+     * hierarchies never answer to the same word.
+     */
     private object SheetCodec : OverlayCodec<Sheet> {
         override fun encode(sheet: Sheet): OverlayVariant? =
             when (sheet) {
                 is Sheet.Rename -> {
                     OverlayVariant(
-                        id = "rename",
+                        id = "demo/rename",
                         payload =
                             buildJsonObject {
                                 put("id", sheet.id)
@@ -53,23 +58,49 @@ class OverlayStateCodecTest {
             variantId: String,
             payload: JsonObject?,
         ): Sheet? {
-            if (variantId != "rename") return null
+            if (variantId != "demo/rename") return null
             val id = payload?.stringField("id") ?: return null
             val name = payload?.stringField("name") ?: return null
             return Sheet.Rename(id, name)
         }
     }
 
-    private object OtherCodec : OverlayCodec<Sheet> {
-        override fun encode(sheet: Sheet): OverlayVariant? = null
+    /**
+     * Another hierarchy, with a variant of the same name and an id of its own.
+     */
+    private sealed interface OtherSheet {
+        data class Rename(val id: String, val name: String) : OtherSheet
+    }
+
+    private object OtherSheetCodec : OverlayCodec<OtherSheet> {
+        override fun encode(sheet: OtherSheet): OverlayVariant? =
+            when (sheet) {
+                is OtherSheet.Rename -> {
+                    OverlayVariant(
+                        id = "other/rename",
+                        payload =
+                            buildJsonObject {
+                                put("id", sheet.id)
+                                put("name", sheet.name)
+                            },
+                    )
+                }
+            }
 
         override fun decode(
             variantId: String,
             payload: JsonObject?,
-        ): Sheet? = null
+        ): OtherSheet? {
+            if (variantId != "other/rename") return null
+            val id = payload?.stringField("id") ?: return null
+            val name = payload?.stringField("name") ?: return null
+            return OtherSheet.Rename(id, name)
+        }
     }
 
-    private fun saver(codec: OverlayCodec<Sheet> = SheetCodec) = overlayStateSaver(Sheet::class, codec)
+    private fun saver() = overlayStateSaver(Sheet::class, SheetCodec)
+
+    private fun otherSaver() = overlayStateSaver(OtherSheet::class, OtherSheetCodec)
 
     @Test
     fun `a payload-bearing sheet comes back with its payload`() {
@@ -101,7 +132,7 @@ class OverlayStateCodecTest {
     fun `a version this build does not know comes back as no sheet`() {
         val entry =
             entryFor(
-                variant = "rename",
+                variant = "demo/rename",
                 payload =
                     buildJsonObject {
                         put("id", "id-1")
@@ -120,9 +151,19 @@ class OverlayStateCodecTest {
 
     @Test
     fun `a payload with a field missing comes back as no sheet`() {
-        val entry = entryFor("rename", buildJsonObject { put("id", "id-1") })
+        val entry = entryFor("demo/rename", buildJsonObject { put("id", "id-1") })
 
         assertNull(restoreEntry(saver(), entry))
+    }
+
+    @Test
+    fun `the saved entry names the variant and the hierarchy it belongs to`() {
+        val saved =
+            with(saver()) {
+                SaverScope { true }.save(OverlayState<Sheet>().apply { show(Sheet.Rename("id-1", "work")) })
+            }
+
+        assertTrue(checkNotNull(saved).contains("demo/rename"))
     }
 
     @Test
@@ -132,7 +173,7 @@ class OverlayStateCodecTest {
                 SaverScope { true }.save(OverlayState<Sheet>().apply { show(Sheet.Rename("id-1", "work")) })
             }
 
-        assertNull(restoreEntry(saver(OtherCodec), checkNotNull(saved)))
+        assertNull(restoreEntry(otherSaver(), checkNotNull(saved)))
     }
 }
 

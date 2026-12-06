@@ -36,14 +36,14 @@ class SavedAgendaDialogCodecTest {
 
     @Test
     fun `a delete without a name comes back as no sheet`() {
-        val entry = entryFor("delete", buildJsonObject { put("viewId", "view-1") })
+        val entry = entryFor("agenda/delete", buildJsonObject { put("viewId", "view-1") })
 
         assertNull(restoreEntry(saver, entry))
     }
 
     @Test
     fun `a delete without a view id comes back as no sheet`() {
-        val entry = entryFor("delete", buildJsonObject { put("viewName", "Inbox") })
+        val entry = entryFor("agenda/delete", buildJsonObject { put("viewName", "Inbox") })
 
         assertNull(restoreEntry(saver, entry))
     }

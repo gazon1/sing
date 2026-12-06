@@ -28,7 +28,7 @@ class NoteEditorSheetCodecTest {
 
     @Test
     fun `a picker without a query comes back as no sheet`() {
-        val entry = entryFor("internal-picker", buildJsonObject { put("name", "daily notes") })
+        val entry = entryFor("notes/internal-picker", buildJsonObject { put("name", "daily notes") })
 
         assertNull(restoreEntry(saver, entry))
     }

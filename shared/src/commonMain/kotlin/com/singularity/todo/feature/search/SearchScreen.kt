@@ -758,7 +758,7 @@ internal object SearchDialogCodec : OverlayCodec<SearchDialog> {
         when (sheet) {
             is SearchDialog.Rename -> {
                 OverlayVariant(
-                    id = "rename",
+                    id = "search/rename",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -778,7 +778,7 @@ internal object SearchDialogCodec : OverlayCodec<SearchDialog> {
         payload: JsonObject?,
     ): SearchDialog? =
         when (variantId) {
-            "rename" -> {
+            "search/rename" -> {
                 decodePayload(payload, SearchRenamePayload.serializer())?.let {
                     SearchDialog.Rename(SavedSearchId(it.id) to it.name)
                 }

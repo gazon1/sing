@@ -47,14 +47,14 @@ class BackupDialogCodecTest {
 
     @Test
     fun `a cloud restore without a bucket path comes back as no sheet`() {
-        val entry = entryFor("cloud-restore", buildJsonObject { put("name", "backup.zip") })
+        val entry = entryFor("backup/cloud-restore", buildJsonObject { put("name", "backup.zip") })
 
         assertNull(restoreEntry(saver, entry))
     }
 
     @Test
     fun `a push without a backup id comes back as no sheet`() {
-        val entry = entryFor("push", buildJsonObject { put("name", "backup.zip") })
+        val entry = entryFor("backup/push", buildJsonObject { put("name", "backup.zip") })
 
         assertNull(restoreEntry(saver, entry))
     }

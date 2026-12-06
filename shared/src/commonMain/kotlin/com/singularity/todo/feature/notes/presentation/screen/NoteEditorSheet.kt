@@ -34,7 +34,7 @@ internal object NoteEditorSheetCodec : OverlayCodec<NoteEditorSheet> {
         when (sheet) {
             is NoteEditorSheet.InternalPicker -> {
                 OverlayVariant(
-                    id = "internal-picker",
+                    id = "notes/internal-picker",
                     payload =
                         StableJson
                             .encodeToJsonElement(
@@ -54,7 +54,7 @@ internal object NoteEditorSheetCodec : OverlayCodec<NoteEditorSheet> {
         payload: JsonObject?,
     ): NoteEditorSheet? =
         when (variantId) {
-            "internal-picker" -> {
+            "notes/internal-picker" -> {
                 decodePayload(payload, InternalPickerPayload.serializer())?.let {
                     NoteEditorSheet.InternalPicker(it.query)
                 }

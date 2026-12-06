@@ -89,7 +89,9 @@ overlay:{"version":1,"variant":"<stable id>","payload":{…}}
 - the **marker** (`overlay:`) tells a payload entry from a class name — a class name
   cannot start with `{`;
 - the **version** is written by the holder, so a codec never has to think about it;
-- the **variant id** is a stable string the codec chooses;
+- the **variant id** is a stable string the codec chooses, and it names the hierarchy
+  that owns it (`tags/rename`) — see
+  [The variant id names its hierarchy](#the-variant-id-names-its-hierarchy);
 - the **payload** is JSON, encoded with the `kotlinx.serialization` the project
   already depends on.
 
@@ -99,23 +101,37 @@ marker, so the behaviour of every existing singleton is unchanged.
 
 ### The per-variant contract
 
-| Hierarchy | Variant | Saved payload | Comes back as |
-|---|---|---|---|
-| `BackupDialog` | `Push` | `{"backupId":"…"}` | `Push(BackupId(…))` |
-| `BackupDialog` | `CloudRestore` | `{"ref":…,"name":…,"updatedAtEpochMillis":…,"sizeBytes":…}` | `CloudRestore(RemoteBackup(…))` |
-| `BackupDialog` | `Authorize` | — (class name) | `Authorize` |
-| `TagDialog` | `Rename` | `{"tagId":"…"}` | `RenamePending(TagId(…))`, resolved by the screen |
-| `TagDialog` | `Add` | — (class name) | `Add` |
-| `SearchDialog` | `Rename` | `{"id":…,"name":…}` | `Rename(SavedSearchId(…) to name)` |
-| `SavedAgendaDialog` | `Copy` | `{"viewId":"…"}` | `Copy(SavedAgendaViewId(…))` |
-| `SavedAgendaDialog` | `Delete` | `{"viewId":"…","viewName":…}` | `Delete(SavedAgendaViewId(…), viewName)` |
-| `ActiveSheet` | `PickParent` | `{"current":"…"}` or null | `PickParent(ProjectId(…))` or null |
-| `NoteEditorSheet` | `InternalPicker` | `{"query":"…"}` | `InternalPicker(query)` |
+| Hierarchy | Variant | Variant id | Saved payload | Comes back as |
+|---|---|---|---|---|
+| `BackupDialog` | `Push` | `backup/push` | `{"backupId":"…"}` | `Push(BackupId(…))` |
+| `BackupDialog` | `CloudRestore` | `backup/cloud-restore` | `{"ref":…,"name":…,"updatedAtEpochMillis":…,"sizeBytes":…}` | `CloudRestore(RemoteBackup(…))` |
+| `BackupDialog` | `Authorize` | — (class name) | — | `Authorize` |
+| `TagDialog` | `Rename` | `tags/rename` | `{"tagId":"…"}` | `RenamePending(TagId(…))`, resolved by the screen |
+| `TagDialog` | `Add` | — (class name) | — | `Add` |
+| `SearchDialog` | `Rename` | `search/rename` | `{"id":…,"name":…}` | `Rename(SavedSearchId(…) to name)` |
+| `SavedAgendaDialog` | `Copy` | `agenda/copy` | `{"viewId":"…"}` | `Copy(SavedAgendaViewId(…))` |
+| `SavedAgendaDialog` | `Delete` | `agenda/delete` | `{"viewId":"…","viewName":…}` | `Delete(SavedAgendaViewId(…), viewName)` |
+| `ActiveSheet` | `PickParent` | `projects/pick-parent` | `{"current":"…"}` or null | `PickParent(ProjectId(…))` or null |
+| `NoteEditorSheet` | `InternalPicker` | `notes/internal-picker` | `{"query":"…"}` | `InternalPicker(query)` |
 
 Every payload is bounded: an id, a name, a query, or the four fields of a bucket
 listing entry. `CloudRestore` saves the small listing value rather than a reference
 that would have to be reloaded, because the dialog reads exactly those four fields and
 the bucket path is a path and not a credential.
+
+### The variant id names its hierarchy
+
+The envelope carries the variant id and the payload, and no hierarchy of its own. The
+id is therefore namespaced by the hierarchy that owns it: `tags/rename`,
+`search/rename`, `backup/push`, `backup/cloud-restore`, `agenda/copy`,
+`agenda/delete`, `projects/pick-parent`, `notes/internal-picker`. A codec that
+meets an id of another hierarchy does not know it, and the entry comes back as no
+sheet — which is what the row \"an entry that belongs to another hierarchy\" of the
+failure table has always meant.
+
+The namespace is part of the id, not a separate field: one string says both which
+variant it was and which hierarchy it belonged to, and a codec is still a codec of one
+hierarchy rather than a registry.
 
 ### Every way of failing
 
@@ -125,7 +141,7 @@ the bucket path is a path and not a credential.
 | an envelope version this build does not know | no sheet |
 | a malformed entry | no sheet |
 | a payload with a required field missing | no sheet |
-| an entry that belongs to another hierarchy | no sheet |
+| an entry that belongs to another hierarchy (an id of another hierarchy) | no sheet |
 | an entity that no longer exists | no sheet — the screen closes the dialog |
 | no sheet open | no sheet |
 
@@ -176,6 +192,18 @@ The singletons keep their class names because the name of a `data object` *is* i
 identity, and the existing contract already documents what a rename of such a class
 costs. Changing that path would buy nothing here.
 
+### Why the id names the hierarchy
+
+`TagDialog.Rename` and `SearchDialog.Rename` were both written as `rename`, and
+the envelope cannot tell the two apart: it carries the variant id, the payload and the
+version, and nothing else. What kept them apart was the shape of the payload — the
+tag's entry has a `tagId`, the saved search's has an `id` and a `name` — which is
+a coincidence, not a contract. A codec that read the other hierarchy's id would have
+found a payload of the wrong shape and dropped it, but a payload that happened to fit
+would have restored a dialog of the wrong screen. Namespacing the id removes the
+coincidence: the id says which hierarchy wrote it, and a codec of another hierarchy
+does not know the word at all.
+
 ### Why the envelope carries a version
 
 The payload of a variant will change — a field is added, a name is spelled differently.
@@ -219,6 +247,8 @@ visibility change inside one module, and it is the only one this decision makes.
   saved-state registry unchanged.
 - The restore does no I/O and launches nothing: the codec is a pure function of the
   saved bytes.
+- Every variant id is namespaced by its hierarchy, so two hierarchies never answer to
+  the same word, and the format version stays at `1`.
 - Four sealed hierarchies moved from `private` to `internal` (`BackupDialog`,
   `TagDialog`, `SearchDialog`, `SavedAgendaDialog`), because a codec that can be
   tested has to be nameable. Nothing outside the module sees them.

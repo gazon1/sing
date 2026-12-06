@@ -15,7 +15,9 @@ import kotlinx.serialization.json.JsonObject
  * The contract is explicit on purpose:
  *
  * - the **variant id** is a stable string the codec chooses. It is not a class
- *   name, so renaming the class does not lose the saved state;
+ *   name, so renaming the class does not lose the saved state; and it names the
+ *   hierarchy that owns it (`tags/rename`), because the saved entry carries no
+ *   hierarchy of its own and two hierarchies must not answer to the same word;
  * - the **payload** is the smallest set of fields the variant needs, encoded
  *   as JSON;
  * - the **version** is written by the holder, not by the codec: a build that
