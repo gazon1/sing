@@ -309,7 +309,12 @@ composed in its own window, and the field's entry is the field's business, not t
 holder's).
 
 The field stays a *seeded local field*: the seed is applied once, when the sheet is
-composed, and the field never has to take a value back. That is the condition the
+composed, and the field never has to take a value back. The mounted test that pins this tells the two ways back
+apart: the field writes its own text into the same registry, under its own key,
+so a test that handed the whole registry back would pass with an empty payload —
+the field would bring the query back on its own. The test therefore restores the
+**overlay entry alone**, and the text the restored field shows can then only have
+come from the payload (`NoteEditorPickerRestorationUiTest`). That is the condition the
 text-field contract sets for a seeded local field — the sheet is composed fresh each
 time it opens. Making the payload read the live field instead would break that
 classification, because a field whose value is passed in from the outside is no longer
@@ -443,39 +448,29 @@ separated by a convention but by the state of the field: a secret field is
 remembered with a plain `remember`, so there is nothing for a codec to encode even
 if it wanted to.
 
-### Why the device test brings its own host activity
+### Why the platform's own bundle is not exercised here
 
-The device test has to prove one thing the desktop tests cannot: that the saved entry
-survives the trip through the platform's own bundle. That trip is a recreation of the
-activity — the platform destroys it, writes the saved state, and hands it to the next
-instance.
+The contract is proved on the desktop: a mounted Compose test drives a real
+`SaveableStateRegistry`, saves it, throws the composition away and builds it
+again from what a rotation would hand it.
 
-The host activity that the test harness launches does not create its composition in
-`onCreate`: the test sets the screen afterwards, on an activity that is already
-created. The composition then lives under a different parent than it would in the
-production activity, and the platform's saveable-state registry is keyed by that
-parent — so the saved state reaches the next instance under a key the next
-composition never asks for. The state survives the trip and is never read, and the
-test would prove nothing about the contract while looking as if it proved
-something.
+What the desktop suite cannot observe is the trip the Android platform makes: the
+activity is destroyed, the platform writes the saved-instance-state bundle, and
+the next instance reads it back. A value that is not bundle-safe dies on that
+trip, quietly.
 
-So the device test launches a host of its own (`OverlayTestHostActivity`, in the debug
-source set) that creates its composition in `onCreate`, the way the production
-activity does. The key is then the same on both sides of the recreation, and the test
-measures the contract rather than the harness.
+[#2264](https://github.com/gazon1/sing/issues/2264) asks for the desktop test and
+lists "Testing Android UI instrumentation in addition to the JVM Desktop
+integration test" as out of scope. The platform's transport is therefore not
+proved in the pull request that carries the contract: it has a harness of its
+own, a host activity of its own, and an issue of its own —
+[#3393](https://github.com/gazon1/sing/issues/3393). The scope line is read as
+*the deliverable is the desktop test*, and the platform's transport is a second
+piece of work rather than part of this one.
 
-The device test is **additional** evidence, and it does not replace the mounted
-desktop test that [#2264](https://github.com/gazon1/sing/issues/2264) asks for: that
-issue asks for a desktop Compose test, and `TagsOverlayRestorationUiTest` is it. The
-device test answers a question the desktop test cannot answer — whether the saved
-entry survives the trip through the platform's own bundle — and it is scoped so that
-it costs the production build nothing: a host activity in the `debug` source set, a
-manifest entry in the debug manifest, and a test that exercises the production tags
-screen through the production saver. The out-of-scope line of #2264 ("no additional
-Android UI instrumentation testing") is read as *the deliverable is the desktop test*,
-not as *the Android platform may not be exercised*: the desktop test cannot observe
-the platform's transport, and a contract that only the desktop test observes is a
-contract nobody has proved on a device.
+The gap is named rather than hidden: a contract observed only on the desktop is
+a contract whose trip through the platform's bundle is still open, and the issue
+that tracks it says so.
 
 ### Why the codec is per hierarchy, and not a registry
 
@@ -542,14 +537,13 @@ visibility change inside one module, and it is the only one this decision makes.
 - The name-based restore keeps its own coverage, and the holder's own suite says so:
   a name this build does not know comes back as no sheet, and the holder does not
   throw while it says so (`OverlayStateRestorationTest`).
-- On the device, `TagsOverlaySavedStateTest` destroys and recreates the activity the
-  way the platform does it, and checks that the dialog comes back with the tag that
-  was pressed — the trip through the platform's own saved-instance-state bundle is the
-  thing only a device can prove. It runs in a host activity of its own
-  (`OverlayTestHostActivity`), because the harness' host does not create its
-  composition in `onCreate` and would key the platform's saveable-state registry
-  differently on the two sides of the recreation — see
-  [Why the device test brings its own host activity](#why-the-device-test-brings-its-own-host-activity).
+- The trip through the platform's own saved-instance-state bundle is not proved
+  here. [#2264](https://github.com/gazon1/sing/issues/2264) asks for the desktop
+  test and puts Android UI instrumentation out of scope, so the device proof
+  lives on its own: [#3393](https://github.com/gazon1/sing/issues/3393). It needs
+  a host activity of its own, because the instrumented harness' host does not
+  create its composition in `onCreate` and would key the platform's
+  saveable-state registry differently on the two sides of a recreation.
 
 ## Out of scope
 
@@ -574,6 +568,7 @@ part of it:
 
 - [#2263](https://github.com/gazon1/sing/issues/2263) — the issue this record answers
 - [#2264](https://github.com/gazon1/sing/issues/2264) — the mounted-screen test
+- [#3393](https://github.com/gazon1/sing/issues/3393) — the platform's own bundle, out of scope for the issues this record answers
 - [2026-12-05-overlay-state-and-dialog-state-are-one-holder](2026-12-05-overlay-state-and-dialog-state-are-one-holder.md)
   — the consolidation this builds on
 - [2026-11-28-a-sheet-is-restored-by-the-name-of-its-class](2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md)
