@@ -75,6 +75,14 @@ import kotlin.test.assertTrue
  * The codec has to be named in the holder's arguments. A codec passed through
  * a variable is not seen, and the hierarchy is then reported as held without
  * a codec — the gate fails closed on a reading it cannot make.
+ *
+ * ## Where the reading lives, and how it is known to work
+ *
+ * The reading is [OverlayCodecScan], and it is a thing of its own because a
+ * gate that is only ever pointed at the tree cannot show that it finds
+ * anything: a parser that matches nothing reports green. The fixtures in
+ * [OverlayCodecScanFixtureTest] point the same reading at sources with a
+ * defect written into them and say that the defect is found.
  */
 @Tag("fast")
 class OverlayCodecRegistrationTest {
@@ -120,16 +128,13 @@ class OverlayCodecRegistrationTest {
      *
      * A hierarchy nobody named is a hierarchy nobody checks, so the
      * payload-bearing hierarchies are found where they live: in the
-     * production declarations. A hierarchy the app holds as an overlay, with
-     * a variant that carries fields, needs a codec — whether or not anybody
+     * production declarations. A hierarchy the app holds as an overlay, with a
+     * variant that carries fields, needs a codec — whether or not anybody
      * wrote it down.
      */
     @Test
     fun `every overlay hierarchy that carries a payload has a codec`() {
-        val registered = registeredHierarchies()
-        val carrying = payloadCarryingHierarchies()
-
-        val withoutCodec = carrying.filterNot { it in registered }
+        val withoutCodec = OverlayCodecScan.hierarchiesWithoutCodec(SourceScan.productionSources)
 
         assertTrue(
             withoutCodec.isEmpty(),
@@ -154,17 +159,8 @@ class OverlayCodecRegistrationTest {
      */
     @Test
     fun `every production holder of a payload hierarchy passes its codec`() {
-        val codecs = codecsByHierarchy()
-        val carrying = payloadCarryingHierarchies()
-
-        val withoutHolder = carrying.filter { holderCalls(it).isEmpty() }
-        val withoutCodec =
-            carrying.flatMap { hierarchy ->
-                val codec = codecs[hierarchy] ?: return@flatMap emptyList()
-                holderCalls(hierarchy)
-                    .filterNot { codec in it.arguments }
-                    .map { hierarchy + " in " + it.file }
-            }
+        val withoutHolder = OverlayCodecScan.hierarchiesWithoutHolder(SourceScan.productionSources)
+        val withoutCodec = OverlayCodecScan.holdersWithoutTheirCodec(SourceScan.productionSources)
 
         assertTrue(
             withoutHolder.isEmpty(),
@@ -193,15 +189,7 @@ class OverlayCodecRegistrationTest {
      */
     @Test
     fun `every production holder call names the hierarchy it holds`() {
-        val unnamed =
-            SourceScan.productionSources.flatMap { source ->
-                UNNAMED_HOLDER_CALL.findAll(source.text).mapNotNull { match ->
-                    // The declaration of the factory itself is not a call.
-                    val before = source.text.substring(0, match.range.first).trimEnd()
-                    if (FACTORY_DECLARATION.containsMatchIn(before)) return@mapNotNull null
-                    source.file.name
-                }
-            }
+        val unnamed = OverlayCodecScan.unnamedHolderCalls(SourceScan.productionSources)
 
         assertTrue(
             unnamed.isEmpty(),
@@ -231,7 +219,7 @@ class OverlayCodecRegistrationTest {
     fun `the scan finds the overlay hierarchies the tree has`() {
         // The control for the second scan: the hierarchies it reads must not
         // be empty either, or the rule above passes over nothing.
-        val hierarchies = overlayHierarchies()
+        val hierarchies = OverlayCodecScan.overlayHierarchies(SourceScan.productionSources)
 
         assertTrue(
             hierarchies.isNotEmpty(),
@@ -242,7 +230,7 @@ class OverlayCodecRegistrationTest {
 
     @Test
     fun `the scan finds the payload-bearing overlay hierarchies the tree has`() {
-        val carrying = payloadCarryingHierarchies()
+        val carrying = OverlayCodecScan.payloadCarryingHierarchies(SourceScan.productionSources)
 
         assertTrue(
             carrying.isNotEmpty(),
@@ -258,169 +246,6 @@ class OverlayCodecRegistrationTest {
      * The comments are stripped before the text is read, so prose that names a
      * codec is documentation and not a registration.
      */
-    private fun registeredHierarchies(): Set<String> = codecsByHierarchy().keys
-
-    /**
-     * The codec each hierarchy is served by, by the name of the codec.
-     *
-     * The declaration says both: the object that implements the codec, and the
-     * hierarchy it serves. The name matters too — it is what the holder's call
-     * has to name for the codec to be in use.
-     */
-    private fun codecsByHierarchy(): Map<String, String> =
-        SourceScan.productionSources
-            .flatMap { source ->
-                CODEC_REGISTRATION.findAll(source.text).map { it.groupValues[2] to it.groupValues[1] }
-            }.toMap()
-
-    /**
-     * Every production call that creates a holder of [hierarchy].
-     *
-     * The call is found by the type argument it names, and the arguments are
-     * read to the matching parenthesis — so what is checked is what the call
-     * really passes, not what the line looks like.
-     */
-    private fun holderCalls(hierarchy: String): List<HolderCall> =
-        SourceScan.productionSources
-            .flatMap { source ->
-                HOLDER_CALL
-                    .findAll(source.text)
-                    .filter { it.groupValues[1] == hierarchy }
-                    .mapNotNull { match ->
-                        val close = SourceScan.closingParen(source.text, match.range.last)
-                        if (close < 0) return@mapNotNull null
-                        HolderCall(source.file.name, source.text.substring(match.range.last + 1, close))
-                    }
-            }.toList()
-
-    /** One production holder call: the file it is in, and its arguments. */
-    private data class HolderCall(val file: String, val arguments: String)
-
-    /**
-     * The hierarchies the app holds as overlays.
-     *
-     * A hierarchy is held when it is the type argument of the holder, and it is
-     * a hierarchy when the sources declare it sealed. The holder's own type
-     * parameter is not sealed, so it does not pass.
-     */
-    private fun overlayHierarchies(): Set<String> {
-        val sealed = mutableSetOf<String>()
-        val held = mutableSetOf<String>()
-
-        SourceScan.productionSources.forEach { source ->
-            sealed += SEALED_DECLARATION.findAll(source.text).map { it.groupValues[1] }
-            held += HELD_AS_OVERLAY.findAll(source.text).map { it.groupValues[1] }
-        }
-
-        return held intersect sealed
-    }
-
-    /**
-     * The overlay hierarchies whose variants carry a payload.
-     *
-     * A variant carries a payload when it is a class with fields. A `data object`
-     * has no fields, so the variant that comes back by the name of its class is
-     * the whole of it — and needs no codec.
-     */
-    private fun payloadCarryingHierarchies(): Set<String> =
-        overlayHierarchies()
-            .filterTo(mutableSetOf()) { hierarchy ->
-                declarations.any { declaration ->
-                    hierarchy in declaration.supertypes && declaration.carriesPayload
-                }
-            }
-
-    /**
-     * Every class declaration in the production sources, with the supertypes
-     * it declares and whether it carries a payload.
-     */
-    private val declarations: List<Declaration> by lazy {
-        SourceScan.productionSources.flatMap { source -> declarationsIn(source.text) }
-    }
-
-    /**
-     * The declarations of one source, read as text.
-     *
-     * A declaration is a class or an object at the start of a line, with its
-     * modifiers in front of it. The supertypes are what follows the colon; the
-     * payload is the primary constructor's parameter list, if there is one.
-     */
-    private fun declarationsIn(source: String): List<Declaration> =
-        DECLARATION
-            .findAll(source)
-            .mapNotNull { match ->
-                val name = match.groupValues[1]
-                var index = skipSpaces(source, match.range.last + 1)
-                var carriesPayload = false
-
-                if (index < source.length && source[index] == '(') {
-                    val close = SourceScan.closingParen(source, index)
-                    if (close < 0) return@mapNotNull null
-                    carriesPayload = source.substring(index + 1, close).isNotBlank()
-                    index = skipSpaces(source, close + 1)
-                }
-
-                if (index >= source.length || source[index] != ':') return@mapNotNull null
-
-                var end = index
-                while (end < source.length && source[end] != '{' && source[end] != '\n') end++
-
-                val supertypes =
-                    source
-                        .substring(index + 1, end)
-                        .split(',')
-                        .map {
-                            it
-                                .trim()
-                                .substringBefore('<')
-                                .substringBefore('(')
-                                .trim()
-                        }.filter { it.isNotEmpty() }
-                        .toSet()
-
-                Declaration(name, carriesPayload, supertypes)
-            }.toList()
-
-    /** The index of the next character that is not a space or a tab. */
-    private fun skipSpaces(
-        source: String,
-        index: Int,
-    ): Int {
-        var i = index
-        while (i < source.length && (source[i] == ' ' || source[i] == '\t')) i++
-        return i
-    }
-
-    /**
-     * One class declaration: its name, whether it carries a payload, and the
-     * supertypes it declares.
-     */
-    private data class Declaration(val name: String, val carriesPayload: Boolean, val supertypes: Set<String>)
-
-    private companion object {
-        /** A declaration that implements the codec interface for one hierarchy. */
-        val CODEC_REGISTRATION = Regex("""\b(?:object|class)\s+(\w+)\s*:\s*OverlayCodec<(\w+)>""")
-
-        /** A production call that creates a holder of a named hierarchy. */
-        val HOLDER_CALL = Regex("""\brememberOverlayState<(\w+)>\s*\(""")
-
-        /** A production call that creates a holder without naming its hierarchy. */
-        val UNNAMED_HOLDER_CALL = Regex("""\brememberOverlayState\s*\(""")
-
-        /** The end of the declaration of the holder factory, which is not a call. */
-        val FACTORY_DECLARATION = Regex("""fun\s+(?:<[^>]*>\s*)?$""")
-
-        /** A sealed hierarchy of overlay variants. */
-        val SEALED_DECLARATION =
-            Regex("""(?m)^[ \t]*(?:(?:public|private|internal|protected)\s+)*sealed\s+(?:class|interface)\s+(\w+)""")
-
-        /** A hierarchy held as an overlay: the type argument of the holder. */
-        val HELD_AS_OVERLAY = Regex("""\b(?:OverlayState|rememberOverlayState)<(\w+)>""")
-
-        /** A class or object declaration, with its modifiers in front of it. */
-        val DECLARATION =
-            Regex(
-                """(?m)^[ \t]*(?:(?:public|private|internal|protected|expect|actual|abstract|open|final|sealed|data|value|inline|external)\s+)*(?:class|object|interface)\s+(\w+)""",
-            )
-    }
+    private fun registeredHierarchies(): Set<String> =
+        OverlayCodecScan.codecsByHierarchy(SourceScan.productionSources).keys
 }

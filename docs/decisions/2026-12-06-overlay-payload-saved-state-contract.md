@@ -579,9 +579,14 @@ visibility change inside one module, and it is the only one this decision makes.
   searches into `SearchUiState.savedSearchesLoaded`, and a restored rename dialog
   that names a saved search which is gone closes itself. The branch is covered by a
   mounted screen test (`SearchStaleSavedSearchUiTest`), the backup one by
-  (`BackupStaleArchiveUiTest`). The saved-agenda branch has the codec test but no
-  mounted screen test yet — the screen is reached through the shell's navigation, so
-  mounting it is a flow test rather than a screen test.
+  (`BackupStaleArchiveUiTest`), the saved-agenda one by
+  (`SavedAgendaStaleDialogUiTest`): it mounts the real saved-agenda screen, opens the
+  delete dialog the way a person opens it, saves the state, rebuilds the composition
+  without the view, and checks that the dialog closes itself — and that it stays while
+  the view is there. The flag the screen waits for is raised by the production
+  collector, and a viewmodel test says so (`SearchViewModelSavedSearchesTest`): the
+  flag comes from the repository the screen reads, not from a state put together by
+  hand.
 - The holder tests prove the contract; a mounted screen test proves that a real screen
   wires its codec in — that is
   [#2264](https://github.com/gazon1/sing/issues/2264). It ships in this pull request:
@@ -601,7 +606,11 @@ visibility change inside one module, and it is the only one this decision makes.
   cannot go unchecked either. The gate reads the holder calls too: every
   production holder of a payload-bearing hierarchy has to pass that hierarchy's
   codec, so a codec that is written and never wired is a failing test rather
-  than a codec that quietly does nothing.
+  than a codec that quietly does nothing. The gate's own reading is proved by
+  fixtures (`OverlayCodecScanFixtureTest`): synthetic sources with a missing codec, a
+  wrong codec and a holder call without a hierarchy name each have to be found, and a
+  well-formed source has to be found by none of them — a gate that cries into the void
+  is not a gate.
 - The name-based restore keeps its own coverage, and the holder's own suite says so:
   a name this build does not know comes back as no sheet, and the holder does not
   throw while it says so (`OverlayStateRestorationTest`).
