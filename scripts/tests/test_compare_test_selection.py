@@ -93,6 +93,37 @@ class SplitTest(unittest.TestCase):
             'the conservative fallback',
         )
 
+    def test_a_production_file_the_selector_cannot_read_is_expected_to_widen(self):
+        """A Java file or a resource: the fallback widened the selection.
+
+        The old selector named the gates of the tree; the new one names those
+        and the tests of the module that owns the file. The widening is the
+        change this work was about, and it is in the safe direction.
+        """
+        difference = COMPARE.Difference(
+            'shared/src/commonMain/composeResources/values/strings.xml',
+            ('A',),
+            ('A', 'B'),
+        )
+        expected, unexpected = COMPARE.split([difference], SELECTOR)
+        self.assertEqual([d.path for d in expected], [difference.path])
+        self.assertEqual(unexpected, [])
+        self.assertEqual(
+            COMPARE.category(difference, SELECTOR),
+            'the fallback for a production file the selector cannot read',
+        )
+
+    def test_a_narrowing_on_a_production_file_is_unexpected(self):
+        """A selection that lost a class is not a planned difference."""
+        difference = COMPARE.Difference(
+            'shared/src/commonMain/composeResources/values/strings.xml',
+            ('A', 'B'),
+            ('A',),
+        )
+        expected, unexpected = COMPARE.split([difference], SELECTOR)
+        self.assertEqual(expected, [])
+        self.assertEqual([d.path for d in unexpected], [difference.path])
+
     def test_a_production_path_that_lost_its_selection_is_unexpected(self):
         difference = COMPARE.Difference(
             'shared/src/commonMain/kotlin/Foo.kt',

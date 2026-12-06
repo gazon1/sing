@@ -137,6 +137,16 @@ SCENARIOS: tuple[tuple[str, str], ...] = (
 #: and the manifest is beside it.
 MANIFEST_FILE = 'androidApp/src/main/AndroidManifest.xml'
 
+#: A Java file in a production root: production code that the Kotlin rules
+#: cannot read. The file itself does not exist in this repository — there is
+#: no Java in it — but the ROOT does, and the root is what the promise is
+#: about: a Java file added to it tomorrow has to select the same tests.
+JAVA_FILE = 'shared/src/jvmMain/java/com/singularity/todo/core/auth/oauth/SomeService.java'
+
+#: A resource in a production root — a real file of this repository, and one
+#: that changes what the application shows.
+RESOURCE_FILE = 'shared/src/commonMain/composeResources/values/strings.xml'
+
 #: A build file: the tree of the build files is its own tree, and the gates
 #: that read it are the ones that have to run.
 BUILD_FILE = 'shared/build.gradle.kts'
@@ -152,6 +162,22 @@ def expected_for(path: str, tests: list) -> set[str]:
     scope = impact._scope_from_tail(path.split('/src/', 1)[-1])
     scoped = {test.qualified_name for test in tests if scope and test.scope == scope}
     return tree_wide | scoped
+
+
+def expected_fallback_for(path: str, tests: list) -> set[str]:
+    """The tests a change in a production file the selector cannot read selects.
+
+    The rule of a production file that is not Kotlin: the tests of the module
+    that owns it and of the modules that compile against it, plus the gates
+    that read a whole tree.
+    """
+    module = impact.INVENTORY.module_of(path)
+    reach = impact._reach_of(module) if module else set()
+    return {
+        test.qualified_name
+        for test in tests
+        if test.module in reach or impact._is_tree_wide(test)
+    }
 
 
 class ProductionRootScenariosTest(unittest.TestCase):
@@ -216,6 +242,68 @@ class ProductionRootScenariosTest(unittest.TestCase):
         )
         self.assertEqual(selected, expected)
         self.assertTrue(expected, 'no gate reads the build files')
+
+    def test_a_production_file_the_selector_cannot_read_selects_the_module(self) -> None:
+        """A Java file and a resource select the tests of their module.
+
+        The Kotlin rules name the classes a file declares and the scope it
+        belongs to. Neither is available for a Java file or for a resource —
+        and the answer must not be "the gates of a tree": the test that knows
+        the class is the one that has to run, and a selection that leaves it
+        out is the false empty this whole work exists to kill.
+        """
+        for path in (JAVA_FILE, RESOURCE_FILE):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    impact._is_production(path),
+                    f'{path} is not production code of the repository — the '
+                    f'inventory does not carry its root',
+                )
+                selected, reasons = impact.map_tests([path], self.tests)
+                self.assertEqual(
+                    selected,
+                    sorted(expected_fallback_for(path, self.tests)),
+                    f'a change in {path} selects a different list of tests',
+                )
+                self.assertTrue(
+                    any('the conservative fallback' in reason for reason in reasons),
+                    f'the fallback is not reported: {reasons}',
+                )
+                # The selection is NOT the gates alone: the tests of the
+                # module that owns the file are in it as well.
+                module_tests = [
+                    test.qualified_name
+                    for test in self.tests
+                    if test.module == 'shared' and not impact._is_tree_wide(test)
+                ]
+                self.assertTrue(
+                    module_tests,
+                    'the repository has no ordinary test of the shared module',
+                )
+                self.assertTrue(
+                    set(module_tests) <= set(selected),
+                    f'a change in {path} leaves the tests of its own module out',
+                )
+
+    def test_a_production_file_the_selector_cannot_read_leaves_the_other_modules_out(self) -> None:
+        """The fallback is the reach of the module, and not the whole suite.
+
+        A change in `shared` reaches the modules that compile against it —
+        and not the library `shared` itself compiles against: a test of that
+        library cannot break because of a Java file of `shared`.
+        """
+        upstream = [
+            test.qualified_name
+            for test in self.tests
+            if test.module == 'mvi'
+        ]
+        self.assertTrue(upstream, 'the repository has no test of the mvi module')
+        selected, _ = impact.map_tests([JAVA_FILE], self.tests)
+        self.assertFalse(
+            set(upstream) & set(selected),
+            f'a change in {JAVA_FILE} selects the tests of a module it does '
+            f'reach: {sorted(set(upstream) & set(selected))}',
+        )
 
     def test_every_production_root_selects_at_least_one_test(self) -> None:
         """Every root of the inventory leads to a test, or to the fallback.

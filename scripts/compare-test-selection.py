@@ -17,11 +17,12 @@ the history. Both versions are asked the same question about the SAME test
 classes — the ones of this checkout — so the only thing that differs is the
 selector.
 
-A difference is EXPECTED when it is one of the two planned kinds — a build
-file, or a production path that selected nothing before and selects the
-gates now. Both are named as such, both are printed, and neither fails the
-run. A difference that is neither is a difference nobody planned for, and it
-fails.
+A difference is EXPECTED when it is one of the planned kinds — a build file, a
+production path that selected nothing before and selects the gates now, and a
+production file the selector cannot read (a Java file, a resource) whose
+selection the fallback widened. All of them are named as such, all of them
+are printed, and none of them fails the run. A difference that is none of
+them is a difference nobody planned for, and it fails.
 
 The run also states the verdict the whole change exists for: every
 production path of the repository selects AT LEAST one test class. A
@@ -146,9 +147,32 @@ def _is_newly_covered(difference, selector) -> bool:
 
 def _coverage_kind(path: str, selector) -> str:
     """Why the new selector selects this path."""
-    if not path.endswith('.kt') and selector._roots_for_path(path) is None:
+    if not path.endswith('.kt'):
+        # A production file that is not Kotlin is the fallback — the map
+        # cannot narrow it, whether the file is in a tree or not.
         return 'the conservative fallback'
     return 'a production root the inventory covers'
+
+
+def _is_widened_fallback(difference, selector) -> bool:
+    """A production file the selector cannot read, and the fallback widened.
+
+    The Kotlin rules name the classes a file declares and the scope it
+    belongs to. Neither is available for a Java file or for a resource, so
+    the selection falls back to the tests of the module that owns the file and
+    of the modules that compile against it. The old selector named fewer
+    classes — the gates of the tree — and the new one names those AND the
+    tests of the module.
+
+    A WIDENING on such a path is the planned difference: it is the direction
+    that is safe (a selection that leaves a test out is the false empty), and
+    it is the change this work was about. A narrowing is not planned, and it
+    stays a failure.
+    """
+    path = difference.path
+    if path.endswith('.kt') or not selector._is_production(path):
+        return False
+    return set(difference.before) <= set(difference.after)
 
 
 def category(difference, selector) -> str | None:
@@ -157,6 +181,8 @@ def category(difference, selector) -> str | None:
         return 'a build file'
     if _is_newly_covered(difference, selector):
         return _coverage_kind(difference.path, selector)
+    if _is_widened_fallback(difference, selector):
+        return 'the fallback for a production file the selector cannot read'
     return None
 
 

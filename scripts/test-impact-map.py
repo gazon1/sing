@@ -25,10 +25,13 @@ The answer is computed, not guessed:
   about the code it checks;
 * a change in the gates is not a change to the app, and the gate suite is what
   has to run;
-* a change in production code that no tree claims falls back to EVERY tree-wide
-  gate — an empty selection for production code is the failure this map refuses
-  to produce, because the change then looks harmless and the gate that would
-  have said otherwise never ran.
+* a change in production code the map cannot READ — a Java file, a resource —
+  falls back to the tests of the module that owns it and of the modules that
+  compile against it, plus every tree-wide gate. The Kotlin rules name the
+  classes a file declares and the scope it belongs to, and neither is
+  available for a file that is not Kotlin; an empty selection for production
+  code is the failure this map refuses to produce, because the change then
+  looks harmless and the test that would have said otherwise never ran.
 
 Everything the map says is a **candidate**, not a verdict. The map is narrow
 where it can be and wide where it must be: it never claims that a test outside
@@ -76,6 +79,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import pathlib
 import re
 import subprocess
@@ -275,6 +279,31 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
     'commonMain': INVENTORY.tree_roots('commonMain'),
     **STATIC_TREE_PATHS,
 }
+
+
+def _load_reach() -> dict[str, list[str]]:
+    """The reach of a change in a module — read from the module graph.
+
+    The graph lives in `scripts/changed-modules.py`, and it is READ here and
+    not written again: the local verdict, the pre-push gate and the compile
+    gate all read that one copy, and a second copy of it is a second opinion
+    about what a change reaches — and the two can disagree.
+
+    A graph that cannot be read is an EMPTY reach, and an empty reach is not
+    a narrow one: the fallback then selects every test, which is the safe
+    direction of the mistake.
+    """
+    path = pathlib.Path(__file__).resolve().parent / 'changed-modules.py'
+    spec = importlib.util.spec_from_file_location('changed_modules', path)
+    if spec is None or spec.loader is None:
+        return {}
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return dict(module.DOWNSTREAM)
+
+
+#: What a change in a module can break — the modules that compile against it.
+REACH: dict[str, list[str]] = _load_reach()
 
 #: The build files the build declares — the root build script, the settings
 #: script, and the build script of every module.
@@ -806,6 +835,62 @@ def _test_source_of(path: str) -> str | None:
     return None
 
 
+def _reach_of(module: str) -> set[str] | None:
+    """The modules a change in this module can break, or None when unknown.
+
+    None means "nobody can say": the module graph does not name the module,
+    so the modules that compile against it are unknown — and a selection that
+    leaves a test out is worse than a wide one.
+    """
+    reach = REACH.get(module.lstrip(':'))
+    return set(reach) if reach else None
+
+
+def _select_production_fallback(
+    path: str,
+    tests: list[TestClass],
+    tree_wide: list[TestClass],
+    selected: dict[str, str],
+) -> str:
+    """Production code the selector cannot narrow — the conservative fallback.
+
+    A Java file, a resource, a properties file: production code that the
+    Kotlin rules cannot read. The map does not parse it to find the classes it
+    declares, so it cannot say which test mentions it — and a selection that
+    leaves a test out is the failure this map refuses to produce: the change
+    looks harmless, the suite is green, and the test that would have said
+    otherwise never ran.
+
+    The fallback is therefore wide: the tests of the module that owns the file
+    and of the modules that compile against it (the reach the module graph
+    declares), plus every tree-wide gate. When the reach is unknown, the
+    answer is EVERY test — the whole population, and not the gates that happen
+    to read a tree: a gate reads a tree, and a Java file is not a tree.
+    """
+    module = INVENTORY.module_of(path)
+    reach = _reach_of(module) if module else None
+    if reach is None:
+        reason = (
+            f'{path} — production code the selector cannot narrow — the '
+            f'conservative fallback: every test, because the reach of '
+            f'{module or "the module"} is unknown'
+        )
+        for test in tests:
+            selected.setdefault(test.qualified_name, reason)
+    else:
+        reason = (
+            f'{path} — production code the selector cannot narrow — the '
+            f'conservative fallback: the tests of {module} and of the modules '
+            f'it reaches'
+        )
+        for test in tests:
+            if test.module in reach:
+                selected.setdefault(test.qualified_name, reason)
+    for test in tree_wide:
+        selected.setdefault(test.qualified_name, reason)
+    return reason
+
+
 def _relative(path: pathlib.Path) -> str:
     """The path of a file relative to the repository root.
 
@@ -854,34 +939,29 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
 
         if not path.endswith('.kt'):
             # A file outside the Kotlin rules: a flow, a skill, a document, a
-            # migration. The gates that read it are the gates whose tree it is
-            # in, and no others — a change to a Maestro flow cannot break a gate
-            # that reads `commonMain` and never opens the flows.
+            # migration, a Java file, a resource.
+            #
+            # PRODUCTION CODE THE SELECTOR CANNOT READ is the case that needs
+            # a decision: the Kotlin rules name the classes a file declares and
+            # the scope it belongs to, and neither is available for a `.java`
+            # or a `.xml`. The map does not parse Java to find the classes it
+            # declares — so the honest answer is the WIDEST one the map can
+            # give for production code: the tests of the module that owns the
+            # file and of the modules that compile against it, plus every
+            # tree-wide gate.
+            if _is_production(path):
+                reasons.append(
+                    _select_production_fallback(path, tests, tree_wide, selected)
+                )
+                continue
+            # A file that is NOT production code: the gates that read it are
+            # the gates whose tree it is in, and no others — a change to a
+            # Maestro flow cannot break a gate that reads `commonMain` and
+            # never opens the flows.
             roots = _roots_for_path(path)
             if roots is None:
-                if not _is_production(path):
-                    reasons.append(f'{path} — no test class claims it')
-                    continue
-                # PRODUCTION CODE THAT NO TREE CLAIMS — the conservative
-                # fallback. The file is production code of the repository (the
-                # inventory says so), and no tree of the map reads it: the
-                # desktop resources, for example, live in a source set the
-                # inventory covers and in no tree at all.
-                #
-                # An empty selection for production code is the failure this
-                # map refuses to produce: the change looks harmless, the
-                # suite is green, and the gate that would have said otherwise
-                # never ran. So the fallback is the WIDEST selection the map
-                # knows for production code — every tree-wide gate — and the
-                # report says that it is a fallback, so a reader can see that
-                # the tree table does not cover this root.
-                for test in tree_wide:
-                    selected.setdefault(
-                        test.qualified_name,
-                        f'{path} — production code no tree claims — the conservative fallback',
-                    )
                 reasons.append(
-                    f'{path} — production code that no tree claims — the conservative fallback',
+                    f'{path} — no test class claims it',
                 )
                 continue
             for test in tree_wide:

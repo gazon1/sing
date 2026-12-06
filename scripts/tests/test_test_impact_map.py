@@ -981,6 +981,179 @@ class AffectedTestCategoriesTest(unittest.TestCase):
                 )
 
 
+class ProductionFallbackTest(unittest.TestCase):
+    """Production code the selector cannot read — the conservative fallback.
+
+    A Java file, a resource, a properties file: production code that the
+    Kotlin rules cannot narrow. The map does not parse Java to find the
+    classes it declares, so the selection falls back to the tests of the
+    module that owns the file and of the modules that compile against it.
+
+    The failure this refuses: a change in a Java file selects the gates of a
+    tree and NOTHING else — and the report says the change breaks no test,
+    while the test that knows the class never ran.
+    """
+
+    #: A Java file in a production root of the KMP library.
+    JAVA_FILE = (
+        'shared/src/jvmMain/java/com/singularity/todo/core/auth/oauth/SomeService.java'
+    )
+
+    #: A resource in a production root — the strings of the shared module.
+    RESOURCE_FILE = 'shared/src/commonMain/composeResources/values/strings.xml'
+
+    #: A Kotlin file in the same root: the precise strategy still applies.
+    KOTLIN_FILE = (
+        'shared/src/jvmMain/kotlin/com/singularity/todo/core/auth/oauth/JvmOAuthBrowser.kt'
+    )
+
+    #: A file that is not production code at all.
+    DOCUMENT = 'docs/decisions/2026-12-07-something.md'
+
+    #: A file that is not production code and that a tree of the map reads —
+    #: a flow of the maestro suite.
+    FLOW = 'Maestro/flows/tasks/create-task.yaml'
+
+    def setUp(self):
+        self.tests = [
+            test_class(
+                'com.singularity.todo.feature.tasks.TaskTest',
+                'feature.tasks',
+                module='shared',
+            ),
+            test_class(
+                'com.singularity.todo.feature.agenda.AgendaTest',
+                'feature.agenda',
+                module='shared',
+            ),
+            test_class(
+                'com.singularity.todo.arch.TreeWideGateTest',
+                '',
+                body=(
+                    'class TreeWideGateTest {'
+                    ' private fun files(): List<File> = commonMain.walkTopDown()'
+                    ' }'
+                ),
+                module='shared',
+            ),
+            test_class(
+                'com.singularity.todo.desktop.DesktopTest',
+                'desktop',
+                module='desktopApp',
+                task=':desktopApp:test',
+            ),
+            test_class(
+                'com.singularity.todo.core.ui.EventBusTest',
+                'core.ui',
+                module='mvi',
+                task=':mvi:jvmTest',
+            ),
+        ]
+
+    def _fallback_expected(self, path: str) -> list[str]:
+        """The rule, applied to the test classes of this test.
+
+        The tests of the module that owns the file and of the modules that
+        compile against it, plus the gates that read a whole tree.
+        """
+        module = impact.INVENTORY.module_of(path)
+        reach = impact._reach_of(module) if module else set()
+        return sorted(
+            test.qualified_name
+            for test in self.tests
+            if test.module in reach or impact._is_tree_wide(test)
+        )
+
+    def _gates(self) -> list[str]:
+        """The gates that read a whole tree — the narrowest selection there is."""
+        return sorted(
+            test.qualified_name
+            for test in self.tests
+            if impact._is_tree_wide(test)
+        )
+
+    def test_a_java_file_selects_the_tests_of_the_module_and_not_only_the_gates(self):
+        """A Java file is production code, and the map reads it as such."""
+        selected, reasons = impact.map_tests([self.JAVA_FILE], self.tests)
+        self.assertEqual(selected, self._fallback_expected(self.JAVA_FILE))
+        self.assertIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'the test of the module that owns the Java file has to run',
+        )
+        self.assertNotEqual(selected, self._gates(), 'the selection is the gates and nothing else')
+        self.assertTrue(
+            any('the conservative fallback' in reason for reason in reasons),
+            f'the fallback is not reported: {reasons}',
+        )
+
+    def test_a_module_the_change_does_not_reach_is_left_out(self):
+        """The fallback is the reach of the module, and not the whole suite."""
+        selected, _ = impact.map_tests([self.JAVA_FILE], self.tests)
+        self.assertNotIn(
+            'com.singularity.todo.core.ui.EventBusTest',
+            selected,
+            'a module that does not compile against the changed one is left out',
+        )
+
+    def test_a_resource_in_a_production_root_selects_the_tests_of_the_module(self):
+        """A resource is production code too, and it can change the behaviour."""
+        selected, reasons = impact.map_tests([self.RESOURCE_FILE], self.tests)
+        self.assertEqual(selected, self._fallback_expected(self.RESOURCE_FILE))
+        self.assertIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'the test of the module that owns the resource has to run',
+        )
+        self.assertTrue(
+            any('the conservative fallback' in reason for reason in reasons),
+            f'the fallback is not reported: {reasons}',
+        )
+
+    def test_a_kotlin_file_keeps_the_precise_strategy(self):
+        """The Kotlin rules still say WHICH tests of the module can break."""
+        selected, _ = impact.map_tests([self.KOTLIN_FILE], self.tests)
+        self.assertEqual(selected, self._gates())
+        self.assertNotIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'a Kotlin file is not widened to the whole module',
+        )
+
+    def test_a_file_outside_the_production_roots_selects_no_extra_test(self):
+        """The fallback is for production code and for nothing else."""
+        selected, reasons = impact.map_tests([self.DOCUMENT], self.tests)
+        self.assertEqual(selected, [])
+        self.assertTrue(any('gates' in reason for reason in reasons))
+
+        selected, reasons = impact.map_tests([self.FLOW], self.tests)
+        self.assertEqual(
+            selected,
+            self._gates(),
+            'a flow selects the gates that read a tree and nothing else',
+        )
+        self.assertNotIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'a file outside the production roots does not select the tests of a module',
+        )
+
+    def test_a_module_the_graph_does_not_name_selects_every_test(self):
+        """An unknown reach is not a narrow one: the answer is everything."""
+        old = impact.REACH
+        impact.REACH = {}
+        try:
+            selected, reasons = impact.map_tests([self.JAVA_FILE], self.tests)
+        finally:
+            impact.REACH = old
+        self.assertEqual(
+            selected,
+            sorted(test.qualified_name for test in self.tests),
+            'a module nobody can name a reach for selects the whole population',
+        )
+        self.assertTrue(any('every test' in reason for reason in reasons))
+
+
 class BuildFileTest(unittest.TestCase):
     """A build file is a build file at any depth.
 

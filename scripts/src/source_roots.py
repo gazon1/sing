@@ -138,6 +138,26 @@ class Inventory:
         """
         return tuple(sorted(root.path + '/' for root in self.roots))
 
+    def module_of(self, path: str) -> str | None:
+        """The module a production path belongs to, or None when it belongs to none.
+
+        The longest root wins: a root of a source set is the directory the
+        build compiles, and a root of another source set can sit inside it.
+
+        The selector needs this to answer for a production file it cannot
+        narrow — a Java file, a resource: the tests of the module that owns
+        it are the ones that know its rules, and the inventory is what says
+        which module owns it.
+        """
+        owners = [
+            root
+            for root in self.roots
+            if path.startswith(root.path + '/')
+        ]
+        if not owners:
+            return None
+        return max(owners, key=lambda root: len(root.path)).module
+
 
 class InventoryError(Exception):
     """The inventory cannot be read — with EVERY problem it has, not the first.
