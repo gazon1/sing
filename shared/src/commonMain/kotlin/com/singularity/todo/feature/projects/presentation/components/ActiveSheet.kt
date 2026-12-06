@@ -62,7 +62,17 @@ internal object ActiveSheetCodec : OverlayCodec<ActiveSheet> {
                 )
             }
 
-            else -> {
+            ActiveSheet.PickColor,
+            ActiveSheet.PickIcon,
+            ActiveSheet.ConfirmDelete,
+            ActiveSheet.ConfirmArchive,
+            ActiveSheet.ConfirmClose,
+            ActiveSheet.PickReminder,
+            ActiveSheet.AddAttachment,
+            ActiveSheet.PickDueDate,
+            ActiveSheet.ShowChildren,
+            ActiveSheet.PickInheritedTagGroups,
+            -> {
                 OverlayEncoding.ClassName
             }
         }
@@ -85,4 +95,4 @@ internal object ActiveSheetCodec : OverlayCodec<ActiveSheet> {
 }
 
 @Serializable
-private data class PickParentPayload(val current: String?)
+private data class PickParentPayload(val current: String? = null)

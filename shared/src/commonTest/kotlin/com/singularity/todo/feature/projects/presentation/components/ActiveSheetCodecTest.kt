@@ -10,7 +10,6 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 /**
  * The parent picker saves the project it was opened from — the one project it
@@ -35,9 +34,11 @@ class ActiveSheetCodecTest {
     }
 
     @Test
-    fun `a pick-parent without a project comes back as no sheet`() {
+    fun `a pick-parent without a project comes back with no project`() {
+        // The project is what the picker must not offer, and it is optional:
+        // a payload that does not carry it says "no project", not "no sheet".
         val entry = entryFor("projects/pick-parent", buildJsonObject { put("name", "project-1") })
 
-        assertNull(restoreEntry(saver, entry))
+        assertEquals(ActiveSheet.PickParent(null), restoreEntry(saver, entry))
     }
 }

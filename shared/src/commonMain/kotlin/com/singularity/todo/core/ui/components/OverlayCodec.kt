@@ -36,6 +36,13 @@ interface OverlayCodec<S : Any> {
      * variant that carries none is saved by the name of its class, the way it
      * has always been saved ([OverlayEncoding.ClassName]).
      *
+     * [OverlayEncoding.ClassName] is the answer for a variant that carries
+     * nothing — a `data object`. A variant that carries a payload is saved as
+     * [OverlayEncoding.Payload]: a class name says which variant it was, not
+     * what it was carrying, and a payload-bearing variant saved by class name
+     * comes back as no sheet at all, because a class with no empty constructor
+     * cannot be rebuilt from its name.
+     *
      * The answer is a type rather than a nullable variant on purpose. A
      * `null` could have meant either of the two — a variant with no payload,
      * or a variant the developer forgot to encode — and the two were told
@@ -109,11 +116,11 @@ internal const val OVERLAY_FORMAT_VERSION = 1
  * units) — the unit the entry is counted in, because the entry travels as a
  * string.
  *
- * This is the holder's own bound, not a promise about the platform. The
- * platform hands the saved state over in a transaction that has a size limit
- * of its own, and this constant does not measure it: a build that stays under
- * this bound is well inside what the platform carries, and a build that goes
- * over it loses the overlay rather than the save.
+ * This is the holder's own bound, and nothing more. The platform hands the
+ * saved state over in a transaction that has a size limit of its own, and this
+ * constant does not measure it: staying under this bound is no promise that
+ * the whole transaction fits, and a build that goes over it loses the overlay
+ * rather than the save.
  *
  * A payload is an id, a name or a query — a few hundred characters — so a few
  * thousand are generous, and the bound is here for the payload nobody thought

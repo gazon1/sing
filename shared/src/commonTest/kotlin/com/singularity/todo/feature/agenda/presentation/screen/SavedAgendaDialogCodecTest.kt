@@ -35,10 +35,15 @@ class SavedAgendaDialogCodecTest {
     }
 
     @Test
-    fun `a delete without a name comes back as no sheet`() {
+    fun `a delete without a name comes back with no name`() {
+        // The name is optional: a payload that does not carry it says "this
+        // view", and the view's id is what the dialog acts on.
         val entry = entryFor("agenda/delete", buildJsonObject { put("viewId", "view-1") })
 
-        assertNull(restoreEntry(saver, entry))
+        assertEquals(
+            SavedAgendaDialog.Delete(SavedAgendaViewId("view-1"), null),
+            restoreEntry(saver, entry),
+        )
     }
 
     @Test

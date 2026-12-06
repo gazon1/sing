@@ -47,7 +47,9 @@ internal object NoteEditorSheetCodec : OverlayCodec<NoteEditorSheet> {
                 )
             }
 
-            else -> {
+            NoteEditorSheet.External,
+            NoteEditorSheet.AiAction,
+            -> {
                 OverlayEncoding.ClassName
             }
         }

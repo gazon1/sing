@@ -113,6 +113,16 @@ A variant that carries no payload — a `data object` — is still saved by the 
 its class, and comes back the way it always has. The two paths are told apart by the
 marker, so the behaviour of every existing singleton is unchanged.
 
+The rule is strict, and it is strict in one direction only: **the name of a class is the
+encoding of a variant that carries nothing, and it is not an encoding for a variant
+that carries something.** A payload-bearing variant saved by the name of its class does
+not come back at all — the restore looks for the singleton instance of that class, and
+a `data class` has none, so the entry restores nothing at all. That is not a degraded
+restore; it is a silent loss, and it is the reason a codec with a payload-bearing
+variant may not answer with `OverlayEncoding.ClassName`. The test that covers every
+variant says so: a variant that carries a payload does not come back by the name of its
+class, and a variant that carries nothing does.
+
 ### The per-variant contract
 
 | Hierarchy | Variant | Variant id | Saved payload | Comes back as |
@@ -217,45 +227,89 @@ hierarchy rather than a registry.
 | a variant id no codec knows | no sheet |
 | an envelope version this build does not know | no sheet |
 | a malformed entry | no sheet |
-| a payload with a required field missing | no sheet |
+| a payload with a **required** field missing | no sheet |
+| a payload with an **optional** field missing | the variant, with that field empty |
 | an entry that belongs to another hierarchy (an id of another hierarchy) | no sheet |
 | a payload whose saved entry is longer than the limit | no sheet — the entry is not written at all |
 | an entity that no longer exists | no sheet — the screen closes the dialog |
+| an entity that is not loaded yet | the overlay waits |
 | no sheet open | no sheet |
 
-A field that may be null — `current`, `viewName`, `updatedAtEpochMillis`, `sizeBytes` —
-is still a field the payload has to have: an absent field is a payload of another shape, and
-reading it as null would restore a variant the person never opened.
+A field is **required** when the variant cannot exist without it: the id of the tag to
+rename, the id of the backup to push, the id of the view to copy. A field is
+**optional** when the variant is meaningful without it: the name of the view to delete,
+the parent a picker starts from, the size and the timestamp of a bucket listing entry.
+
+A required field that is missing is a payload of another shape, and the overlay does
+not come back. An optional field that is missing is read as empty — which is why every
+optional field of a payload DTO carries a default: `PickParentPayload.current = null`,
+`SavedAgendaDeletePayload.viewName = null`, `CloudRestorePayload.updatedAtEpochMillis = null`,
+`CloudRestorePayload.sizeBytes = null`.
+
+The rule has a price, and the price is the point: an optional field may be **added** to
+a payload without a new variant id, because the older build's payload still decodes — it
+decodes with the new field empty. A required field may not be added without a new
+variant id, because the older build's payload would decode into a variant the person
+never chose.
 
 None of these throw: the holder reads the envelope inside `runCatching`, and a codec
 that throws is caught the same way. A dialog with an empty payload is never shown.
 
 ### An unresolved entity
 
-`TagDialog.Rename` is the one variant that carries a domain entity. The restore may
-not read anything, so the saved state holds the tag's id and comes back as
-`TagDialog.RenamePending(tagId)`. The screen resolves it from the list it has
-already loaded:
+A payload that names an entity — a tag, a backup, a saved agenda view — is a
+reference, and a reference goes stale: the row is deleted while the dialog is open, or
+before the screen reads it back. Three kinds of payload answer that differently.
 
-- the tag is in the list → the rename dialog opens, pre-filled with the tag's name and
-  colour;
-- the list is loaded and the tag is not in it → the overlay is closed: the person
-  deleted the tag, and a rename dialog with nothing in it is worse than no dialog;
+| What the payload carries | Kind | What the screen does when the entity is gone |
+|---|---|---|
+| the four fields of a bucket listing entry | snapshot | restores it as it was — the dialog is about that listing, not about a row that may vanish |
+| an id that names a row of the list the screen has loaded | entity reference | closes the overlay: the person deleted the row, and a dialog about a row that is not there is worse than no dialog |
+| an id that names a context of the screen | context reference | restores the overlay without that context — the picker opens on the parent it had, and nothing is preselected |
+
+The restore may not read anything, so a reference is saved as its id and the screen
+resolves it after the composition is back. `TagDialog.Rename` comes back as
+`TagDialog.RenamePending(tagId)`, and the tags screen resolves it from the list it
+has already loaded.
+
+A screen that resolves a reference has to tell **loaded** from **empty**, because the
+two answer the question differently:
+
+- the row is in the list → the dialog opens;
+- the list is loaded and the row is not in it → the overlay is closed;
 - the list is still loading, or the load failed → the overlay waits. A failed load is
-  not an empty list: an empty list is an answer, and a rename closed on it is a rename
+  not an empty list: an empty list is an answer, and a dialog closed on it is a dialog
   that never comes back.
+
+That is why the screens that own a reference carry a loaded flag and not only a list:
+`BackupUiState.backupsLoaded` says "the list has been read", `SavedAgendaListState.Loaded`
+says the same for the saved agenda views, and the tags screen has `loadedTags` for the
+same reason. A screen that cannot tell "not loaded yet" from "empty" — the search
+dialog has no loaded flag — restores its overlay and lets the action itself handle the
+stale id safely.
 
 ### The picker's query
 
-`NoteEditorSheet.InternalPicker` carries the query the person typed. That query lives
-in the sheet's own field while the sheet is open — the field is the only place that can
-hold it while the person types — and the screen keeps a copy in the overlay holder.
-The sheet that comes back is seeded with that copy.
+`NoteEditorSheet.InternalPicker` carries the query the person typed. While the sheet is
+open, the text lives in the sheet's own field — it is the only place that can hold it
+while the person types — and every change is written back into the overlay, so the
+payload never lags behind the field. The sheet that comes back is seeded with the
+payload's value.
 
-The copy is not a second owner. The field stays *local*: the seed is applied once, when
-the sheet is composed, and nothing writes the text while the sheet is open, so the
-field never has to take a value back. That is the condition the text-field contract
-sets for a seeded local field — the sheet is composed fresh each time it opens.
+There are therefore two places that hold the same string, and they are not two owners of
+one value: the field is the live one while the sheet is open, and the payload is the
+one the contract relies on. The payload is what the overlay's own entry carries, and
+the overlay's entry is saved by the holder on every configuration change — so the
+query comes back even when the field's own saveable state does not (the sheet is
+composed in its own window, and the field's entry is the field's business, not the
+holder's).
+
+The field stays a *seeded local field*: the seed is applied once, when the sheet is
+composed, and the field never has to take a value back. That is the condition the
+text-field contract sets for a seeded local field — the sheet is composed fresh each
+time it opens. Making the payload read the live field instead would break that
+classification, because a field whose value is passed in from the outside is no longer
+a field the file owns.
 
 ## Rationale
 
@@ -330,6 +384,23 @@ loses the fact that the person was renaming something. The pending variant says
 exactly what is known — *this tag* — and lets the screen, which does have the list,
 decide.
 
+### Why the coverage is checked by an inventory, and not by a scan
+
+The contract says that a variant that is added does not compile until its codec says how
+it is saved. That is a property of the code, so the check is a property of the code
+too: every codec encodes its variants in an exhaustive `when` — there is no `else` —
+and the test enumerates the variants of every hierarchy from the hierarchy itself and
+compares that list with the variants the codecs actually handle. A variant that is
+added and not described is a failing test, not a silent gap.
+
+The earlier check scanned the source text of the codec files with a regular expression.
+It said nothing about the variants that were not in the file, and it broke when the
+codecs moved. The inventory is built from the sealed hierarchies themselves, so it
+cannot fall behind them — and it checks the parts a scan cannot: that a variant that
+carries nothing comes back by the name of its class, that a variant that carries a
+payload does not, that a payload with a missing required field comes back as no sheet,
+and that a payload with a missing optional field comes back with that field empty.
+
 ### Why a payload carries no secret
 
 A saved entry is not a private notebook: it goes into the platform's
@@ -344,6 +415,27 @@ So the payload carries the description and never the secret — and the two are 
 separated by a convention but by the state of the field: a secret field is
 remembered with a plain `remember`, so there is nothing for a codec to encode even
 if it wanted to.
+
+### Why the device test brings its own host activity
+
+The device test has to prove one thing the desktop tests cannot: that the saved entry
+survives the trip through the platform's own bundle. That trip is a recreation of the
+activity — the platform destroys it, writes the saved state, and hands it to the next
+instance.
+
+The host activity that the test harness launches does not create its composition in
+`onCreate`: the test sets the screen afterwards, on an activity that is already
+created. The composition then lives under a different parent than it would in the
+production activity, and the platform's saveable-state registry is keyed by that
+parent — so the saved state reaches the next instance under a key the next
+composition never asks for. The state survives the trip and is never read, and the
+test would prove nothing about the contract while looking as if it proved
+something.
+
+So the device test launches a host of its own (`OverlayTestHostActivity`, in the debug
+source set) that creates its composition in `onCreate`, the way the production
+activity does. The key is then the same on both sides of the recreation, and the test
+measures the contract rather than the harness.
 
 ### Why the codec is per hierarchy, and not a registry
 
@@ -378,12 +470,50 @@ visibility change inside one module, and it is the only one this decision makes.
   remembered with a plain `remember`: the password is not written into the
   saved-instance-state bundle, so it is not kept on disk either. The dialog comes
   back and asks for the password again.
+- Every optional field of a payload DTO has a default, so an optional field may be
+  added to a payload without a new variant id, and a required field may not be added
+  without one.
+- A payload that names a row of a loaded list is resolved by the screen that owns the
+  list, and the screen closes the overlay when the row is gone — but only after the
+  list has been read: an unread list is not an empty list, so the overlay waits.
+  `BackupUiState.backupsLoaded` and `SavedAgendaListState.Loaded` are what say
+  "the list has been read".
 - The holder tests prove the contract; a mounted screen test proves that a real screen
   wires its codec in — that is
   [#2264](https://github.com/gazon1/sing/issues/2264). It ships in this pull request:
   `TagsOverlayRestorationUiTest` mounts the real tags screen, opens the rename
   dialog the way a person opens it, saves the state, rebuilds the composition, and
   checks that the dialog comes back with the tag that was pressed.
+- The coverage of the contract is proved by an inventory that is built from the sealed
+  hierarchies themselves, so a variant that is added and not described is a failing
+  test. The earlier scan of the codec sources is gone.
+- On the device, `TagsOverlaySavedStateTest` destroys and recreates the activity the
+  way the platform does it, and checks that the dialog comes back with the tag that
+  was pressed — the trip through the platform's own saved-instance-state bundle is the
+  thing only a device can prove. It runs in a host activity of its own
+  (`OverlayTestHostActivity`), because the harness' host does not create its
+  composition in `onCreate` and would key the platform's saveable-state registry
+  differently on the two sides of the recreation — see
+  [Why the device test brings its own host activity](#why-the-device-test-brings-its-own-host-activity).
+
+## Out of scope
+
+Three things were raised while this contract was reviewed, and are deliberately not
+part of it:
+
+- **The names of the holder's API.** The holder calls its overlay `sheet` and closes
+  it with `dismissSheet()`, and this decision does not rename them. The names were
+  fixed by
+  [the consolidation decision](2026-12-05-overlay-state-and-dialog-state-are-one-holder.md),
+  and a rename would touch every screen that owns an overlay for no gain in behaviour.
+- **Where a codec and its payload live.** The codec of a hierarchy sits in the file of
+  that hierarchy, next to the variants it describes, and so do the payload DTOs. Moving
+  them into files of their own would be a large mechanical diff that changes no
+  behaviour and makes the codec and the variant it describes harder to read together.
+- **The picker's query.** The query is carried by the payload, and the field that
+  holds it is a seeded local field — see
+  [The picker's query](#the-pickers-query). The two are not two owners of one value,
+  and the field is not made to read the payload while the sheet is open.
 
 ## Links
 

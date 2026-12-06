@@ -57,6 +57,7 @@ import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.OverlayCodec
 import com.singularity.todo.core.ui.components.OverlayEncoding
+import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.TopAppBar
@@ -402,6 +403,8 @@ fun BackupScreen(
         }
     }
 
+    CloseWhenTheArchiveIsGone(overlay = overlay, state = state)
+
     when (val dialog = overlay.sheet) {
         is BackupDialog.Push -> {
             BackupPasswordDialog(
@@ -543,6 +546,29 @@ fun BackupListItem(
             },
             onDismiss = { showDeleteConfirm = false },
         )
+    }
+}
+
+/**
+ * Closes a push dialog that names an archive that is gone.
+ *
+ * The person would be asked to seal an archive that is not there. A list that
+ * has not been read yet is not an answer, so the dialog waits for it rather
+ * than closing on a list nobody has looked at.
+ */
+@Composable
+private fun CloseWhenTheArchiveIsGone(
+    overlay: OverlayState<BackupDialog>,
+    state: BackupUiState,
+) {
+    val pushDialog = overlay.sheet as? BackupDialog.Push
+    LaunchedEffect(pushDialog, state.backupsLoaded, state.backups) {
+        if (pushDialog != null &&
+            state.backupsLoaded &&
+            state.backups.none { it.id == pushDialog.backupId }
+        ) {
+            overlay.dismissSheet()
+        }
     }
 }
 
@@ -749,8 +775,8 @@ private data class BackupPushPayload(val backupId: String)
 private data class CloudRestorePayload(
     val ref: String,
     val name: String,
-    val updatedAtEpochMillis: Long?,
-    val sizeBytes: Long?,
+    val updatedAtEpochMillis: Long? = null,
+    val sizeBytes: Long? = null,
 )
 
 private fun formatDate(epochMillis: Long): String = formatBackupDate(epochMillis, TimeZone.currentSystemDefault())

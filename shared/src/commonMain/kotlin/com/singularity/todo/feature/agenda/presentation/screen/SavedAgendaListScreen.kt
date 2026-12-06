@@ -22,6 +22,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -157,6 +158,7 @@ fun SavedAgendaListScreen(modifier: Modifier = Modifier) {
     DialogsOverlay(
         overlay = overlay,
         viewModel = viewModel,
+        state = state,
     )
 }
 
@@ -166,7 +168,29 @@ fun SavedAgendaListScreen(modifier: Modifier = Modifier) {
 private fun DialogsOverlay(
     overlay: OverlayState<SavedAgendaDialog>,
     viewModel: SavedAgendaListViewModel,
+    state: SavedAgendaListState,
 ) {
+    // A restored dialog names a view that may be gone — deleted on another
+    // device while this one was away. A list that has not been read yet is not
+    // an answer, so the dialog waits for it; a list that has been read and does
+    // not carry the view is an answer, and the dialog closes itself rather than
+    // ask a person to delete something that is not there.
+    val pendingViewId =
+        when (val sheet = overlay.sheet) {
+            is SavedAgendaDialog.Copy -> sheet.viewId
+            is SavedAgendaDialog.Delete -> sheet.viewId
+            else -> null
+        }
+    val loadedViews = (state as? SavedAgendaListState.Loaded)?.views
+    LaunchedEffect(pendingViewId, loadedViews) {
+        if (pendingViewId != null &&
+            loadedViews != null &&
+            loadedViews.none { it.id == pendingViewId }
+        ) {
+            overlay.dismissSheet()
+        }
+    }
+
     when (val dialog = overlay.sheet) {
         is SavedAgendaDialog.Copy -> {
             ProfilePickerSheetHost(
@@ -269,7 +293,7 @@ internal object SavedAgendaDialogCodec : OverlayCodec<SavedAgendaDialog> {
 private data class SavedAgendaCopyPayload(val viewId: String)
 
 @Serializable
-private data class SavedAgendaDeletePayload(val viewId: String, val viewName: String?)
+private data class SavedAgendaDeletePayload(val viewId: String, val viewName: String? = null)
 
 private fun viewNameFor(
     state: SavedAgendaListState,

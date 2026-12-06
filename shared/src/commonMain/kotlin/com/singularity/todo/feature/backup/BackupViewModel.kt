@@ -23,6 +23,14 @@ import kotlin.time.Clock
 data class BackupUiState(
     val isWorking: Boolean = false,
     val backups: List<BackupMetadata> = emptyList(),
+    /**
+     * Whether the local archives have been read at least once.
+     *
+     * Empty means "not looked yet", not "there are none": the two are different
+     * answers, and a restored dialog that names an archive it cannot find may
+     * only close itself on the second one.
+     */
+    val backupsLoaded: Boolean = false,
     val lastBackup: BackupSummary? = null,
     /**
      * The archives that live in the cloud, once they have been asked for.
@@ -83,7 +91,9 @@ class BackupViewModel(
         // No addCloseable(scope): MviViewModel's initializer already registers it.
         scope.launch {
             repository.observeAll().collect { backups ->
-                updateState { it.copy(backups = backups) }
+                // The first emission is the answer: before it, the list is not
+                // "empty", it is "not read yet".
+                updateState { it.copy(backups = backups, backupsLoaded = true) }
             }
         }
         scope.launch {
