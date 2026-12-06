@@ -219,6 +219,29 @@ fun BackupScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            // What the archive carries, and what it does not.
+            //
+            // Two kinds of rows stay out of it — the pending AI suggestions and
+            // the staged calendar imports — and both are things the user can
+            // see in the app. The archive has to say so where the archive is
+            // made, not only in a document nobody reads.
+            //
+            // The list of what it carries is not exhaustive: the archive holds
+            // the account's content, and the inventory in
+            // `docs/architecture/backup.md` is what says exactly what that is.
+            // A list that named some of the kinds and not the others would be
+            // read as the whole of it, so the sentence says what the archive
+            // is and leaves the rows to the document.
+            Text(
+                "An archive carries your account's content — tasks, notes, projects, tags, reminders, " +
+                    "saved views, attachments and chat history, among others. Pending AI suggestions " +
+                    "and staged calendar imports are not carried, and settings are exported separately.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             // Settings snapshot buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -697,6 +720,18 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
                     Text("Restore...")
                 }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // What the archive carries, and what it does not — see the note on
+            // the phone's screen above.
+            Text(
+                "An archive carries your account's content — tasks, notes, projects, tags, reminders, " +
+                    "saved views, attachments and chat history, among others. Pending AI suggestions " +
+                    "and staged calendar imports are not carried, and settings are exported separately.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 

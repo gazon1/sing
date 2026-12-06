@@ -24,6 +24,10 @@ import com.singularity.todo.core.files.FileSourceFactory
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.tasks.TasksSettingsRepository
+import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
+import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
+import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
+import com.singularity.todo.feature.ai.chat.data.ChatOwnerRow
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -60,6 +64,8 @@ class BackupImporter(
     private val agendaViewDao: AgendaViewDao,
     private val attachmentDao: AttachmentDao,
     private val annotationDao: AttachmentAnnotationDao,
+    private val chatConversationDao: ChatConversationDao,
+    private val chatMessageDao: ChatMessageDao,
     private val attachmentStorage: AttachmentStorage,
     private val codec: BackupCodec,
     private val clock: Clock,
@@ -217,11 +223,29 @@ class BackupImporter(
     ): Pair<AttachmentOutcome, BackupPayload> {
         val ownerId = options.ownerId ?: options.ownerUserId
         val targetUser = options.targetUserId
+        // The chat transcript is checked against the rows the account holds
+        // before the first row of the chain is written: the ids of the chat
+        // tables are the primary key on their own, so a row of another profile
+        // can stand where the archive's row wants to be. A restore that wrote
+        // over it would move another profile's transcript into this one, so the
+        // restore refuses — and it refuses here, inside the transaction and
+        // over the whole chain, before anything is written at all.
+        assertChatOwnership(
+            chatConversationDao = chatConversationDao,
+            chatMessageDao = chatMessageDao,
+            payloads = listOf(migrated) + decodedChanges,
+            targetUserId = targetUser,
+        )
         val existing =
             if (options.keepExistingRows) {
+                // The chat messages are read once: the ids the filter matches
+                // on and the places the account holds are one read of one
+                // table, and a snapshot read twice is two snapshots.
+                val chatMessages = chatMessageDao.listAllForUser(targetUser.value)
                 existingRows(
                     taskDao = taskDao,
-                    ids = existingRowKeys(targetUser, ownerId),
+                    ids = existingRowKeys(targetUser, ownerId, chatMessages),
+                    chatMessages = chatMessages,
                     userId = targetUser,
                 )
             } else {
@@ -308,6 +332,15 @@ class BackupImporter(
         existing: BackupExistingRows?,
         kept: BackupKeptRows,
     ): AttachmentOutcome {
+        // The transcript of this payload is checked before the first row of
+        // it is written. A payload that carries the same message twice — the
+        // same id, or the same place in a conversation — cannot be written:
+        // the importer resolves such a collision by taking the row that
+        // stands in the way out, so the second message would delete the first
+        // and the restore would succeed without saying that a message of the
+        // archive was lost. The check is over this payload alone: the same id
+        // in two payloads of one chain is a change, not a contradiction.
+        assertChatTranscript(payload, chatConversationDao, targetUserId)
         // A restore that keeps existing rows narrows the payload before it is
         // applied, rather than branching inside every writer: the one path stays
         // one path, and what it writes is exactly what the account did not have.
@@ -321,6 +354,7 @@ class BackupImporter(
         applyReminders(applied, targetUserId, now)
         applyChecklistItems(applied.checklistItems, now)
         applyTimeEntries(applied.timeEntries, targetUserId, now)
+        applyChat(applied, targetUserId)
         val attachments = applyAttachments(applied.attachments, targetUserId, now, attachmentBytes)
 
         // The removals go last, and they go last for the same reason the merge
@@ -456,23 +490,7 @@ class BackupImporter(
             }
 
             BackupEntityKind.TASKS -> {
-                // The children of a task that is gone lose their link to it.
-                //
-                // The tasks table carries no foreign key and no cascade, so a
-                // child that keeps its link points at a task that is not there
-                // — and a dangling parent id hides the child from every list
-                // that asks for top-level tasks. The link is taken away for the
-                // children the restore did not write too: they are the account's
-                // own rows, and the restore is what took their parent away.
-                //
-                // A task the chain takes out and writes again is there at the
-                // end, so its children keep their link: the set says which tasks
-                // are there, and the set is the same one the parent links of
-                // the rows the restore writes are resolved against.
-                if (key !in survivingIds) {
-                    taskDao.clearParentLinksForUser(key, userId.value)
-                }
-                taskDao.deleteForUser(key, userId.value)
+                taskDao.removeTaskRow(key, userId, survivingIds)
             }
 
             BackupEntityKind.NOTES -> {
@@ -483,9 +501,16 @@ class BackupImporter(
                 projectDao.deleteForUser(key, userId.value)
             }
 
+            BackupEntityKind.CHAT_MESSAGES -> {
+                chatMessageDao.deleteForUser(key, userId.value)
+            }
+
+            BackupEntityKind.CHAT_CONVERSATIONS -> {
+                chatConversationDao.removeConversationRow(key, userId)
+            }
+
             BackupEntityKind.PROFILES -> {
-                val owner = ownerId ?: throw IllegalStateException("ownerId required to remove profile")
-                profileDao.deleteForUser(key, owner.value)
+                profileDao.removeProfileRow(key, ownerId)
             }
         }
     }
@@ -494,6 +519,7 @@ class BackupImporter(
     private suspend fun existingRowKeys(
         userId: UserId,
         ownerId: UserId?,
+        chatMessages: List<ChatMessageEntity>,
     ): Map<BackupEntityKind, Set<String>> =
         mapOf(
             BackupEntityKind.TASKS to taskDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
@@ -539,6 +565,12 @@ class BackupImporter(
             BackupEntityKind.PROFILES to
                 (if (ownerId != null) profileDao.listOwnedBy(ownerId.value) else profileDao.listAll())
                     .mapTo(mutableSetOf()) { it.id },
+            BackupEntityKind.CHAT_CONVERSATIONS to
+                chatConversationDao
+                    .listAllForUser(userId.value)
+                    .mapTo(mutableSetOf()) { it.id },
+            BackupEntityKind.CHAT_MESSAGES to
+                chatMessages.mapTo(mutableSetOf()) { it.id },
         )
 
     /**
@@ -761,6 +793,36 @@ class BackupImporter(
     }
 
     /**
+     * The built-in chat transcript.
+     *
+     * The conversations land before the messages: the messages hang off the
+     * conversation by a foreign key, and a message whose conversation is not
+     * there yet has nothing to hang off.
+     *
+     * A message that was still being written when the archive was made comes
+     * back **interrupted** — see [ChatMessageDto.toEntity]. A generation is
+     * never replayed by a restore.
+     *
+     * The writes are scoped to the profile being restored into: a row of
+     * another profile that stands under the same id is not touched. See
+     * [restoreConversation] and [restoreMessage].
+     *
+     * What the payload carries is checked before it gets here — see
+     * [assertChatTranscript].
+     */
+    private suspend fun applyChat(
+        payload: BackupPayload,
+        userId: UserId,
+    ) {
+        for (conversation in payload.chatConversations) {
+            chatConversationDao.restoreConversation(conversation, userId)
+        }
+        for (message in payload.chatMessages) {
+            chatMessageDao.restoreMessage(message, userId)
+        }
+    }
+
+    /**
      * The attachment files, written next to their rows.
      *
      * A change carries no bytes — the file is in the snapshot, not in the entry
@@ -849,6 +911,7 @@ class BackupImporter(
 private suspend fun existingRows(
     taskDao: TaskDao,
     ids: Map<BackupEntityKind, Set<String>>,
+    chatMessages: List<ChatMessageEntity>,
     userId: UserId,
 ): BackupExistingRows =
     BackupExistingRows(
@@ -858,6 +921,8 @@ private suspend fun existingRows(
                 .listAllForUser(userId.value)
                 .mapNotNull { row -> row.seriesId?.let { row.id to it } }
                 .toMap(),
+        chatPlaces =
+            chatMessages.mapTo(mutableSetOf()) { it.conversationId to it.position },
     )
 
 /**
@@ -967,4 +1032,334 @@ private suspend fun clearSeriesRepairMarker(
         .onFailure { error ->
             log.w(error) { "The recurring-series repair marker was not cleared for $scope" }
         }
+}
+
+/**
+ * The task, and the links its children hold to it.
+ *
+ * The children of a task that is gone lose their link to it.
+ *
+ * The tasks table carries no foreign key and no cascade, so a child that keeps
+ * its link points at a task that is not there — and a dangling parent id hides
+ * the child from every list that asks for top-level tasks. The link is taken
+ * away for the children the restore did not write too: they are the account's
+ * own rows, and the restore is what took their parent away.
+ *
+ * A task the chain takes out and writes again is there at the end, so its
+ * children keep their link: the set says which tasks are there, and the set is
+ * the same one the parent links of the rows the restore writes are resolved
+ * against.
+ */
+private suspend fun TaskDao.removeTaskRow(
+    key: String,
+    userId: UserId,
+    survivingIds: Set<String>,
+) {
+    if (key !in survivingIds) {
+        clearParentLinksForUser(key, userId.value)
+    }
+    deleteForUser(key, userId.value)
+}
+
+/** The profile, under the profile that owns it. */
+private suspend fun ProfileDao.removeProfileRow(
+    key: String,
+    ownerId: UserId?,
+) {
+    val owner = ownerId ?: throw IllegalStateException("ownerId required to remove profile")
+    deleteForUser(key, owner.value)
+}
+
+/**
+ * The conversation, taken out of the account — and the words that hang off it.
+ *
+ * The messages hang off the conversation by a foreign key, and that key
+ * carries a cascade: taking the conversation out takes its messages with it.
+ * The key checks the id and not the owner, so a message of another profile that
+ * hangs off this conversation would be taken away with it — and a restore that
+ * was only asked to take a conversation out may not take another profile's
+ * words away. So the restore looks before it takes the conversation out, and
+ * refuses when another profile has a message in it.
+ *
+ * The refusal happens inside the transaction of the restore, so the account is
+ * left as it was.
+ */
+private suspend fun ChatConversationDao.removeConversationRow(
+    key: String,
+    userId: UserId,
+) {
+    val foreign = ownerOfForeignMessageInConversation(key, userId.value)
+    if (foreign != null) {
+        throw BackupPayloadError.ForeignProfileOwnership(
+            table = "chat_conversations",
+            id = key,
+            owner = foreign,
+            reason =
+                "another profile ('$foreign') has a message in the conversation, and " +
+                    "the conversation carries its messages away with it",
+        )
+    }
+    deleteForUser(key, userId.value)
+}
+
+/**
+ * The chat rows the chain carries, against the rows the account holds.
+ *
+ * ## Why the check is over the whole chain
+ *
+ * A chain is a base and the changes that follow it, and a change is applied
+ * just as much as the base is. A row that only a change carries is written
+ * just as much as a row the base carries, so a check over the base alone
+ * would let the change take a row of another profile.
+ *
+ * ## Why the check refuses
+ *
+ * The ids of the chat tables are the primary key on their own, so the id
+ * alone does not say whose row this is: a row of another profile can stand
+ * where the archive's row wants to be. A restore that wrote over it would
+ * move another profile's transcript into this one, and one that took it out
+ * would take the other profile's words away. Neither is something a restore
+ * may decide on its own, so the restore refuses and leaves the account as it
+ * was.
+ *
+ * The check runs inside the transaction that writes the chain, and before
+ * the first row of it: a refusal that came after the writes would have to be
+ * undone by the rollback, and the account would have been written and undone
+ * for nothing.
+ *
+ * ## Why the owners are read in batches
+ *
+ * The check asks the same question of every id the chain carries: whose row
+ * is this? Asked id by id, the answer costs one query per row of the
+ * transcript, and a transcript is the one kind of row that grows without a
+ * bound — a thousand messages are a thousand questions about one thing. The
+ * owners are therefore read in batches, and the batches are bounded by what
+ * SQLite lets one statement bind.
+ */
+private suspend fun assertChatOwnership(
+    chatConversationDao: ChatConversationDao,
+    chatMessageDao: ChatMessageDao,
+    payloads: List<BackupPayload>,
+    targetUserId: UserId,
+) {
+    for (payload in payloads) {
+        val conversationOwners =
+            ownersOf(payload.chatConversations.map { it.id }) { chatConversationDao.ownersOfConversations(it) }
+        for (conversation in payload.chatConversations) {
+            val owner = conversationOwners[conversation.id]
+            if (owner != null && owner != targetUserId.value) {
+                throw BackupPayloadError.ForeignProfileOwnership(
+                    table = "chat_conversations",
+                    id = conversation.id,
+                    owner = owner,
+                    reason = "another profile ('$owner') owns that id",
+                )
+            }
+        }
+        val messageOwners = ownersOf(payload.chatMessages.map { it.id }) { chatMessageDao.ownersOfMessages(it) }
+        for (message in payload.chatMessages) {
+            val owner = messageOwners[message.id]
+            if (owner != null && owner != targetUserId.value) {
+                throw BackupPayloadError.ForeignProfileOwnership(
+                    table = "chat_messages",
+                    id = message.id,
+                    owner = owner,
+                    reason = "another profile ('$owner') owns that id",
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The transcript of one payload, against the rows the account holds.
+ *
+ * ## Why the check is before the writes
+ *
+ * A payload that carries the same message twice — the same id, or the same
+ * place in a conversation — cannot be written. The importer resolves such a
+ * collision by taking the row that stands in the way out, which is the right
+ * thing to do for a transcript the account already holds and the wrong thing
+ * to do for a transcript the archive carries twice: the second message takes
+ * the place of the first, the first is deleted, and the restore succeeds
+ * without saying that a message of the archive was lost on the way in.
+ *
+ * The check therefore runs before the first row of the payload is written,
+ * and the payload is refused rather than repaired.
+ *
+ * ## Why the check is per payload
+ *
+ * A change of a chain carries the rows the base carries — that is what a
+ * change is. The same id in two payloads of one chain is an update, and a
+ * check that read it as a contradiction would refuse every chain that changes
+ * a row. The check is over one payload at a time.
+ *
+ * ## What the conversation has to be
+ *
+ * A message hangs off a conversation by a foreign key, and that key checks
+ * the id and not the owner. So the owner of the conversation is read here: a
+ * message of this profile must not come to hang off another profile's
+ * conversation, and a message must not hang off a conversation that is not
+ * there at all.
+ */
+private suspend fun assertChatTranscript(
+    payload: BackupPayload,
+    chatConversationDao: ChatConversationDao,
+    targetUserId: UserId,
+) {
+    validateChatTranscript(payload)
+    val carried = payload.chatConversations.map { it.id }.toSet()
+    // The conversations the messages hang off, read in one go: the owner of a
+    // conversation is asked for once per message that hangs off it, and a
+    // transcript is a long list of messages.
+    val owners =
+        ownersOf(
+            payload.chatMessages
+                .map { it.conversationId }
+                .filterNot { it in carried }
+                .distinct(),
+        ) { chatConversationDao.ownersOfConversations(it) }
+    for (message in payload.chatMessages) {
+        if (message.conversationId in carried) continue
+        val owner = owners[message.conversationId]
+        if (owner == null) {
+            throw BackupPayloadError.InvalidChatTranscript(
+                "the message '${message.id}' hangs off the conversation " +
+                    "'${message.conversationId}', which the archive does not carry and the account " +
+                    "does not hold",
+            )
+        }
+        if (owner != targetUserId.value) {
+            throw BackupPayloadError.ForeignProfileOwnership(
+                table = "chat_conversations",
+                id = message.conversationId,
+                owner = owner,
+                reason = "another profile ('$owner') owns the conversation it hangs off",
+            )
+        }
+    }
+}
+
+/**
+ * The owners of the rows with these ids — the ids that exist, and who owns them.
+ *
+ * The ids are bound as the parameters of one statement, and SQLite has a limit
+ * on how many a statement may bind: the list is therefore read in pieces, and
+ * the answers are put together. An id that is not in the answer is an id that
+ * is free — nobody owns it.
+ *
+ * @param ids: the ids whose owners are asked for.
+ * @param read: the read that answers for one batch of ids.
+ * @return the owner of every id that exists, by id.
+ */
+private suspend fun ownersOf(
+    ids: List<String>,
+    read: suspend (List<String>) -> List<ChatOwnerRow>,
+): Map<String, String> {
+    val owners = LinkedHashMap<String, String>()
+    var start = 0
+    while (start < ids.size) {
+        val end = minOf(start + OWNER_BATCH_SIZE, ids.size)
+        read(ids.subList(start, end)).forEach { owners[it.id] = it.userId }
+        start = end
+    }
+    return owners
+}
+
+/**
+ * How many ids one statement binds.
+ *
+ * SQLite has a limit on the number of parameters a statement may bind — a
+ * thousand on the versions that are still in the field — and a statement that
+ * binds more is refused by the database rather than by the code. The batch is
+ * well under the limit, so a long transcript is read in a few pieces instead
+ * of not at all.
+ */
+private const val OWNER_BATCH_SIZE = 500
+
+/**
+ * The conversation, written under the profile being restored into.
+ *
+ * ## Why this is not an upsert
+ *
+ * The conversation's id is the table's primary key on its own, so the id
+ * alone does not say whose row this is. An upsert resolves the conflict by
+ * that key, and the row it writes carries the profile being restored into —
+ * so an upsert would move another profile's conversation into this one.
+ *
+ * The write is therefore scoped: the conversation of this profile that
+ * stands under this id is updated, and a conversation of another profile that
+ * stands under this id is not touched at all. The row that is taken is the
+ * one this profile owns, and it is taken by the archive's own words.
+ */
+private suspend fun ChatConversationDao.restoreConversation(
+    conversation: ChatConversationDto,
+    userId: UserId,
+) {
+    val updated =
+        updateForUser(
+            id = conversation.id,
+            userId = userId.value,
+            createdAt = conversation.createdAt,
+            updatedAt = conversation.updatedAt,
+        )
+    if (updated > 0) return
+    val inserted = insertIfAbsent(conversation.toEntity(userId.value))
+    if (inserted == -1L) {
+        val owner = ownerOfConversation(conversation.id)
+        throw BackupPayloadError.ForeignProfileOwnership(
+            table = "chat_conversations",
+            id = conversation.id,
+            owner = owner,
+            reason =
+                if (owner != null) {
+                    "another profile ('$owner') owns that id"
+                } else {
+                    "the id is taken"
+                },
+        )
+    }
+}
+
+/**
+ * The message, written under the profile being restored into.
+ *
+ * ## The rows that give way
+ *
+ * A message stands at a place in its conversation, and the place is unique:
+ * two messages cannot stand at the same place. So the message that stands
+ * where the archive's message wants to be gives way — and the one that gives
+ * way is the one this profile owns. A message of another profile is not
+ * taken out; the restore refuses instead, because taking it out would take
+ * the other profile's words away.
+ *
+ * The account's own messages at the other places stay: the archive's
+ * transcript is written over the account's transcript place by place. A place
+ * the archive claims is written over — the place is unique, so the message
+ * that stood there gives way to the archive's word. The account's own words
+ * at the places the archive does not claim are not the archive's to take
+ * away.
+ */
+private suspend fun ChatMessageDao.restoreMessage(
+    message: ChatMessageDto,
+    userId: UserId,
+) {
+    deleteForUser(message.id, userId.value)
+    deleteAtPositionForUser(message.conversationId, message.position, userId.value)
+    val inserted = insertIfAbsent(message.toEntity(userId.value))
+    if (inserted == -1L) {
+        val idOwner = ownerOfMessage(message.id)
+        val placeOwner = ownerAtPosition(message.conversationId, message.position)
+        throw BackupPayloadError.ForeignProfileOwnership(
+            table = "chat_messages",
+            id = message.id,
+            owner = idOwner ?: placeOwner,
+            reason =
+                when {
+                    idOwner != null -> "another profile ('$idOwner') owns that id"
+                    placeOwner != null -> "another profile ('$placeOwner') owns the message at that place"
+                    else -> "another message already stands at that place in the conversation"
+                },
+        )
+    }
 }

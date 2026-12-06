@@ -493,8 +493,88 @@ class SetupGradleHomeTest(unittest.TestCase):
 
     # ── two processes at once ───────────────────────────────────────────────
 
+    def test_a_link_another_process_replaced_with_a_directory_is_left_alone(self):
+        """The second half of the race: the link is gone, a directory is there.
+
+        One process unlinked the version directory and made a directory of
+        its own there. The second process, which saw the link a moment ago,
+        now finds a directory where it expected a link. The directory holds
+        state this worktree owns, so it stays -- and the call that found it is
+        not a failure.
+        """
+        self._make_shared(f'caches/{VERSION}/jars')
+        caches = self.private / 'caches'
+        caches.mkdir(parents=True, exist_ok=True)
+        local_version = caches / VERSION
+        local_version.symlink_to(self.shared / 'caches' / VERSION)
+
+        original = setup_gradle_home.unlink_link
+        raced: list[pathlib.Path] = []
+
+        def racing_unlink(link: pathlib.Path) -> None:
+            if link == local_version and link.is_symlink():
+                link.unlink()
+                link.mkdir()
+                raced.append(link)
+            original(link)
+
+        setup_gradle_home.unlink_link = racing_unlink
+        self.addCleanup(setattr, setup_gradle_home, 'unlink_link', original)
+
+        out, _ = self._build()
+
+        self.assertEqual(out.strip(), str(self.private))
+        self.assertTrue(raced, 'the race was not exercised')
+        self.assertTrue(local_version.is_dir(), 'the directory was thrown away')
+        self.assertFalse(local_version.is_symlink(), 'the directory became a link')
+
+    def test_a_keystore_link_another_process_replaced_with_a_directory_is_left_alone(self):
+        """The same race at the keystore: the private directory stays private."""
+        self._make_shared(f'caches/{VERSION}/jars')
+        local_version = self.private / 'caches' / VERSION
+        local_version.mkdir(parents=True)
+        keystore = local_version / 'cc-keystore'
+        keystore.symlink_to(self.shared / 'caches' / VERSION / 'cc-keystore')
+
+        original = setup_gradle_home.unlink_link
+        raced: list[pathlib.Path] = []
+
+        def racing_unlink(link: pathlib.Path) -> None:
+            if link == keystore and link.is_symlink():
+                link.unlink()
+                link.mkdir()
+                raced.append(link)
+            original(link)
+
+        setup_gradle_home.unlink_link = racing_unlink
+        self.addCleanup(setattr, setup_gradle_home, 'unlink_link', original)
+
+        out, _ = self._build()
+
+        self.assertEqual(out.strip(), str(self.private))
+        self.assertTrue(raced, 'the race was not exercised')
+        self.assertTrue(keystore.is_dir(), 'the keystore directory was thrown away')
+        self.assertFalse(keystore.is_symlink(), 'the keystore is a link — it must be private')
+
     def test_two_processes_may_initialise_the_same_tree_at_once(self):
         """Two worktrees can start at the same moment; the layout must still hold."""
+        self._assert_concurrent_init_holds(2)
+
+    def test_many_processes_may_initialise_the_same_tree_at_once(self):
+        """More than two: the races are between the processes, not between two.
+
+        Two processes race for the same link. More than two race for the same
+        directory, the same version and the same keystore, and every one of
+        them has to find the layout it expected -- and a process that finds
+        the layout another one built is not a failure.
+        """
+        self._assert_concurrent_init_holds(4)
+
+    def _assert_concurrent_init_holds(self, count: int) -> None:
+        """Run the script `count` times at once and say what must hold.
+
+        @param count: how many processes start at the same moment.
+        """
         self._make_shared('wrapper')
         self._make_shared('caches/modules-2')
         self._make_shared(f'caches/{VERSION}/jars')
@@ -510,7 +590,7 @@ class SetupGradleHomeTest(unittest.TestCase):
                 text=True,
                 env=env,
             )
-            for _ in range(2)
+            for _ in range(count)
         ]
         outputs = [process.communicate() for process in processes]
 

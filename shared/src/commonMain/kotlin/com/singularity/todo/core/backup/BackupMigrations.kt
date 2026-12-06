@@ -207,6 +207,27 @@ object BackupMigrations {
         )
     }
 
+    /**
+     * v8 → v9: a payload can carry the built-in chat transcript.
+     *
+     * A v8 payload knows the account's rows and nothing else: the chat tables
+     * were added to the database after the archive format was last shaped, so a
+     * v8 archive has no transcript to carry. The two lists are written empty —
+     * the transcript of a v8 archive is empty — and the version moves, because
+     * a payload that *can* say what the transcript holds is a shape the older
+     * client does not know.
+     */
+    private val v8ToV9: (JsonObject) -> JsonObject = { payload ->
+        JsonObject(
+            payload +
+                mapOf(
+                    "chatConversations" to JsonArray(payload["chatConversations"]?.jsonArray ?: emptyList()),
+                    "chatMessages" to JsonArray(payload["chatMessages"]?.jsonArray ?: emptyList()),
+                    "schemaVersion" to JsonPrimitive(9),
+                ),
+        )
+    }
+
     /** The v7 spellings of a task's priority, and the v8 ones. */
     private val TASK_PRIORITY_SPELLINGS =
         mapOf(
@@ -267,6 +288,7 @@ object BackupMigrations {
             5 to v5ToV6,
             6 to v6ToV7,
             7 to v7ToV8,
+            8 to v8ToV9,
         )
 
     /**

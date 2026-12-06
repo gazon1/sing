@@ -66,6 +66,11 @@ internal object BackupRows {
             put(BackupEntityKind.SAVED_SEARCHES, rows(payload.savedSearches, SavedSearchDto.serializer()) { it.id })
             put(BackupEntityKind.TIME_ENTRIES, rows(payload.timeEntries, TimeEntryDto.serializer()) { it.id })
             put(BackupEntityKind.PROFILES, rows(payload.profiles, ProfileDto.serializer()) { it.id })
+            put(
+                BackupEntityKind.CHAT_CONVERSATIONS,
+                rows(payload.chatConversations, ChatConversationDto.serializer()) { it.id },
+            )
+            put(BackupEntityKind.CHAT_MESSAGES, rows(payload.chatMessages, ChatMessageDto.serializer()) { it.id })
         }
 
     /**

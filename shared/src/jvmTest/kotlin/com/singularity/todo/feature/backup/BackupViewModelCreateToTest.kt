@@ -30,6 +30,7 @@ import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeDeviceKeyStore
 import com.singularity.todo.test.fakes.FakeFileSharePort
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeReadSnapshot
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.CoroutineScope
@@ -249,6 +250,9 @@ class BackupViewModelCreateToTest {
             attachmentDao = db.attachmentDao(),
             annotationDao = db.annotationDao(),
             agendaViewDao = db.agendaViewDao(),
+            chatConversationDao = db.chatConversationDao(),
+            chatMessageDao = db.chatMessageDao(),
+            snapshot = FakeReadSnapshot(),
             codec = JvmBackupCodec(),
             clock = Clock.System,
             fs = fs,
@@ -275,6 +279,8 @@ class BackupViewModelCreateToTest {
             agendaViewDao = db.agendaViewDao(),
             attachmentDao = db.attachmentDao(),
             annotationDao = db.annotationDao(),
+            chatConversationDao = db.chatConversationDao(),
+            chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(tempDir, "attachments").absolutePath),
             codec = JvmBackupCodec(),
             clock = Clock.System,

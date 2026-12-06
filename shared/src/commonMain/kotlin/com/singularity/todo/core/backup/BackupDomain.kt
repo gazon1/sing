@@ -52,6 +52,8 @@ object BackupDomain {
             savedSearches = payload.savedSearches.size,
             timeEntries = payload.timeEntries.size,
             profiles = payload.profiles.size,
+            chatConversations = payload.chatConversations.size,
+            chatMessages = payload.chatMessages.size,
         )
 
     fun validateManifest(

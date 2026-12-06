@@ -276,6 +276,38 @@ class BackupMigrationsTest {
     }
 
     /**
+     * v8 → v9: a payload can carry the built-in chat transcript.
+     *
+     * A v8 payload knows the account's rows and nothing else — the chat tables
+     * were added to the database after the archive format was last shaped. The
+     * step writes the two lists empty, so the payload that comes out of the
+     * chain says what it means: a v8 archive has no transcript, and a restore
+     * of one restores no transcript rather than a broken one.
+     */
+    @Test
+    fun theV8ToV9StepWritesAnEmptyTranscript() {
+        val original = payload("""{"schemaVersion":8,"tasks":[{"id":"t1","title":"A task"}]}""")
+        val result = BackupMigrations.migrate(original, 8, 9)
+
+        assertEquals("9", result.string("schemaVersion"), "the step lands on the version it migrates to")
+        assertEquals(
+            emptyList(),
+            result.array("chatConversations"),
+            "a v8 archive carries no conversation, and the step has to say so",
+        )
+        assertEquals(
+            emptyList(),
+            result.array("chatMessages"),
+            "a v8 archive carries no message, and the step has to say so",
+        )
+        assertEquals(
+            "t1",
+            result.taskAt(0).string("id"),
+            "the step adds the transcript and leaves the rows the payload already had alone",
+        )
+    }
+
+    /**
      * The step rewrites the spellings the format declares, and not a spelling of
      * its own.
      *

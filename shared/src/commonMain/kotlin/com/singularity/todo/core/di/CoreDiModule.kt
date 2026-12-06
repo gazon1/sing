@@ -35,6 +35,8 @@ import com.singularity.todo.core.backup.RemoteBackupServiceImpl
 import com.singularity.todo.core.backup.SecureStorageDeviceKeyStore
 import com.singularity.todo.core.backup.SupabaseBackupBucket
 import com.singularity.todo.core.coroutines.createBackgroundScope
+import com.singularity.todo.core.database.ReadSnapshot
+import com.singularity.todo.core.database.RoomReadSnapshot
 import com.singularity.todo.core.draft.DataStoreDraftStore
 import com.singularity.todo.core.draft.DraftStore
 import com.singularity.todo.core.draft.UserScopedDraftStore
@@ -478,6 +480,13 @@ fun coreModule(): org.koin.core.module.Module =
 
         // The repository talks to the archive through the two ports, not to the
         // concrete classes: the ports are what a test can replace.
+        //
+        // The snapshot is how the tables that hang off each other are read
+        // together: the transcript's two tables are one read, so they are one
+        // moment. The archive's other tables are read outside it — the port
+        // promises one state to the reads inside one block, not one state to
+        // the whole archive.
+        single<ReadSnapshot> { RoomReadSnapshot(database = get()) }
         single {
             BackupExporter(
                 taskDao = get(),
@@ -495,6 +504,9 @@ fun coreModule(): org.koin.core.module.Module =
                 attachmentDao = get(),
                 annotationDao = get(),
                 agendaViewDao = get(),
+                chatConversationDao = get(),
+                chatMessageDao = get(),
+                snapshot = get(),
                 codec = get(),
                 clock = get(),
                 fs = get(),
@@ -521,6 +533,8 @@ fun coreModule(): org.koin.core.module.Module =
                 get(), // agendaViewDao
                 get(), // attachmentDao
                 get(), // annotationDao
+                get(), // chatConversationDao
+                get(), // chatMessageDao
                 get(), // attachmentStorage
                 get(), // codec
                 get(), // clock

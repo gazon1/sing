@@ -9,6 +9,7 @@ import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEnti
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationRepositoryImpl
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomReadSnapshot
 import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.files.JvmFileSourceFactory
 import com.singularity.todo.core.files.JvmFileSystem
@@ -90,6 +91,9 @@ class BackupAnnotationRoundTripTest {
             attachmentDao = db.attachmentDao(),
             annotationDao = db.annotationDao(),
             agendaViewDao = db.agendaViewDao(),
+            chatConversationDao = db.chatConversationDao(),
+            chatMessageDao = db.chatMessageDao(),
+            snapshot = RoomReadSnapshot(db),
             codec = codec,
             clock = clock,
             fs = fs,
@@ -115,6 +119,8 @@ class BackupAnnotationRoundTripTest {
             agendaViewDao = db.agendaViewDao(),
             attachmentDao = db.attachmentDao(),
             annotationDao = db.annotationDao(),
+            chatConversationDao = db.chatConversationDao(),
+            chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachment-files").absolutePath),
             codec = codec,
             clock = clock,

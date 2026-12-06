@@ -9,6 +9,7 @@ import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProjectDao
 import com.singularity.todo.core.database.ProjectInheritedTagGroupDao
 import com.singularity.todo.core.database.ProjectReminderDao
+import com.singularity.todo.core.database.ReadSnapshot
 import com.singularity.todo.core.database.ReminderDao
 import com.singularity.todo.core.database.SavedSearchDao
 import com.singularity.todo.core.database.TagDao
@@ -17,6 +18,8 @@ import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.serialization.StableJson
+import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
+import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlin.time.Clock
 
@@ -49,6 +52,9 @@ class BackupExporter(
     private val attachmentDao: AttachmentDao,
     private val annotationDao: AttachmentAnnotationDao,
     private val agendaViewDao: AgendaViewDao,
+    private val chatConversationDao: ChatConversationDao,
+    private val chatMessageDao: ChatMessageDao,
+    private val snapshot: ReadSnapshot,
     private val codec: BackupCodec,
     private val clock: Clock,
     private val fs: FileSystem,
@@ -88,6 +94,40 @@ class BackupExporter(
             val projectTagGroups = projectTagGroupDao.listAllForUser(userId.value)
             val savedSearches = savedSearchDao.listAllForUser(userId.value)
             val timeEntries = timeEntryDao.listAllForUser(userId.value)
+            // The built-in chat transcript: the conversations, and the messages
+            // that hang off them.
+            //
+            // The two are read in one snapshot, on purpose. A message hangs off
+            // a conversation by a foreign key, and that key checks the id and
+            // not the owner: the two tables have to be read together, or the
+            // transcript is a picture of two moments. Read apart, a message
+            // written while the export runs is missed — a word of the account
+            // that the archive does not carry, and nobody is told — and a
+            // conversation created while the export runs can leave a message
+            // hanging off nothing: an archive that cannot be restored.
+            //
+            // The snapshot covers this pair and nothing else: the tables read
+            // above and below are read outside it, so the archive is not one
+            // atomic picture of the account. See [ReadSnapshot] for what the
+            // transaction does and does not promise.
+            val (chatMessages, chatConversations) =
+                snapshot.read {
+                    chatMessageDao.listAllForUser(userId.value) to
+                        chatConversationDao.listAllForUser(userId.value)
+                }
+            // The transcript is checked before it is written: a message whose
+            // conversation is not among the conversations of this profile has
+            // nowhere to hang off, and an archive that carries it cannot be
+            // restored. The export says so instead of writing an archive that
+            // lies about what it holds.
+            val conversationIds = chatConversations.mapTo(HashSet()) { it.id }
+            val misplaced = chatMessages.firstOrNull { it.conversationId !in conversationIds }
+            if (misplaced != null) {
+                throw BackupPayloadError.InvalidChatTranscript(
+                    "the message '${misplaced.id}' hangs off the conversation " +
+                        "'${misplaced.conversationId}', which the account does not hold",
+                )
+            }
             val ownerId = (options.ownerId ?: options.ownerUserId)?.value
             val profiles = if (ownerId != null) profileDao.listOwnedBy(ownerId) else profileDao.listAll()
             // 2. Map to DTOs
@@ -111,6 +151,8 @@ class BackupExporter(
                     savedSearches = savedSearches.map { it.toDto() },
                     timeEntries = timeEntries.map { it.toDto() },
                     profiles = profiles.map { it.toDto() },
+                    chatConversations = chatConversations.map { it.toDto() },
+                    chatMessages = chatMessages.map { it.toDto() },
                 )
 
             // 3. Serialize payload
@@ -139,6 +181,8 @@ class BackupExporter(
                     savedSearches = savedSearches.size,
                     timeEntries = timeEntries.size,
                     profiles = profiles.size,
+                    chatConversations = chatConversations.size,
+                    chatMessages = chatMessages.size,
                 )
             val manifest =
                 BackupDomain.buildManifest(

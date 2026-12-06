@@ -624,6 +624,8 @@ class BackupRestoreRollbackTest {
                 db.attachmentDao()
             },
         annotationDao = db.annotationDao(),
+        chatConversationDao = db.chatConversationDao(),
+        chatMessageDao = db.chatMessageDao(),
         attachmentStorage = storage,
         codec = JvmBackupCodec(),
         clock = Clock.System,

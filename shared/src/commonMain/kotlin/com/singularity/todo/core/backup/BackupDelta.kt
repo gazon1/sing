@@ -69,6 +69,15 @@ data class BackupDelta(
  * and says it is gone ends with the row gone — the two never overlap in practice,
  * because a row that is gone cannot also have changed.
  *
+ * A removal takes with it what the database takes with it. The messages hang
+ * off the conversation by a foreign key with a cascade, so a delta that takes a
+ * conversation out takes its messages out with it — and the merged state says
+ * so: a state that still held the messages of a conversation that is not there
+ * any more is a state that never was, and the count the restore reports would
+ * name messages the account does not hold. The change does not have to name
+ * every message of the conversation it removes: the cascade is the contract,
+ * and the merge follows it.
+ *
  * ## What the merged payload does not hold
  *
  * The removals. A merged payload is a **state**, and a state says what is there —
@@ -79,8 +88,14 @@ data class BackupDelta(
 fun merge(
     base: BackupPayload,
     delta: BackupPayload,
-): BackupPayload =
-    BackupPayload(
+): BackupPayload {
+    // The conversations this change takes out take their messages with them:
+    // the key on the messages cascades. A merged payload is the state the two
+    // describe, and a state that still holds the messages of a conversation
+    // that is not there any more is a state that never was — the count the
+    // restore reports would name messages the account does not hold.
+    val removedConversations = delta.removed(BackupEntityKind.CHAT_CONVERSATIONS)
+    return BackupPayload(
         schemaVersion = maxOf(base.schemaVersion, delta.schemaVersion),
         tasks = mergeRows(base.tasks, delta.tasks, delta.removed(BackupEntityKind.TASKS)) { it.id },
         notes = mergeRows(base.notes, delta.notes, delta.removed(BackupEntityKind.NOTES)) { it.id },
@@ -168,7 +183,21 @@ fun merge(
                 delta.profiles,
                 delta.removed(BackupEntityKind.PROFILES),
             ) { it.id },
+        chatConversations =
+            mergeRows(
+                base.chatConversations,
+                delta.chatConversations,
+                removedConversations,
+            ) { it.id },
+        chatMessages =
+            mergeRows(
+                base.chatMessages,
+                delta.chatMessages,
+                delta.removed(BackupEntityKind.CHAT_MESSAGES),
+            ) { it.id }
+                .filterNot { it.conversationId in removedConversations },
     )
+}
 
 /**
  * The keys of the rows this payload says are gone, of one kind.
@@ -344,6 +373,20 @@ internal object BackupDeltaPlanner {
                     BackupEntityKind.PROFILES,
                     current.profiles,
                     ProfileDto.serializer(),
+                ) { it.id },
+            chatConversations =
+                changed(
+                    previous,
+                    BackupEntityKind.CHAT_CONVERSATIONS,
+                    current.chatConversations,
+                    ChatConversationDto.serializer(),
+                ) { it.id },
+            chatMessages =
+                changed(
+                    previous,
+                    BackupEntityKind.CHAT_MESSAGES,
+                    current.chatMessages,
+                    ChatMessageDto.serializer(),
                 ) { it.id },
             removals = removals,
         )

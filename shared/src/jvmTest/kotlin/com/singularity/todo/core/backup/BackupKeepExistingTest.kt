@@ -321,6 +321,8 @@ class BackupKeepExistingTest {
             agendaViewDao = db.agendaViewDao(),
             attachmentDao = db.attachmentDao(),
             annotationDao = db.annotationDao(),
+            chatConversationDao = db.chatConversationDao(),
+            chatMessageDao = db.chatMessageDao(),
             attachmentStorage = attachmentStorage,
             codec = JvmBackupCodec(),
             clock = Clock.System,
