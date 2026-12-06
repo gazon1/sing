@@ -204,8 +204,9 @@ build-investigation/stage5-reports/full/
 # held no Java code until the fixture asked for it, and the CI job that runs
 # the architecture gate would fail on a tracked java file.
 #
-# The indexer skips the files the checkout ignores, so these two directories
+# The indexer skips the files the checkout ignores, so these three directories
 # are ignored - and the fixture sources inside them are still tracked. Git
 # refuses to add them, because the rule is above them: git add -f takes them.
 scripts/source-roots-fixtures/jvm/src/main/java/
 scripts/source-roots-fixtures/jvm/src/test/java/
+scripts/source-roots-fixtures/javasonly/src/integrationTest/java/

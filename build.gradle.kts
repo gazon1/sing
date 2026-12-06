@@ -1160,6 +1160,24 @@ fun collectModule(module: Project) {
         }
     }
 
+    // The files a set of directories HOLDS. A directory the build generates
+    // holds no code a developer wrote: the inventory maps the sources, and a
+    // generated directory is not one of them.
+    fun sourcesIn(dirs: Iterable<File>): List<String> {
+        val generated = buildDirectory.absolutePath + File.separator
+        val files = mutableListOf<String>()
+        dirs.forEach { dir ->
+            if (!dir.isDirectory || dir.absolutePath.startsWith(generated)) {
+                return@forEach
+            }
+            dir
+                .walkTopDown()
+                .filter { it.isFile }
+                .forEach { file -> files += relativePathOf(file) }
+        }
+        return files
+    }
+
     // The kind of the module — and with it the model that says what the
     // production code of the module is. The kind is read from the plugin the
     // module applies, and a module whose model is not one of the three below
@@ -1385,6 +1403,30 @@ fun collectModule(module: Project) {
             // A Java source set the Kotlin model does not have is a source set
             // of another model: it is not merged into anything.
             if (sourceSet.name !in directories) {
+                // FAIL CLOSED. A source set that holds NOTHING is not a hole:
+                // there is no code in it to miss, and a source set nobody
+                // filled in is not production code. A source set that holds
+                // SOURCES is code the build compiles and the model does not
+                // name — and a model that does not name it is a hole in the
+                // inventory: the selector would stop seeing the production
+                // code of the module, and the failure of that is a SMALLER
+                // selection, not a red build.
+                //
+                // The build says so by name instead of skipping it in
+                // silence. Carrying such a source set is a decision of its
+                // own: its role — production or test — has to be written
+                // down, the way the role of a custom compilation is.
+                val sources = sourcesIn(sourceSet.java.srcDirs)
+                if (sources.isNotEmpty()) {
+                    val shown = sources.take(5).joinToString(", ")
+                    val more = if (sources.size > 5) " (+${sources.size - 5} more)" else ""
+                    throw GradleException(
+                        "${module.path} / ${sourceSet.name}: a Java source set the Kotlin model " +
+                            "does not have, and it holds sources — $shown$more. The build " +
+                            "compiles code the source roots model does not name; give the source " +
+                            "set a role in the model, or remove its sources.",
+                    )
+                }
                 return@forEach
             }
             record(sourceSet.name, sourceSet.java.srcDirs)

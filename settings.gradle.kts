@@ -557,6 +557,13 @@ if (withPro) {
 //                                    as test code. That build is supposed to
 //                                    FAIL as well: an ambiguous source set
 //                                    must not be resolved silently.
+//   -PsourceRootsFixtures=javasonly  the fixtures PLUS a module with a Java
+//                                    source set the Kotlin model does not
+//                                    have. That build is supposed to FAIL as
+//                                    well: a source set that holds sources and
+//                                    that the model does not name is a hole in
+//                                    the inventory, and a hole must not be
+//                                    silent.
 val sourceRootsFixtures: String =
     providers
         .gradleProperty("sourceRootsFixtures")
@@ -571,5 +578,8 @@ if (sourceRootsFixtures.isNotEmpty()) {
     }
     if (sourceRootsFixtures == "ambiguous") {
         include(":scripts:source-roots-fixtures:ambiguous")
+    }
+    if (sourceRootsFixtures == "javasonly") {
+        include(":scripts:source-roots-fixtures:javasonly")
     }
 }

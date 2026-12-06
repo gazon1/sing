@@ -16,8 +16,9 @@ Three kinds of checks live here:
 * what the build says about the fixtures, judged against the expectations
   in config/source-roots-fixtures.tsv;
 * the builds that are supposed to FAIL — a custom compilation nobody
-  classified, and a source set only the metadata target compiles — because
-  a collector that accepts them is a collector that guesses;
+  classified, a source set only the metadata target compiles, a source set
+  classified twice over, and a Java source set the Kotlin model does not
+  have — because a collector that accepts them is a collector that guesses;
 * the fixtures themselves: every source set that is checked holds a file,
   so a check cannot pass on an empty directory.
 
@@ -140,6 +141,24 @@ class SourceRootsFixturesTest(unittest.TestCase):
             result.stdout + result.stderr,
         )
         self.assertIn('jvmAmbiguous', result.stdout + result.stderr)
+
+    def test_a_java_source_set_the_kotlin_model_does_not_have_fails_the_build(self) -> None:
+        """A Java-only source set is a hole in the model, and the build says so.
+
+        A source set of the Java plugin that the Kotlin model does not have is
+        a source set of ANOTHER model: it is not merged into anything, and the
+        model does not name it. When it holds sources, the build compiles code
+        the inventory does not carry — and the failure of that is a SMALLER
+        selection, not a red build. So the collector refuses it by name.
+        """
+        result = _gradle('writeSourceRootsModel', '-PsourceRootsFixtures=javasonly')
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            'a Java source set the Kotlin model does not have',
+            result.stdout + result.stderr,
+        )
+        self.assertIn('integrationTest', result.stdout + result.stderr)
+        self.assertIn('javasonly', result.stdout + result.stderr)
 
     def test_every_checked_source_set_holds_a_file(self) -> None:
         """A source set that holds no file proves nothing about the collector."""

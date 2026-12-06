@@ -40,5 +40,6 @@
 :scripts:source-roots-fixtures:kmp	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
 :scripts:source-roots-fixtures:jvm	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
 :scripts:source-roots-fixtures:ambiguous	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=ambiguous - it holds no code of the application
+:scripts:source-roots-fixtures:javasonly	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=javasonly - it holds no code of the application
 :scripts:source-roots-fixtures	no production code	the container of the source roots fixtures
 :scripts	no production code	the container of the gate scripts
