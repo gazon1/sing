@@ -602,6 +602,23 @@ jobs:
       - name: The configuration cache carries the model
         run: python3 scripts/verify-source-roots-configuration-cache.py ./gradlew
 
+      # The collector against the FIXTURES - the source set shapes this build
+      # does not have.
+      #
+      # The gate above checks the inventory against THIS build, and this build
+      # has no flavors, no variant-specific source sets and no custom Kotlin
+      # compilations. A collector that broke on one of them would still agree
+      # with the inventory here - the map is narrow, not wrong, and nothing
+      # turns red. The fixtures are those shapes as modules, and this step is
+      # what says the collector classifies them.
+      #
+      # It lives HERE for the same reason as the gate above: the fixtures are
+      # Gradle projects, and a check that cannot run looks exactly like a check
+      # that has nothing to report.
+      - name: The collector classifies the source set fixtures
+        run: |
+          SOURCE_ROOTS_FIXTURES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_source_roots_fixtures.py' -t scripts/tests -v
+
       # Correct first, measure second — and do not let the correction hide the debt.
       #
       # `--auto-correct` works; the claim that it was inert is superseded by

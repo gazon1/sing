@@ -1,0 +1,38 @@
+# The roles of the CUSTOM Kotlin compilations of the build.
+#
+# The source roots collector decides what is production code from the build
+# itself: the compilation Kotlin calls `main` is production, the compilation it
+# calls `test` is test code. A compilation with any other NAME is a CUSTOM
+# compilation, and the NAME says nothing - a compilation called `integrationTest`
+# is test code in one build and production code in the next.
+#
+# So the role of every custom compilation is written down here, and a custom
+# compilation this file does not name FAILS the build by name: a source set
+# nobody classified is a source set the selector cannot map.
+#
+# One line per compilation, three tab-separated fields:
+#
+#     <module> <TAB> <compilation> <TAB> <role>
+#
+#   module       the Gradle path of the module: :shared, :desktopApp
+#   compilation  the name of the compilation: dev, deviceTest, hostTest
+#   role         production or test
+#
+# `production` says the source set holds production code; `test` says it does
+# not - test code, or code the build does not ship (the hot-reload source set
+# of `:shared` and of `:desktopApp` is dev-only code, and the build does not
+# ship it).
+#
+# Adding a compilation here is a decision: it says WHICH tests a change in that
+# source set selects.
+#
+# The compilations of the source roots fixtures are here too: they are the
+# fixtures of the rule, and they are classified by the same file as the build
+# they stand for.
+:shared	dev	test
+:shared	deviceTest	test
+:shared	hostTest	test
+:desktopApp	dev	test
+:mvi-consumer	hostTest	test
+:scripts:source-roots-fixtures:kmp	dev	production
+:scripts:source-roots-fixtures:kmp	integrationTest	test

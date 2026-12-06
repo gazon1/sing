@@ -7,6 +7,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinSingleTargetExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
+import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
 import java.io.File
 
@@ -938,6 +939,24 @@ allprojects {
 val collectedRows = mutableListOf<String>()
 val sourceRootsModel = objects.property<String>()
 
+// The FIXTURE run writes its model to its own file: the fixtures are modules
+// the free build does not have, and their model must not overwrite the model
+// of the real build - a model of the fixtures read as the model of the build
+// is a report about something else.
+val sourceRootsFixtureMode: Boolean =
+    providers
+        .gradleProperty("sourceRootsFixtures")
+        .isPresent
+
+val sourceRootsModelFile: Provider<RegularFile> =
+    layout.buildDirectory.file(
+        if (sourceRootsFixtureMode) {
+            "source-roots/model-fixtures.tsv"
+        } else {
+            "source-roots/model.tsv"
+        },
+    )
+
 val rootDirectory = rootProject.projectDir
 
 /** The path of [file] relative to the root project, with `/` separators. */
@@ -981,39 +1000,97 @@ fun variantDirectories(
 }
 
 /**
- * The source set of an Android module that holds the production code.
+ * The source sets of an Android module that hold production code.
  *
- * AGP compiles every variant from the base source set PLUS the directories of
- * the variant itself, so the base source set is the one whose directories are
- * in EVERY variant the build declares. The name of that source set is not
- * spelled out here: the build says which one it is.
+ * AGP compiles a VARIANT from the base source set PLUS the directories of the
+ * variant itself, so the source sets a build ships are the ones at least one
+ * VARIANT compiles from - the base one, the build type ones, the flavor ones
+ * and the variant ones.
+ *
+ * The name of such a source set is not spelled out here: the build says which
+ * ones it is. A source set no variant compiles from - the test ones - holds
+ * test code, and a rule that guessed from the name would be wrong in the next
+ * build.
  */
-fun androidProductionSourceSet(
+fun androidProductionSourceSets(
     module: Project,
     directories: Map<String, Set<String>>,
-): String {
+): Set<String> {
     val variants = androidVariants[module.path].orEmpty()
     if (variants.isEmpty()) {
         throw GradleException(
             "${module.path} applies an Android plugin, but the build declares no variant for it",
         )
     }
-    val shared =
-        variants
-            .map { variant -> variantDirectories(module, variant) }
-            .reduce { left, right -> left intersect right }
-    val candidates =
-        directories
-            .filterValues { dirs -> dirs.isNotEmpty() && dirs.all { directory -> directory in shared } }
-            .keys
-    if (candidates.size != 1) {
-        throw GradleException(
-            "${module.path}: the build does not name the source set that holds the " +
-                "production code (candidates: ${candidates.sorted().joinToString(", ").ifEmpty { "none" }})",
-        )
+    val production = mutableSetOf<String>()
+    variants.forEach { variant ->
+        val compiled = variantDirectories(module, variant)
+        directories.forEach { (name, dirs) ->
+            if (dirs.isEmpty()) {
+                return@forEach
+            }
+            // The source set takes part in the variant when the variant
+            // compiles from one of its directories.
+            if (dirs.any { directory -> directory in compiled }) {
+                production += name
+            }
+        }
     }
-    return candidates.single()
+    return production
 }
+
+// The roles of the custom compilations, read from the file that writes them
+// down: a module path, a compilation name, and the role — production or test.
+//
+// The file is read through the provider API, so the configuration cache knows
+// that the build depends on it: a change to the roles is a change to the
+// build, not a change nobody sees.
+val compilationRoles: Map<String, Map<String, String>> =
+    run {
+        val file = layout.projectDirectory.file("config/source-roots-compilations.tsv")
+        val text =
+            try {
+                providers.fileContents(file).asText.get()
+            } catch (failure: Exception) {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv cannot be read (${failure.message}) — " +
+                        "the roles of the custom compilations are written down there",
+                    failure,
+                )
+            }
+        val roles = mutableMapOf<String, MutableMap<String, String>>()
+        text.lineSequence().forEachIndexed { index, raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) {
+                return@forEachIndexed
+            }
+            val fields = line.split("\t").map { it.trim() }
+            if (fields.size != 3) {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv line ${index + 1}: expected three " +
+                        "tab-separated fields (module, compilation, role), got ${fields.size}",
+                )
+            }
+            val module = fields[0]
+            val compilation = fields[1]
+            val role = fields[2]
+            if (role != "production" && role != "test") {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv line ${index + 1}: the role of " +
+                        "$module / $compilation is `$role` — it is `production` or `test`",
+                )
+            }
+            val moduleRoles = roles.getOrPut(module) { mutableMapOf() }
+            if (moduleRoles.containsKey(compilation)) {
+                throw GradleException(
+                    "config/source-roots-compilations.tsv line ${index + 1}: $module / " +
+                        "$compilation is declared twice",
+                )
+            }
+            moduleRoles[compilation] = role
+        }
+        roles
+    }
 
 /** What the build says about one module: its source sets and their directories. */
 fun collectModule(module: Project) {
@@ -1078,7 +1155,7 @@ fun collectModule(module: Project) {
                 record(sourceSet.name, sourceSet.java.directories.map { module.file(it) })
                 record(sourceSet.name, sourceSet.kotlin.directories.map { module.file(it) })
             }
-            production += androidProductionSourceSet(module, directories)
+            production += androidProductionSourceSets(module, directories)
         }
 
         isMultiplatform || isJvm -> {
@@ -1087,17 +1164,97 @@ fun collectModule(module: Project) {
             // multiplatform module that is the whole platform chain, for a JVM
             // module the source set `main`. A source set the build compiles
             // into a test is not production.
+            //
+            // A compilation with another NAME is a CUSTOM one, and the name
+            // says nothing: `dev` is production code in one module and test
+            // code in the next. Its role is written down in
+            // config/source-roots-compilations.tsv, and a custom compilation
+            // that file does not name FAILS the build by name.
             val targets: List<KotlinTarget> =
                 when (kotlin) {
                     is KotlinMultiplatformExtension -> kotlin.targets.toList()
                     is KotlinSingleTargetExtension<*> -> listOf(kotlin.target)
                     else -> emptyList()
                 }
+            val roles = compilationRoles[module.path].orEmpty()
+            val testSets = mutableSetOf<String>()
+
+            fun setsOf(compilation: KotlinCompilation<*>): List<String> =
+                compilation.allKotlinSourceSets.map { it.name }
+
+            // The PLATFORM targets classify. A source set they compile into
+            // production code is production; a source set they compile into a
+            // test is test code.
             targets
+                .filter { it.platformType != KotlinPlatformType.common }
                 .flatMap { it.compilations }
-                .filter { it.name == KotlinCompilation.MAIN_COMPILATION_NAME }
-                .flatMap { it.allKotlinSourceSets }
-                .forEach { sourceSet -> production += sourceSet.name }
+                .forEach { compilation ->
+                    when (compilation.name) {
+                        KotlinCompilation.MAIN_COMPILATION_NAME -> {
+                            production += setsOf(compilation)
+                        }
+
+                        KotlinCompilation.TEST_COMPILATION_NAME -> {
+                            testSets += setsOf(compilation)
+                        }
+
+                        else -> {
+                            val role =
+                                roles[compilation.name]
+                                    ?: throw GradleException(
+                                        "${module.path} / ${compilation.name}: a custom compilation " +
+                                            "nobody classified — write its role (production or test) " +
+                                            "into config/source-roots-compilations.tsv",
+                                    )
+                            val sets = setsOf(compilation)
+                            if (role == "production") {
+                                production += sets
+                            } else {
+                                testSets += sets
+                            }
+                        }
+                    }
+                }
+
+            // The METADATA target is checked SEPARATELY: it compiles the
+            // shared source sets, and it must not classify them by itself. A
+            // shared source set the platform targets do not classify is a
+            // source set nobody mapped, and the build says so by name instead
+            // of letting the inventory miss it in silence.
+            targets
+                .filter { it.platformType == KotlinPlatformType.common }
+                .flatMap { it.compilations }
+                .forEach { compilation ->
+                    val sets = setsOf(compilation)
+                    val unclassified = sets.filter { it !in production && it !in testSets }
+                    if (unclassified.isNotEmpty()) {
+                        throw GradleException(
+                            "${module.path}: the metadata target compiles " +
+                                "${unclassified.joinToString(", ")}, and no platform target " +
+                                "classifies it — declare the role of the compilation " +
+                                "${compilation.name} in config/source-roots-compilations.tsv",
+                        )
+                    }
+                    val expected =
+                        when (compilation.name) {
+                            KotlinCompilation.MAIN_COMPILATION_NAME -> "production"
+                            KotlinCompilation.TEST_COMPILATION_NAME -> "test"
+                            else -> roles[compilation.name]
+                        }
+                    if (expected != null) {
+                        val wrong =
+                            sets.filter { set ->
+                                if (expected == "production") set !in production else set in production
+                            }
+                        if (wrong.isNotEmpty()) {
+                            throw GradleException(
+                                "${module.path}: the metadata target compiles " +
+                                    "${wrong.joinToString(", ")} as $expected code, and the " +
+                                    "platform targets say otherwise",
+                            )
+                        }
+                    }
+                }
         }
 
         module.plugins.hasPlugin("java") -> {
@@ -1172,7 +1329,7 @@ val writeSourceRootsModel =
         group = "verification"
         description = "Writes the source sets of the build for the source roots inventory."
         val model = sourceRootsModel
-        val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
+        val modelFile = sourceRootsModelFile
         outputs.file(modelFile)
         // The model is a REPORT, not an artifact: it is rewritten every time, so
         // a file left over from an earlier build can never be read as the build's
@@ -1190,7 +1347,7 @@ val verifySourceRootsInventory =
         group = "verification"
         description = "Checks the source roots inventory against the build."
         dependsOn(writeSourceRootsModel)
-        val modelFile = layout.buildDirectory.file("source-roots/model.tsv")
+        val modelFile = sourceRootsModelFile
         val judge = rootDir.resolve("scripts/check-source-roots.py")
         workingDir(rootDir)
         // The judge runs WITHOUT `--quiet`: its verdict says what was checked —

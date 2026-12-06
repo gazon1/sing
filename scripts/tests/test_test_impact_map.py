@@ -762,12 +762,30 @@ class PlatformSourceRootsTest(unittest.TestCase):
                 impact._is_production(path),
                 f'{path} is production code',
             )
-            self.assertEqual(
-                {'commonMain'},
-                impact._roots_for_path(path),
-                f'{path} belongs to the tree of the module\'s commonMain — it is the same '
-                'production code, and a gate that reads one can be broken by the other',
+            # The trees of a root are the INVENTORY's fact, not a rule of this
+            # test: a platform source set of a KMP module belongs to the tree
+            # of the module's commonMain (it is the same production code, and
+            # a gate that reads one can be broken by the other), while a root
+            # that names no tree belongs to none of them — and then the map
+            # does not know what the file is for, so every tree-wide gate is
+            # a candidate.
+            trees = impact._roots_for_path(path)
+            root = next(
+                root
+                for root in impact.INVENTORY.roots
+                if root.module == module and root.source_set == source_set
             )
+            if root.trees:
+                self.assertEqual(
+                    set(root.trees),
+                    trees,
+                    f'{path} belongs to the trees the inventory names for it',
+                )
+            else:
+                self.assertIsNone(
+                    trees,
+                    f'{path} belongs to no tree of the inventory',
+                )
 
     def test_a_change_in_a_platform_source_root_selects_the_surface_gate(self):
         """The gate that pins the published surface has to run.

@@ -57,4 +57,5 @@
 :core-database	jvmMain	core-database/src/jvmMain	commonMain
 :adr-core	commonMain	adr-core/src/commonMain	commonMain
 :androidApp	main	androidApp/src/main	-
+:androidApp	debug	androidApp/src/debug	-
 :mcp-server	main	mcp-server/src/main	-

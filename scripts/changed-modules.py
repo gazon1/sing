@@ -528,6 +528,13 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'tools:unwritten-properties': [':tools:unwritten-properties:compileKotlin', ':tools:unwritten-properties:compileTestKotlin'],
     'import-cli': [':import-cli:compileKotlin', ':import-cli:compileTestKotlin'],
     'pro': [],
+    # The fixtures of the source roots collector are in the build only behind
+    # -PsourceRootsFixtures=true, so the tasks above do not exist in the free
+    # build the local loop runs.
+    'scripts:source-roots-fixtures:android': [],
+    'scripts:source-roots-fixtures:kmp': [],
+    'scripts:source-roots-fixtures:jvm': [],
+    'scripts:source-roots-fixtures:orphan': [],
 }
 
 #: The modules the local loop does not compile, and why.
@@ -539,6 +546,22 @@ NOT_COMPILED_LOCALLY: dict[str, str] = {
     'pro': (
         'the pro catalogue exists only in the -PwithPro build — CI compiles it, '
         'and a free clone has no pro sources to compile'
+    ),
+    'scripts:source-roots-fixtures:android': (
+        'the fixtures of the source roots collector exist only in the '
+        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:source-roots-fixtures:kmp': (
+        'the fixtures of the source roots collector exist only in the '
+        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:source-roots-fixtures:jvm': (
+        'the fixtures of the source roots collector exist only in the '
+        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:source-roots-fixtures:orphan': (
+        'the fixtures of the source roots collector exist only in the '
+        '-PsourceRootsFixtures build — the gate that uses them runs them itself'
     ),
 }
 

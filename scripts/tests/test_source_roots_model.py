@@ -109,10 +109,25 @@ class BuildModelTest(unittest.TestCase):
         self.assertTrue(self._source_set(':adr-cli', 'main').production)
         self.assertFalse(self._source_set(':adr-cli', 'test').production)
 
-    def test_an_android_module_calls_only_its_base_source_set_production(self) -> None:
-        """An Android module: `main` is production, the variants are not."""
-        self.assertTrue(self._source_set(':androidApp', 'main').production)
-        for name in ('debug', 'release', 'androidTest', 'androidTestDebug'):
+    def test_an_android_module_calls_its_shipped_source_sets_production(self) -> None:
+        """An Android module: the base one and the variant ones are production.
+
+        A VARIANT is what the build ships: `debug` and `release` are compiled
+        into the variants of the application, so the code in them is
+        production code - and a change in `androidApp/src/debug` has to select
+        the tests that can break because of it.
+
+        The TEST source sets are not: a variant never compiles from them.
+        """
+        for name in ('main', 'debug', 'release'):
+            self.assertTrue(self._source_set(':androidApp', name).production, name)
+        for name in (
+            'androidTest',
+            'androidTestDebug',
+            'test',
+            'testDebug',
+            'testFixtures',
+        ):
             self.assertFalse(self._source_set(':androidApp', name).production, name)
 
     def test_the_model_names_the_directory_of_every_module(self) -> None:

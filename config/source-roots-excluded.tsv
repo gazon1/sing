@@ -30,3 +30,8 @@
 :tools:unwritten-properties	not mapped by decision: a KSP processor, not application code
 :tools	no production code of its own: the container of the KSP processor
 :pro	not mapped by decision: the source-available catalogue, included by the build only behind -PwithPro=true
+:scripts:source-roots-fixtures:android	not mapped by decision: a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
+:scripts:source-roots-fixtures:kmp	not mapped by decision: a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
+:scripts:source-roots-fixtures:jvm	not mapped by decision: a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
+:scripts:source-roots-fixtures	no production code of its own: the container of the source roots fixtures
+:scripts	no production code of its own: the container of the source roots fixtures
