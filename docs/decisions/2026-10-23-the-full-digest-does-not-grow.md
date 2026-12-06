@@ -179,7 +179,7 @@ cover: nothing was added to the prefix, but two decisions *inside* it changed st
 `2026-10-19-dependency-usage-known-used-fixture` were marked superseded by
 `2026-12-04-the-dependency-usage-gate-is-removed`, so they left the index of the
 decisions in force and every window that contains them moved. The last-50 rate is
-therefore **0.200** and not 0.220, the last-100 rate **0.190** and not 0.200, the
+therefore **0.200** and not 0.220, the last-100 rate **0.200** and not 0.190, the
 last-200 rate **0.220** and not 0.225, the whole-corpus rate **0.289** and not 0.290,
 and the index section's worst window of 50 **0.220** and not 0.240. The whole file's
 worst window is unchanged at 0.980, because it sits at N=80, before the two decisions.
@@ -189,7 +189,7 @@ weakened.
 | what | measured |
 |---|---|
 | the last 50 decisions | 0.200 lines each |
-| the last 100 decisions | 0.190 lines each |
+| the last 100 decisions | 0.200 lines each |
 | the last 200 decisions | 0.220 lines each |
 | the whole corpus | 0.289 lines each |
 | the index section alone, the worst window of 50 in the history | 0.220 lines each |

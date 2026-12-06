@@ -22,7 +22,7 @@ The remaining layer — Server-Driven Content (static remote content) — is def
 
 `AppVersionGateScreen` renders **before** the main nav graph. It observes `RemoteConfigPort.observe().minSupportedVersion` and blocks the user with a store link if `appVersion() < minSupportedVersion`. This is a hard gate — no navigation is possible until the user updates.
 
-Platform-specific `onOpenStore`:
+Platform-specific update callback:
 
 - Android: `market://details?id=com.singularity.todo`
 - Desktop: `https://github.com/singularity-todo/singularity/releases`

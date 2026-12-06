@@ -37,19 +37,17 @@ import org.koin.compose.viewmodel.koinViewModel
  * - The [content] composable when the version is acceptable.
  *
  * The blocked screen's "Check Again" button re-checks via [AppVersionGateViewModel.onCheckAgain].
- * "Update Now" calls [onOpenStore] — a platform-specific callback provided by the caller
- * (Android: opens Play Store intent; Desktop: opens browser).
+ * "Update Now" calls [onOpenUpdatePage] — a platform-specific callback provided by
+ * the caller (Android: opens the update intent; Desktop: opens the browser).
  *
- * @param playStoreUrl Platform-specific update URL passed to [AppVersionGateViewModel].
- * @param onOpenStore Called when the user clicks "Update Now". Platform-specific:
- *   Android — starts [android.content.Intent.ACTION_VIEW] with the Play Store URI.
+ * @param onOpenUpdatePage Called when the user clicks "Update Now". Platform-specific:
+ *   Android — starts [android.content.Intent.ACTION_VIEW] with the update URL.
  *   Desktop — calls [java.awt.Desktop.browse].
  * @param content The app content to render when the version gate passes.
  */
 @Composable
 fun AppVersionGateScreen(
-    playStoreUrl: String,
-    onOpenStore: () -> Unit,
+    onOpenUpdatePage: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -59,7 +57,7 @@ fun AppVersionGateScreen(
     AppVersionGateContent(
         state = state,
         onCheckAgain = { vm.onIntent(AppVersionGateIntent.CheckAgain) },
-        onOpenStore = onOpenStore,
+        onOpenUpdatePage = onOpenUpdatePage,
         modifier = modifier,
         content = content,
     )
@@ -69,7 +67,7 @@ fun AppVersionGateScreen(
 private fun AppVersionGateContent(
     state: AppVersionGateState,
     onCheckAgain: () -> Unit,
-    onOpenStore: () -> Unit,
+    onOpenUpdatePage: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -131,7 +129,7 @@ private fun AppVersionGateContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(40.dp))
-                    Button(onClick = onOpenStore) {
+                    Button(onClick = onOpenUpdatePage) {
                         Text("Update Now")
                     }
                     Spacer(modifier = Modifier.height(12.dp))

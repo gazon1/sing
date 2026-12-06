@@ -24,7 +24,7 @@ sealed interface AppVersionGateState {
      *
      * @param minSupportedVersion The minimum version required by the server.
      * @param currentVersion The user's current app version.
-     * @param updateUrl Play Store URL (Android) or releases page URL (Desktop).
+     * @param updateUrl Platform update URL (GitHub Releases for the sideload/desktop channel).
      */
     data class Blocked(val minSupportedVersion: AppVersion, val currentVersion: AppVersion, val updateUrl: String) :
         AppVersionGateState

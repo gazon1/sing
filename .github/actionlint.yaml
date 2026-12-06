@@ -1,0 +1,10 @@
+# Older actionlint releases do not recognize the GitHub Actions concurrency
+# `queue` key. The key is valid in the workflow schema; keep the ignore narrow
+# so it cannot hide any other syntax error.
+paths:
+  .github/workflows/ci.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/release.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

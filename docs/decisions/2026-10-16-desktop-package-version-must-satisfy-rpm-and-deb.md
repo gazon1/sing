@@ -1,12 +1,20 @@
 ---
 title: "The desktop package version has to satisfy rpm and deb at the same time"
 date: 2026-10-16
-status: accepted
+status: superseded
 deciders: max
 tags: ["release", "packaging", "ci", "rpm", "deb"]
+superseded-by: "2026-12-07-fedora-prerelease-version-order"
 ---
 
 ## Context
+
+> **Superseded 2026-12-07.** The dash-free `0.2.1rc.1` is valid RPM but sorts
+> **above** `0.2.1`, so DNF did not upgrade an RC to its final release. Compose
+> 1.12.2 exposes `linux.debPackageVersion` / `linux.rpmPackageVersion`, so the two
+> formats now get `0.2.1~rc.1`. See
+> `docs/decisions/2026-12-07-fedora-prerelease-version-order.md`. The history below is
+> kept as the record of why the first decision was made.
 
 `v0.2.1-rc.1` was the first tag in this repository's history to reach the `publish`
 job. Getting there took six defects, each one hiding the next:

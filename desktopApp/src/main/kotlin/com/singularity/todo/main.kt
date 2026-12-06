@@ -55,7 +55,7 @@ import java.io.File
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
-private const val RELEASES_URL = "https://github.com/singularity-todo/singularity/releases"
+private const val RELEASES_URL = "https://github.com/gazon1/sing/releases"
 
 private fun isToolServerMode(args: Array<String>): Boolean =
     args.contains(McpServerCommandProvider.TOOL_SERVER_FLAG) ||

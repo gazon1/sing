@@ -34,7 +34,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import kotlin.time.Duration.Companion.minutes
 
-private const val PLAY_STORE_URI = "market://details?id=com.singularity.todo"
+private const val UPDATE_URL = "https://github.com/gazon1/sing/releases"
 
 /**
  * Koin module for app-update store bindings.
@@ -51,7 +51,7 @@ private fun appUpdateModule() =
         // Update store implementations
         single { GooglePlayUpdateStore(get()) }
         single { RuStoreUpdateStore(get()) }
-        single { DirectUrlUpdateStore(get(), "https://play.google.com/store/apps/details?id=com.singularity.todo") }
+        single { DirectUrlUpdateStore(get(), UPDATE_URL) }
 
         // Coordinator
         single {
@@ -135,7 +135,7 @@ open class SingularityApp : Application() {
             modules(
                 listOf(platformModule(), coreLoggingModule()) +
                     domainModule() +
-                    listOf(gateModule(PLAY_STORE_URI), appUpdateModule()),
+                    listOf(gateModule(UPDATE_URL), appUpdateModule()),
             )
         }
         // Configuration-specific modules are loaded *after* `startKoin`, not inside the

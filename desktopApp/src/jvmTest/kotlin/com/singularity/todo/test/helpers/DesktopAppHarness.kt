@@ -23,7 +23,7 @@ import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import kotlin.time.Clock
 
-private const val RELEASES_URL = "https://github.com/singularity-todo/singularity/releases"
+private const val RELEASES_URL = "https://github.com/gazon1/sing/releases"
 
 /**
  * The AI layer's model, replaced by a fake.
