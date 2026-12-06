@@ -949,6 +949,20 @@ object TestTags {
     /** Dynamic tag of the form `tag_open_<slug>` — tapping a tag card opens its agenda. */
     fun tagOpen(tagName: String) = "tag_open_${slug(tagName)}"
 
+    /**
+     * Dynamic tag of the form `tag_color_swatch_<hex>` — one colour of the tag dialog's
+     * palette. The colour is an ARGB int, not a word a person typed, so it is written
+     * as hex rather than through [slug].
+     */
+    fun tagColorSwatch(color: Int) = "tag_color_swatch_${color.toUInt().toString(16)}"
+
+    /**
+     * Dynamic tag of the form `tag_color_selected_<hex>` — the check mark on the swatch
+     * that is picked. The mark is there for exactly one colour at a time, so the tag
+     * says which colour is picked.
+     */
+    fun tagColorSelected(color: Int) = "tag_color_selected_${color.toUInt().toString(16)}"
+
     /** Search field in the tags picker sheet. */
     const val TAGS_PICKER_SEARCH = "tags_picker_search"
 

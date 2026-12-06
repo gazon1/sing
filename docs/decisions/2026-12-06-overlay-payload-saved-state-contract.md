@@ -124,6 +124,23 @@ The bound is also stated once, for every payload: the saved entry may not be lon
 at all.
 See [Why the saved entry has a size limit](#why-the-saved-entry-has-a-size-limit).
 
+### The payload never carries a secret
+
+The payload names what the dialog is about: an id, a name, a query, a listing. It
+never carries what a person typed into a secret field, and that is a rule of the
+contract rather than an accident of the variants that happen to exist today.
+
+The password field of the backup dialog is remembered with a plain `remember`
+(`rememberSecretTextFieldState`), not with `rememberSaveable`. A saveable field
+writes its text into the saved-instance-state bundle, and the platform writes that
+bundle to disk; a password in it is a password *kept*, which is the opposite of
+what the backup dialog promises. The dialog itself comes back — the overlay is
+saved — and it asks for the password again.
+
+So the rule for a codec is: a payload carries what the dialog can be rebuilt from,
+and never anything that would have to be un-typed. A secret is never rebuilt from —
+it is typed again.
+
 ### The variant id names its hierarchy
 
 The envelope carries the variant id and the payload, and no hierarchy of its own. The
@@ -254,6 +271,21 @@ loses the fact that the person was renaming something. The pending variant says
 exactly what is known — *this tag* — and lets the screen, which does have the list,
 decide.
 
+### Why a payload carries no secret
+
+A saved entry is not a private notebook: it goes into the platform's
+saved-instance-state bundle, and the platform writes that bundle to disk, where it
+outlives the process. A payload is a small description of what a dialog is about —
+an id, a name, a query — and every one of those is written down somewhere else
+already: in the database, in the list the screen shows. A secret is the opposite:
+it exists nowhere else, and the person typing it expects it to be gone when the
+field is gone.
+
+So the payload carries the description and never the secret — and the two are not
+separated by a convention but by the state of the field: a secret field is
+remembered with a plain `remember`, so there is nothing for a codec to encode even
+if it wanted to.
+
 ### Why the codec is per hierarchy, and not a registry
 
 The variants of a hierarchy are private to the screen that owns them — four of the six
@@ -283,9 +315,16 @@ visibility change inside one module, and it is the only one this decision makes.
 - A screen that owns a payload-bearing overlay and wants it restored has to write a
   codec and hand it to `rememberOverlayState`. That is the price of an explicit
   contract, and it is one codec per hierarchy, not per variant.
+- A payload never carries a secret, and the password field of the backup dialog is
+  remembered with a plain `remember`: the password is not written into the
+  saved-instance-state bundle, so it is not kept on disk either. The dialog comes
+  back and asks for the password again.
 - The holder tests prove the contract; a mounted screen test proves that a real screen
   wires its codec in — that is
-  [#2264](https://github.com/gazon1/sing/issues/2264), and it is not done here.
+  [#2264](https://github.com/gazon1/sing/issues/2264). It ships in this pull request:
+  `TagsOverlayRestorationUiTest` mounts the real tags screen, opens the rename
+  dialog the way a person opens it, saves the state, rebuilds the composition, and
+  checks that the dialog comes back with the tag that was pressed.
 
 ## Links
 

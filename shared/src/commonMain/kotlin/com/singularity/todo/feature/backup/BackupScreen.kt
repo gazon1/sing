@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudUpload
@@ -67,6 +66,7 @@ import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.SelectableText
+import com.singularity.todo.core.ui.textfields.rememberSecretTextFieldState
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -593,6 +593,11 @@ private fun BackupConfirmDialog(
  * the keychain — a forgotten password means a lost archive, and that is the honest
  * price of a key the server never has.
  *
+ * "Not written to the state" includes the saved-instance-state bundle: the field's
+ * state is a plain [remember], not a saveable one, so a rotation brings the dialog
+ * back and asks for the password again. A password in that bundle is a password on
+ * disk, and the bundle outlives the process.
+ *
  * What the runtime keeps is the field's own text, for as long as the field lives,
  * and the immutable copy Compose makes of it. A secret in memory cannot be made to
  * vanish on demand — it can only stop being reachable — and what this feature
@@ -607,7 +612,7 @@ private fun BackupPasswordDialog(
     onConfirm: (CharArray) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val passwordState = rememberTextFieldState()
+    val passwordState = rememberSecretTextFieldState()
     AlertDialog(
         onDismissRequest = onDismiss,
         // A dialog is its own Android window, so the app-root

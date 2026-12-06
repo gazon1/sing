@@ -13,9 +13,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.projects.presentation.theme.ProjectColorPalette
 import com.singularity.todo.feature.tags.domain.usecase.CreateTagUseCase
 import com.singularity.todo.feature.tags.domain.usecase.UpdateTagUseCase
 import com.singularity.todo.test.fakes.FakeClock
@@ -46,6 +48,8 @@ import org.junit.jupiter.api.Tag as JunitTag
  *   was pressed, not of whatever tag happens to be first.
  * - A tag that is gone when the composition comes back closes the dialog
  *   instead of showing one about nothing.
+ * - The colour the person picked is still the picked one: the dialog that comes
+ *   back does not quietly put the old colour back under the person's finger.
  * - The restore replays no snackbar: a delete that is still open when the
  *   composition is rebuilt does not raise its undo snackbar again.
  *
@@ -175,6 +179,48 @@ class TagsOverlayRestorationUiTest {
             waitForIdle()
 
             onAllNodesWithText("Rename Tag").assertCountEquals(0)
+        }
+
+    @Test
+    fun `the colour the person picked comes back after the composition is rebuilt`() =
+        runIsolatedComposeTest {
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home")))
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        TagsScreen(viewModel = viewModel)
+                    }
+                }
+            }
+            waitForIdle()
+
+            clickTag(TestTags.tagRename("home"))
+            assertTextDisplayed("Rename Tag")
+
+            // The person picks another colour: the tag is pink, the pick is blue.
+            val picked = ProjectColorPalette.all.first()
+            clickTag(TestTags.tagColorSwatch(picked))
+            onAllNodesWithTag(TestTags.tagColorSelected(picked), useUnmergedTree = true).assertCountEquals(1)
+
+            val saved = registry.performSave()
+            assertTrue(
+                saved.isNotEmpty(),
+                "the overlay holder saved nothing — it was downgraded to a plain remember",
+            )
+
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            viewModel = makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home"))
+            mounted = true
+            waitForIdle()
+
+            assertTextDisplayed("Rename Tag")
+            onAllNodesWithTag(TestTags.tagColorSelected(picked), useUnmergedTree = true).assertCountEquals(1)
         }
 
     @Test

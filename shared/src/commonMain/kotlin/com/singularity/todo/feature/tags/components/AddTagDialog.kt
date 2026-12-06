@@ -25,13 +25,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.touchTarget
@@ -43,6 +45,14 @@ import com.singularity.todo.feature.projects.presentation.theme.ProjectColorPale
  * One dialog serves both flows rather than there being a near-identical
  * `RenameTagDialog`. The only differences are the title, the confirm label and
  * the initial values, so splitting them would guarantee the two drift.
+ *
+ * ## What survives a rebuild
+ *
+ * The name is a saveable field and the colour is a saveable piece of state, so a
+ * rebuild of the composition brings both back: a person who picked a colour and
+ * then had the screen rebuilt finds the colour they picked, not the colour the tag
+ * had before. A plain `remember` would lose the pick and quietly put back the old
+ * colour — and the person would save the wrong colour without being told.
  *
  * @param initialName pre-filled text field; empty for create.
  * @param initialColor pre-selected swatch. Falls back to the first palette
@@ -61,8 +71,8 @@ fun AddTagDialog(
     confirmLabel: String = "Create",
 ) {
     val nameState = rememberTextFieldState(initialName)
-    var selectedColor by remember {
-        mutableIntStateOf(if (initialColor != 0) initialColor else ProjectColorPalette.all.first())
+    var selectedColor by rememberSaveable {
+        mutableStateOf(if (initialColor != 0) initialColor else ProjectColorPalette.all.first())
     }
 
     AlertDialog(
@@ -95,6 +105,7 @@ fun AddTagDialog(
                         Box(
                             modifier =
                                 Modifier
+                                    .testTag(TestTags.tagColorSwatch(color))
                                     .touchTarget()
                                     .size(36.dp)
                                     .clip(CircleShape)
@@ -108,6 +119,7 @@ fun AddTagDialog(
                                     tint = Color.White,
                                     modifier =
                                         Modifier
+                                            .testTag(TestTags.tagColorSelected(color))
                                             .size(36.dp)
                                             .padding(6.dp),
                                 )
