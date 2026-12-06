@@ -56,6 +56,7 @@ import com.singularity.todo.core.ui.components.ButtonSpinner
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.TopAppBar
@@ -673,39 +674,43 @@ internal sealed interface BackupDialog {
  * credential — the bucket's own keys never leave the device.
  */
 internal object BackupDialogCodec : OverlayCodec<BackupDialog> {
-    override fun encode(sheet: BackupDialog): OverlayVariant? =
+    override fun encode(sheet: BackupDialog): OverlayEncoding =
         when (sheet) {
             is BackupDialog.Push -> {
-                OverlayVariant(
-                    id = "backup/push",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                BackupPushPayload.serializer(),
-                                BackupPushPayload(sheet.backupId.value),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "backup/push",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    BackupPushPayload.serializer(),
+                                    BackupPushPayload(sheet.backupId.value),
+                                ).jsonObject,
+                    ),
                 )
             }
 
             is BackupDialog.CloudRestore -> {
-                OverlayVariant(
-                    id = "backup/cloud-restore",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                CloudRestorePayload.serializer(),
-                                CloudRestorePayload(
-                                    ref = sheet.remote.ref,
-                                    name = sheet.remote.name,
-                                    updatedAtEpochMillis = sheet.remote.updatedAtEpochMillis,
-                                    sizeBytes = sheet.remote.sizeBytes,
-                                ),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "backup/cloud-restore",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    CloudRestorePayload.serializer(),
+                                    CloudRestorePayload(
+                                        ref = sheet.remote.ref,
+                                        name = sheet.remote.name,
+                                        updatedAtEpochMillis = sheet.remote.updatedAtEpochMillis,
+                                        sizeBytes = sheet.remote.sizeBytes,
+                                    ),
+                                ).jsonObject,
+                    ),
                 )
             }
 
             BackupDialog.Authorize -> {
-                null
+                OverlayEncoding.ClassName
             }
         }
 

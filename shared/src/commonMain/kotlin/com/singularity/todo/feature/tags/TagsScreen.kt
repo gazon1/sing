@@ -42,6 +42,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ContentState
 import com.singularity.todo.core.ui.components.DeleteActionButton
 import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.StatefulContent
@@ -240,34 +241,38 @@ internal sealed interface TagDialog {
  * read from the loaded list when the composition is back.
  */
 internal object TagDialogCodec : OverlayCodec<TagDialog> {
-    override fun encode(sheet: TagDialog): OverlayVariant? =
+    override fun encode(sheet: TagDialog): OverlayEncoding =
         when (sheet) {
             is TagDialog.Rename -> {
-                OverlayVariant(
-                    id = "tags/rename",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                TagRenamePayload.serializer(),
-                                TagRenamePayload(sheet.tag.id.value),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "tags/rename",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    TagRenamePayload.serializer(),
+                                    TagRenamePayload(sheet.tag.id.value),
+                                ).jsonObject,
+                    ),
                 )
             }
 
             is TagDialog.RenamePending -> {
-                OverlayVariant(
-                    id = "tags/rename",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                TagRenamePayload.serializer(),
-                                TagRenamePayload(sheet.tagId.value),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "tags/rename",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    TagRenamePayload.serializer(),
+                                    TagRenamePayload(sheet.tagId.value),
+                                ).jsonObject,
+                    ),
                 )
             }
 
             TagDialog.Add -> {
-                null
+                OverlayEncoding.ClassName
             }
         }
 

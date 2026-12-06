@@ -37,21 +37,23 @@ class OverlayStateCodecTest {
      * hierarchies never answer to the same word.
      */
     private object SheetCodec : OverlayCodec<Sheet> {
-        override fun encode(sheet: Sheet): OverlayVariant? =
+        override fun encode(sheet: Sheet): OverlayEncoding =
             when (sheet) {
                 is Sheet.Rename -> {
-                    OverlayVariant(
-                        id = "demo/rename",
-                        payload =
-                            buildJsonObject {
-                                put("id", sheet.id)
-                                put("name", sheet.name)
-                            },
+                    OverlayEncoding.Payload(
+                        OverlayVariant(
+                            id = "demo/rename",
+                            payload =
+                                buildJsonObject {
+                                    put("id", sheet.id)
+                                    put("name", sheet.name)
+                                },
+                        ),
                     )
                 }
 
                 Sheet.PickColor -> {
-                    null
+                    OverlayEncoding.ClassName
                 }
             }
 
@@ -74,16 +76,18 @@ class OverlayStateCodecTest {
     }
 
     private object OtherSheetCodec : OverlayCodec<OtherSheet> {
-        override fun encode(sheet: OtherSheet): OverlayVariant? =
+        override fun encode(sheet: OtherSheet): OverlayEncoding =
             when (sheet) {
                 is OtherSheet.Rename -> {
-                    OverlayVariant(
-                        id = "other/rename",
-                        payload =
-                            buildJsonObject {
-                                put("id", sheet.id)
-                                put("name", sheet.name)
-                            },
+                    OverlayEncoding.Payload(
+                        OverlayVariant(
+                            id = "other/rename",
+                            payload =
+                                buildJsonObject {
+                                    put("id", sheet.id)
+                                    put("name", sheet.name)
+                                },
+                        ),
                     )
                 }
             }
@@ -181,6 +185,71 @@ class OverlayStateCodecTest {
 
         assertNotNull(saved)
     }
+
+    @Test
+    fun `an entry of exactly the limit is written`() {
+        val name = "x".repeat(nameLengthFor(OVERLAY_ENTRY_MAX_LENGTH))
+
+        val saved = saveWith(name)
+
+        assertNotNull(saved, "an entry of exactly the limit was not written")
+        assertEquals(OVERLAY_ENTRY_MAX_LENGTH, checkNotNull(saved).length)
+    }
+
+    @Test
+    fun `an entry one unit over the limit is not written at all`() {
+        val name = "x".repeat(nameLengthFor(OVERLAY_ENTRY_MAX_LENGTH) + 1)
+
+        assertNull(saveWith(name), "an entry over the limit was written")
+    }
+
+    @Test
+    fun `an entry over the limit leaves nothing behind`() {
+        // Not a shorter entry and not a truncated one: the holder writes
+        // nothing, so the overlay does not come back and no half of it does
+        // either.
+        val name = "x".repeat(nameLengthFor(OVERLAY_ENTRY_MAX_LENGTH) + 1)
+
+        assertNull(saveWith(name))
+
+        // And a half-written entry restores nothing: a payload without its
+        // field is not a payload.
+        val partial = entryFor("demo/rename", buildJsonObject { put("id", "id-1") })
+        assertNull(restoreEntry(saver(), partial))
+    }
+
+    @Test
+    fun `the limit counts UTF-16 units, not characters`() {
+        // A character outside the basic plane is two UTF-16 units, and the
+        // entry is counted in units: half as many of them fit as of the
+        // one-unit characters.
+        val emoji = "\uD83D\uDE00"
+        val base = entryLength("")
+        val fits = (OVERLAY_ENTRY_MAX_LENGTH - base) / emoji.length
+
+        val saved = saveWith(emoji.repeat(fits))
+
+        assertNotNull(saved, "an entry that fits was not written")
+        assertTrue(checkNotNull(saved).length <= OVERLAY_ENTRY_MAX_LENGTH)
+        assertNull(saveWith(emoji.repeat(fits + 1)), "an entry over the limit was written")
+    }
+
+    /**
+     * The name length that makes the entry exactly [entryLength] units long.
+     *
+     * The envelope around the name is the same for every name of the same
+     * shape, so the name that fills the entry is the limit minus the envelope.
+     */
+    private fun nameLengthFor(entryLength: Int): Int = entryLength - entryLength("")
+
+    /** The length of the entry the holder writes for [name]. */
+    private fun entryLength(name: String): Int = checkNotNull(saveWith(name)).length
+
+    /** What the holder writes for a rename of [name], or null when it writes nothing. */
+    private fun saveWith(name: String): String? =
+        with(saver()) {
+            SaverScope { true }.save(OverlayState<Sheet>().apply { show(Sheet.Rename("id-1", name)) })
+        }
 
     @Test
     fun `the saved entry names the variant and the hierarchy it belongs to`() {

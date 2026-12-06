@@ -70,6 +70,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
 import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TopAppBar
@@ -754,22 +755,24 @@ internal sealed interface SearchDialog {
  * name the dialog starts from.
  */
 internal object SearchDialogCodec : OverlayCodec<SearchDialog> {
-    override fun encode(sheet: SearchDialog): OverlayVariant? =
+    override fun encode(sheet: SearchDialog): OverlayEncoding =
         when (sheet) {
             is SearchDialog.Rename -> {
-                OverlayVariant(
-                    id = "search/rename",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                SearchRenamePayload.serializer(),
-                                SearchRenamePayload(id = sheet.pair.first.raw, name = sheet.pair.second),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "search/rename",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    SearchRenamePayload.serializer(),
+                                    SearchRenamePayload(id = sheet.pair.first.raw, name = sheet.pair.second),
+                                ).jsonObject,
+                    ),
                 )
             }
 
             SearchDialog.Filter, SearchDialog.Save -> {
-                null
+                OverlayEncoding.ClassName
             }
         }
 

@@ -29,13 +29,20 @@ import kotlinx.serialization.json.JsonObject
  */
 interface OverlayCodec<S : Any> {
     /**
-     * The variant of [sheet] in a form that can be saved.
+     * How [sheet] is saved.
      *
-     * Returns null for a variant that carries no payload — a `data object` —
-     * and the holder saves that one by the name of its class, the way it has
-     * always saved it.
+     * There are two answers and no third: a variant that carries a payload is
+     * saved by a stable id and that payload ([OverlayEncoding.Payload]), and a
+     * variant that carries none is saved by the name of its class, the way it
+     * has always been saved ([OverlayEncoding.ClassName]).
+     *
+     * The answer is a type rather than a nullable variant on purpose. A
+     * `null` could have meant either of the two — a variant with no payload,
+     * or a variant the developer forgot to encode — and the two were told
+     * apart by reading the code. Now the codec says which one it means, and
+     * a variant that carries a payload cannot be saved as if it did not.
      */
-    fun encode(sheet: S): OverlayVariant?
+    fun encode(sheet: S): OverlayEncoding
 
     /**
      * Rebuilds the variant named [variantId] from [payload].
@@ -57,6 +64,29 @@ interface OverlayCodec<S : Any> {
 data class OverlayVariant(val id: String, val payload: JsonObject? = null)
 
 /**
+ * How a codec saves a variant.
+ *
+ * Two answers, and no third: the variant carries a payload, or it does not.
+ */
+sealed interface OverlayEncoding {
+    /**
+     * A variant that carries no payload — a `data object`.
+     *
+     * It is saved by the name of its class, the way it has always been saved:
+     * the name says which variant it was, and there is nothing else to say.
+     */
+    data object ClassName : OverlayEncoding
+
+    /**
+     * A variant that carries a payload.
+     *
+     * It is saved by the stable id the codec chose and by the payload it
+     * defines.
+     */
+    data class Payload(val variant: OverlayVariant) : OverlayEncoding
+}
+
+/**
  * The marker of a saved payload-bearing overlay.
  *
  * A class name cannot start with `{`, so the marker tells the two kinds of
@@ -76,14 +106,18 @@ internal const val OVERLAY_FORMAT_VERSION = 1
 
 /**
  * The largest saved entry the holder writes, in characters (UTF-16 code
- * units) — the unit the platform counts the entry in, because the entry
- * travels as a string.
+ * units) — the unit the entry is counted in, because the entry travels as a
+ * string.
  *
- * The saved state is not a database: the platform hands it over in a
- * transaction that has a size limit, and an entry that does not fit takes the
- * whole save down with it. A payload is an id, a name or a query — a few
- * hundred characters — so a few thousand are generous, and the bound is here
- * for the payload nobody thought of.
+ * This is the holder's own bound, not a promise about the platform. The
+ * platform hands the saved state over in a transaction that has a size limit
+ * of its own, and this constant does not measure it: a build that stays under
+ * this bound is well inside what the platform carries, and a build that goes
+ * over it loses the overlay rather than the save.
+ *
+ * A payload is an id, a name or a query — a few hundred characters — so a few
+ * thousand are generous, and the bound is here for the payload nobody thought
+ * of.
  */
 internal const val OVERLAY_ENTRY_MAX_LENGTH = 4096
 

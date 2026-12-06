@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performTextReplacement
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.projects.presentation.theme.ProjectColorPalette
@@ -86,6 +87,36 @@ class TagsOverlayRestorationUiTest {
             currentUser = FakeProfileAwareCurrentUser(),
         )
     }
+
+    /**
+     * A ViewModel whose tag list cannot be read.
+     *
+     * The list fails where a real one fails — inside the flow — so the screen
+     * sees the failure it would see in the app.
+     */
+    private fun makeFailingViewModel(vararg tags: Tag): TagsViewModel {
+        val repo =
+            FakeTagsRepository().apply {
+                seed(*tags)
+                observeAllFailure = IllegalStateException("the tag list could not be read")
+            }
+        return TagsViewModel(
+            tagRepo = repo,
+            createTag = CreateTagUseCase(repo, FakeClock()),
+            updateTag = UpdateTagUseCase(repo, FakeClock()),
+            currentUser = FakeProfileAwareCurrentUser(),
+        )
+    }
+
+    /**
+     * Whether a saved entry carries an overlay.
+     *
+     * The registry hands back the values of every key that was registered; an
+     * overlay is one of them, and it is the only one that starts with the
+     * overlay marker.
+     */
+    private fun Map<String, List<Any?>>.carriesAnOverlay(): Boolean =
+        values.any { saved -> saved.any { value -> (value as? String)?.startsWith("overlay:") == true } }
 
     @Test
     fun `the rename dialog comes back with its tag after the composition is rebuilt`() =
@@ -273,5 +304,106 @@ class TagsOverlayRestorationUiTest {
             // belongs to the delete, and the delete did not survive the
             // rebuild.
             onAllNodesWithText("Undo").assertCountEquals(0)
+        }
+
+    @Test
+    fun `the name the person typed comes back after the composition is rebuilt`() =
+        runIsolatedComposeTest {
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home")))
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        TagsScreen(viewModel = viewModel)
+                    }
+                }
+            }
+            waitForIdle()
+
+            clickTag(TestTags.tagRename("home"))
+            assertTextDisplayed("Rename Tag")
+
+            // The person types a new name over the old one.
+            onNode(hasSetTextAction()).performTextReplacement("household")
+            waitForIdle()
+            assertEquals(
+                "household",
+                onNode(hasSetTextAction())
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.EditableText)
+                    ?.text,
+                "the person typed a new name",
+            )
+
+            val saved = registry.performSave()
+            assertTrue(
+                saved.isNotEmpty(),
+                "the overlay holder saved nothing — it was downgraded to a plain remember",
+            )
+
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            viewModel = makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home"))
+            mounted = true
+            waitForIdle()
+
+            assertTextDisplayed("Rename Tag")
+            assertEquals(
+                "household",
+                onNode(hasSetTextAction())
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.EditableText)
+                    ?.text,
+                "the name the person typed did not survive the rebuild",
+            )
+        }
+
+    @Test
+    fun `a failed load neither opens nor closes the restored rename`() =
+        runIsolatedComposeTest {
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home")))
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        TagsScreen(viewModel = viewModel)
+                    }
+                }
+            }
+            waitForIdle()
+
+            clickTag(TestTags.tagRename("home"))
+            assertTextDisplayed("Rename Tag")
+
+            val saved = registry.performSave()
+
+            // The composition comes back to a screen whose list could not be
+            // read. A failed load is not an answer: the tag may well be there.
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            viewModel = makeFailingViewModel(makeTag("tg1", "work"), makeTag("tg2", "home"))
+            mounted = true
+            waitForIdle()
+
+            // So no dialog is opened about a tag nobody can see.
+            onAllNodesWithText("Rename Tag").assertCountEquals(0)
+
+            // And the rename is not closed either: it is waiting for a list
+            // that can answer. A rename closed on a failed load is a rename
+            // that never comes back.
+            assertTrue(
+                registry.performSave().carriesAnOverlay(),
+                "the failed load closed the restored rename",
+            )
         }
 }

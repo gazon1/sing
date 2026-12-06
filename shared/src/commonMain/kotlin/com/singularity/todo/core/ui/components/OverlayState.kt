@@ -79,10 +79,12 @@ class OverlayState<S : Any> {
  * not know, a malformed payload or a missing field restores no sheet, and
  * never throws.
  *
- * A payload that is too large to save is not written at all: the saved state
- * travels to the platform in a transaction that has a size limit, and an entry
- * that does not fit takes the save down with it. The overlay does not come
- * back, and a truncated payload never stands in for the real one.
+ * A payload that is too large to save is not written at all. The saved state
+ * travels to the platform in a transaction that has a size limit of the
+ * platform's own, and this holder does not measure it; what it does is keep
+ * every entry it writes under a bound of its own, and drop the entry that
+ * goes over it. The overlay does not come back, and a truncated payload never
+ * stands in for the real one.
  */
 @Composable
 inline fun <reified S : Any> rememberOverlayState(codec: OverlayCodec<S>? = null): OverlayState<S> =
@@ -91,9 +93,10 @@ inline fun <reified S : Any> rememberOverlayState(codec: OverlayCodec<S>? = null
 /**
  * The entry the holder saves for [sheet], or null when there is nothing to save.
  *
- * A sheet that carries no payload — a variant the codec does not know — is saved
- * by the name of its class, the way it has always been saved. A variant whose
- * entry is too large to save is not saved at all: the overlay does not come back.
+ * A sheet that carries no payload is saved by the name of its class, the way
+ * it has always been saved; a sheet that carries one is saved by the stable id
+ * and the payload the codec defines. A variant whose entry is too large to
+ * save is not saved at all: the overlay does not come back.
  */
 private fun <S : Any> saveEntry(
     sheet: S?,
@@ -101,8 +104,10 @@ private fun <S : Any> saveEntry(
 ): String? {
     if (sheet == null) return null
     if (codec == null) return sheetClassName(sheet)
-    val variant = codec.encode(sheet) ?: return sheetClassName(sheet)
-    return encodeOverlayVariant(variant)
+    return when (val encoding = codec.encode(sheet)) {
+        OverlayEncoding.ClassName -> sheetClassName(sheet)
+        is OverlayEncoding.Payload -> encodeOverlayVariant(encoding.variant)
+    }
 }
 
 @PublishedApi

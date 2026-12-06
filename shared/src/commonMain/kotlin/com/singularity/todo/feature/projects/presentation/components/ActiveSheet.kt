@@ -2,6 +2,7 @@ package com.singularity.todo.feature.projects.presentation.components
 
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -45,22 +46,24 @@ sealed interface ActiveSheet {
  * has no parent yet.
  */
 internal object ActiveSheetCodec : OverlayCodec<ActiveSheet> {
-    override fun encode(sheet: ActiveSheet): OverlayVariant? =
+    override fun encode(sheet: ActiveSheet): OverlayEncoding =
         when (sheet) {
             is ActiveSheet.PickParent -> {
-                OverlayVariant(
-                    id = "projects/pick-parent",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                PickParentPayload.serializer(),
-                                PickParentPayload(sheet.current?.value),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "projects/pick-parent",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    PickParentPayload.serializer(),
+                                    PickParentPayload(sheet.current?.value),
+                                ).jsonObject,
+                    ),
                 )
             }
 
             else -> {
-                null
+                OverlayEncoding.ClassName
             }
         }
 

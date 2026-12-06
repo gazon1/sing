@@ -73,12 +73,26 @@ after the composition is back.
 
 ```kotlin
 interface OverlayCodec<S : Any> {
-    fun encode(sheet: S): OverlayVariant?
+    fun encode(sheet: S): OverlayEncoding
     fun decode(variantId: String, payload: JsonObject?): S?
+}
+
+/** How a variant is saved: by the name of its class, or by an id and a payload. */
+sealed interface OverlayEncoding {
+    data object ClassName : OverlayEncoding
+    data class Payload(val variant: OverlayVariant) : OverlayEncoding
 }
 
 data class OverlayVariant(val id: String, val payload: JsonObject? = null)
 ```
+
+The encoding is a sealed result rather than a nullable variant. A nullable result
+cannot say two different things apart: a variant that carries no payload and a
+codec that forgot a variant both come back as `null`, and the second one is a bug
+that reads like the first. The sealed result says which of the two it is, and it is
+exhaustive over the variant hierarchy — a variant that is added does not compile
+until its codec says how it is saved, so the case that was forgotten cannot be
+written down as "no payload".
 
 The holder writes a payload-bearing sheet as a **versioned envelope**:
 
@@ -120,7 +134,7 @@ that would have to be reloaded, because the dialog reads exactly those four fiel
 the bucket path is a path and not a credential.
 
 The bound is also stated once, for every payload: the saved entry may not be longer than
-`OVERLAY_ENTRY_MAX_LENGTH` (4096 characters), and an entry that is longer is not written
+`OVERLAY_ENTRY_MAX_LENGTH` (4096 UTF-16 units), and an entry that is longer is not written
 at all.
 See [Why the saved entry has a size limit](#why-the-saved-entry-has-a-size-limit).
 
@@ -140,6 +154,47 @@ saved — and it asks for the password again.
 So the rule for a codec is: a payload carries what the dialog can be rebuilt from,
 and never anything that would have to be un-typed. A secret is never rebuilt from —
 it is typed again.
+
+### What the payload carries, and what the form carries
+
+The overlay is *what is open*. A form is *what the person is typing into it*. The two
+are saved by two different mechanisms, and each of them saves its own half:
+
+- the overlay is saved by the holder, as the variant id and the fields that say
+  **what the overlay is about** — which entity, which listing, which scope it acts on;
+- the form's own state is saved by the field itself, through the platform's own
+  saveable mechanism: a text field comes back with the text that was in it.
+
+So a payload never carries the text of a form field, and a form field is never
+rebuilt from a payload. The picker's query is the one value that looks like an
+exception, and it is not one: the query says *which* notes the picker shows, so it
+is what the picker is about, and it travels in the payload. The text of the field the
+picker is composed with is that field's own state.
+
+A secret is the case the rule exists for: a secret field is not saveable, so there is
+nothing for a payload to carry even if a codec wanted to.
+
+### How a payload evolves
+
+The envelope's version is the version of the **envelope**: the marker, the fields, the
+order they are written in. It is one number for the whole app because the envelope is
+written in one place, and there is nothing a second number would buy.
+
+The payload's own shape is versioned by the **variant id**, not by that number. The
+rules for a codec are:
+
+- a field that is **added** and may be missing: the codec reads it as absent, and a
+  payload written by the older build still restores;
+- a field that is **renamed or removed**: a payload written by the older build no
+  longer fits, the codec reads nothing out of it, and the overlay does not come back —
+  a lost dialog, never a dialog about something the person never chose;
+- a field whose **meaning changes**: the meaning is the codec's contract, so it does
+  not change under a live id. A new meaning is a **new variant id**, and the codec
+  knows both ids until the app's oldest supported build no longer writes the old one.
+
+That last rule is what keeps the ids stable: an id names one shape, so a payload
+written by an older build is still read by the build that wrote it, and a build that
+meets an id it does not know restores nothing at all.
 
 ### The variant id names its hierarchy
 
@@ -229,16 +284,20 @@ does not know the word at all.
 
 ### Why the saved entry has a size limit
 
-The saved state is not a database. The platform hands it over in a transaction that has
-a size limit, and an entry that does not fit takes the whole save down with it — not
-just the overlay, but the activity. A payload that carries free text (the picker's
-query, a saved search's name, a saved agenda view's name) is exactly the kind of field
-that can grow without anyone noticing.
+The saved state is not a database. The platform hands the saved state over in a
+transaction of its own, and that transaction has a size limit of its own — this change
+does not measure that limit and does not promise what it is; a platform that allows
+more than the holder does is fine, and a platform that allows less is a platform
+question, not a contract this holder can keep. What the holder can keep is narrower,
+and it is the part that matters here: the entry it writes is bounded, so a payload that
+carries free text (the picker's query, a saved search's name, a saved agenda view's
+name) cannot grow without anyone noticing.
 
 The limit is therefore one barrier in the core, not a field limit per codec: every
 payload passes through the same encoder, so a payload nobody thought of is bounded
-too. It counts characters, not bytes: the entry travels as a string, and the platform
-counts the string in the characters it stores. An entry over the limit is **not written** — the overlay does not come back. It
+too. It counts UTF-16 units, not bytes and not characters: the entry travels as a
+string, and a character outside the basic multilingual plane is two of those units. An
+entry over the limit is **not written** — the overlay does not come back. It
 is not truncated: a truncated payload would restore a dialog about something the
 person never chose, which is the one outcome worse than losing the overlay.
 

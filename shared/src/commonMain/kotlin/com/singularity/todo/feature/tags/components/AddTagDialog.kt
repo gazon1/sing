@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.touchTarget
@@ -77,6 +78,10 @@ fun AddTagDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        // A dialog is its own Android window, so the app-root
+        // testTagsAsResourceId never reaches it. Without this the tags on the
+        // swatches are invisible to Maestro.
+        modifier = Modifier.mapTestTagsAsResourceIds(),
         title = { Text(title) },
         text = {
             Column {
@@ -106,6 +111,7 @@ fun AddTagDialog(
                             modifier =
                                 Modifier
                                     .testTag(TestTags.tagColorSwatch(color))
+                                    .mapTestTagsAsResourceIds()
                                     .touchTarget()
                                     .size(36.dp)
                                     .clip(CircleShape)
@@ -120,6 +126,7 @@ fun AddTagDialog(
                                     modifier =
                                         Modifier
                                             .testTag(TestTags.tagColorSelected(color))
+                                            .mapTestTagsAsResourceIds()
                                             .size(36.dp)
                                             .padding(6.dp),
                                 )

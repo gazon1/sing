@@ -39,6 +39,7 @@ import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TopAppBar
@@ -210,29 +211,33 @@ internal sealed interface SavedAgendaDialog {
  * person reads.
  */
 internal object SavedAgendaDialogCodec : OverlayCodec<SavedAgendaDialog> {
-    override fun encode(sheet: SavedAgendaDialog): OverlayVariant? =
+    override fun encode(sheet: SavedAgendaDialog): OverlayEncoding =
         when (sheet) {
             is SavedAgendaDialog.Copy -> {
-                OverlayVariant(
-                    id = "agenda/copy",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                SavedAgendaCopyPayload.serializer(),
-                                SavedAgendaCopyPayload(sheet.viewId.raw),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "agenda/copy",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    SavedAgendaCopyPayload.serializer(),
+                                    SavedAgendaCopyPayload(sheet.viewId.raw),
+                                ).jsonObject,
+                    ),
                 )
             }
 
             is SavedAgendaDialog.Delete -> {
-                OverlayVariant(
-                    id = "agenda/delete",
-                    payload =
-                        StableJson
-                            .encodeToJsonElement(
-                                SavedAgendaDeletePayload.serializer(),
-                                SavedAgendaDeletePayload(viewId = sheet.viewId.raw, viewName = sheet.viewName),
-                            ).jsonObject,
+                OverlayEncoding.Payload(
+                    OverlayVariant(
+                        id = "agenda/delete",
+                        payload =
+                            StableJson
+                                .encodeToJsonElement(
+                                    SavedAgendaDeletePayload.serializer(),
+                                    SavedAgendaDeletePayload(viewId = sheet.viewId.raw, viewName = sheet.viewName),
+                                ).jsonObject,
+                    ),
                 )
             }
         }

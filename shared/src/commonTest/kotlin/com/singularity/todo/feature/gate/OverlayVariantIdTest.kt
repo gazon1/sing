@@ -2,6 +2,7 @@ package com.singularity.todo.feature.gate
 
 import com.singularity.todo.core.backup.BackupId
 import com.singularity.todo.core.backup.RemoteBackup
+import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.agenda.presentation.screen.SavedAgendaDialog
 import com.singularity.todo.feature.agenda.presentation.screen.SavedAgendaDialogCodec
@@ -54,43 +55,53 @@ class OverlayVariantIdTest {
 
     private class Hierarchy(val namespace: String, val ids: List<String>)
 
+    /**
+     * The id a variant is saved under, or null when it is saved by the name of
+     * its class — a variant that carries no payload has no id.
+     */
+    private fun variantId(encoding: OverlayEncoding): String? = (encoding as? OverlayEncoding.Payload)?.variant?.id
+
     private val hierarchies =
         listOf(
             Hierarchy(
                 "tags",
-                listOfNotNull(TagDialogCodec.encode(TagDialog.RenamePending(TagId("tag-1")))?.id),
+                listOfNotNull(variantId(TagDialogCodec.encode(TagDialog.RenamePending(TagId("tag-1"))))),
             ),
             Hierarchy(
                 "search",
                 listOfNotNull(
-                    SearchDialogCodec
-                        .encode(SearchDialog.Rename(SavedSearchId("search-1") to "work"))
-                        ?.id,
+                    variantId(
+                        SearchDialogCodec.encode(SearchDialog.Rename(SavedSearchId("search-1") to "work")),
+                    ),
                 ),
             ),
             Hierarchy(
                 "backup",
                 listOfNotNull(
-                    BackupDialogCodec.encode(BackupDialog.Push(BackupId("backup-1")))?.id,
-                    BackupDialogCodec
-                        .encode(BackupDialog.CloudRestore(RemoteBackup(ref = "user/b.zip", name = "b.zip")))
-                        ?.id,
+                    variantId(BackupDialogCodec.encode(BackupDialog.Push(BackupId("backup-1")))),
+                    variantId(
+                        BackupDialogCodec.encode(
+                            BackupDialog.CloudRestore(RemoteBackup(ref = "user/b.zip", name = "b.zip")),
+                        ),
+                    ),
                 ),
             ),
             Hierarchy(
                 "agenda",
                 listOfNotNull(
-                    SavedAgendaDialogCodec.encode(SavedAgendaDialog.Copy(SavedAgendaViewId("view-1")))?.id,
-                    SavedAgendaDialogCodec.encode(SavedAgendaDialog.Delete(SavedAgendaViewId("view-1"), "Inbox"))?.id,
+                    variantId(SavedAgendaDialogCodec.encode(SavedAgendaDialog.Copy(SavedAgendaViewId("view-1")))),
+                    variantId(
+                        SavedAgendaDialogCodec.encode(SavedAgendaDialog.Delete(SavedAgendaViewId("view-1"), "Inbox")),
+                    ),
                 ),
             ),
             Hierarchy(
                 "projects",
-                listOfNotNull(ActiveSheetCodec.encode(ActiveSheet.PickParent(ProjectId("project-1")))?.id),
+                listOfNotNull(variantId(ActiveSheetCodec.encode(ActiveSheet.PickParent(ProjectId("project-1"))))),
             ),
             Hierarchy(
                 "notes",
-                listOfNotNull(NoteEditorSheetCodec.encode(NoteEditorSheet.InternalPicker("query"))?.id),
+                listOfNotNull(variantId(NoteEditorSheetCodec.encode(NoteEditorSheet.InternalPicker("query")))),
             ),
         )
 }

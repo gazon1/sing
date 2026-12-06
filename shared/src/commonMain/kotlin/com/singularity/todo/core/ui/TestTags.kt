@@ -1366,6 +1366,16 @@ object TestTags {
         /** Confirm button of the rename dialog — the marker that the dialog is up. */
         const val RENAME_DIALOG_CONFIRM = "search_rename_dialog_confirm"
 
+        /**
+         * Name field of the rename dialog — the text the person is editing.
+         *
+         * The save dialog's field has a tag of its own, and so does this one: a
+         * test that wants to say what the person typed has to be able to say
+         * *which* field they typed into, and the screen's own search field is
+         * on the screen at the same time.
+         */
+        const val RENAME_DIALOG_NAME = "search_rename_dialog_name"
+
         const val SAVE_CHIP = "search_save_chip"
         const val SAVE_DIALOG_CONFIRM = "search_save_dialog_confirm"
 
