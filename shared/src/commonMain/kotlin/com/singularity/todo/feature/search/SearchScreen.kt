@@ -65,11 +65,15 @@ import com.singularity.todo.core.refresh.RefreshableContent
 import com.singularity.todo.core.search.SearchColumn
 import com.singularity.todo.core.search.TextMatchRange
 import com.singularity.todo.core.search.inColumn
+import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
+import com.singularity.todo.core.ui.components.OverlayCodec
 import com.singularity.todo.core.ui.components.OverlayState
+import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TopAppBar
+import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
@@ -97,6 +101,9 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.time.Clock
 
@@ -140,7 +147,7 @@ fun SearchScreenContent(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
-    val overlay = rememberOverlayState<SearchDialog>()
+    val overlay = rememberOverlayState<SearchDialog>(codec = SearchDialogCodec)
 
     // The field's own state, held here and not inside the input bar: the
     // no-results state offers a clear-query action, and that action is the
@@ -732,13 +739,59 @@ private fun SavedSearchesRowPreview() =
 
 // ─── Helpers ────────────────────────────────────────────────────────────────────
 
-private sealed interface SearchDialog {
+internal sealed interface SearchDialog {
     data object Filter : SearchDialog
 
     data object Save : SearchDialog
 
     data class Rename(val pair: Pair<SavedSearchId, String>) : SearchDialog
 }
+
+/**
+ * The saved-state contract of [SearchDialog]'s payload-bearing variant.
+ *
+ * The pair is saved as two named fields: the id of the saved search, and the
+ * name the dialog starts from.
+ */
+internal object SearchDialogCodec : OverlayCodec<SearchDialog> {
+    override fun encode(sheet: SearchDialog): OverlayVariant? =
+        when (sheet) {
+            is SearchDialog.Rename -> {
+                OverlayVariant(
+                    id = "rename",
+                    payload =
+                        StableJson
+                            .encodeToJsonElement(
+                                SearchRenamePayload.serializer(),
+                                SearchRenamePayload(id = sheet.pair.first.raw, name = sheet.pair.second),
+                            ).jsonObject,
+                )
+            }
+
+            SearchDialog.Filter, SearchDialog.Save -> {
+                null
+            }
+        }
+
+    override fun decode(
+        variantId: String,
+        payload: JsonObject?,
+    ): SearchDialog? =
+        when (variantId) {
+            "rename" -> {
+                decodePayload(payload, SearchRenamePayload.serializer())?.let {
+                    SearchDialog.Rename(SavedSearchId(it.id) to it.name)
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+}
+
+@Serializable
+private data class SearchRenamePayload(val id: String, val name: String)
 
 @Composable
 private fun SearchEventsHandler(

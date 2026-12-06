@@ -55,9 +55,9 @@ import com.singularity.todo.core.reminders.ReminderOffsetState
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.text.StaticText
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.DialogState
+import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.localizedDueDateWithTime
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.FlushFieldsOnDispose
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
@@ -207,7 +207,7 @@ private fun TaskEditorContent(
     // would race for the same message. The create screen has no other host, so
     // a failure there had nowhere to go at all.
     snackbarHost: (@Composable () -> Unit)? = null,
-    sheets: DialogState<TaskEditorSheet>,
+    sheets: OverlayState<TaskEditorSheet>,
     savedVisible: Boolean = false,
     /**
      * Whether this editor owns the top bar instead of the shell's destination name.
@@ -658,7 +658,7 @@ fun TaskEditorContent(
     callbacks: TaskEditorCallbacks,
     isCompleted: Boolean = false,
     now: Instant,
-    sheets: DialogState<TaskEditorSheet>,
+    sheets: OverlayState<TaskEditorSheet>,
     showAttachmentsRow: Boolean = true,
     titleError: String? = null,
     snackbarHost: (@Composable () -> Unit)? = null,
@@ -751,7 +751,7 @@ fun TaskCreateEditorContent(
     onDescriptionChange: (String) -> Unit,
     callbacks: TaskEditorCallbacks,
     now: Instant,
-    sheets: DialogState<TaskEditorSheet>,
+    sheets: OverlayState<TaskEditorSheet>,
     titleError: String?,
     snackbarHost: (@Composable () -> Unit)? = null,
     /**
@@ -839,7 +839,7 @@ private fun TaskEditorScaffold(
     descriptionField: @Composable () -> Unit,
     isCompleted: Boolean,
     now: Instant,
-    sheets: DialogState<TaskEditorSheet>,
+    sheets: OverlayState<TaskEditorSheet>,
     showAttachmentsRow: Boolean = true,
     titleError: String? = null,
     snackbarHost: (@Composable () -> Unit)? = null,
@@ -929,13 +929,13 @@ private fun TaskEditorScaffold(
     TaskEditorSheetsHost(
         model = model,
         callbacks = callbacks,
-        activeSheet = sheets.active,
+        activeSheet = sheets.sheet,
         // Passed down so the time-entry sheet's "now" default comes from the one
         // place that resolved the clock, rather than from a clock this screen
         // reaches for itself (#91). `now` is required, so a caller that has not
         // decided what "now" is cannot compile.
         now = now,
-        onSheetDismiss = { sheets.dismiss() },
+        onSheetDismiss = { sheets.dismissSheet() },
         isCompleted = isCompleted,
     )
 }
@@ -971,7 +971,7 @@ private fun TaskEditorContentEmptyPreview() =
             bottomBar = null,
             menuItems = persistentListOf(),
             onBack = {},
-            sheets = rememberDialogState(),
+            sheets = rememberOverlayState(),
         )
     }
 
@@ -1007,7 +1007,7 @@ private fun TaskEditorContentFilledPreview() =
                     TaskEditorMenuItem("Delete", onClick = {}),
                 ),
             onBack = {},
-            sheets = rememberDialogState(),
+            sheets = rememberOverlayState(),
         )
     }
 
@@ -1044,6 +1044,6 @@ private fun TaskEditorContentDarkPreview() =
                     TaskEditorMenuItem("Delete", onClick = {}),
                 ),
             onBack = {},
-            sheets = rememberDialogState(),
+            sheets = rememberOverlayState(),
         )
     }

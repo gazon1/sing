@@ -1,0 +1,227 @@
+---
+title: "A payload-bearing overlay is restored by a stable variant id and a per-variant codec"
+date: 2026-12-06
+status: accepted
+tags: [ui, compose, state-restoration, architecture]
+issue: "#2263"
+---
+
+# A payload-bearing overlay is restored by a stable variant id and a per-variant codec
+
+## Context
+
+[#2263](https://github.com/gazon1/sing/issues/2263) asks for the gap that
+[the holder consolidation](2026-12-05-overlay-state-and-dialog-state-are-one-holder.md)
+left open: `rememberOverlayState<S>()` saves the active sheet by the name of its class,
+so a `data object` comes back and a payload-bearing `data class` does not. A rotation
+closes the dialog silently.
+
+The inventory of payload-bearing variants was revalidated against the tree at the base
+commit of this change. All of them are still live:
+
+| Hierarchy | File | Payload-bearing variants |
+|---|---|---|
+| `BackupDialog` | `feature/backup/BackupScreen.kt` | `Push(backupId)`, `CloudRestore(remote)` |
+| `TagDialog` | `feature/tags/TagsScreen.kt` | `Rename(tag)` |
+| `SearchDialog` | `feature/search/SearchScreen.kt` | `Rename(pair)` |
+| `SavedAgendaDialog` | `feature/agenda/presentation/screen/SavedAgendaListScreen.kt` | `Copy(viewId)`, `Delete(viewId, viewName)` |
+| `ActiveSheet` | `feature/projects/presentation/components/ActiveSheet.kt` | `PickParent(current)` |
+| `NoteEditorSheet` | `feature/notes/presentation/screen/NoteEditorSheet.kt` | `InternalPicker(query)` |
+
+Every other hierarchy the app owns — `TaskEditorSheet`, `NotePreviewSheet`,
+`EditorSheet`, `ActiveDialog`, `QuickAddSheet` — is made of `data object`s only and
+keeps the name-based restore untouched.
+
+The constraints the issue sets:
+
+- the restore path is synchronous: it may not read Room, call the network, or launch a
+  coroutine;
+- only the minimum UI state is saved; a domain object is saved as its id and resolved
+  through the path the screen already has;
+- the identifier of a variant is explicit and stable — not a class name;
+- the contract is evolvable: a build that meets a version it does not know must not
+  crash, and must not show a dialog with a fabricated payload;
+- no new serialization library, no new framework, no reflection serializer.
+
+## Idea
+
+Three ways to make a payload come back:
+
+1. **Make the variant serializable** — put `@Serializable` on the sealed hierarchy and
+   on the domain types it carries, and let the holder save the whole variant.
+2. **Save a small DTO per variant, behind an explicit variant id** — the holder writes
+   *which* variant and *what* it carries; the variant's owner says what those fields
+   are.
+3. **Save the entity and re-read it** — save an id, resolve the entity in the screen.
+
+Option 1 is the smallest change on paper and the largest in practice: `Tag` is a
+domain model with timestamps, a group, an owner and sync fields (`serverVersion`,
+`hlc`), and `RemoteBackup` is a listing value that is not a domain model at all. It
+would put a serialization format on the domain, in a project whose domain has none.
+
+Option 3 is the only one that can work inside a synchronous restore, but only if the
+resolution is *deferred*: the restore writes the id down, and the screen resolves it
+after the composition is back.
+
+## Decision
+
+**Option 2, with option 3's deferral where the payload names an entity.**
+
+### The contract
+
+`core/ui/components/OverlayCodec.kt` adds one interface:
+
+```kotlin
+interface OverlayCodec<S : Any> {
+    fun encode(sheet: S): OverlayVariant?
+    fun decode(variantId: String, payload: JsonObject?): S?
+}
+
+data class OverlayVariant(val id: String, val payload: JsonObject? = null)
+```
+
+The holder writes a payload-bearing sheet as a **versioned envelope**:
+
+```
+overlay:{"version":1,"variant":"<stable id>","payload":{…}}
+```
+
+- the **marker** (`overlay:`) tells a payload entry from a class name — a class name
+  cannot start with `{`;
+- the **version** is written by the holder, so a codec never has to think about it;
+- the **variant id** is a stable string the codec chooses;
+- the **payload** is JSON, encoded with the `kotlinx.serialization` the project
+  already depends on.
+
+A variant that carries no payload — a `data object` — is still saved by the name of
+its class, and comes back the way it always has. The two paths are told apart by the
+marker, so the behaviour of every existing singleton is unchanged.
+
+### The per-variant contract
+
+| Hierarchy | Variant | Saved payload | Comes back as |
+|---|---|---|---|
+| `BackupDialog` | `Push` | `{"backupId":"…"}` | `Push(BackupId(…))` |
+| `BackupDialog` | `CloudRestore` | `{"ref":…,"name":…,"updatedAtEpochMillis":…,"sizeBytes":…}` | `CloudRestore(RemoteBackup(…))` |
+| `BackupDialog` | `Authorize` | — (class name) | `Authorize` |
+| `TagDialog` | `Rename` | `{"tagId":"…"}` | `RenamePending(TagId(…))`, resolved by the screen |
+| `TagDialog` | `Add` | — (class name) | `Add` |
+| `SearchDialog` | `Rename` | `{"id":…,"name":…}` | `Rename(SavedSearchId(…) to name)` |
+| `SavedAgendaDialog` | `Copy` | `{"viewId":"…"}` | `Copy(SavedAgendaViewId(…))` |
+| `SavedAgendaDialog` | `Delete` | `{"viewId":"…","viewName":…}` | `Delete(SavedAgendaViewId(…), viewName)` |
+| `ActiveSheet` | `PickParent` | `{"current":"…"}` or null | `PickParent(ProjectId(…))` or null |
+| `NoteEditorSheet` | `InternalPicker` | `{"query":"…"}` | `InternalPicker(query)` |
+
+Every payload is bounded: an id, a name, a query, or the four fields of a bucket
+listing entry. `CloudRestore` saves the small listing value rather than a reference
+that would have to be reloaded, because the dialog reads exactly those four fields and
+the bucket path is a path and not a credential.
+
+### Every way of failing
+
+| Saved entry | Restored as |
+|---|---|
+| a variant id no codec knows | no sheet |
+| an envelope version this build does not know | no sheet |
+| a malformed entry | no sheet |
+| a payload with a required field missing | no sheet |
+| an entry that belongs to another hierarchy | no sheet |
+| an entity that no longer exists | no sheet — the screen closes the dialog |
+| no sheet open | no sheet |
+
+A field that may be null — `current`, `viewName`, `updatedAtEpochMillis`, `sizeBytes` —
+is still a field the payload has to have: an absent field is a payload of another shape, and
+reading it as null would restore a variant the person never opened.
+
+None of these throw: the holder reads the envelope inside `runCatching`, and a codec
+that throws is caught the same way. A dialog with an empty payload is never shown.
+
+### An unresolved entity
+
+`TagDialog.Rename` is the one variant that carries a domain entity. The restore may
+not read anything, so the saved state holds the tag's id and comes back as
+`TagDialog.RenamePending(tagId)`. The screen resolves it from the list it has
+already loaded:
+
+- the tag is in the list → the rename dialog opens, pre-filled with the tag's name and
+  colour;
+- the list is loaded and the tag is not in it → the overlay is closed: the person
+  deleted the tag, and a rename dialog with nothing in it is worse than no dialog;
+- the list is still loading → the overlay waits.
+
+## Rationale
+
+### Why stable ids and not class names
+
+A class name is not a contract: it changes when the class is renamed, when the file is
+moved, and it is not stable across an obfuscation pass on Android. The variant id is
+a string the owner of the variant chooses, and it survives all of that — which is the
+same reason the issue asks for it.
+
+The singletons keep their class names because the name of a `data object` *is* its
+identity, and the existing contract already documents what a rename of such a class
+costs. Changing that path would buy nothing here.
+
+### Why the envelope carries a version
+
+The payload of a variant will change — a field is added, a name is spelled differently.
+A version makes that a decision instead of an accident: a build that meets a version it
+does not know drops the entry and shows no sheet, and the next build can write the
+newer one. The alternative — decoding whatever is there — is how a saved state from
+the future turns into a dialog with a half-read payload.
+
+### Why a DTO per variant, and not the domain model
+
+`Tag` is `id + name + color + createdAt + updatedAt + group + owner + serverVersion +
+hlc`. Saving it means saving timestamps and sync bookkeeping into a saved-instance-state
+bundle, and making the domain serializable to do it. The dialog needs two of those
+fields, and the screen already has the entity in its state — so the saved state holds
+the id, and the entity is read where it is read everywhere else.
+
+### Why the pending variant, and not a fabricated tag
+
+The restore cannot know the tag's name and colour, and it may not read them. The
+alternatives are worse: a `Rename` variant holding an empty `Tag` shows a dialog
+that invites the person to save an empty name over a real tag; dropping the dialog
+loses the fact that the person was renaming something. The pending variant says
+exactly what is known — *this tag* — and lets the screen, which does have the list,
+decide.
+
+### Why the codec is per hierarchy, and not a registry
+
+The variants of a hierarchy are private to the screen that owns them — four of the six
+hierarchies are `private sealed interface`s in their own file. A registry would need
+those hierarchies to be visible to a central place, and the payloads to be described
+there; a codec keeps the description next to the variant it describes, and lets the
+hierarchy stay where it is. The price is that the hierarchy has to be `internal`
+rather than `private`, so that the codec and its test can name it. That is a
+visibility change inside one module, and it is the only one this decision makes.
+
+## Consequences
+
+- Every payload-bearing overlay listed above now survives a configuration change.
+- The saved state of a payload-bearing overlay is a small JSON string; the saved state
+  of a singleton is still a class name. Both are strings, so both fit the platform's
+  saved-state registry unchanged.
+- The restore does no I/O and launches nothing: the codec is a pure function of the
+  saved bytes.
+- Four sealed hierarchies moved from `private` to `internal` (`BackupDialog`,
+  `TagDialog`, `SearchDialog`, `SavedAgendaDialog`), because a codec that can be
+  tested has to be nameable. Nothing outside the module sees them.
+- A screen that owns a payload-bearing overlay and wants it restored has to write a
+  codec and hand it to `rememberOverlayState`. That is the price of an explicit
+  contract, and it is one codec per hierarchy, not per variant.
+- The holder tests prove the contract; a mounted screen test proves that a real screen
+  wires its codec in — that is
+  [#2264](https://github.com/gazon1/sing/issues/2264), and it is not done here.
+
+## Links
+
+- [#2263](https://github.com/gazon1/sing/issues/2263) — the issue this record answers
+- [#2264](https://github.com/gazon1/sing/issues/2264) — the mounted-screen test
+- [2026-12-05-overlay-state-and-dialog-state-are-one-holder](2026-12-05-overlay-state-and-dialog-state-are-one-holder.md)
+  — the consolidation this builds on
+- [2026-11-28-a-sheet-is-restored-by-the-name-of-its-class](2026-11-28-a-sheet-is-restored-by-the-name-of-its-class.md)
+  — the name-based contract that still governs the singleton variants
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/OverlayCodec.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/OverlayState.kt`

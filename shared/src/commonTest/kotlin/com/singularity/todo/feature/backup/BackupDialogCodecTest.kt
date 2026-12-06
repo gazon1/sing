@@ -1,0 +1,61 @@
+package com.singularity.todo.feature.backup
+
+import com.singularity.todo.core.backup.BackupId
+import com.singularity.todo.core.backup.RemoteBackup
+import com.singularity.todo.core.ui.components.entryFor
+import com.singularity.todo.core.ui.components.overlayStateSaver
+import com.singularity.todo.core.ui.components.restoreEntry
+import com.singularity.todo.core.ui.components.roundTripSheet
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * The backup dialog's saved state carries the two things its payload-bearing
+ * variants need: which backup is pushed, and which cloud archive is restored.
+ */
+@Tag("fast")
+class BackupDialogCodecTest {
+    private val saver = overlayStateSaver(BackupDialog::class, BackupDialogCodec)
+
+    @Test
+    fun `the push payload comes back intact`() {
+        assertEquals(
+            BackupDialog.Push(BackupId("backup-1")),
+            roundTripSheet(saver, BackupDialog.Push(BackupId("backup-1"))),
+        )
+    }
+
+    @Test
+    fun `the cloud restore payload comes back intact`() {
+        val remote =
+            RemoteBackup(
+                ref = "user/backup.zip",
+                name = "backup.zip",
+                updatedAtEpochMillis = 42L,
+                sizeBytes = 7L,
+            )
+
+        assertEquals(
+            BackupDialog.CloudRestore(remote),
+            roundTripSheet(saver, BackupDialog.CloudRestore(remote)),
+        )
+    }
+
+    @Test
+    fun `a cloud restore without a bucket path comes back as no sheet`() {
+        val entry = entryFor("cloud-restore", buildJsonObject { put("name", "backup.zip") })
+
+        assertNull(restoreEntry(saver, entry))
+    }
+
+    @Test
+    fun `a push without a backup id comes back as no sheet`() {
+        val entry = entryFor("push", buildJsonObject { put("name", "backup.zip") })
+
+        assertNull(restoreEntry(saver, entry))
+    }
+}

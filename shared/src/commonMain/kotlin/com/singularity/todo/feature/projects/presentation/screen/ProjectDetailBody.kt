@@ -316,10 +316,10 @@ private fun ProjectDetailQuickAddInput(
                 tasks = availableTasks,
                 onPick = { taskId ->
                     actions.onMoveTaskToProject(taskId)
-                    popup.dismissAll()
+                    popup.dismissSheet()
                 },
                 onDismiss = {
-                    popup.dismissAll()
+                    popup.dismissSheet()
                 },
             )
         }

@@ -31,14 +31,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.refresh.RefreshableContent
+import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ConfirmActionDialog
 import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
+import com.singularity.todo.core.ui.components.OverlayCodec
 import com.singularity.todo.core.ui.components.OverlayState
+import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TopAppBar
+import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.ListPickerItem
@@ -58,6 +62,9 @@ import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.time.Instant
@@ -76,7 +83,7 @@ fun SavedAgendaListScreen(modifier: Modifier = Modifier) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val overlay = rememberOverlayState<SavedAgendaDialog>()
+    val overlay = rememberOverlayState<SavedAgendaDialog>(codec = SavedAgendaDialogCodec)
 
     NotificationHost<SavedAgendaListEvent>(
         events = viewModel.events,
@@ -189,11 +196,75 @@ private fun DialogsOverlay(
     }
 }
 
-private sealed interface SavedAgendaDialog {
+internal sealed interface SavedAgendaDialog {
     data class Copy(val viewId: SavedAgendaViewId) : SavedAgendaDialog
 
     data class Delete(val viewId: SavedAgendaViewId, val viewName: String?) : SavedAgendaDialog
 }
+
+/**
+ * The saved-state contract of [SavedAgendaDialog]'s payload-bearing variants.
+ *
+ * Both payloads are the id of the view, and — for the delete dialog — the name
+ * the dialog shows: the id is what the screen acts on, the name is what the
+ * person reads.
+ */
+internal object SavedAgendaDialogCodec : OverlayCodec<SavedAgendaDialog> {
+    override fun encode(sheet: SavedAgendaDialog): OverlayVariant? =
+        when (sheet) {
+            is SavedAgendaDialog.Copy -> {
+                OverlayVariant(
+                    id = "copy",
+                    payload =
+                        StableJson
+                            .encodeToJsonElement(
+                                SavedAgendaCopyPayload.serializer(),
+                                SavedAgendaCopyPayload(sheet.viewId.raw),
+                            ).jsonObject,
+                )
+            }
+
+            is SavedAgendaDialog.Delete -> {
+                OverlayVariant(
+                    id = "delete",
+                    payload =
+                        StableJson
+                            .encodeToJsonElement(
+                                SavedAgendaDeletePayload.serializer(),
+                                SavedAgendaDeletePayload(viewId = sheet.viewId.raw, viewName = sheet.viewName),
+                            ).jsonObject,
+                )
+            }
+        }
+
+    override fun decode(
+        variantId: String,
+        payload: JsonObject?,
+    ): SavedAgendaDialog? =
+        when (variantId) {
+            "copy" -> {
+                decodePayload(payload, SavedAgendaCopyPayload.serializer())?.let {
+                    SavedAgendaDialog.Copy(SavedAgendaViewId(it.viewId))
+                }
+            }
+
+            "delete" -> {
+                decodePayload(payload, SavedAgendaDeletePayload.serializer())?.let {
+                    SavedAgendaDialog.Delete(SavedAgendaViewId(it.viewId), it.viewName)
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+}
+
+@Serializable
+private data class SavedAgendaCopyPayload(val viewId: String)
+
+@Serializable
+private data class SavedAgendaDeletePayload(val viewId: String, val viewName: String?)
 
 private fun viewNameFor(
     state: SavedAgendaListState,

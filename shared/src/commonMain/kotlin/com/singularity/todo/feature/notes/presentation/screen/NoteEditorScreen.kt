@@ -295,7 +295,7 @@ fun NoteEditorScreenContent(
 ) {
     // One overlay at a time: the AI action sheet and the two link sheets are
     // siblings, so they share a single holder rather than a flag each.
-    val overlay = rememberOverlayState<NoteEditorSheet>()
+    val overlay = rememberOverlayState<NoteEditorSheet>(codec = NoteEditorSheetCodec)
 
     if (noteNotFound) {
         return EmptyState(title = "Note not found")

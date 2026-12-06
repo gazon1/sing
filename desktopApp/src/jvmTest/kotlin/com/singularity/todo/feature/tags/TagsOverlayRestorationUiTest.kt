@@ -1,0 +1,169 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package com.singularity.todo.feature.tags
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
+import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.tags.domain.usecase.CreateTagUseCase
+import com.singularity.todo.feature.tags.domain.usecase.UpdateTagUseCase
+import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeTagsRepository
+import com.singularity.todo.test.helpers.assertTextDisplayed
+import com.singularity.todo.test.helpers.clickTag
+import com.singularity.todo.test.helpers.runIsolatedComposeTest
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import org.junit.jupiter.api.Tag as JunitTag
+
+/**
+ * The rename dialog of the real [TagsScreen] survives a rebuild of the
+ * composition, and does not come back as a dialog about nothing.
+ *
+ * ## What this pins
+ *
+ * - The dialog is opened the way a person opens it: by pressing the pencil on
+ *   the tag card. Nothing is shown programmatically.
+ * - The holder saves itself. The saved state is not empty, and the registry
+ *   really hands it back: a holder that was downgraded to a plain `remember`
+ *   saves nothing, and this test fails there.
+ * - The payload survives. The rename dialog names a tag, and only the tag's id
+ *   is saved; the dialog that comes back has to be the dialog of the tag that
+ *   was pressed, not of whatever tag happens to be first.
+ * - A tag that is gone when the composition comes back closes the dialog
+ *   instead of showing one about nothing.
+ * - The restore replays no snackbar: the undo-delete snackbar belongs to the
+ *   delete, and a rebuild must not raise it.
+ *
+ * The harness is a real [SaveableStateRegistry] and a composition that is
+ * thrown away and built again the way a rotation builds it. `StateRestorationTester`
+ * is not used: the desktop runtime does not implement the saved-instance-state
+ * callbacks it drives, so the registry is driven directly instead.
+ */
+@JunitTag("slow")
+@JunitTag("slow:compose")
+class TagsOverlayRestorationUiTest {
+    private val testUserId = UserId("test-user")
+    private val epoch = Instant.fromEpochMilliseconds(0)
+
+    private fun makeTag(
+        id: String,
+        name: String,
+    ): Tag =
+        Tag(
+            id = TagId(id),
+            name = name,
+            color = 0xFFE91E63.toInt(),
+            createdAt = epoch,
+            updatedAt = epoch,
+            userId = testUserId,
+        )
+
+    private fun makeViewModel(vararg tags: Tag): TagsViewModel {
+        val repo = FakeTagsRepository().apply { seed(*tags) }
+        return TagsViewModel(
+            tagRepo = repo,
+            createTag = CreateTagUseCase(repo, FakeClock()),
+            updateTag = UpdateTagUseCase(repo, FakeClock()),
+            currentUser = FakeProfileAwareCurrentUser(),
+        )
+    }
+
+    @Test
+    fun `the rename dialog comes back with its tag after the composition is rebuilt`() =
+        runIsolatedComposeTest {
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work")))
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        TagsScreen(viewModel = viewModel)
+                    }
+                }
+            }
+            waitForIdle()
+
+            // A person opens the dialog by pressing the pencil on the card.
+            clickTag(TestTags.tagRename("work"))
+            assertTextDisplayed("Rename Tag")
+
+            // What a rotation hands to the next composition.
+            val saved = registry.performSave()
+            assertTrue(
+                saved.isNotEmpty(),
+                "the overlay holder saved nothing — it was downgraded to a plain remember",
+            )
+
+            // The composition is rebuilt from nothing, the way a rotation
+            // rebuilds it.
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            mounted = true
+            waitForIdle()
+
+            // The dialog is back, and it is the dialog of the tag that was
+            // pressed: only the id was saved, so the name in the field is the
+            // name the loaded list gives that id.
+            assertTextDisplayed("Rename Tag")
+            onNode(hasSetTextAction()).assertTextContains("work")
+
+            // The rebuild raises no snackbar: the undo-delete snackbar belongs
+            // to the delete, and there was no delete.
+            onAllNodesWithText("Undo").assertCountEquals(0)
+        }
+
+    @Test
+    fun `a rename whose tag is gone comes back as no dialog`() =
+        runIsolatedComposeTest {
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work")))
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        TagsScreen(viewModel = viewModel)
+                    }
+                }
+            }
+            waitForIdle()
+
+            clickTag(TestTags.tagRename("work"))
+            assertTextDisplayed("Rename Tag")
+
+            val saved = registry.performSave()
+            assertTrue(
+                saved.isNotEmpty(),
+                "the overlay holder saved nothing — it was downgraded to a plain remember",
+            )
+
+            // The tag is gone when the composition comes back: the screen that
+            // comes back knows nothing about a tag it cannot see.
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            viewModel = makeViewModel()
+            mounted = true
+            waitForIdle()
+
+            onAllNodesWithText("Rename Tag").assertCountEquals(0)
+            onAllNodesWithText("Undo").assertCountEquals(0)
+        }
+}

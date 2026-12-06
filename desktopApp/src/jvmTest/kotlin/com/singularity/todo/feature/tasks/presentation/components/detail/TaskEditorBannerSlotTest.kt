@@ -3,7 +3,7 @@ package com.singularity.todo.feature.tasks.presentation.components.detail
 import androidx.compose.ui.test.ExperimentalTestApi
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
@@ -55,7 +55,7 @@ class TaskEditorBannerSlotTest {
                             bannerSections = { FirstRunSection(onAskAi = {}) },
                         ),
                     now = NOW,
-                    sheets = rememberDialogState<TaskEditorSheet>(),
+                    sheets = rememberOverlayState<TaskEditorSheet>(),
                 )
             }
 

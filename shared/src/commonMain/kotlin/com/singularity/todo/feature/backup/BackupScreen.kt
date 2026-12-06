@@ -51,12 +51,16 @@ import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.backup.BackupId
 import com.singularity.todo.core.backup.BackupMetadata
 import com.singularity.todo.core.backup.RemoteBackup
+import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ButtonSpinner
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
+import com.singularity.todo.core.ui.components.OverlayCodec
+import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.TopAppBar
+import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.formatFileSize
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
@@ -67,6 +71,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.datetime.TimeZone
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,7 +139,7 @@ fun BackupScreen(
     onAuthorizeScheduledBackup: (CharArray) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val overlay = rememberOverlayState<BackupDialog>()
+    val overlay = rememberOverlayState<BackupDialog>(codec = BackupDialogCodec)
 
     // The screen owns the single collection of the event bus. The bus is a
     // channel, and a channel has one consumer: a second collector on `events`
@@ -645,13 +652,96 @@ private fun BackupPasswordDialog(
     )
 }
 
-private sealed interface BackupDialog {
+internal sealed interface BackupDialog {
     data class Push(val backupId: BackupId) : BackupDialog
 
     data class CloudRestore(val remote: RemoteBackup) : BackupDialog
 
     data object Authorize : BackupDialog
 }
+
+/**
+ * The saved-state contract of [BackupDialog]'s payload-bearing variants.
+ *
+ * Both payloads are bounded: a backup id, and the four fields of the cloud
+ * listing entry the restore dialog reads. The bucket path is a path and not a
+ * credential — the bucket's own keys never leave the device.
+ */
+internal object BackupDialogCodec : OverlayCodec<BackupDialog> {
+    override fun encode(sheet: BackupDialog): OverlayVariant? =
+        when (sheet) {
+            is BackupDialog.Push -> {
+                OverlayVariant(
+                    id = "push",
+                    payload =
+                        StableJson
+                            .encodeToJsonElement(
+                                BackupPushPayload.serializer(),
+                                BackupPushPayload(sheet.backupId.value),
+                            ).jsonObject,
+                )
+            }
+
+            is BackupDialog.CloudRestore -> {
+                OverlayVariant(
+                    id = "cloud-restore",
+                    payload =
+                        StableJson
+                            .encodeToJsonElement(
+                                CloudRestorePayload.serializer(),
+                                CloudRestorePayload(
+                                    ref = sheet.remote.ref,
+                                    name = sheet.remote.name,
+                                    updatedAtEpochMillis = sheet.remote.updatedAtEpochMillis,
+                                    sizeBytes = sheet.remote.sizeBytes,
+                                ),
+                            ).jsonObject,
+                )
+            }
+
+            BackupDialog.Authorize -> {
+                null
+            }
+        }
+
+    override fun decode(
+        variantId: String,
+        payload: JsonObject?,
+    ): BackupDialog? =
+        when (variantId) {
+            "push" -> {
+                decodePayload(payload, BackupPushPayload.serializer())?.let { BackupDialog.Push(BackupId(it.backupId)) }
+            }
+
+            "cloud-restore" -> {
+                decodePayload(payload, CloudRestorePayload.serializer())?.let {
+                    BackupDialog.CloudRestore(
+                        RemoteBackup(
+                            ref = it.ref,
+                            name = it.name,
+                            updatedAtEpochMillis = it.updatedAtEpochMillis,
+                            sizeBytes = it.sizeBytes,
+                        ),
+                    )
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+}
+
+@Serializable
+private data class BackupPushPayload(val backupId: String)
+
+@Serializable
+private data class CloudRestorePayload(
+    val ref: String,
+    val name: String,
+    val updatedAtEpochMillis: Long?,
+    val sizeBytes: Long?,
+)
 
 private fun formatDate(epochMillis: Long): String = formatBackupDate(epochMillis, TimeZone.currentSystemDefault())
 // ===== Preview =====

@@ -2,7 +2,7 @@ package com.singularity.todo.feature.tasks.presentation.components.detail
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import com.singularity.todo.core.text.OwnedText
-import com.singularity.todo.core.ui.components.rememberDialogState
+import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.test.helpers.assertTextDisplayed
@@ -33,7 +33,7 @@ class TaskEditorProjectRowTest {
                     onDescriptionChange = {},
                     callbacks = callbacksWithProject { },
                     now = NOW,
-                    sheets = rememberDialogState<TaskEditorSheet>(),
+                    sheets = rememberOverlayState<TaskEditorSheet>(),
                 )
             }
 
@@ -59,7 +59,7 @@ class TaskEditorProjectRowTest {
                     onDescriptionChange = {},
                     callbacks = callbacksWithProject { },
                     now = NOW,
-                    sheets = rememberDialogState<TaskEditorSheet>(),
+                    sheets = rememberOverlayState<TaskEditorSheet>(),
                 )
             }
 
