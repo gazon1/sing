@@ -29,7 +29,12 @@ import kotlin.test.assertTrue
  * - the codec is the wrong one — the holder passes a codec that does not
  *   serve the hierarchy it holds;
  * - the holder names no hierarchy — the call leaves the type to the compiler,
- *   and the gate cannot check what codec such a call passes.
+ *   and the gate cannot check what codec such a call passes;
+ * - the payload is a property of the class body — a variant that stores its
+ *   payload in the body carries it just as much as one that takes it in the
+ *   constructor;
+ * - nobody holds the hierarchy — it has a codec and no holder, so nothing
+ *   restores it.
  */
 @Tag("fast")
 class OverlayCodecScanFixtureTest {
@@ -94,6 +99,46 @@ class OverlayCodecScanFixtureTest {
         assertTrue(
             OverlayCodecScan.unnamedHolderCalls(sources).isEmpty(),
             "the well-formed fixture names the hierarchy every holder call holds",
+        )
+    }
+
+    @Test
+    fun `the scan finds a hierarchy whose payload is a property of the class body`() {
+        val sources = listOf(fixture(BODY_PROPERTY_PAYLOAD))
+
+        assertEquals(
+            setOf("WidgetDialog"),
+            OverlayCodecScan.hierarchiesWithoutCodec(sources),
+            "a variant that carries its payload in a property of the class body carries it " +
+                "just as much as one that takes it in the constructor — the scan has to " +
+                "find it",
+        )
+    }
+
+    @Test
+    fun `the scan finds nothing wrong in a source whose payload is a body property`() {
+        val sources = listOf(fixture(BODY_PROPERTY_WELL_FORMED))
+
+        assertTrue(
+            OverlayCodecScan.hierarchiesWithoutCodec(sources).isEmpty(),
+            "the well-formed fixture has a codec for the hierarchy it holds",
+        )
+        assertTrue(
+            OverlayCodecScan.holdersWithoutTheirCodec(sources).isEmpty(),
+            "the well-formed fixture passes the codec of the hierarchy it holds",
+        )
+    }
+
+    @Test
+    fun `the scan finds a hierarchy nobody holds`() {
+        val sources = listOf(fixture(NO_HOLDER))
+
+        assertEquals(
+            setOf("WidgetDialog"),
+            OverlayCodecScan.hierarchiesWithoutHolder(sources),
+            "a hierarchy with a codec that no holder holds is a hierarchy nothing " +
+                "restores — and the candidates cannot come from the holder calls, or " +
+                "this can never be found",
         )
     }
 
@@ -176,6 +221,61 @@ class OverlayCodecScanFixtureTest {
             @Composable
             private fun WidgetDialogHolder() {
                 val overlay = rememberOverlayState()
+            }
+            """
+
+        /**
+         * The payload is a property of the class body, not a parameter of the
+         * constructor, and the hierarchy has no codec.
+         */
+        const val BODY_PROPERTY_PAYLOAD =
+            """
+            package fixture
+
+            internal sealed class WidgetDialog {
+                data class Pick : WidgetDialog() {
+                    val id: String = ""
+                }
+            }
+
+            @Composable
+            private fun WidgetDialogHolder() {
+                val overlay = rememberOverlayState<WidgetDialog>()
+            }
+            """
+
+        /** The same, with a codec: the hierarchy is held and has one. */
+        const val BODY_PROPERTY_WELL_FORMED =
+            """
+            package fixture
+
+            internal object WidgetDialogCodec : OverlayCodec<WidgetDialog> {
+                override fun encode(sheet: WidgetDialog): OverlayEncoding = OverlayEncoding.ClassName
+            }
+
+            internal sealed class WidgetDialog {
+                data class Pick : WidgetDialog() {
+                    val id: String = ""
+                }
+            }
+
+            @Composable
+            private fun WidgetDialogHolder() {
+                val overlay = rememberOverlayState<WidgetDialog>(codec = WidgetDialogCodec)
+            }
+            """
+
+        /** The hierarchy has a codec, and nobody holds it. */
+        const val NO_HOLDER =
+            """
+            package fixture
+
+            internal object WidgetDialogCodec : OverlayCodec<WidgetDialog> {
+                override fun encode(sheet: WidgetDialog): OverlayEncoding = OverlayEncoding.ClassName
+            }
+
+            internal sealed class WidgetDialog {
+                data class Pick(val id: String) : WidgetDialog()
             }
             """
     }

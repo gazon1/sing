@@ -20,7 +20,9 @@ package com.singularity.todo.arch
  *   by the name of its class, and comes back as no sheet;
  * - a production holder of such a hierarchy that does not pass its codec —
  *   the same outcome, one step further out;
- * - a payload-bearing hierarchy nobody holds — a hierarchy nothing restores;
+ * - a payload-bearing hierarchy nobody holds — a hierarchy nothing restores.
+ *   The candidates for that rule are not taken from the holder calls: a rule
+ *   whose candidates are the things it looks for cannot find one of them;
  * - a holder call that names no hierarchy — the gate cannot check what codec
  *   such a call passes, so it refuses the call rather than skipping it.
  */
@@ -65,11 +67,18 @@ internal object OverlayCodecScan {
     data class HolderCall(val file: String, val arguments: String)
 
     /**
-     * The hierarchies the app holds as overlays.
+     * The hierarchies the tree treats as overlays.
      *
      * A hierarchy is held when it is the type argument of the holder, and it is
      * a hierarchy when the sources declare it sealed. The holder's own type
      * parameter is not sealed, so it does not pass.
+     *
+     * A hierarchy with a codec is an overlay hierarchy even when nobody holds
+     * it: the codec says the tree saved that hierarchy as an overlay, so a
+     * hierarchy the codec serves but no holder holds is a defect the gate has
+     * to be able to report. The candidates are therefore not taken from the
+     * holder calls — a rule whose candidates are the things it is looking
+     * for can never find one.
      */
     fun overlayHierarchies(sources: List<SourceScan.StrippedSource>): Set<String> {
         val sealed = mutableSetOf<String>()
@@ -80,15 +89,19 @@ internal object OverlayCodecScan {
             held += HELD_AS_OVERLAY.findAll(source.text).map { it.groupValues[1] }
         }
 
-        return held intersect sealed
+        val served = codecsByHierarchy(sources).keys
+
+        return (held union served) intersect sealed
     }
 
     /**
      * The overlay hierarchies whose variants carry a payload.
      *
-     * A variant carries a payload when it is a class with fields. A `data object`
-     * has no fields, so the variant that comes back by the name of its class is
-     * the whole of it — and needs no codec.
+     * A variant carries a payload when it is a class with fields. The fields are
+     * the parameters of the primary constructor and the properties of the class
+     * body — both are fields of the variant. A `data object` has no fields,
+     * so the variant that comes back by the name of its class is the whole of
+     * it — and needs no codec.
      */
     fun payloadCarryingHierarchies(sources: List<SourceScan.StrippedSource>): Set<String> {
         val declarations = declarations(sources)
@@ -109,31 +122,34 @@ internal object OverlayCodecScan {
      *
      * A declaration is a class or an object at the start of a line, with its
      * modifiers in front of it. The supertypes are what follows the colon; the
-     * payload is the primary constructor's parameter list, if there is one.
+     * payload is the primary constructor's parameter list, if there is one, or
+     * a property of the class body.
+     *
+     * The text is read with the literals blanked out, so a brace inside a
+     * string is not a brace of the file, and a default argument cannot end
+     * the header early.
      */
-    private fun declarationsIn(source: String): List<Declaration> =
-        DECLARATION
-            .findAll(source)
-            .mapNotNull { match ->
-                val name = match.groupValues[1]
-                var index = skipSpaces(source, match.range.last + 1)
-                var carriesPayload = false
+    private fun declarationsIn(source: String): List<Declaration> {
+        val code = KotlinText.stripCode(source)
+        val matches = DECLARATION.findAll(code).toList()
+        return matches.mapIndexedNotNull { index, match ->
+            val name = match.groupValues[2]
+            val limit = matches.getOrNull(index + 1)?.range?.first ?: code.length
+            var at = skipSpaces(code, match.range.last + 1)
+            var carriesPayload = false
 
-                if (index < source.length && source[index] == '(') {
-                    val close = SourceScan.closingParen(source, index)
-                    if (close < 0) return@mapNotNull null
-                    carriesPayload = source.substring(index + 1, close).isNotBlank()
-                    index = skipSpaces(source, close + 1)
-                }
+            if (at < code.length && code[at] == '(') {
+                val close = SourceScan.closingParen(code, at)
+                if (close < 0) return@mapIndexedNotNull null
+                carriesPayload = code.substring(at + 1, close).isNotBlank()
+                at = skipSpaces(code, close + 1)
+            }
 
-                if (index >= source.length || source[index] != ':') return@mapNotNull null
-
-                var end = index
-                while (end < source.length && source[end] != '{' && source[end] != '\n') end++
-
-                val supertypes =
-                    source
-                        .substring(index + 1, end)
+            val header = headerOf(code, at, limit)
+            val supertypes =
+                if (':' in header.text) {
+                    header.text
+                        .substringAfter(':')
                         .split(',')
                         .map {
                             it
@@ -143,9 +159,139 @@ internal object OverlayCodecScan {
                                 .trim()
                         }.filter { it.isNotEmpty() }
                         .toSet()
+                } else {
+                    emptySet()
+                }
 
-                Declaration(name, carriesPayload, supertypes)
-            }.toList()
+            val body = classBody(code, header.end)
+            if (body != null && bodyCarriesPayload(body)) carriesPayload = true
+
+            Declaration(name, carriesPayload, supertypes)
+        }
+    }
+
+    /**
+     * The header of a declaration: what follows its name, up to the body.
+     *
+     * The header ends at the brace that opens the body, or at the end of the
+     * line when the declaration has no body. A header continues on the next
+     * line only when the line ends with a colon or a comma — a supertype
+     * list split over two lines.
+     */
+    private fun headerOf(
+        code: String,
+        from: Int,
+        limit: Int,
+    ): Header {
+        var end = from
+        var lineStart = from
+        while (end < limit && !headerEndsAt(code, end, lineStart)) {
+            if (code[end] == '\n') lineStart = end + 1
+            end++
+        }
+        return Header(code.substring(from, end), end)
+    }
+
+    /**
+     * Whether the header of a declaration ends at [index].
+     *
+     * It ends at the brace that opens the body, and at the end of a line that
+     * does not continue the header.
+     */
+    private fun headerEndsAt(
+        code: String,
+        index: Int,
+        lineStart: Int,
+    ): Boolean {
+        if (code[index] == '{') return true
+        if (code[index] != '\n') return false
+        val line = code.substring(lineStart, index).trimEnd()
+        return !line.endsWith(":") && !line.endsWith(",")
+    }
+
+    /** The text of a declaration's header, and where the header ends. */
+    private data class Header(val text: String, val end: Int)
+
+    /** The text of the class body that starts at [open], braces balanced. */
+    private fun classBody(
+        code: String,
+        open: Int,
+    ): String? {
+        if (open < 0 || open >= code.length || code[open] != '{') return null
+        var depth = 0
+        var index = open
+        while (index < code.length) {
+            when (code[index]) {
+                '{' -> {
+                    depth++
+                }
+
+                '}' -> {
+                    depth--
+                    if (depth == 0) return code.substring(open + 1, index)
+                }
+            }
+            index++
+        }
+        return null
+    }
+
+    /**
+     * Whether the body of a class carries a payload of its own.
+     *
+     * A property of the class body is a field of the variant, exactly as a
+     * parameter of the primary constructor is: the variant that comes back by
+     * the name of its class would come back without it.
+     *
+     * A property that is computed rather than stored does not count — there
+     * is no field behind it. And a property that is not a property of the class
+     * — one inside a function of the class, or inside a nested class — is not a
+     * field of the variant either, so only the properties of the body's own
+     * level are read.
+     */
+    private fun bodyCarriesPayload(body: String): Boolean {
+        val depths = codeLineDepths(body)
+        val lines = body.lines()
+        return lines.indices.any { index -> isStoredProperty(lines[index], depths.getOrNull(index)) }
+    }
+
+    /**
+     * Whether one line of a class body declares a property of the class.
+     *
+     * The line has to be a line of the body's own level, and it has to be a
+     * property and not a nested declaration.
+     */
+    private fun isStoredProperty(
+        line: String,
+        depth: Int?,
+    ): Boolean {
+        val match =
+            when {
+                depth != 0 -> null
+                line.contains('{') || line.contains('}') -> null
+                NESTED_DECLARATION.containsMatchIn(line) -> null
+                else -> STORED_PROPERTY.find(line)
+            }
+        val type = match?.groupValues?.get(2).orEmpty()
+        val computed = type.contains("get(") || type.contains("set(")
+        return match != null && !computed
+    }
+
+    /** The brace depth at the end of each line of [code], one entry per line. */
+    private fun codeLineDepths(code: String): IntArray {
+        val depths = IntArray(code.count { it == '\n' } + 1)
+        var depth = 0
+        var line = 0
+        for (ch in code) {
+            when (ch) {
+                '{' -> depth++
+                '}' -> depth--
+                '\n' -> depths[line++] = depth
+            }
+        }
+        depths[line] = depth
+        return depths
+    }
 
     /** The index of the next character that is not a space or a tab. */
     private fun skipSpaces(
@@ -224,6 +370,17 @@ internal object OverlayCodecScan {
     /** A class or object declaration, with its modifiers in front of it. */
     private val DECLARATION =
         Regex(
-            """(?m)^[ \t]*(?:(?:public|private|internal|protected|expect|actual|abstract|open|final|sealed|data|value|inline|external)\s+)*(?:class|object|interface)\s+(\w+)""",
+            """(?m)^[ \t]*(?:(?:public|private|internal|protected|expect|actual|abstract|open|final|sealed|data|value|inline|external)\s+)*(class|object|interface)\s+(\w+)""",
         )
+
+    /**
+     * A property that holds a value of its own: `val id: String = ""`.
+     *
+     * The type is read as well, because a computed property stores nothing:
+     * `val id: String get() = ""` has no field behind it.
+     */
+    private val STORED_PROPERTY = Regex("""\b(?:val|var)\s+(\w+)\s*(?::([^=]*?))?=""")
+
+    /** A declaration nested in the body of another class. */
+    private val NESTED_DECLARATION = Regex("""\b(?:class|object|interface)\s+\w+""")
 }

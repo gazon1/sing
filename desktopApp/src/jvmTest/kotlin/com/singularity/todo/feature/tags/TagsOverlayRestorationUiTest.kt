@@ -405,5 +405,21 @@ class TagsOverlayRestorationUiTest {
                 registry.performSave().carriesAnOverlay(),
                 "the failed load closed the restored rename",
             )
+
+            // And when the list does come, the rename comes back with it. A failed
+            // load postpones the dialog; it does not cancel it.
+            viewModel = makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home"))
+            waitForIdle()
+
+            assertTextDisplayed("Rename Tag")
+            assertEquals(
+                "home",
+                onNode(hasSetTextAction())
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.EditableText)
+                    ?.text,
+                "the restored rename came back about another tag",
+            )
         }
 }

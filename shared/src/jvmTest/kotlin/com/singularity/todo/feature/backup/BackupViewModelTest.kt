@@ -114,6 +114,15 @@ class BackupViewModelTest {
             testScheduler.runCurrent()
             testScheduler.runCurrent()
             assertEquals(1, vm.stateFlow.value.backups.size)
+
+            // The flag the screen waits for: a restored dialog may not be shown
+            // about an archive until the list has been read.
+            assertTrue(
+                vm.stateFlow.value.backupsLoaded,
+                "the repository emitted the backups and the state does not say they have " +
+                    "been loaded — the screen waits for this flag before it shows a dialog " +
+                    "about an archive",
+            )
         }
 
     // ─── createBackup ─────────────────────────────────────────────────────────

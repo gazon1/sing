@@ -456,6 +456,19 @@ held only through an inferred type argument, and a variant that carries its payl
 through a secondary constructor only. Every hierarchy the app owns that has no codec
 is made of `data object`s only, and the table above says so.
 
+Two rules of the reading were tightened when the gate was first reviewed. A variant
+carries a payload when it has fields, and a field is a parameter of the primary
+constructor **or a property of the class body**: a variant that stores its payload in
+the body carries it just as much as one that takes it in the constructor, so the
+reading reads both. And the candidates of the "nobody holds" rule are not taken from
+the holder calls — a rule whose candidates are the things it looks for can never find
+one of them, and the rule was reporting green over a set it had built itself. A
+hierarchy with a codec is an overlay hierarchy even when no holder holds it, so the
+candidates are the hierarchies that are held *or* that have a codec. Both rules have
+fixtures: a variant whose payload is a property of the class body has to be found, a
+hierarchy nobody holds has to be found, and the well-formed sources have to be found
+by none of them.
+
 ### Why a codec in the tree is a codec in use
 
 A codec that exists is not a codec that runs. The holder takes the codec as an
@@ -586,13 +599,18 @@ visibility change inside one module, and it is the only one this decision makes.
   the view is there. The flag the screen waits for is raised by the production
   collector, and a viewmodel test says so (`SearchViewModelSavedSearchesTest`): the
   flag comes from the repository the screen reads, not from a state put together by
-  hand.
+  hand. The backup flag is asserted the same way (`BackupViewModelTest`): the
+  collector that reads the archives is the one that raises `backupsLoaded`, and the
+  screen waits for it before it shows a dialog about an archive.
 - The holder tests prove the contract; a mounted screen test proves that a real screen
   wires its codec in — that is
   [#2264](https://github.com/gazon1/sing/issues/2264). It ships in this pull request:
   `TagsOverlayRestorationUiTest` mounts the real tags screen, opens the rename
   dialog the way a person opens it, saves the state, rebuilds the composition, and
-  checks that the dialog comes back with the tag that was pressed.
+  checks that the dialog comes back with the tag that was pressed. A failed load
+  postpones the dialog rather than cancelling it, and the same mounted test says so:
+  after the load has failed, the list comes back and the restored rename comes back
+  with it.
 - The coverage of the contract is proved by an inventory that is built from the sealed
   hierarchies themselves, so a variant that is added and not described is a failing
   test. The earlier scan of the codec sources — the one that read the *variants* out
@@ -608,9 +626,10 @@ visibility change inside one module, and it is the only one this decision makes.
   codec, so a codec that is written and never wired is a failing test rather
   than a codec that quietly does nothing. The gate's own reading is proved by
   fixtures (`OverlayCodecScanFixtureTest`): synthetic sources with a missing codec, a
-  wrong codec and a holder call without a hierarchy name each have to be found, and a
-  well-formed source has to be found by none of them — a gate that cries into the void
-  is not a gate.
+  wrong codec, a holder call without a hierarchy name, a payload that is a property of
+  the class body and a hierarchy nobody holds each have to be found, and a well-formed
+  source has to be found by none of them — a gate that cries into the void is not a
+  gate.
 - The name-based restore keeps its own coverage, and the holder's own suite says so:
   a name this build does not know comes back as no sheet, and the holder does not
   throw while it says so (`OverlayStateRestorationTest`).
