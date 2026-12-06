@@ -405,6 +405,29 @@ carries nothing comes back by the name of its class, that a variant that carries
 payload does not, that a payload with a missing required field comes back as no sheet,
 and that a payload with a missing optional field comes back with that field empty.
 
+### Why the hierarchy set is checked against the tree
+
+The inventory lists the hierarchies it covers, and that list was written by hand. The
+variants inside a hierarchy cannot fall behind it — the inventory is built from the
+sealed hierarchies themselves — but the *hierarchies* could: a hierarchy added later,
+with a codec of its own, could be left out of the list, and every gate would stay
+green, because the variant-level checks walk the hierarchies the inventory names.
+
+So the hierarchy level is checked against the tree by a gate of its own
+(`OverlayCodecRegistrationTest`): it reads the production sources, finds every
+declaration that implements `OverlayCodec` for a hierarchy, and compares that set
+with the inventory — in both directions. A codec the inventory does not cover fails
+the gate, and a covered hierarchy that carries a payload but has no codec fails it
+too.
+
+The gate reads the *registrations*, not the variants. That is the line the decision
+draws: a variant is a thing the code says, and the sealed hierarchy is the code's own
+answer; a registration is a declaration in a source file, and the source is what a
+scan can read. What the scan does not prove is stated rather than implied: a
+hierarchy with **no** codec and a payload-bearing variant inside it is a defect a
+reviewer has to see, because a name cannot carry a payload. Every hierarchy the app
+owns that has no codec is made of `data object`s only, and the table above says so.
+
 ### Why a payload carries no secret
 
 A saved entry is not a private notebook: it goes into the platform's
@@ -440,6 +463,19 @@ So the device test launches a host of its own (`OverlayTestHostActivity`, in the
 source set) that creates its composition in `onCreate`, the way the production
 activity does. The key is then the same on both sides of the recreation, and the test
 measures the contract rather than the harness.
+
+The device test is **additional** evidence, and it does not replace the mounted
+desktop test that [#2264](https://github.com/gazon1/sing/issues/2264) asks for: that
+issue asks for a desktop Compose test, and `TagsOverlayRestorationUiTest` is it. The
+device test answers a question the desktop test cannot answer — whether the saved
+entry survives the trip through the platform's own bundle — and it is scoped so that
+it costs the production build nothing: a host activity in the `debug` source set, a
+manifest entry in the debug manifest, and a test that exercises the production tags
+screen through the production saver. The out-of-scope line of #2264 ("no additional
+Android UI instrumentation testing") is read as *the deliverable is the desktop test*,
+not as *the Android platform may not be exercised*: the desktop test cannot observe
+the platform's transport, and a contract that only the desktop test observes is a
+contract nobody has proved on a device.
 
 ### Why the codec is per hierarchy, and not a registry
 
@@ -497,7 +533,15 @@ visibility change inside one module, and it is the only one this decision makes.
   checks that the dialog comes back with the tag that was pressed.
 - The coverage of the contract is proved by an inventory that is built from the sealed
   hierarchies themselves, so a variant that is added and not described is a failing
-  test. The earlier scan of the codec sources is gone.
+  test. The earlier scan of the codec sources — the one that read the *variants* out
+  of the codec files' text — is gone.
+- The set of hierarchies the inventory covers is checked against the tree itself
+  (`OverlayCodecRegistrationTest`): every codec registration in the production
+  sources is compared with the inventory, in both directions, so a hierarchy that is
+  added with a codec of its own cannot go unchecked.
+- The name-based restore keeps its own coverage, and the holder's own suite says so:
+  a name this build does not know comes back as no sheet, and the holder does not
+  throw while it says so (`OverlayStateRestorationTest`).
 - On the device, `TagsOverlaySavedStateTest` destroys and recreates the activity the
   way the platform does it, and checks that the dialog comes back with the tag that
   was pressed — the trip through the platform's own saved-instance-state bundle is the
