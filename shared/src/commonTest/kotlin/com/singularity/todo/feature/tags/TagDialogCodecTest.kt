@@ -2,10 +2,13 @@ package com.singularity.todo.feature.tags
 
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.components.entryFor
+import com.singularity.todo.core.ui.components.envelopeOf
 import com.singularity.todo.core.ui.components.overlayStateSaver
 import com.singularity.todo.core.ui.components.restoreEntry
 import com.singularity.todo.core.ui.components.roundTripSheet
+import com.singularity.todo.core.ui.components.savedEntry
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,6 +32,21 @@ class TagDialogCodecTest {
         val restored = roundTripSheet(saver, TagDialog.Rename(tag("tag-1")))
 
         assertEquals(TagDialog.RenamePending(TagId("tag-1")), restored)
+    }
+
+    @Test
+    fun `the rename saves the tag id and nothing of the tag`() {
+        val envelope = envelopeOf(savedEntry(saver, TagDialog.Rename(tag("tag-1"))))
+
+        assertEquals("tags/rename", envelope.variant)
+        assertEquals(setOf("tagId"), envelope.payload?.keys)
+        assertEquals(
+            "tag-1",
+            envelope.payload
+                ?.get("tagId")
+                ?.jsonPrimitive
+                ?.content,
+        )
     }
 
     @Test

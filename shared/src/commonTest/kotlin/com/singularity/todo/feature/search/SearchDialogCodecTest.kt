@@ -1,11 +1,14 @@
 package com.singularity.todo.feature.search
 
 import com.singularity.todo.core.ui.components.entryFor
+import com.singularity.todo.core.ui.components.envelopeOf
 import com.singularity.todo.core.ui.components.overlayStateSaver
 import com.singularity.todo.core.ui.components.restoreEntry
 import com.singularity.todo.core.ui.components.roundTripSheet
+import com.singularity.todo.core.ui.components.savedEntry
 import com.singularity.todo.feature.search.domain.SavedSearchId
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -25,6 +28,30 @@ class SearchDialogCodecTest {
         val dialog = SearchDialog.Rename(SavedSearchId("search-1") to "work")
 
         assertEquals(dialog, roundTripSheet(saver, dialog))
+    }
+
+    @Test
+    fun `the rename is saved as the id and the name, and nothing else`() {
+        val dialog = SearchDialog.Rename(SavedSearchId("search-1") to "work")
+
+        val envelope = envelopeOf(savedEntry(saver, dialog))
+
+        assertEquals("search/rename", envelope.variant)
+        assertEquals(setOf("id", "name"), envelope.payload?.keys)
+        assertEquals(
+            "search-1",
+            envelope.payload
+                ?.get("id")
+                ?.jsonPrimitive
+                ?.content,
+        )
+        assertEquals(
+            "work",
+            envelope.payload
+                ?.get("name")
+                ?.jsonPrimitive
+                ?.content,
+        )
     }
 
     @Test

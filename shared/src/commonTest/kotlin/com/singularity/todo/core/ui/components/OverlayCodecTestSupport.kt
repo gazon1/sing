@@ -40,3 +40,28 @@ internal fun entryFor(
             OverlayEnvelope.serializer(),
             OverlayEnvelope(version = version, variant = variant, payload = payload),
         )
+
+/**
+ * The entry the holder writes for a sheet — the bytes a rotation would hand over.
+ *
+ * The round trip says that the writer and the reader agree. This says what the
+ * writer actually writes: the variant it names and the fields it carries, so a
+ * change of the written shape cannot pass every round trip while breaking the
+ * entries an older build wrote.
+ */
+internal fun <S : Any> savedEntry(
+    saver: Saver<OverlayState<S>, String>,
+    sheet: S,
+): String {
+    val state = OverlayState<S>().apply { show(sheet) }
+    return checkNotNull(with(saver) { SaverScope { true }.save(state) })
+}
+
+/**
+ * The envelope an entry carries, read back with the production format.
+ */
+internal fun envelopeOf(entry: String): OverlayEnvelope =
+    StableJson.decodeFromString(
+        OverlayEnvelope.serializer(),
+        entry.removePrefix(OVERLAY_ENTRY_MARKER),
+    )

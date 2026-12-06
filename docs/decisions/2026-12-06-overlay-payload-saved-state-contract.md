@@ -448,6 +448,17 @@ separated by a convention but by the state of the field: a secret field is
 remembered with a plain `remember`, so there is nothing for a codec to encode even
 if it wanted to.
 
+The helper that holds that state (`rememberSecretTextFieldState`) is public, and
+that is a deliberate exception to the module's own default. The only production
+consumer is the backup dialog, but the test that proves the contract lives in the
+desktop shell — another module — and `shared` has no Compose UI test capability of
+its own: giving it one would add a test framework dependency, and
+[#2264](https://github.com/gazon1/sing/issues/2264) forbids that. The helper stays
+in core UI, next to the text-field contract it belongs to, and the desktop test
+mounts the same field shape the production screen mounts. `shared` is internal to
+this application, so this is an entry point between the app's own modules and not
+an API of the product.
+
 ### Why the platform's own bundle is not exercised here
 
 The contract is proved on the desktop: a mounted Compose test drives a real
