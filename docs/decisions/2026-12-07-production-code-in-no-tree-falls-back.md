@@ -1,6 +1,7 @@
 ---
 title: A change in production code that no tree claims falls back to the tree-wide gates
-status: accepted
+status: superseded
+superseded-by: 2026-12-07-production-code-the-selector-cannot-read-falls-back-to-the-module
 date: 2026-12-07
 tags: [tooling, testing]
 doesNotSupersede: 2026-12-05-the-selector-reads-its-source-roots-from-one-inventory
