@@ -2,8 +2,11 @@
 
 package com.singularity.todo.feature.search
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import com.singularity.todo.core.ids.UserId
@@ -18,6 +21,7 @@ import com.singularity.todo.test.helpers.longClickTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlinx.collections.immutable.persistentListOf
 import kotlin.test.Test
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag as JunitTag
 
 /**
@@ -91,6 +95,74 @@ class SearchStaleSavedSearchUiTest {
             state = state.copy(savedSearches = persistentListOf(work))
             waitForIdle()
 
+            awaitTagGone(TestTags.SavedSearches.RENAME_DIALOG_CONFIRM)
+        }
+
+    /**
+     * The dialog that comes back from a rebuild closes when the search it
+     * names is gone.
+     *
+     * The two tests above pin the live screen: the dialog is opened, the
+     * search is deleted, the dialog closes. This one pins the restored
+     * dialog — the one that arrives out of the saved state, naming a search
+     * the list no longer carries.
+     */
+    @Test
+    fun `a restored rename dialog closes when the saved search is gone`() =
+        runIsolatedComposeTest {
+            var state by
+                mutableStateOf(
+                    SearchUiState(
+                        savedSearches = persistentListOf(work, home),
+                        savedSearchesLoaded = true,
+                    ),
+                )
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        SearchScreenContent(
+                            state = state,
+                            onIntent = {},
+                            navigator = PreviewSearchNavigator(),
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+
+            // A person opens the dialog by long-pressing the chip and pressing
+            // rename in the menu.
+            longClickTag(TestTags.SavedSearches.chip(home.name))
+            clickTagFirst(TestTags.SavedSearches.SEARCH_MENU_RENAME_BUTTON)
+            waitForIdle()
+            assertTagDisplayed(TestTags.SavedSearches.RENAME_DIALOG_CONFIRM)
+
+            // What a rotation hands to the next composition.
+            val saved = registry.performSave()
+            assertTrue(
+                saved.isNotEmpty(),
+                "the overlay holder saved nothing — it was downgraded to a plain remember",
+            )
+
+            // The composition comes back, and the dialog comes back with it:
+            // the payload names the search that was pressed.
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            mounted = true
+            waitForIdle()
+            assertTagDisplayed(TestTags.SavedSearches.RENAME_DIALOG_CONFIRM)
+
+            // Now the saved search is gone, and the list that says so has been
+            // read.
+            state = state.copy(savedSearches = persistentListOf(work))
+            waitForIdle()
+
+            // The dialog closes itself: the person would be renaming nothing.
             awaitTagGone(TestTags.SavedSearches.RENAME_DIALOG_CONFIRM)
         }
 

@@ -65,10 +65,12 @@ import kotlin.test.assertTrue
  *
  * ## What it does not prove
  *
- * A hierarchy held only through an inferred type argument — `rememberOverlayState()`
- * with no type written down — is not found, unless the hierarchy is also named
- * as the holder's type somewhere else. And a variant that carries its payload
- * through a secondary constructor only is read as carrying none.
+ * A holder call that names no hierarchy is refused by the gate rather than
+ * skipped: `rememberOverlayState()` with the type left to the compiler says
+ * nothing about what it holds, so the gate cannot check what codec it passes —
+ * and a payload-bearing hierarchy held that way would be saved by the name of
+ * its class. And a variant that carries its payload through a secondary
+ * constructor only is read as carrying none.
  *
  * The codec has to be named in the holder's arguments. A codec passed through
  * a variable is not seen, and the hierarchy is then reported as held without
@@ -174,6 +176,40 @@ class OverlayCodecRegistrationTest {
             "these production holders of a payload-bearing hierarchy do not pass its codec: " +
                 "$withoutCodec. A holder without a codec saves the sheet by the name of its " +
                 "class, and it comes back as no sheet.",
+        )
+    }
+
+    /**
+     * A holder call that names no hierarchy cannot be checked.
+     *
+     * The gate reads the holder calls of a payload-bearing hierarchy and looks
+     * at the codec they pass. A call that names no hierarchy — `rememberOverlayState()`
+     * with the type left to the compiler — says nothing about what it holds, so
+     * the gate cannot see whether it passes a codec. Left alone it is a hole: a
+     * payload-bearing hierarchy held that way would be saved by the name of its
+     * class and come back as no sheet, and every other gate would stay green.
+     *
+     * So the gate refuses it: a holder call has to name the hierarchy it holds.
+     */
+    @Test
+    fun `every production holder call names the hierarchy it holds`() {
+        val unnamed =
+            SourceScan.productionSources.flatMap { source ->
+                UNNAMED_HOLDER_CALL.findAll(source.text).mapNotNull { match ->
+                    // The declaration of the factory itself is not a call.
+                    val before = source.text.substring(0, match.range.first).trimEnd()
+                    if (FACTORY_DECLARATION.containsMatchIn(before)) return@mapNotNull null
+                    source.file.name
+                }
+            }
+
+        assertTrue(
+            unnamed.isEmpty(),
+            "these production holder calls do not name the hierarchy they hold: " +
+                "$unnamed. The gate cannot check what codec such a call passes, so a " +
+                "payload-bearing hierarchy held that way would be saved by the name of " +
+                "its class and come back as no sheet. Name the hierarchy: " +
+                "rememberOverlayState<Hierarchy>(codec = ...).",
         )
     }
 
@@ -367,6 +403,12 @@ class OverlayCodecRegistrationTest {
 
         /** A production call that creates a holder of a named hierarchy. */
         val HOLDER_CALL = Regex("""\brememberOverlayState<(\w+)>\s*\(""")
+
+        /** A production call that creates a holder without naming its hierarchy. */
+        val UNNAMED_HOLDER_CALL = Regex("""\brememberOverlayState\s*\(""")
+
+        /** The end of the declaration of the holder factory, which is not a call. */
+        val FACTORY_DECLARATION = Regex("""fun\s+(?:<[^>]*>\s*)?$""")
 
         /** A sealed hierarchy of overlay variants. */
         val SEALED_DECLARATION =

@@ -460,6 +460,13 @@ The check names the codec rather than asking whether *some* codec is passed, bec
 the codec is per hierarchy: passing another hierarchy's codec would compile and
 would restore nothing.
 
+A holder call that names no hierarchy — `rememberOverlayState()`, with the type left
+to the compiler — says nothing about what it holds, so the gate cannot see whether
+it passes a codec. Such a call is refused rather than skipped: a payload-bearing
+hierarchy held that way would be saved by the name of its class and come back as no
+sheet, and every other gate would stay green. A holder call therefore has to name
+the hierarchy it holds, and the production calls all do.
+
 ### Why a payload carries no secret
 
 A saved entry is not a private notebook: it goes into the platform's
@@ -539,6 +546,9 @@ visibility change inside one module, and it is the only one this decision makes.
 - A screen that owns a payload-bearing overlay and wants it restored has to write a
   codec and hand it to `rememberOverlayState`. That is the price of an explicit
   contract, and it is one codec per hierarchy, not per variant.
+- A holder call has to name the hierarchy it holds, so that the gate can check which
+  codec it passes. `rememberOverlayState()` with the type left to the compiler is
+  refused by the gate.
 - A payload never carries a secret, and the password field of the backup dialog is
   remembered with a plain `remember`: the password is not written into the
   saved-instance-state bundle, so it is not kept on disk either. The dialog comes

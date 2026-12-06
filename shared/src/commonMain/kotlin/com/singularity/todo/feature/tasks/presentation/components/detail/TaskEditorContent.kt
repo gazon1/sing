@@ -971,7 +971,7 @@ private fun TaskEditorContentEmptyPreview() =
             bottomBar = null,
             menuItems = persistentListOf(),
             onBack = {},
-            sheets = rememberOverlayState(),
+            sheets = rememberOverlayState<TaskEditorSheet>(),
         )
     }
 
@@ -1007,7 +1007,7 @@ private fun TaskEditorContentFilledPreview() =
                     TaskEditorMenuItem("Delete", onClick = {}),
                 ),
             onBack = {},
-            sheets = rememberOverlayState(),
+            sheets = rememberOverlayState<TaskEditorSheet>(),
         )
     }
 
@@ -1044,6 +1044,6 @@ private fun TaskEditorContentDarkPreview() =
                     TaskEditorMenuItem("Delete", onClick = {}),
                 ),
             onBack = {},
-            sheets = rememberOverlayState(),
+            sheets = rememberOverlayState<TaskEditorSheet>(),
         )
     }
