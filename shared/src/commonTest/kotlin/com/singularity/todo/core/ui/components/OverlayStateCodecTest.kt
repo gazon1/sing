@@ -157,6 +157,16 @@ class OverlayStateCodecTest {
     }
 
     @Test
+    fun `a payload too large to save is not saved at all`() {
+        val state =
+            OverlayState<Sheet>().apply {
+                show(Sheet.Rename("id-1", "x".repeat(OVERLAY_ENTRY_MAX_LENGTH)))
+            }
+
+        assertNull(with(saver()) { SaverScope { true }.save(state) })
+    }
+
+    @Test
     fun `the saved entry names the variant and the hierarchy it belongs to`() {
         val saved =
             with(saver()) {

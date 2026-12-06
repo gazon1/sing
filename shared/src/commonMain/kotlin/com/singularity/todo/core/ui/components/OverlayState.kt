@@ -78,10 +78,32 @@ class OverlayState<S : Any> {
  * A codec is read the same way: an unknown variant, a version this build does
  * not know, a malformed payload or a missing field restores no sheet, and
  * never throws.
+ *
+ * A payload that is too large to save is not written at all: the saved state
+ * travels to the platform in a transaction that has a size limit, and an entry
+ * that does not fit takes the save down with it. The overlay does not come
+ * back, and a truncated payload never stands in for the real one.
  */
 @Composable
 inline fun <reified S : Any> rememberOverlayState(codec: OverlayCodec<S>? = null): OverlayState<S> =
     rememberSaveable(saver = overlayStateSaver(S::class, codec)) { OverlayState() }
+
+/**
+ * The entry the holder saves for [sheet], or null when there is nothing to save.
+ *
+ * A sheet that carries no payload — a variant the codec does not know — is saved
+ * by the name of its class, the way it has always been saved. A variant whose
+ * entry is too large to save is not saved at all: the overlay does not come back.
+ */
+private fun <S : Any> saveEntry(
+    sheet: S?,
+    codec: OverlayCodec<S>?,
+): String? {
+    if (sheet == null) return null
+    if (codec == null) return sheetClassName(sheet)
+    val variant = codec.encode(sheet) ?: return sheetClassName(sheet)
+    return encodeOverlayVariant(variant)
+}
 
 @PublishedApi
 internal fun <S : Any> overlayStateSaver(
@@ -89,14 +111,7 @@ internal fun <S : Any> overlayStateSaver(
     codec: OverlayCodec<S>? = null,
 ): Saver<OverlayState<S>, String> =
     Saver(
-        save = { state ->
-            val sheet = state.sheet
-            when {
-                sheet == null -> null
-                codec == null -> sheetClassName(sheet)
-                else -> codec.encode(sheet)?.let(::encodeOverlayVariant) ?: sheetClassName(sheet)
-            }
-        },
+        save = { state -> saveEntry(state.sheet, codec) },
         restore = { saved ->
             val sheet: S? =
                 if (saved.startsWith(OVERLAY_ENTRY_MARKER)) {

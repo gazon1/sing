@@ -46,8 +46,8 @@ import org.junit.jupiter.api.Tag as JunitTag
  *   was pressed, not of whatever tag happens to be first.
  * - A tag that is gone when the composition comes back closes the dialog
  *   instead of showing one about nothing.
- * - The restore replays no snackbar: the undo-delete snackbar belongs to the
- *   delete, and a rebuild must not raise it.
+ * - The restore replays no snackbar: a delete that is still open when the
+ *   composition is rebuilt does not raise its undo snackbar again.
  *
  * The harness is a real [SaveableStateRegistry] and a composition that is
  * thrown away and built again the way a rotation builds it. `StateRestorationTester`
@@ -134,10 +134,6 @@ class TagsOverlayRestorationUiTest {
                     ?.text,
                 "the restored dialog names the tag that was pressed",
             )
-
-            // The rebuild raises no snackbar: the undo-delete snackbar belongs
-            // to the delete, and there was no delete.
-            onAllNodesWithText("Undo").assertCountEquals(0)
         }
 
     @Test
@@ -176,6 +172,43 @@ class TagsOverlayRestorationUiTest {
             waitForIdle()
 
             onAllNodesWithText("Rename Tag").assertCountEquals(0)
+        }
+
+    @Test
+    fun `a pending delete does not come back as a snackbar after the composition is rebuilt`() =
+        runIsolatedComposeTest {
+            var viewModel by mutableStateOf(makeViewModel(makeTag("tg1", "work"), makeTag("tg2", "home")))
+            var registry by
+                mutableStateOf(SaveableStateRegistry(restoredValues = null, canBeSaved = { true }))
+            var mounted by mutableStateOf(true)
+
+            setContent {
+                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                    if (mounted) {
+                        TagsScreen(viewModel = viewModel)
+                    }
+                }
+            }
+            waitForIdle()
+
+            // A person deletes a tag: the undo snackbar stands on screen, and
+            // the delete is still open.
+            viewModel.onIntent(TagsIntent.Delete(TagId("tg1")))
+            assertTextDisplayed("Undo")
+
+            val saved = registry.performSave()
+
+            // The composition comes back to a screen that knows nothing of the
+            // delete: the ViewModel is new, so the pending delete is gone.
+            mounted = false
+            waitForIdle()
+            registry = SaveableStateRegistry(restoredValues = saved, canBeSaved = { true })
+            viewModel = makeViewModel()
+            mounted = true
+            waitForIdle()
+
+            // The rebuild raises no snackbar: the undo-delete snackbar belongs
+            // to the delete, and the delete did not survive the rebuild.
             onAllNodesWithText("Undo").assertCountEquals(0)
         }
 }

@@ -119,6 +119,10 @@ listing entry. `CloudRestore` saves the small listing value rather than a refere
 that would have to be reloaded, because the dialog reads exactly those four fields and
 the bucket path is a path and not a credential.
 
+The bound is also stated once, for every payload: the saved entry may not be longer than
+`OVERLAY_ENTRY_MAX_LENGTH` (4 KiB), and an entry that is longer is not written at all.
+See [Why the saved entry has a size limit](#why-the-saved-entry-has-a-size-limit).
+
 ### The variant id names its hierarchy
 
 The envelope carries the variant id and the payload, and no hierarchy of its own. The
@@ -142,6 +146,7 @@ hierarchy rather than a registry.
 | a malformed entry | no sheet |
 | a payload with a required field missing | no sheet |
 | an entry that belongs to another hierarchy (an id of another hierarchy) | no sheet |
+| a payload whose saved entry is longer than the limit | no sheet — the entry is not written at all |
 | an entity that no longer exists | no sheet — the screen closes the dialog |
 | no sheet open | no sheet |
 
@@ -204,6 +209,24 @@ would have restored a dialog of the wrong screen. Namespacing the id removes the
 coincidence: the id says which hierarchy wrote it, and a codec of another hierarchy
 does not know the word at all.
 
+### Why the saved entry has a size limit
+
+The saved state is not a database. The platform hands it over in a transaction that has
+a size limit, and an entry that does not fit takes the whole save down with it — not
+just the overlay, but the activity. A payload that carries free text (the picker's
+query, a saved search's name, a saved agenda view's name) is exactly the kind of field
+that can grow without anyone noticing.
+
+The limit is therefore one barrier in the core, not a field limit per codec: every
+payload passes through the same encoder, so a payload nobody thought of is bounded
+too. An entry over the limit is **not written** — the overlay does not come back. It
+is not truncated: a truncated payload would restore a dialog about something the
+person never chose, which is the one outcome worse than losing the overlay.
+
+The alternative — a limit per field, per codec — would have to be added to every codec
+that will ever exist, and would leave the next free-text field unbounded until someone
+remembered it.
+
 ### Why the envelope carries a version
 
 The payload of a variant will change — a field is added, a name is spelled differently.
@@ -245,6 +268,9 @@ visibility change inside one module, and it is the only one this decision makes.
 - The saved state of a payload-bearing overlay is a small JSON string; the saved state
   of a singleton is still a class name. Both are strings, so both fit the platform's
   saved-state registry unchanged.
+- A saved entry may not be longer than `OVERLAY_ENTRY_MAX_LENGTH` (4 KiB). An entry
+  that is longer is not written at all: the overlay does not come back, and the save
+  of the whole screen is not taken down with it.
 - The restore does no I/O and launches nothing: the codec is a pure function of the
   saved bytes.
 - Every variant id is namespaced by its hierarchy, so two hierarchies never answer to

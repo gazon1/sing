@@ -74,22 +74,43 @@ internal const val OVERLAY_ENTRY_MARKER = "overlay:"
  */
 internal const val OVERLAY_FORMAT_VERSION = 1
 
+/**
+ * The largest saved entry the holder writes.
+ *
+ * The saved state is not a database: the platform hands it over in a
+ * transaction that has a size limit, and an entry that does not fit takes the
+ * whole save down with it. A payload is an id, a name or a query — a few
+ * hundred bytes — so a few kilobytes of headroom is generous, and the bound
+ * is here for the payload nobody thought of.
+ */
+internal const val OVERLAY_ENTRY_MAX_LENGTH = 4096
+
 @Serializable
 internal data class OverlayEnvelope(val version: Int, val variant: String, val payload: JsonObject? = null)
 
 /**
- * Encodes a variant into the string the holder saves.
+ * Encodes a variant into the string the holder saves, or null when the entry
+ * is too large to save.
+ *
+ * An entry that does not fit in [OVERLAY_ENTRY_MAX_LENGTH] is not written at
+ * all: the overlay does not come back, which is the same answer the holder
+ * gives to an entry it cannot read. A truncated payload would be worse than
+ * none — it would restore a dialog about something the person never chose.
  */
-internal fun encodeOverlayVariant(variant: OverlayVariant): String =
-    OVERLAY_ENTRY_MARKER +
-        StableJson.encodeToString(
-            OverlayEnvelope.serializer(),
-            OverlayEnvelope(
-                version = OVERLAY_FORMAT_VERSION,
-                variant = variant.id,
-                payload = variant.payload,
-            ),
-        )
+internal fun encodeOverlayVariant(variant: OverlayVariant): String? {
+    val encoded =
+        OVERLAY_ENTRY_MARKER +
+            StableJson.encodeToString(
+                OverlayEnvelope.serializer(),
+                OverlayEnvelope(
+                    version = OVERLAY_FORMAT_VERSION,
+                    variant = variant.id,
+                    payload = variant.payload,
+                ),
+            )
+
+    return if (encoded.length <= OVERLAY_ENTRY_MAX_LENGTH) encoded else null
+}
 
 /**
  * Decodes an entry this build wrote, or null when it cannot be read: an
