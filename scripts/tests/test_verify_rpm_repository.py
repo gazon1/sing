@@ -23,7 +23,7 @@ _spec.loader.exec_module(verify)
 DEFAULT_REPOMD = """<?xml version="1.0" encoding="UTF-8"?>
 <repomd xmlns="http://linux.duke.edu/metadata/repo">
   <data type="primary">
-    <checksum type="sha256">ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad</checksum>
+    <checksum type="sha256">54f8d41b996c56ffccc64722b0350a96d781559b6cb823bda36e172e92c7022f</checksum>
     <location href="repodata/primary.xml.gz"/>
   </data>
 </repomd>
@@ -66,7 +66,10 @@ class FakeRunner:
             if url.endswith("/repodata/repomd.xml"):
                 return subprocess.CompletedProcess(args, 0, self.repomd_xml, "")
             if url.endswith("/repodata/primary.xml.gz"):
-                return subprocess.CompletedProcess(args, 0, "abc", "")
+                output = args[args.index("--output") + 1]
+                if output != "-":
+                    pathlib.Path(output).write_bytes(b"abc\x8b")
+                return subprocess.CompletedProcess(args, 0, "", "")
             return subprocess.CompletedProcess(args, 0, "", "")
         if args[0] == "dnf":
             return subprocess.CompletedProcess(args, 0 if self.dnf_ok else 1, "", "")
@@ -166,6 +169,17 @@ class RepositorySmokeTest(unittest.TestCase):
         runner = FakeRunner(fail_url_substrings=("primary.xml.gz",))
         self.assertEqual(1, verify.main(self.env(), runner, file_exists=lambda _: True))
         self.assertFalse(any(call[0] == "dnf" for call in runner.calls))
+
+    def test_binary_metadata_is_hashed_from_a_file_not_decoded_as_text(self):
+        runner = FakeRunner()
+        self.assertEqual(0, verify.main(self.env(), runner, file_exists=lambda _: True))
+        metadata_call = next(
+            call
+            for call in runner.calls
+            if call[0] == "curl" and call[-1].endswith("/repodata/primary.xml.gz")
+        )
+        output = metadata_call[metadata_call.index("--output") + 1]
+        self.assertNotEqual("-", output)
 
     def test_a_non_https_metadata_location_is_refused(self):
         runner = FakeRunner(
