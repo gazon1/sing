@@ -88,6 +88,13 @@ raw.githubusercontent.com. The release smoke rejects a redirect, so the first in
 cannot silently downgrade to HTTP. The signed package and signed repository metadata
 remain the second trust boundary: DNF verifies both before installing anything.
 
+GitHub Pages rejects files larger than 100 MB. The desktop RPM is larger, so its signed
+payload lives in the public `internal-rpm-payload` prerelease and the signed Pages
+metadata points at that asset. The `.repo`, key, `repomd.xml`, signature and all
+metadata remain on Pages. The release smoke performs a real DNF install from that split
+layout; the failed payload is removed from the internal release if production smoke
+fails.
+
 The repository currently publishes `x86_64` RPMs only. Fedora ARM64 is not a
 supported update channel yet.
 

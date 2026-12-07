@@ -696,13 +696,34 @@ jobs:
           path: gh-pages
           fetch-depth: 1
 
+      # GitHub Pages rejects files over 100 MB, and the desktop RPM is larger.
+      # Keep the signed payload on a public internal prerelease and let the
+      # signed Pages metadata point at that asset.
+      - name: Publish the RPM payload asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! gh release view internal-rpm-payload >/dev/null 2>&1; then
+            gh release create internal-rpm-payload \
+              --title 'Internal RPM payload store' \
+              --notes 'Signed RPM payloads referenced by the DNF repository metadata.' \
+              --prerelease --target "$GITHUB_SHA"
+          fi
+          gh release upload internal-rpm-payload \
+            "dist/singularity-$VERSION-linux-x64.rpm" --clobber
+
       # Prepare the exact tree the Fedora smoke will install from, under a
       # run-scoped staging URL. The production rpm/ tree is not touched until the
       # staging smoke passes and the tested files are promoted verbatim.
       - name: Stage the signed DNF repository
         env:
           STAGING_BASE_URL: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm-staging/${{ github.run_id }}/rpm
+          PACKAGE_BASE_URL: https://github.com/gazon1/sing/releases/download/internal-rpm-payload/
         run: |
+          set -euo pipefail
           staging_site="$RUNNER_TEMP/rpm-staging-site"
           mkdir -p "$staging_site"
           if [ -d gh-pages/rpm ]; then
@@ -712,11 +733,17 @@ jobs:
             --dist dist \
             --site "$staging_site" \
             --base-url "$STAGING_BASE_URL" \
+            --package-base-url "$PACKAGE_BASE_URL" \
             --key-id "$RPM_GPG_KEY_ID" \
             --gnupg-home "$GNUPGHOME"
           staging_dir="gh-pages/rpm-staging/${{ github.run_id }}"
           mkdir -p "$staging_dir"
           cp -a "$staging_site/rpm" "$staging_dir/rpm"
+          diff -r "$staging_site/rpm" "$staging_dir/rpm"
+          if find "$staging_dir/rpm" -type f -size +100M | grep -q .; then
+            echo "::error::the Pages staging tree contains a file above GitHub's 100 MB limit"
+            exit 1
+          fi
 
       # Stage the release before publishing either external channel. A stale draft is
       # deleted and recreated from the current tag, then the complete asset set is
@@ -862,7 +889,8 @@ jobs:
             --site gh-pages \
             --base-url "$production_base" \
             --key-id "$RPM_GPG_KEY_ID" \
-            --gnupg-home "$GNUPGHOME"
+            --gnupg-home "$GNUPGHOME" \
+            --allow-external-packages
 
       - name: Publish the promoted gh-pages tree
         id: publish-production
@@ -922,6 +950,22 @@ jobs:
           publish_branch: gh-pages
           publish_dir: gh-pages
 
+      - name: Remove the failed RPM payload
+        if: >-
+          always()
+          && steps.production-smoke.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          asset="singularity-$VERSION-linux-x64.rpm"
+          if gh release view internal-rpm-payload --json assets \
+            --jq '.assets[].name' | grep -Fxq "$asset"; then
+            gh release delete-asset internal-rpm-payload "$asset" --yes
+          fi
+
       - name: Verify the production rollback
         id: verify-rollback
         if: >-
@@ -931,6 +975,7 @@ jobs:
         env:
           PRODUCTION_BASE: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm
           PREVIOUS_SITE: ${{ steps.promote.outputs.previous_site }}
+          FAILED_RPM_URL: https://github.com/gazon1/sing/releases/download/internal-rpm-payload/singularity-${{ needs.meta.outputs.version }}-linux-x64.rpm
         run: |
           bash scripts/release/verify-production-rollback.sh \
             "$PRODUCTION_BASE" "$PREVIOUS_SITE" "${{ needs.meta.outputs.version }}"

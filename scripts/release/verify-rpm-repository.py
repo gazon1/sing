@@ -9,11 +9,13 @@ checks run as an isolated unprivileged user.
 from __future__ import annotations
 
 import configparser
+import hashlib
 import os
 import pwd
 import re
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -138,8 +140,8 @@ def check_repo_file(path: Path, repo_root: str) -> None:
             )
 
 
-def metadata_urls(repomd_xml: str, repo_base: str) -> list[str]:
-    """Every metadata file named by repomd.xml, resolved and HTTPS-checked.
+def metadata_entries(repomd_xml: str, repo_base: str) -> list[tuple[str, str, str]]:
+    """Every metadata file named by repomd.xml, with its checksum and URL.
 
     `location href` is relative to the repository root (the directory holding
     `repodata/`), not to `repomd.xml` itself. So a href of
@@ -149,7 +151,7 @@ def metadata_urls(repomd_xml: str, repo_base: str) -> list[str]:
         root = ET.fromstring(repomd_xml)
     except ET.ParseError as exc:
         raise RuntimeError(f"repomd.xml is not valid XML: {exc}") from exc
-    urls = []
+    entries = []
     for element in root.iter():
         if element.tag.rsplit("}", 1)[-1] != "location":
             continue
@@ -160,10 +162,31 @@ def metadata_urls(repomd_xml: str, repo_base: str) -> list[str]:
         parsed = urlparse(resolved)
         if parsed.scheme != "https" or not parsed.netloc:
             raise RuntimeError(f"repomd.xml points at a non-HTTPS metadata URL: {resolved}")
-        urls.append(resolved)
-    if not urls:
+        checksum = None
+        # repomd.xml structure: <data><checksum .../><location href=.../></data>.
+        for data in root:
+            if data.tag.rsplit("}", 1)[-1] != "data":
+                continue
+            locations = [
+                child for child in data if child.tag.rsplit("}", 1)[-1] == "location"
+            ]
+            if element not in locations:
+                continue
+            checksum = next(
+                (child for child in data if child.tag.rsplit("}", 1)[-1] == "checksum"),
+                None,
+            )
+            break
+        if checksum is None or checksum.get("type") not in {"sha256", "sha512"}:
+            raise RuntimeError(f"repomd.xml has no supported checksum for {resolved}")
+        entries.append((checksum.get("type"), (checksum.text or "").strip(), resolved))
+    if not entries:
         raise RuntimeError("repomd.xml names no metadata files")
-    return urls
+    return entries
+
+
+def metadata_urls(repomd_xml: str, repo_base: str) -> list[str]:
+    return [url for _, _, url in metadata_entries(repomd_xml, repo_base)]
 
 
 def test_user(env: Environment) -> pwd.struct_passwd:
@@ -282,13 +305,25 @@ def main(
                 repomd_xml = checked.stdout
 
         assert repomd_xml is not None
-        for url in metadata_urls(repomd_xml, f"{repo_root}/{ARCH}/"):
-            checked = fetch_https(url, runner)
+        for checksum_type, checksum, url in metadata_entries(
+            repomd_xml, f"{repo_root}/{ARCH}/"
+        ):
+            checked = fetch_https(url, runner, capture=True)
             if checked.returncode != 0:
                 raise RuntimeError(
                     f"HTTPS fetch failed or redirected for metadata {url}: "
                     f"{checked.stderr.strip()}"
                 )
+            with tempfile.NamedTemporaryFile() as observed:
+                observed.write(checked.stdout.encode())
+                observed.flush()
+                actual = hashlib.new(checksum_type)
+                with open(observed.name, "rb") as stream:
+                    for chunk in iter(lambda: stream.read(65536), b""):
+                        actual.update(chunk)
+            if actual.hexdigest() != checksum:
+                raise RuntimeError(f"metadata checksum mismatch for {url}")
+
 
         user = test_user(env)
         test_home = Path(env["TEST_HOME"])

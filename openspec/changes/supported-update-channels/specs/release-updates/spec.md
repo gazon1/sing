@@ -185,6 +185,9 @@ The release workflow **MUST** deploy the prepared repository under a run-scoped 
 URL and run the same Fedora HTTPS install/upgrade smoke against it. Production `rpm/`
 **MUST NOT** change until that smoke succeeds. After promotion, the same smoke
 **MUST** run against production, and only then may the GitHub Release become public.
+Because GitHub Pages rejects files over 100 MB, the signed RPM payload **MAY** live on a
+public internal prerelease asset; the signed Pages metadata **MUST** reference that
+asset, and the smoke **MUST** perform a real DNF install from the split layout.
 Before changing production, the workflow **MUST** save the previous `rpm/` tree. If the
 production deploy or smoke fails, it **MUST** restore and republish that tree and prove
 the restoration over HTTPS before the GitHub Release can become public. The proof

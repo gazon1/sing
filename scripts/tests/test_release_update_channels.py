@@ -173,6 +173,24 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('-e REPO_ROOT="$repo_root"', script)
         self.assertIn("verify-rpm-repository.py", script)
 
+    def test_pages_keeps_large_rpm_off_the_tree(self):
+        stage = step_named(self.jobs["publish"], "Stage the signed DNF repository")
+        self.assertIn("--package-base-url", stage["run"])
+        self.assertIn("releases/download", stage["env"]["PACKAGE_BASE_URL"])
+        self.assertIn("-size +100M", stage["run"])
+        promote = step_named(self.jobs["publish"], "Promote the tested repository to production")
+        self.assertIn("--allow-external-packages", promote["run"])
+        names = step_names(self.jobs["publish"])
+        self.assertLess(
+            names.index("Publish the RPM payload asset"),
+            names.index("Create or replace the draft release"),
+            "the staging metadata points at the payload before it is smoked",
+        )
+        self.assertIn("Remove the failed RPM payload", names)
+        self.assertIn("FAILED_RPM_URL", str(
+            step_named(self.jobs["publish"], "Verify the production rollback")["env"]
+        ))
+
     def test_staging_is_removed_even_when_the_smoke_fails(self):
         publish_steps = self.jobs["publish"]["steps"]
         cleanup = step_named(self.jobs["publish"], "Remove this run's staging tree")
