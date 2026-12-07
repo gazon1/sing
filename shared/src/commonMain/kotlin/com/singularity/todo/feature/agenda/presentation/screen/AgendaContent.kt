@@ -109,6 +109,9 @@ import singularity_todo.shared.generated.resources.agenda_saved_views
  * @param onSavedViewsClick Called when the user taps the saved views action.
  * @param onSaveCurrentClick Called when the user taps the save-current-agenda action.
  *   It lives in the top bar's overflow menu, not on the bar itself.
+ * @param onBack When non-null, the top bar draws a back arrow for a screen that owns
+ *   the way out of the agenda graph.
+ * @param overrideShell Whether this bar publishes its title and back arrow to the shell.
  * @param contextMenuHost Slot for the task context menu renderer.
  * @param modifier Compose modifier.
  */
@@ -122,6 +125,8 @@ fun AgendaContent(
     onSavedViewsClick: (() -> Unit)? = null,
     onMultiDateCreate: (() -> Unit)? = null,
     onSaveCurrentClick: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    overrideShell: Boolean = false,
     spotlightRegistry: SpotlightAnchorRegistry? = null,
     contextMenuHost: @Composable (
         taskUi: TaskUi,
@@ -181,6 +186,7 @@ fun AgendaContent(
                         title = { Text("$selectedCount selected") },
                         selectionTitle = "$selectedCount selected",
                         onExitSelection = { onIntent(AgendaIntent.ExitSelectionMode) },
+                        overrideShell = overrideShell,
                         navigationIcon = {
                             IconButton(onClick = { onIntent(AgendaIntent.ExitSelectionMode) }) {
                                 Icon(
@@ -217,6 +223,21 @@ fun AgendaContent(
                 } else {
                     TopAppBar(
                         title = { Text(title) },
+                        overrideShell = overrideShell,
+                        navigationIcon =
+                            onBack?.let { back ->
+                                {
+                                    IconButton(
+                                        onClick = back,
+                                        modifier = Modifier.testTag(TestTags.TOP_BAR_BACK_BUTTON),
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back",
+                                        )
+                                    }
+                                }
+                            },
                         actions = {
                             // Saved views stay directly visible: they are the action
                             // people reach for, and the onboarding tour points at this

@@ -50,6 +50,11 @@ import org.koin.core.parameter.parametersOf
  * @param definition The [AgendaDefinition] to evaluate and display.
  * @param isTodayTab True only for the Today tab; it alone gets the overdue section's
  *        auto-collapse and expand/collapse controls.
+ * @param onBack When non-null, the agenda's own bar draws a back arrow. This is for an
+ *        agenda embedded under a saved view's route, which owns the way out of its own graph.
+ * @param overrideShell Whether the agenda's bar publishes its title and back arrow to the
+ *        shell. Android uses this for the same embedded saved-view route; desktop already
+ *        draws the bar itself.
  * @param modifier Compose modifier for the screen container.
  * @param contextMenuHost Slot for the task context menu: JVM right-click popup or
  *        Android long-press bottom sheet. Provided by the platform-specific
@@ -60,6 +65,8 @@ import org.koin.core.parameter.parametersOf
 fun AgendaScreen(
     definition: AgendaDefinition,
     isTodayTab: Boolean = false,
+    onBack: (() -> Unit)? = null,
+    overrideShell: Boolean = false,
     modifier: Modifier = Modifier,
     contextMenuHost: @Composable (
         taskUi: TaskUi,
@@ -128,6 +135,8 @@ fun AgendaScreen(
                     seedStore.setSeed(definition)
                     navigator.openSavedAgendaCreate(definition)
                 },
+                onBack = onBack,
+                overrideShell = overrideShell,
                 contextMenuHost = contextMenuHost,
                 spotlightRegistry = tour.registry,
                 modifier = Modifier,
