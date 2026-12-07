@@ -1,0 +1,117 @@
+Semantic nodes with testTag (42 total)
+Highlighted: (none)
+
+  settings_nav_rail_scroll
+    bounds=(0,112) w=80 h=656
+  settings_group_appearance
+    text=Appearance
+    bounds=(0,0) w=0 h=0
+  settings_tab_interface
+    selected=false
+    bounds=(0,0) w=0 h=0
+  settings_group_productivity
+    text=Productivity
+    bounds=(0,0) w=0 h=0
+  settings_tab_agenda
+    selected=false
+    bounds=(0,112) w=64 h=38
+  settings_tab_workschedule
+    selected=false
+    bounds=(0,150) w=80 h=103
+  settings_tab_tasks
+    selected=false
+    bounds=(0,253) w=64 h=89
+  settings_group_notifications
+    text=Notifications
+    bounds=(8,346) w=64 h=27
+  settings_tab_notifications
+    selected=false
+    bounds=(0,377) w=80 h=103
+  settings_group_data
+    text=Data
+    bounds=(8,484) w=27 h=13
+  settings_tab_files
+    selected=false
+    bounds=(0,501) w=64 h=89
+  settings_tab_backup
+    selected=false
+    bounds=(0,590) w=64 h=89
+  settings_tab_sync
+    selected=true
+    bounds=(0,679) w=64 h=89
+  settings_tab_calendar
+    selected=false
+    bounds=(0,0) w=0 h=0
+  settings_tab_tags
+    selected=false
+    bounds=(0,0) w=0 h=0
+  settings_tab_taggroups
+    selected=false
+    bounds=(0,0) w=0 h=0
+  settings_group_ai_account
+    text=AI & Account
+    bounds=(0,0) w=0 h=0
+  settings_tab_aiprovider
+    selected=false
+    bounds=(0,0) w=0 h=0
+  settings_tab_account
+    selected=false
+    bounds=(0,0) w=0 h=0
+  settings_content_sync
+    bounds=(97,128) w=911 h=542
+  sync_now_row
+    bounds=(113,168) w=879 h=43
+  sync_auto_sync_switch
+    bounds=(113,283) w=879 h=57
+  sync_interval_row
+    bounds=(113,348) w=879 h=57
+  sync_attachments_switch
+    bounds=(113,477) w=879 h=57
+  sync_test_connection_row
+    bounds=(113,606) w=879 h=48
+  nav_menu_button
+    bounds=(4,4) w=40 h=40
+  shell_back_button
+    bounds=(52,4) w=40 h=40
+  desktop_drawer
+    bounds=(0,0) w=0 h=0
+  menu_statistics
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_notes
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_aichat
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_proposals
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_search
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_archive
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_pomodoro
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_profiles
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_settings
+    selected=true
+    bounds=(0,0) w=0 h=0
+  menu_ai_usage
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_attach_account
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_projects_header
+    bounds=(0,0) w=0 h=0
+  menu_projects_expand
+    bounds=(0,0) w=0 h=0
+  menu_all_projects
+    selected=false
+    bounds=(0,0) w=0 h=0
