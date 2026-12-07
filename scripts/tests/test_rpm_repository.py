@@ -125,6 +125,57 @@ class RewriteRepoFileTest(unittest.TestCase):
             self.assertEqual(repomd.read_text(encoding="utf-8"), "signed metadata")
 
 
+class ExternalPackageMetadataTest(unittest.TestCase):
+    def test_createrepo_points_at_the_release_asset(self):
+        calls = []
+
+        def runner(args, cwd=None, env=None):
+            calls.append(list(args))
+            packages = pathlib.Path(args[args.index("--outputdir") + 1])
+            (packages / "repodata").mkdir(parents=True, exist_ok=True)
+            (packages / "repodata" / "repomd.xml").write_text(
+                '<repomd><location href="repodata/primary.xml.zst"/></repomd>\n',
+                encoding="utf-8",
+            )
+            primary = packages / "repodata" / "primary.xml.zst"
+            primary.write_bytes(
+                b'<location xml:base="https://github.example/assets/" href="app.rpm"/>'
+            )
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            packages = pathlib.Path(tmp)
+            rpm_repository.create_metadata(
+                packages,
+                package_base_url="https://github.example/assets/",
+                runner=runner,
+            )
+
+        command = calls[0]
+        self.assertIn("--baseurl", command)
+        self.assertEqual(
+            "https://github.example/assets/", command[command.index("--baseurl") + 1]
+        )
+
+    def test_missing_repository_locations_are_rejected(self):
+        def runner(args, cwd=None, env=None):
+            packages = pathlib.Path(args[args.index("--outputdir") + 1])
+            (packages / "repodata").mkdir(parents=True, exist_ok=True)
+            (packages / "repodata" / "repomd.xml").write_text(
+                "<repomd></repomd>\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(rpm_repository.RepositoryError):
+                rpm_repository.create_metadata(
+                    pathlib.Path(tmp),
+                    package_base_url="https://github.example/assets/",
+                    runner=runner,
+                )
+
+
 class SignTest(unittest.TestCase):
     def test_sign_release_signs_and_checks_the_rpm(self):
         with tempfile.TemporaryDirectory() as tmp:

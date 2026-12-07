@@ -23,6 +23,7 @@ _spec.loader.exec_module(verify)
 DEFAULT_REPOMD = """<?xml version="1.0" encoding="UTF-8"?>
 <repomd xmlns="http://linux.duke.edu/metadata/repo">
   <data type="primary">
+    <checksum type="sha256">ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad</checksum>
     <location href="repodata/primary.xml.gz"/>
   </data>
 </repomd>
@@ -64,6 +65,8 @@ class FakeRunner:
                 return subprocess.CompletedProcess(args, 0, "", "")
             if url.endswith("/repodata/repomd.xml"):
                 return subprocess.CompletedProcess(args, 0, self.repomd_xml, "")
+            if url.endswith("/repodata/primary.xml.gz"):
+                return subprocess.CompletedProcess(args, 0, "abc", "")
             return subprocess.CompletedProcess(args, 0, "", "")
         if args[0] == "dnf":
             return subprocess.CompletedProcess(args, 0 if self.dnf_ok else 1, "", "")

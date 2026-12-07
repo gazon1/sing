@@ -5,6 +5,7 @@ set -euo pipefail
 production_base="${1:?usage: verify-production-rollback.sh <production-base-url> <backup-dir> <failed-version>}"
 backup_dir="${2:?usage: verify-production-rollback.sh <production-base-url> <backup-dir> <failed-version>}"
 failed_version="${3:?usage: verify-production-rollback.sh <production-base-url> <backup-dir> <failed-version>}"
+failed_rpm_url="${FAILED_RPM_URL:-https://github.com/gazon1/sing/releases/download/internal-rpm-payload/singularity-$failed_version-linux-x64.rpm}"
 wait_seconds="${ROLLBACK_WAIT_SECONDS:-300}"
 poll_seconds="${ROLLBACK_POLL_SECONDS:-10}"
 [[ "$wait_seconds" =~ ^[0-9]+$ ]] || {
@@ -42,7 +43,6 @@ repo_url="$production_base/singularity-todo.repo"
 key_url="$production_base/RPM-GPG-KEY-singularity"
 repomd_url="$production_base/x86_64/repodata/repomd.xml"
 signature_url="$repomd_url.asc"
-failed_rpm_url="$production_base/x86_64/singularity-$failed_version-linux-x64.rpm"
 observed_dir="$(mktemp -d)"
 trap 'rm -rf -- "$observed_dir"' EXIT
 
@@ -180,13 +180,15 @@ PY
       continue
     fi
 
+    # Release assets legitimately redirect to release-assets.githubusercontent.com;
+    # still forbid any downgrade away from HTTPS.
     failed_rpm_status=$(curl \
       --silent \
       --show-error \
       --location \
       --proto '=https' \
       --proto-redir '=https' \
-      --max-redirs 0 \
+      --max-redirs 5 \
       --connect-timeout 10 \
       --max-time 30 \
       --output /dev/null \

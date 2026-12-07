@@ -183,11 +183,25 @@ def sign_rpm(rpm: Path, key_id: str, gnupg_home: Path, runner: Runner = run) -> 
     verify_rpm(rpm, key_id, gnupg_home, runner)
 
 
-def create_metadata(packages: Path, runner: Runner = run) -> None:
-    checked(
-        ["createrepo_c", "--database", "--outputdir", str(packages), str(packages)],
-        runner=runner,
-    )
+def create_metadata(
+    packages: Path,
+    *,
+    package_base_url: str | None = None,
+    runner: Runner = run,
+) -> None:
+    args = ["createrepo_c", "--database"]
+    if package_base_url is not None:
+        # Keep the giant RPM on GitHub Release assets, where files over 100 MB
+        # are allowed. The Pages tree holds signed metadata whose `xml:base`
+        # points at that asset; putting the RPM itself on Pages fails the push.
+        args.extend(["--baseurl", normalize_base_url(package_base_url).rstrip("/") + "/"])
+    args.extend(["--outputdir", str(packages), str(packages)])
+    checked(args, runner=runner)
+    if package_base_url is not None:
+        repomd = packages / "repodata" / "repomd.xml"
+        text = repomd.read_text(encoding="utf-8")
+        if "<location href=\"repodata/" not in text:
+            raise RepositoryError("createrepo_c did not write repository metadata locations")
 
 
 def sign_metadata(packages: Path, key_id: str, gnupg_home: Path, runner: Runner = run) -> Path:
@@ -246,6 +260,8 @@ def verify_repository(
     gnupg_home: Path,
     base_url: str,
     runner: Runner = run,
+    expected_rpms: list[Path] | None = None,
+    allow_external_packages: bool = False,
 ) -> list[Path]:
     """Read the written repository back as a user's package manager would."""
     prepare_rpm_database(key_id, gnupg_home, runner)
@@ -287,8 +303,8 @@ def verify_repository(
         env=gpg_env(gnupg_home),
     )
 
-    rpms = sorted(paths.packages.glob("*.rpm"))
-    if not rpms:
+    rpms = sorted(paths.packages.glob("*.rpm")) if expected_rpms is None else sorted(expected_rpms)
+    if not rpms and not allow_external_packages:
         raise RepositoryError(f"repository has no RPM in {paths.packages}")
     for rpm in rpms:
         verify_rpm(rpm, key_id, gnupg_home, runner)
@@ -300,22 +316,41 @@ def publish(
     dist: Path,
     site: Path,
     base_url: str,
+    package_base_url: str | None = None,
     key_id: str,
     gnupg_home: Path,
     runner: Runner = run,
 ) -> list[Path]:
-    """Add the already-signed release RPM to the Pages repository tree."""
+    """Add the signed release RPM to the repository tree.
+
+    `package_base_url` keeps the RPM out of the published tree and points
+    `createrepo_c` at a GitHub Release asset instead. This is required for
+    packages over GitHub Pages' 100 MB file limit.
+    """
     base = normalize_base_url(base_url)
     paths = repository_paths(site)
     paths.packages.mkdir(parents=True, exist_ok=True)
     rpm = find_rpm(dist)
     verify_rpm(rpm, key_id, gnupg_home, runner)
-    shutil.copy2(rpm, paths.packages / rpm.name)
-    create_metadata(paths.packages, runner)
+    if package_base_url is None:
+        shutil.copy2(rpm, paths.packages / rpm.name)
+    create_metadata(paths.packages, package_base_url=package_base_url, runner=runner)
     sign_metadata(paths.packages, key_id, gnupg_home, runner)
     export_public_key(paths, key_id, gnupg_home, runner)
     paths.repo_file.write_text(render_repo_file(base), encoding="utf-8")
-    return verify_repository(paths, key_id, gnupg_home, base, runner)
+    if package_base_url is not None:
+        expected_rpms = []
+    else:
+        expected_rpms = [paths.packages / rpm.name]
+    return verify_repository(
+        paths,
+        key_id,
+        gnupg_home,
+        base,
+        runner=runner,
+        expected_rpms=expected_rpms,
+        allow_external_packages=package_base_url is not None,
+    )
 
 
 def rewrite_repo_file(site: Path, base_url: str) -> None:
@@ -346,6 +381,7 @@ def _cmd_publish(args: argparse.Namespace) -> int:
             dist=Path(args.dist),
             site=Path(args.site),
             base_url=args.base_url,
+            package_base_url=args.package_base_url,
             key_id=args.key_id,
             gnupg_home=Path(args.gnupg_home),
         )
@@ -363,6 +399,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             args.key_id,
             Path(args.gnupg_home),
             args.base_url,
+            allow_external_packages=args.allow_external_packages,
         )
     except (OSError, RepositoryError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
@@ -395,6 +432,10 @@ def main(argv: list[str] | None = None) -> int:
     publish_parser.add_argument("--dist", required=True)
     publish_parser.add_argument("--site", required=True, help="root of the gh-pages checkout")
     publish_parser.add_argument("--base-url", required=True, help="public root, without /x86_64")
+    publish_parser.add_argument(
+        "--package-base-url",
+        help="URL of the directory holding the RPM when it is not copied into the Pages tree",
+    )
     publish_parser.add_argument("--key-id", required=True)
     publish_parser.add_argument("--gnupg-home", required=True)
     publish_parser.set_defaults(func=_cmd_publish)
@@ -404,6 +445,11 @@ def main(argv: list[str] | None = None) -> int:
     verify.add_argument("--key-id", required=True)
     verify.add_argument("--base-url", required=True)
     verify.add_argument("--gnupg-home", required=True)
+    verify.add_argument(
+        "--allow-external-packages",
+        action="store_true",
+        help="metadata references RPMs outside the Pages tree",
+    )
     verify.set_defaults(func=_cmd_verify)
 
     render = sub.add_parser("render-repo", help="rewrite the .repo file for a base URL")
