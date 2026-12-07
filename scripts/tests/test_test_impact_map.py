@@ -45,6 +45,8 @@ SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS / "src"))
 sys.path.insert(0, str(SCRIPTS))
 
+import source_roots  # noqa: E402 — the path entry above is the reason for the late import
+
 _spec = importlib.util.spec_from_file_location(
     "test_impact_map", SCRIPTS / "test-impact-map.py"
 )
@@ -703,20 +705,28 @@ class BaseContainsHeadTest(unittest.TestCase):
         self.assertTrue(impact.EMPTY_SELECTION.startswith('test-impact-map:'))
 
 
-class MviLibraryRootsTest(unittest.TestCase):
-    """The library's platform source roots are production roots of the map.
+class PlatformSourceRootsTest(unittest.TestCase):
+    """A module's platform source roots are production roots of the map.
 
-    The library publishes ONE surface to every target it is compiled for, so a
+    A module publishes ONE surface to every target it is compiled for, so a
     public declaration written in `jvmMain` or `androidMain` is published just
     as a `commonMain` one is. A map that does not know the platform root does
     not select the gate that pins the surface — and the gate that would have
     said "this is broken" is the one that did not run.
+
+    The roots are the inventory's now (`config/source-roots.tsv`), and the
+    Gradle task checks that inventory against the build — so a platform root
+    that appears tomorrow is a missing entry the build reports, and not a
+    change the map silently stops seeing.
     """
 
-    PLATFORM_SOURCE_SETS = ('jvmMain', 'androidMain')
-
-    def _path(self, source_set: str) -> str:
-        return f'mvi/src/{source_set}/kotlin/com/singularity/todo/core/ui/Platform.kt'
+    def _platform_roots(self) -> list[tuple[str, str]]:
+        """The platform roots of the inventory: (module, source set)."""
+        return [
+            (root.module, root.source_set)
+            for root in impact.INVENTORY.roots
+            if root.source_set not in ('commonMain', 'main')
+        ]
 
     def _surface_gate(self) -> impact.TestClass:
         """The gate that pins the published surface, taken from this repository.
@@ -732,26 +742,50 @@ class MviLibraryRootsTest(unittest.TestCase):
         self.assertTrue(gates, 'the repository has no gate that pins the published surface')
         return gates[0]
 
-    def test_a_platform_source_root_of_the_library_is_production(self):
-        """A source set that holds production code ends in `Main`.
+    def test_the_platform_roots_are_written_down(self):
+        """A platform source set of a module is in the inventory.
 
-        The rule is the name, so a platform added tomorrow is covered the day
-        it appears; a list written down today would go stale the day a
-        platform is added, and a stale list is a map that quietly stopped
-        looking.
+        The rule that used to cover them — "a source set whose name ends in
+        `Main` is production" — covered the platforms of today and said
+        nothing about a module the rule never reached.
         """
-        for source_set in self.PLATFORM_SOURCE_SETS:
-            path = self._path(source_set)
+        self.assertTrue(
+            self._platform_roots(),
+            'the inventory names no platform source set at all',
+        )
+
+    def test_a_platform_source_root_is_production(self):
+        """A source set that holds production code is a production root."""
+        for module, source_set in self._platform_roots():
+            path = f'{module.lstrip(":")}/src/{source_set}/kotlin/com/singularity/todo/X.kt'
             self.assertTrue(
                 impact._is_production(path),
                 f'{path} is production code',
             )
-            self.assertEqual(
-                {'commonMain'},
-                impact._roots_for_path(path),
-                f'{path} belongs to the tree of the module\'s commonMain — it is the same '
-                'production code, and a gate that reads one can be broken by the other',
+            # The trees of a root are the INVENTORY's fact, not a rule of this
+            # test: a platform source set of a KMP module belongs to the tree
+            # of the module's commonMain (it is the same production code, and
+            # a gate that reads one can be broken by the other), while a root
+            # that names no tree belongs to none of them — and then the map
+            # does not know what the file is for, so every tree-wide gate is
+            # a candidate.
+            trees = impact._roots_for_path(path)
+            root = next(
+                root
+                for root in impact.INVENTORY.roots
+                if root.module == module and root.source_set == source_set
             )
+            if root.trees:
+                self.assertEqual(
+                    set(root.trees),
+                    trees,
+                    f'{path} belongs to the trees the inventory names for it',
+                )
+            else:
+                self.assertIsNone(
+                    trees,
+                    f'{path} belongs to no tree of the inventory',
+                )
 
     def test_a_change_in_a_platform_source_root_selects_the_surface_gate(self):
         """The gate that pins the published surface has to run.
@@ -762,26 +796,739 @@ class MviLibraryRootsTest(unittest.TestCase):
         gate = self._surface_gate()
         self.assertEqual(':mvi-consumer:jvmTest', gate.task)
 
-        for source_set in self.PLATFORM_SOURCE_SETS:
-            path = self._path(source_set)
-            selected, reasons = impact.map_tests([path], [gate])
-            self.assertIn(
-                gate.qualified_name,
-                selected,
-                f'a change in {path} must select the gate that pins the published surface',
-            )
-            self.assertTrue(
-                any('reads the whole tree' in reason for reason in reasons),
-                f'the reason says why the gate was selected: {reasons}',
-            )
+        path = 'shared/src/androidMain/kotlin/com/singularity/todo/core/backup/AndroidBackupCodec.kt'
+        self.assertTrue(
+            (impact.ROOT / path).is_file(),
+            f'{path} is a file of the repository — the promise is about a real root',
+        )
+        selected, reasons = impact.map_tests([path], [gate])
+        self.assertIn(
+            gate.qualified_name,
+            selected,
+            f'a change in {path} must select the gate that pins the published surface',
+        )
+        self.assertTrue(
+            any('reads the whole tree' in reason for reason in reasons),
+            f'the reason says why the gate was selected: {reasons}',
+        )
 
     def test_a_test_source_set_of_the_library_is_not_production(self):
-        """A source set that holds tests ends in `Test`."""
+        """A source set that holds tests is not a production root."""
         path = 'mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/MviViewModelTest.kt'
         self.assertFalse(
             impact._is_production(path),
             f'{path} holds tests, not production code',
         )
+
+
+class AffectedTestCategoriesTest(unittest.TestCase):
+    """A change in a root selects a CATEGORY of tests, and the category is
+    the root's.
+
+    The inventory says which directory holds production code. It does not say
+    what a change there selects — and that is the promise that matters: a
+    change in `androidMain` has to select what a change in `commonMain`
+    selects, a change in an ordinary `src/main` selects the gates of the
+    build and nothing of its own, and a change in a test source set selects
+    the test itself and the gates that read the test tree.
+
+    A root in the wrong category is a hole the inventory does not show: the
+    file is covered, and the tests that would have caught it are not.
+    """
+
+    #: A production source set of a KMP module and the common code of the
+    #: same scope — the platform set is the same production code.
+    PLATFORM_CASES = (
+        (
+            'shared/src/androidMain/kotlin/com/singularity/todo/core/backup/AndroidBackupCodec.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupCodec.kt',
+        ),
+        (
+            'shared/src/jvmMain/kotlin/com/singularity/todo/core/auth/oauth/JvmOAuthBrowser.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/auth/oauth/OAuthBrowser.kt',
+        ),
+        (
+            'shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/ui/components/SheetRestore.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/SheetRestore.kt',
+        ),
+    )
+
+    #: An ordinary `src/main` — the Android application and the MCP server.
+    PLAIN_MAIN_CASES = (
+        'androidApp/src/main/kotlin/com/singularity/todo/MainActivity.kt',
+        'mcp-server/src/main/kotlin/com/singularity/todo/mcp/Main.kt',
+    )
+
+    #: The test source sets of the repository.
+    TEST_CASES = (
+        'shared/src/commonTest/kotlin/com/singularity/todo/core/ai/AiToolFiltersTest.kt',
+        'mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/mvi/EventBusContractTest.kt',
+    )
+
+    def setUp(self) -> None:
+        self.tests = impact.test_classes()
+        self.tree_wide = [test for test in self.tests if impact._is_tree_wide(test)]
+        self.gates = {test.qualified_name for test in self.tree_wide}
+
+    def _select(self, path: str) -> set[str]:
+        """The tests a change in that path selects."""
+        self.assertTrue(
+            (impact.ROOT / path).is_file(),
+            f'{path} is a file of the repository — the promise is about a real root',
+        )
+        selected, _ = impact.map_tests([path], self.tests)
+        return set(selected)
+
+    def _scope_of(self, path: str) -> str:
+        """The scope the map reads from the path of that root."""
+        return impact._scope_from_tail(path.split('/src/', 1)[-1])
+
+    def _scope_tests(self, scope: str) -> set[str]:
+        """The tests of that scope."""
+        return {test.qualified_name for test in self.tests if test.scope == scope}
+
+    def _assert_selects_the_gates(self, path: str, selected: set[str]) -> None:
+        """The gates that read the whole tree are selected."""
+        self.assertTrue(
+            self.gates <= selected,
+            f'a change in {path} leaves a gate that reads the whole tree out',
+        )
+
+    def test_a_change_in_a_common_main_root_selects_the_gates_and_its_scope(self):
+        """A production source set selects the gates of the tree and the tests of its scope."""
+        path = 'shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupCodec.kt'
+        selected = self._select(path)
+        self.assertTrue(impact._is_production(path), f'{path} is production code')
+        self.assertEqual({'commonMain'}, impact._roots_for_path(path), path)
+        self._assert_selects_the_gates(path, selected)
+        scope = self._scope_of(path)
+        scope_tests = self._scope_tests(scope)
+        self.assertTrue(scope_tests, f'the repository has no test of the {scope} scope')
+        self.assertTrue(
+            scope_tests <= selected,
+            f'a change in {path} leaves a test of the {scope} scope out',
+        )
+
+    def test_a_change_in_a_platform_root_selects_what_the_common_code_selects(self):
+        """A platform source set is the same production code as `commonMain`.
+
+        The rule that used to cover the platforms — "a source set whose name
+        ends in `Main` is production" — covered them without anybody saying
+        what a change there selects. The inventory says which directory holds
+        the code; the map says what that code can break.
+        """
+        for platform, common in self.PLATFORM_CASES:
+            with self.subTest(root=platform):
+                selected = self._select(platform)
+                self.assertTrue(impact._is_production(platform), f'{platform} is production code')
+                self.assertEqual({'commonMain'}, impact._roots_for_path(platform), platform)
+                self._assert_selects_the_gates(platform, selected)
+                scope = self._scope_of(platform)
+                self.assertEqual(scope, self._scope_of(common), 'the same scope as the common code')
+                scope_tests = self._scope_tests(scope)
+                self.assertTrue(scope_tests, f'the repository has no test of the {scope} scope')
+                self.assertTrue(
+                    scope_tests <= selected,
+                    f'a change in {platform} selects less than a change in the common code',
+                )
+
+    def test_a_change_in_an_ordinary_main_root_selects_the_gates_of_the_build(self):
+        """An ordinary `src/main` is production code in no tree of the map.
+
+        The Android application and the MCP server keep their code in
+        `src/main`, and that directory belongs to no tree: a change there
+        selects the gates that read the whole build — and nothing of a scope
+        of its own, because the map names no scope for it.
+        """
+        for path in self.PLAIN_MAIN_CASES:
+            with self.subTest(root=path):
+                selected = self._select(path)
+                self.assertTrue(impact._is_production(path), f'{path} is production code')
+                self.assertIsNone(impact._roots_for_path(path), f'{path} belongs to no tree')
+                self._assert_selects_the_gates(path, selected)
+                self.assertTrue(
+                    selected <= self.gates,
+                    f'{path} selects a test of its own: {sorted(selected - self.gates)}',
+                )
+
+    def test_a_change_in_a_test_source_set_selects_the_test_and_the_test_tree(self):
+        """A test source set is not production code: the test itself runs.
+
+        A test source set that the map called production would make every
+        test of the tree a candidate for every change in the code — and the
+        map would say so with a straight face.
+        """
+        for path in self.TEST_CASES:
+            with self.subTest(root=path):
+                selected = self._select(path)
+                self.assertFalse(impact._is_production(path), f'{path} holds tests, not production code')
+                itself = [test for test in self.tests if impact._relative(test.path) == path]
+                self.assertEqual(1, len(itself), f'{path} is a test class of the repository')
+                self.assertIn(
+                    itself[0].qualified_name,
+                    selected,
+                    'a changed test is a test that has to run',
+                )
+                test_tree_gates = {
+                    test.qualified_name
+                    for test in self.tree_wide
+                    if 'testSources' in (impact.roots_read_by(test) or set())
+                }
+                self.assertTrue(test_tree_gates, 'the repository has no gate that reads the test tree')
+                self.assertTrue(
+                    test_tree_gates <= selected,
+                    f'a change in {path} leaves a gate that reads the test tree out',
+                )
+
+
+class ProductionFallbackTest(unittest.TestCase):
+    """Production code the selector cannot read — the conservative fallback.
+
+    A Java file, a resource, a properties file: production code that the
+    Kotlin rules cannot narrow. The map does not parse Java to find the
+    classes it declares, so the selection falls back to the tests of the
+    module that owns the file and of the modules that compile against it.
+
+    The failure this refuses: a change in a Java file selects the gates of a
+    tree and NOTHING else — and the report says the change breaks no test,
+    while the test that knows the class never ran.
+    """
+
+    #: A Java file in a production root of the KMP library.
+    JAVA_FILE = (
+        'shared/src/jvmMain/java/com/singularity/todo/core/auth/oauth/SomeService.java'
+    )
+
+    #: A resource in a production root — the strings of the shared module.
+    RESOURCE_FILE = 'shared/src/commonMain/composeResources/values/strings.xml'
+
+    #: A Kotlin file in the same root: the precise strategy still applies.
+    KOTLIN_FILE = (
+        'shared/src/jvmMain/kotlin/com/singularity/todo/core/auth/oauth/JvmOAuthBrowser.kt'
+    )
+
+    #: A file that is not production code at all.
+    DOCUMENT = 'docs/decisions/2026-12-07-something.md'
+
+    #: A file that is not production code and that a tree of the map reads —
+    #: a flow of the maestro suite.
+    FLOW = 'Maestro/flows/tasks/create-task.yaml'
+
+    def setUp(self):
+        self.tests = [
+            test_class(
+                'com.singularity.todo.feature.tasks.TaskTest',
+                'feature.tasks',
+                module='shared',
+            ),
+            test_class(
+                'com.singularity.todo.feature.agenda.AgendaTest',
+                'feature.agenda',
+                module='shared',
+            ),
+            test_class(
+                'com.singularity.todo.arch.TreeWideGateTest',
+                '',
+                body=(
+                    'class TreeWideGateTest {'
+                    ' private fun files(): List<File> = commonMain.walkTopDown()'
+                    ' }'
+                ),
+                module='shared',
+            ),
+            test_class(
+                'com.singularity.todo.desktop.DesktopTest',
+                'desktop',
+                module='desktopApp',
+                task=':desktopApp:test',
+            ),
+            test_class(
+                'com.singularity.todo.core.ui.EventBusTest',
+                'core.ui',
+                module='mvi',
+                task=':mvi:jvmTest',
+            ),
+        ]
+
+    def _fallback_expected(self, path: str) -> list[str]:
+        """The rule, applied to the test classes of this test.
+
+        The tests of the module that owns the file and of the modules that
+        compile against it, plus the gates that read a whole tree.
+        """
+        module = impact.INVENTORY.module_of(path)
+        reach = impact._reach_of(module) if module else set()
+        return sorted(
+            test.qualified_name
+            for test in self.tests
+            if test.module in reach or impact._is_tree_wide(test)
+        )
+
+    def _gates(self) -> list[str]:
+        """The gates that read a whole tree — the narrowest selection there is."""
+        return sorted(
+            test.qualified_name
+            for test in self.tests
+            if impact._is_tree_wide(test)
+        )
+
+    def test_a_java_file_selects_the_tests_of_the_module_and_not_only_the_gates(self):
+        """A Java file is production code, and the map reads it as such."""
+        selected, reasons = impact.map_tests([self.JAVA_FILE], self.tests)
+        self.assertEqual(selected, self._fallback_expected(self.JAVA_FILE))
+        self.assertIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'the test of the module that owns the Java file has to run',
+        )
+        self.assertNotEqual(selected, self._gates(), 'the selection is the gates and nothing else')
+        self.assertTrue(
+            any('the conservative fallback' in reason for reason in reasons),
+            f'the fallback is not reported: {reasons}',
+        )
+
+    def test_a_module_the_change_does_not_reach_is_left_out(self):
+        """The fallback is the reach of the module, and not the whole suite."""
+        selected, _ = impact.map_tests([self.JAVA_FILE], self.tests)
+        self.assertNotIn(
+            'com.singularity.todo.core.ui.EventBusTest',
+            selected,
+            'a module that does not compile against the changed one is left out',
+        )
+
+    def test_a_resource_in_a_production_root_selects_the_tests_of_the_module(self):
+        """A resource is production code too, and it can change the behaviour."""
+        selected, reasons = impact.map_tests([self.RESOURCE_FILE], self.tests)
+        self.assertEqual(selected, self._fallback_expected(self.RESOURCE_FILE))
+        self.assertIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'the test of the module that owns the resource has to run',
+        )
+        self.assertTrue(
+            any('the conservative fallback' in reason for reason in reasons),
+            f'the fallback is not reported: {reasons}',
+        )
+
+    def test_a_kotlin_file_keeps_the_precise_strategy(self):
+        """The Kotlin rules still say WHICH tests of the module can break."""
+        selected, _ = impact.map_tests([self.KOTLIN_FILE], self.tests)
+        self.assertEqual(selected, self._gates())
+        self.assertNotIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'a Kotlin file is not widened to the whole module',
+        )
+
+    def test_a_file_outside_the_production_roots_selects_no_extra_test(self):
+        """The fallback is for production code and for nothing else."""
+        selected, reasons = impact.map_tests([self.DOCUMENT], self.tests)
+        self.assertEqual(selected, [])
+        self.assertTrue(any('gates' in reason for reason in reasons))
+
+        selected, reasons = impact.map_tests([self.FLOW], self.tests)
+        self.assertEqual(
+            selected,
+            self._gates(),
+            'a flow selects the gates that read a tree and nothing else',
+        )
+        self.assertNotIn(
+            'com.singularity.todo.feature.tasks.TaskTest',
+            selected,
+            'a file outside the production roots does not select the tests of a module',
+        )
+
+    def test_a_module_the_graph_does_not_name_selects_every_test(self):
+        """An unknown reach is not a narrow one: the answer is everything."""
+        old = impact.REACH
+        impact.REACH = {}
+        try:
+            selected, reasons = impact.map_tests([self.JAVA_FILE], self.tests)
+        finally:
+            impact.REACH = old
+        self.assertEqual(
+            selected,
+            sorted(test.qualified_name for test in self.tests),
+            'a module nobody can name a reach for selects the whole population',
+        )
+        self.assertTrue(any('every test' in reason for reason in reasons))
+
+
+class BuildFileTest(unittest.TestCase):
+    """A build file is a build file at any depth.
+
+    The `buildFiles` tree covered the root `build.gradle.kts` and
+    `settings.gradle.kts` and not a module's own build script, so a change to
+    `shared/build.gradle.kts` selected NOTHING — while the module-level plan
+    selected eleven tasks for the same path. The two strategies disagreed
+    exactly where a build file changed, and a false empty is indistinguishable
+    from a change that breaks nothing.
+    """
+
+    def test_a_module_build_file_selects_the_build_file_tree(self):
+        """The module's build script is the same tree as the root's.
+
+        The assertion is against the repository's own tree: a promise about a
+        tree nobody looked at is a promise about a tree that does not exist.
+        """
+        tests = impact.test_classes()
+        root, _ = impact.map_tests(['build.gradle.kts'], tests)
+        module, _ = impact.map_tests(['shared/build.gradle.kts'], tests)
+        self.assertTrue(module, 'a module build file selects no test class')
+        self.assertEqual(root, module)
+
+    def test_the_settings_script_is_a_build_file(self):
+        """The root's own build scripts are the tree they always were."""
+        self.assertEqual({'buildFiles'}, impact._roots_for_path('settings.gradle.kts'))
+        self.assertEqual({'buildFiles'}, impact._roots_for_path('build.gradle.kts'))
+
+    def test_a_build_area_is_a_build_file(self):
+        """The wrapper, the properties, the catalogue and the build logic.
+
+        The module-level plan calls these the build areas and says that a
+        change in one of them affects everything downstream. The map said that
+        nothing claims them — the same false empty the module's own build
+        script produced.
+        """
+        for path in (
+            'gradle.properties',
+            'gradle/libs.versions.toml',
+            'gradle/wrapper/gradle-wrapper.properties',
+            'build-logic/build.gradle.kts',
+            'gradlew',
+        ):
+            self.assertEqual({'buildFiles'}, impact._roots_for_path(path), path)
+
+    def test_the_rule_is_the_name_of_the_file(self):
+        """The build script of every module is a build file.
+
+        A source file that happens to carry a similar name is not one: the
+        rule is the name the build gives the file, not the shape of it.
+        """
+        self.assertEqual(
+            {'buildFiles'},
+            impact._roots_for_path('core-base/build.gradle.kts'),
+        )
+        self.assertIsNone(
+            impact._roots_for_path('docs/BuildFileNames.kt'),
+        )
+
+    def test_a_look_alike_of_a_build_file_is_not_a_build_file(self):
+        """A file that LOOKS like a build file is not one.
+
+        The rule matches the exact path of a root file and the exact
+        directory of a build area, and a prefix match is not a path match:
+        `gradlew-wrapper` is not the wrapper, and `gradle.properties.backup`
+        is not the properties file. A look-alike in the build tree widens the
+        selection for a file that changes nothing.
+        """
+        for path in (
+            'gradlew-wrapper',
+            'gradlew2',
+            'gradle.properties.backup',
+            'gradlew.bat.bak',
+            'gradle-wrapper/libs.versions.toml',
+            'gradle-wrapper-backup/gradle-wrapper.properties',
+            'build-logic-extra/src/main/kotlin/X.kt',
+            'build-logic-old/src/main/kotlin/X.kt',
+            'docs/gradle.properties',
+        ):
+            self.assertFalse(impact._is_build_file(path), path)
+            self.assertIsNone(impact._roots_for_path(path), path)
+
+    def test_a_settings_script_of_a_nested_build_is_a_build_file(self):
+        """A build script is a build script wherever it sits.
+
+        A nested build has a settings script of its own, and a change to it
+        changes a build — the same tree as the root script's.
+        """
+        for path in (
+            'settings.gradle.kts',
+            'core-base/settings.gradle.kts',
+            'tools/unwritten-properties/settings.gradle.kts',
+        ):
+            self.assertEqual({'buildFiles'}, impact._roots_for_path(path), path)
+
+
+class SourceRootsInventoryTest(unittest.TestCase):
+    """The production roots are written down once, and the build agrees.
+
+    The inventory is `config/source-roots.tsv`: one file the selector reads,
+    instead of a list in the selector that can disagree with the build. A
+    module that is missing from it is a module the map does not know, and a
+    change in it selects nothing.
+
+    The Gradle task checks the inventory against the build — the model of the
+    real project and source sets — and the judge of that task has its own
+    tests (`scripts/tests/test_check_source_roots.py`). What is asserted
+    here is what the SELECTOR needs of the inventory: that it loads, that
+    every root it names is a real root of the module it names, and that no
+    production source set of a mapped module is missing from it.
+    """
+
+    def test_the_inventory_loads_without_problems(self):
+        """The inventory of this repository is a readable one."""
+        self.assertEqual((), impact.INVENTORY_PROBLEMS)
+
+    def test_the_inventory_is_not_empty(self):
+        self.assertTrue(impact.INVENTORY.roots)
+
+    def test_every_root_in_the_inventory_exists(self):
+        """A root that is not on disk is a typo, and a typo is a silent hole."""
+        for source_root in impact.INVENTORY.roots:
+            self.assertTrue(
+                (impact.ROOT / source_root.path).is_dir(),
+                f'{source_root.label} names the root {source_root.path}, which does not exist',
+            )
+
+    def test_a_root_in_the_inventory_is_production(self):
+        """The map recognises the roots the inventory names."""
+        for source_root in impact.INVENTORY.roots:
+            path = f'{source_root.path}/kotlin/com/singularity/todo/X.kt'
+            self.assertTrue(impact._is_production(path), f'{path} is production code')
+
+    def test_the_inventory_feeds_the_common_main_tree(self):
+        """The tree of `commonMain` is the inventory, not a second list."""
+        for source_root in impact.INVENTORY.roots:
+            if 'commonMain' not in source_root.trees:
+                continue
+            self.assertIn(f'{source_root.path}/', impact.TREE_PATHS['commonMain'])
+
+    def test_the_modules_the_selector_does_not_map_are_written_down(self):
+        """"Not covered" is a fact, and it is written down.
+
+        A module that is in neither file is a module the build has and the
+        inventory does not know — and the Gradle task says so. The modules
+        the selector does not map are in the exclusion file, each with the
+        reason a reader needs to judge it.
+        """
+        excluded = {exclusion.module for exclusion in impact.INVENTORY.excluded}
+        self.assertTrue(excluded, 'the inventory excludes no module at all')
+        for exclusion in impact.INVENTORY.excluded:
+            self.assertTrue(exclusion.reason, f'{exclusion.module} is excluded without a reason')
+
+
+class InventoryValidationTest(unittest.TestCase):
+    """A broken inventory is a loud failure, not a smaller selection.
+
+    The selector reads the inventory on its hot path, and a line it cannot
+    read is a root the map does not know — a change there selects fewer
+    tests, and nothing says so. So the loader is strict: it refuses the
+    inventory and names EVERY problem it found, and the map refuses to answer
+    over a broken one.
+    """
+
+    def _tree(
+        self,
+        roots: tuple[tuple[str, str, str, str], ...] = (),
+        excluded: tuple[tuple[str, str, str], ...] = (),
+        directories: tuple[str, ...] = ('app/src/commonMain',),
+        write_roots: bool = True,
+    ) -> pathlib.Path:
+        """A checkout with an inventory in it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        (root / 'config').mkdir()
+        if write_roots:
+            (root / 'config' / 'source-roots.tsv').write_text(
+                ''.join('\t'.join(entry) + '\n' for entry in roots),
+                encoding='utf-8',
+            )
+        (root / 'config' / 'source-roots-excluded.tsv').write_text(
+            ''.join('\t'.join(entry) + '\n' for entry in excluded),
+            encoding='utf-8',
+        )
+        for directory in directories:
+            (root / directory).mkdir(parents=True, exist_ok=True)
+        return root
+
+    def _problems(self, root: pathlib.Path) -> tuple[str, ...]:
+        """The problems of the inventory of that checkout."""
+        with self.assertRaises(source_roots.InventoryError) as caught:
+            source_roots.load(root)
+        return caught.exception.problems
+
+    def _assert_says(self, root: pathlib.Path, expected: str) -> None:
+        problems = self._problems(root)
+        self.assertTrue(
+            any(expected in problem for problem in problems),
+            f'no problem says {expected!r}: {problems}',
+        )
+
+    def test_a_valid_inventory_loads(self):
+        """The fixture of the other tests is a readable inventory."""
+        root = self._tree(
+            roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
+            excluded=((':other', 'not mapped by decision', 'a command line tool'),),
+        )
+        inventory = source_roots.load(root)
+        self.assertEqual(1, len(inventory.roots))
+        self.assertEqual(1, len(inventory.excluded))
+
+    def test_a_module_declared_twice_is_refused(self):
+        """Two entries for one source set are two answers to one question."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'commonMain', 'app/src/commonMain', '-'),
+        ))
+        self._assert_says(root, 'is declared twice')
+
+    def test_a_root_declared_twice_is_refused(self):
+        """The same directory under two modules is one root, not two."""
+        root = self._tree(
+            roots=(
+                (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+                (':other', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            ),
+            excluded=(),
+        )
+        self._assert_says(root, 'is declared twice')
+
+    def test_a_malformed_entry_is_refused(self):
+        """A line that is not four fields is not a root."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'jvmMain', 'app/src/jvmMain'),
+        ))
+        self._assert_says(root, 'expected 4 tab-separated fields')
+
+    def test_an_unknown_module_is_refused(self):
+        """A module that is not a Gradle path names no module of the build."""
+        root = self._tree(roots=(
+            ('app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+        ))
+        self._assert_says(root, 'must be a Gradle path')
+
+    def test_the_loader_leaves_the_ownership_of_a_root_to_the_build(self):
+        """Who owns a root is a fact of the build, and not of the loader.
+
+        The model carries the directory of every module, and the judge
+        compares the root with it (`scripts/tests/test_source_roots_model.py`).
+        A loader that spelled the directory out of the module name would
+        decide a build's fact by a convention — and a module whose project
+        directory is not the one its name spells out would be refused.
+        """
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'other/src/commonMain', 'commonMain'),
+        ), directories=('other/src/commonMain',))
+        inventory = source_roots.load(root)
+        self.assertEqual(1, len(inventory.roots))
+
+    def test_the_loader_does_not_guess_from_the_name_of_a_source_set(self):
+        """The NAME of a source set says nothing about production code.
+
+        The build says what is production — the judge compares the inventory
+        with the model of the build — so the loader does not refuse a source
+        set whose name looks like a test one. A name can be production in
+        another build, and a rule in Python that guessed it would forbid a
+        real root.
+        """
+        root = self._tree(roots=(
+            (':app', 'commonTest', 'app/src/commonTest', 'commonMain'),
+        ), directories=('app/src/commonTest',))
+        inventory = source_roots.load(root)
+        self.assertEqual(1, len(inventory.roots))
+
+    def test_a_root_that_does_not_exist_is_refused(self):
+        """A root that is not on disk is a typo, and a typo is a silent hole."""
+        root = self._tree(roots=(
+            (':app', 'jvmMain', 'app/src/jvmMain', 'commonMain'),
+        ))
+        self._assert_says(root, 'which does not exist')
+
+    def test_an_absolute_root_is_refused(self):
+        """A root outside the repository is a root of another checkout."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', '/etc/app', 'commonMain'),
+        ))
+        self._assert_says(root, 'must be relative to the repository root')
+
+    def test_a_root_with_a_comma_is_refused(self):
+        """The model of the build lists the directories comma-separated.
+
+        A root with a comma in it cannot be named in the model, so it cannot
+        be compared with the directories the build compiles from.
+        """
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/common,Main', 'commonMain'),
+        ), directories=('app/src/common,Main',))
+        self._assert_says(root, 'must not contain a comma')
+
+    def test_a_root_that_leaves_the_repository_is_refused(self):
+        """A `..` in the root points the map at a directory that is not here."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/../other', 'commonMain'),
+        ))
+        self._assert_says(root, 'must not leave the repository')
+
+    def test_a_deleted_inventory_is_refused(self):
+        """An inventory nobody wrote is not an empty inventory."""
+        root = self._tree(write_roots=False)
+        self._assert_says(root, 'config/source-roots.tsv is missing')
+
+    def test_a_deleted_exclusion_file_is_refused(self):
+        """"Not covered" is a fact, and it is written down in a file too."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        (root / 'config').mkdir()
+        self._assert_says(root, 'config/source-roots-excluded.tsv is missing')
+
+    def test_an_exclusion_with_an_unknown_category_is_refused(self):
+        """A category nobody knows is a category nobody checks."""
+        root = self._tree(excluded=((':app', 'left out', 'because'),))
+        self._assert_says(root, 'is excluded with the category `left out`')
+
+    def test_an_exclusion_without_a_category_is_refused(self):
+        """The category is what makes the exclusion checkable."""
+        root = self._tree(excluded=((':app', '', 'because'),))
+        self._assert_says(root, ':app is excluded without a category')
+
+    def test_an_exclusion_without_a_reason_is_refused(self):
+        """A reader has to be able to judge the decision."""
+        root = self._tree(excluded=((':app', 'not mapped by decision', ''),))
+        self._assert_says(root, ':app is excluded without a reason')
+    def test_a_module_that_is_mapped_and_excluded_is_refused(self):
+        """A module cannot be covered and uncovered at the same time."""
+        root = self._tree(
+            roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
+            excluded=((':app', 'not mapped by decision', 'not mapped'),),
+        )
+        self._assert_says(root, 'is in the inventory and :app is excluded')
+
+    def test_every_problem_is_reported_at_once(self):
+        """A reader that stops at the first problem makes the author come
+        back for the next one."""
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'commonMain', 'app/src/commonMain', '-'),
+            (':app', 'jvmMain', 'app/src/jvmMain'),
+        ))
+        problems = self._problems(root)
+        self.assertGreaterEqual(len(problems), 2, problems)
+
+
+class SelectorRefusesBrokenInventoryTest(unittest.TestCase):
+    """The map does not answer over an inventory it could not read.
+
+    An empty selection and a broken input look the same to a caller: both
+    are "nothing to run". One of them is an answer, and the other is a
+    failure — so the failure exits with a code of its own and says what is
+    wrong.
+    """
+
+    def test_the_map_refuses_to_answer_over_a_broken_inventory(self):
+        old = impact.INVENTORY_PROBLEMS
+        impact.INVENTORY_PROBLEMS = ('config/source-roots.tsv is missing',)
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code = impact.main([])
+        finally:
+            impact.INVENTORY_PROBLEMS = old
+        self.assertEqual(2, code)
+        self.assertIn('config/source-roots.tsv is missing', errors.getvalue())
 
 
 if __name__ == '__main__':

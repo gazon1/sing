@@ -1,0 +1,113 @@
+# The EXPECTATIONS of the source roots fixtures.
+#
+# The collector of the source roots decides what production code is by reading
+# the source model of the build. A collector that only ever runs against THIS
+# build proves little: the Android variants, the flavor source sets, the custom
+# Kotlin compilations - each of them is a case the build happens to have, and a
+# change in the collector that broke one of them would stay unnoticed until a
+# real build had that shape.
+#
+# So the build has modules that ARE those cases - behind a flag
+# (-PsourceRootsFixtures=true) - and this file says what the build has to say
+# about them. The judge that reads this file is
+# scripts/check-source-roots-fixtures.py.
+#
+# One expectation per line, four tab-separated fields:
+#
+#     <kind> TAB <module> TAB <subject> TAB <expected>
+#
+#   kind      what the expectation is about:
+#               set     the build declares the source set, and calls it
+#                       production (yes) or not (no)
+#               code    the source set holds code in this checkout (yes|no)
+#               dir     the model names the directory as a PRODUCTION
+#                       directory of the module (yes|no)
+#               absent  the build declares NO such source set
+#   module    the Gradle path of the fixture module
+#   subject   the name of the source set, or the directory (relative to the
+#             root of the repository)
+#   expected  yes, or no
+#
+# The ANDROID fixture: a module with one flavor dimension (free, paid), the
+# build types (debug, release, qa) and the variant source sets. The base
+# source set, the build type ones, the flavor ones and the variant ones are
+# production - AGP compiles a VARIANT from them - and the test ones are not.
+#
+# The source set `qa` is the case of a source set the build DECLARES and the
+# checkout does not hold: the build calls it production, and it is no root,
+# because there is no code in it. The directory `src/freeTest` is the case of
+# a directory NO source set claims - it is not a root either, and the model
+# does not name it.
+set	:scripts:source-roots-fixtures:android	main	yes
+set	:scripts:source-roots-fixtures:android	debug	yes
+set	:scripts:source-roots-fixtures:android	release	yes
+set	:scripts:source-roots-fixtures:android	free	yes
+set	:scripts:source-roots-fixtures:android	paid	yes
+set	:scripts:source-roots-fixtures:android	freeDebug	yes
+set	:scripts:source-roots-fixtures:android	freeRelease	yes
+set	:scripts:source-roots-fixtures:android	paidDebug	yes
+set	:scripts:source-roots-fixtures:android	paidRelease	yes
+set	:scripts:source-roots-fixtures:android	qa	yes
+set	:scripts:source-roots-fixtures:android	test	no
+set	:scripts:source-roots-fixtures:android	testFree	no
+set	:scripts:source-roots-fixtures:android	testDebug	no
+set	:scripts:source-roots-fixtures:android	testRelease	no
+set	:scripts:source-roots-fixtures:android	androidTest	no
+set	:scripts:source-roots-fixtures:android	androidTestFreeDebug	no
+set	:scripts:source-roots-fixtures:android	testFixtures	no
+absent	:scripts:source-roots-fixtures:android	freeTest	yes
+code	:scripts:source-roots-fixtures:android	main	yes
+code	:scripts:source-roots-fixtures:android	debug	yes
+code	:scripts:source-roots-fixtures:android	release	yes
+code	:scripts:source-roots-fixtures:android	free	yes
+code	:scripts:source-roots-fixtures:android	paid	yes
+code	:scripts:source-roots-fixtures:android	freeDebug	yes
+code	:scripts:source-roots-fixtures:android	freeRelease	yes
+code	:scripts:source-roots-fixtures:android	paidDebug	yes
+code	:scripts:source-roots-fixtures:android	paidRelease	yes
+code	:scripts:source-roots-fixtures:android	test	yes
+code	:scripts:source-roots-fixtures:android	testFree	yes
+code	:scripts:source-roots-fixtures:android	androidTest	yes
+code	:scripts:source-roots-fixtures:android	qa	no
+code	:scripts:source-roots-fixtures:android	freeQa	no
+code	:scripts:source-roots-fixtures:android	paidQa	no
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/main/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/debug/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/release/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/free/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/paid/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/freeDebug/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/freeRelease/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/paidDebug/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/paidRelease/kotlin	yes
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/test/kotlin	no
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/test/java	no
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/src/freeTest	no
+dir	:scripts:source-roots-fixtures:android	scripts/source-roots-fixtures/android/build/generated/source-roots-fixture	no
+set	:scripts:source-roots-fixtures:kmp	commonMain	yes
+set	:scripts:source-roots-fixtures:kmp	commonTest	no
+set	:scripts:source-roots-fixtures:kmp	jvmMain	yes
+set	:scripts:source-roots-fixtures:kmp	jvmTest	no
+set	:scripts:source-roots-fixtures:kmp	jvmDev	yes
+set	:scripts:source-roots-fixtures:kmp	jvmIntegrationTest	no
+code	:scripts:source-roots-fixtures:kmp	commonMain	yes
+code	:scripts:source-roots-fixtures:kmp	commonTest	yes
+code	:scripts:source-roots-fixtures:kmp	jvmMain	yes
+code	:scripts:source-roots-fixtures:kmp	jvmTest	yes
+code	:scripts:source-roots-fixtures:kmp	jvmDev	yes
+code	:scripts:source-roots-fixtures:kmp	jvmIntegrationTest	yes
+dir	:scripts:source-roots-fixtures:kmp	scripts/source-roots-fixtures/kmp/src/commonMain/kotlin	yes
+dir	:scripts:source-roots-fixtures:kmp	scripts/source-roots-fixtures/kmp/src/commonTest/kotlin	no
+dir	:scripts:source-roots-fixtures:kmp	scripts/source-roots-fixtures/kmp/src/jvmMain/kotlin	yes
+dir	:scripts:source-roots-fixtures:kmp	scripts/source-roots-fixtures/kmp/src/jvmTest/kotlin	no
+dir	:scripts:source-roots-fixtures:kmp	scripts/source-roots-fixtures/kmp/src/jvmDev/kotlin	yes
+dir	:scripts:source-roots-fixtures:kmp	scripts/source-roots-fixtures/kmp/src/jvmIntegrationTest/kotlin	no
+set	:scripts:source-roots-fixtures:jvm	main	yes
+set	:scripts:source-roots-fixtures:jvm	test	no
+code	:scripts:source-roots-fixtures:jvm	main	yes
+code	:scripts:source-roots-fixtures:jvm	test	yes
+dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/main/java	yes
+dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/main/java-extra	yes
+dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/main/kotlin	yes
+dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/test/java	no
+dir	:scripts:source-roots-fixtures:jvm	scripts/source-roots-fixtures/jvm/src/test/kotlin	no

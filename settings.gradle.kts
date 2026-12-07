@@ -531,3 +531,55 @@ val withPro: Boolean =
 if (withPro) {
     include(":pro")
 }
+
+// The FIXTURES of the source roots collector.
+//
+// The collector decides what production code is by reading the source model
+// of the build. A collector that only ever runs against THIS build proves
+// little: the Android variants, the flavor source sets, the custom Kotlin
+// compilations - each of them is a case the build happens to have, and a
+// change in the collector that broke one of them would stay unnoticed until
+// a real build had that shape.
+//
+// So the build has modules that ARE those cases: an Android module with
+// flavors and build types, a multiplatform module with custom compilations,
+// and a JVM module with Java and Kotlin sources. They are behind a flag, so
+// the free configuration - the one every gate runs - does not carry them.
+//
+//   -PsourceRootsFixtures=true      the fixtures, and the model of the build
+//   -PsourceRootsFixtures=metadata  the fixtures PLUS a source set that only
+//                                    the metadata target compiles. The build
+//                                    with that module in it is a build that
+//                                    is supposed to FAIL: the metadata target
+//                                    must not classify a source set by itself.
+//   -PsourceRootsFixtures=ambiguous the fixtures PLUS a module whose source
+//                                    sets are classified as production AND
+//                                    as test code. That build is supposed to
+//                                    FAIL as well: an ambiguous source set
+//                                    must not be resolved silently.
+//   -PsourceRootsFixtures=javasonly  the fixtures PLUS a module with a Java
+//                                    source set the Kotlin model does not
+//                                    have. That build is supposed to FAIL as
+//                                    well: a source set that holds sources and
+//                                    that the model does not name is a hole in
+//                                    the inventory, and a hole must not be
+//                                    silent.
+val sourceRootsFixtures: String =
+    providers
+        .gradleProperty("sourceRootsFixtures")
+        .orElse("")
+        .get()
+if (sourceRootsFixtures.isNotEmpty()) {
+    include(":scripts:source-roots-fixtures:android")
+    include(":scripts:source-roots-fixtures:kmp")
+    include(":scripts:source-roots-fixtures:jvm")
+    if (sourceRootsFixtures == "metadata") {
+        include(":scripts:source-roots-fixtures:orphan")
+    }
+    if (sourceRootsFixtures == "ambiguous") {
+        include(":scripts:source-roots-fixtures:ambiguous")
+    }
+    if (sourceRootsFixtures == "javasonly") {
+        include(":scripts:source-roots-fixtures:javasonly")
+    }
+}

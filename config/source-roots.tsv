@@ -1,0 +1,63 @@
+# The production source roots of the repository — the ONE inventory the
+# affected-test selector reads (scripts/test-impact-map.py) and the Gradle
+# task checks (scripts/check-source-roots.py).
+#
+# One root per line, four tab-separated fields:
+#
+#     <module> <TAB> <source set> <TAB> <root> <TAB> <trees>
+#
+#   module     the Gradle path of the module: :shared, :tools:unwritten-properties
+#   source set the source set of that module: commonMain, androidMain, jvmMain, main
+#   root       the directory, relative to the repository root: shared/src/commonMain
+#   trees      the trees of the selector the root belongs to, or "-" for none
+#
+# Every production source set of every covered module is here — the platform
+# sets included. A platform root used to be covered by a RULE (a source set
+# whose name ends in "Main"), and a rule cannot be checked against the build:
+# the inventory is the source of truth, and the Gradle task compares it with
+# the model the build reports.
+#
+# The root of a source set is <module>/src/<source set>: the directory the
+# build compiles, not the "kotlin" directory inside it.
+#
+# The trees: "commonMain" is the tree of the production code of the KMP
+# modules - a platform source set belongs to it, because a gate that reads
+# the common code can be broken by the platform code. The Android
+# application, the desktop application and the MCP server keep their code in
+# src/main, which belongs to no tree: their code is selected by scope, not
+# by a tree. androidApp/src/main/res is the tree of the Android resources
+# and lives in the selector's tree table.
+#
+# A module that is not here is either in config/source-roots-excluded.tsv —
+# the selector does not map it on purpose — or a module the build has and
+# nobody wrote down. The Gradle task says which.
+#
+# Adding a root here changes WHICH tests a change selects, so it is a
+# decision, not a chore. #3285 owns the canonical inventory of every module.
+#
+# WHAT THIS FILE IS NOT. It centralizes the production roots for the
+# affected-test selector ONLY. The other places that repeat the same roots —
+# the CommonMainKonsistScope rule, the SourceScan tables, the Gradle
+# test-task properties and the CI path routing — are NOT replaced by this
+# file and are NOT checked against it: each of them is its own concern, and
+# #3285 owns them. Read this file as the selector's view of the build, not as
+# the build's view of itself.
+
+:shared	commonMain	shared/src/commonMain	commonMain
+:shared	androidMain	shared/src/androidMain	commonMain
+:shared	jvmMain	shared/src/jvmMain	commonMain
+:shared	jvmAndroidMain	shared/src/jvmAndroidMain	commonMain
+:mvi	commonMain	mvi/src/commonMain	commonMain
+:mvi-consumer	commonMain	mvi-consumer/src/commonMain	commonMain
+:core-base	commonMain	core-base/src/commonMain	commonMain
+:core-base	androidMain	core-base/src/androidMain	commonMain
+:core-base	jvmMain	core-base/src/jvmMain	commonMain
+:core-domain	commonMain	core-domain/src/commonMain	commonMain
+:core-database	commonMain	core-database/src/commonMain	commonMain
+:core-database	androidMain	core-database/src/androidMain	commonMain
+:core-database	jvmMain	core-database/src/jvmMain	commonMain
+:adr-core	commonMain	adr-core/src/commonMain	commonMain
+:androidApp	main	androidApp/src/main	-
+:androidApp	debug	androidApp/src/debug	-
+:desktopApp	main	desktopApp/src/main	-
+:mcp-server	main	mcp-server/src/main	-

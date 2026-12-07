@@ -13,7 +13,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performTextReplacement
 import com.singularity.todo.core.ids.UserId
@@ -26,6 +25,7 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.clickTag
+import com.singularity.todo.test.helpers.countNodes
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -235,7 +235,11 @@ class TagsOverlayRestorationUiTest {
             // The person picks another colour: the tag is pink, the pick is blue.
             val picked = ProjectColorPalette.all.first()
             clickTag(TestTags.tagColorSwatch(picked))
-            onAllNodesWithTag(TestTags.tagColorSelected(picked), useUnmergedTree = true).assertCountEquals(1)
+            assertEquals(
+                1,
+                countNodes(TestTags.tagColorSelected(picked), useUnmergedTree = true),
+                "the picked colour is marked once",
+            )
 
             val saved = registry.performSave()
             assertTrue(
@@ -251,7 +255,11 @@ class TagsOverlayRestorationUiTest {
             waitForIdle()
 
             assertTextDisplayed("Rename Tag")
-            onAllNodesWithTag(TestTags.tagColorSelected(picked), useUnmergedTree = true).assertCountEquals(1)
+            assertEquals(
+                1,
+                countNodes(TestTags.tagColorSelected(picked), useUnmergedTree = true),
+                "the picked colour is marked once after the rebuild",
+            )
         }
 
     @Test

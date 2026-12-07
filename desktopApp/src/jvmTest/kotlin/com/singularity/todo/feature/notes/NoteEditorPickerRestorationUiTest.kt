@@ -22,7 +22,7 @@ import com.singularity.todo.core.ui.theme.SingularityTheme
 import com.singularity.todo.feature.notes.presentation.nav.NotesPreviewWrapper
 import com.singularity.todo.feature.notes.presentation.screen.NoteEditorScreenContent
 import com.singularity.todo.test.helpers.awaitTag
-import com.singularity.todo.test.helpers.clickContentDescription
+import com.singularity.todo.test.helpers.clickContentDescriptionScrolled
 import com.singularity.todo.test.helpers.clickText
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
@@ -84,7 +84,7 @@ class NoteEditorPickerRestorationUiTest {
 
             // The picker is opened the way a person opens it: from the
             // formatting bar's overflow menu.
-            clickContentDescription("More formatting options")
+            clickContentDescriptionScrolled("More formatting options")
             clickText("Internal link")
 
             // The query the person typed.

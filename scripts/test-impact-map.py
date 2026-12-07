@@ -24,7 +24,14 @@ The answer is computed, not guessed:
 * a changed test is a test that has to run — it may now say something different
   about the code it checks;
 * a change in the gates is not a change to the app, and the gate suite is what
-  has to run.
+  has to run;
+* a change in production code the map cannot READ — a Java file, a resource —
+  falls back to the tests of the module that owns it and of the modules that
+  compile against it, plus every tree-wide gate. The Kotlin rules name the
+  classes a file declares and the scope it belongs to, and neither is
+  available for a file that is not Kotlin; an empty selection for production
+  code is the failure this map refuses to produce, because the change then
+  looks harmless and the test that would have said otherwise never ran.
 
 Everything the map says is a **candidate**, not a verdict. The map is narrow
 where it can be and wide where it must be: it never claims that a test outside
@@ -72,6 +79,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import pathlib
 import re
 import subprocess
@@ -89,6 +97,16 @@ if _SCRIPTS_DIR not in sys.path:
 
 import scanning  # noqa: E402 — the path entry above is the reason for the late import
 import arch_suite  # noqa: E402 — the path entry above is the reason for the late import
+
+#: The model of the source roots inventory, shared with the judge that
+#: checks it against the build (`scripts/check-source-roots.py`). Both
+#: readers use ONE copy of the rules: a rule written down twice is a rule
+#: that can disagree with itself.
+_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / 'src')
+if _SCRIPTS_SRC not in sys.path:
+    sys.path.insert(0, _SCRIPTS_SRC)
+
+import source_roots  # noqa: E402 — the path entry above is the reason for the late import
 
 #: The directory the arch suite lives in. A test there is a statement about the
 #: TREE, not about one class: `CommonMainJvmApiTest` walks every file of
@@ -129,6 +147,13 @@ ARCH_SUITE = arch_suite.directory_marker()
 #: These are the CALLS, not the names of the classes under test: a gate that
 #: names `java.io.File` in a list of forbidden imports mentions `File` without
 #: reading every file that uses it.
+#:
+#: Four of these markers also appear in `ROOT_MARKERS`, and the overlap is
+#: deliberate rather than a duplication: this table says the gate reads EVERY
+#: tree, that one says WHICH tree it names. `Konsist.scopeFromExternalDirectory`
+#: is both — a gate that reads the whole of `commonMain` — and the two facts
+#: cannot be one table, because a marker that reads every tree is not the same
+#: marker as one that names a root.
 TREE_WIDE_MARKERS: tuple[str, ...] = (
     'walkTopDown()',
     'Files.walk',
@@ -139,21 +164,6 @@ TREE_WIDE_MARKERS: tuple[str, ...] = (
     'Konsist.scopeFromExternalDirectory',
     'TextFieldShapeScan.',
     'SelectableTextScan.',
-)
-
-#: Trees whose files a gate reads, and which the Kotlin rules below never see:
-#: `MaestroFlowTagsTest` walks every flow and fails on one without `tags:`, and
-#: `BackupRulesTest` reads the Android backup rules. A change to a file in one
-#: of these can break such a gate, so it selects the tree-wide gates too.
-#:
-#: `core-database/schemas/` is NOT here, and the omission is deliberate rather than an
-#: oversight: the migration tests that read the exports reach them through
-#: `applyExportedSchema(N, …)`, a helper in another file, and they are
-#: `@Tag("slow")` — so no rule here selects them, and listing the directory
-#: would select only gates that never open it. That gap is recorded in the ADR.
-READ_TREES: tuple[str, ...] = (
-    'Maestro/',
-    'androidApp/src/main/res/',
 )
 
 #: The tree a gate reads, and the marker in the gate's own source that says so.
@@ -207,16 +217,20 @@ ROOT_MARKERS: tuple[tuple[str, str], ...] = (
     ('build.gradle.kts', 'buildFiles'),
 )
 
-#: The paths each tree is made of. A change touches a tree when it touches one
-#: of its paths.
-TREE_PATHS: dict[str, tuple[str, ...]] = {
-    'commonMain': (
-        'shared/src/commonMain/',
-        'core-database/src/commonMain/',
-        'core-domain/src/commonMain/',
-        'mvi/src/commonMain/',
-        'mvi-consumer/src/commonMain/',
-    ),
+#: The paths each tree is made of, apart from the tree of the production code.
+#:
+#: The tree of `commonMain` is not written down here: it is the production
+#: roots of the modules, and those live in the inventory the build declares
+#: (`config/source-roots.tsv`). The build files are not here either: a
+#: module's build script is at any depth, so that tree is matched by the NAME
+#: of the file (`BUILD_FILE_NAMES`) and not by a path.
+#:
+#: `core-database/schemas/` is NOT a tree, and the omission is deliberate
+#: rather than an oversight: the migration tests that read the exports reach
+#: them through `applyExportedSchema(N, …)`, a helper in another file, and they
+#: are `@Tag("slow")` — so no rule here selects them, and listing the directory
+#: would select only gates that never open it. That gap is recorded in the ADR.
+STATIC_TREE_PATHS: dict[str, tuple[str, ...]] = {
     'testSources': ('shared/src/jvmTest/', 'shared/src/commonTest/'),
     'testResources': ('shared/src/jvmTest/resources/',),
     'maestro': ('Maestro/',),
@@ -226,8 +240,108 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
     'mcpServerTests': ('mcp-server/src/test/',),
     'searchGrammar': ('docs/specs/search-query-grammar.md',),
     'androidRes': ('androidApp/src/main/res/',),
-    'buildFiles': ('build.gradle.kts', 'settings.gradle.kts'),
 }
+
+#: The trees the map knows. A root of the inventory names the trees it
+#: belongs to, and a name that is not in this list is a typo that would take
+#: the root out of every tree — the root would keep existing and stop being
+#: read.
+KNOWN_TREES: frozenset[str] = frozenset(STATIC_TREE_PATHS) | {'commonMain', 'buildFiles'}
+
+#: The production source roots of the repository — the ONE inventory the map
+#: reads, instead of keeping its own list of roots.
+#:
+#: The inventory is a FILE and not a rule, because a rule cannot be checked
+#: against the build: "a source set whose name ends in `Main` is production"
+#: covers the platforms of today and says nothing about a module the rule
+#: never reaches, and nothing about a platform that appears tomorrow. The
+#: file says which root belongs to which module and to which source set, and
+#: the Gradle task (`verifySourceRootsInventory`) compares it with the model
+#: the build reports — so a new production source set cannot drop out of the
+#: inventory silently.
+#:
+#: It is read AT IMPORT TIME, and not on every call: the hot path of the
+#: selector has to stay fast, and the inventory does not change while the
+#: process runs. A broken inventory is a loud failure and not an empty one:
+#: the problems travel with the module, and `main()` refuses to answer over
+#: them — an inventory nobody wrote selects fewer tests and says nothing.
+INVENTORY: source_roots.Inventory
+INVENTORY_PROBLEMS: tuple[str, ...] = ()
+try:
+    INVENTORY = source_roots.load(ROOT, known_trees=set(KNOWN_TREES))
+except source_roots.InventoryError as error:
+    INVENTORY = source_roots.Inventory()
+    INVENTORY_PROBLEMS = error.problems
+
+#: The paths each tree is made of. A change touches a tree when it touches one
+#: of its paths.
+TREE_PATHS: dict[str, tuple[str, ...]] = {
+    'commonMain': INVENTORY.tree_roots('commonMain'),
+    **STATIC_TREE_PATHS,
+}
+
+
+def _load_reach() -> dict[str, list[str]]:
+    """The reach of a change in a module — read from the module graph.
+
+    The graph lives in `scripts/changed-modules.py`, and it is READ here and
+    not written again: the local verdict, the pre-push gate and the compile
+    gate all read that one copy, and a second copy of it is a second opinion
+    about what a change reaches — and the two can disagree.
+
+    A graph that cannot be read is an EMPTY reach, and an empty reach is not
+    a narrow one: the fallback then selects every test, which is the safe
+    direction of the mistake.
+    """
+    path = pathlib.Path(__file__).resolve().parent / 'changed-modules.py'
+    spec = importlib.util.spec_from_file_location('changed_modules', path)
+    if spec is None or spec.loader is None:
+        return {}
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return dict(module.DOWNSTREAM)
+
+
+#: What a change in a module can break — the modules that compile against it.
+REACH: dict[str, list[str]] = _load_reach()
+
+#: The build files the build declares — the root build script, the settings
+#: script, and the build script of every module.
+#:
+#: The build-file tree is matched by the NAME of the file and not by a path:
+#: a module's own build script sits at `shared/build.gradle.kts`, and the root
+#: script at `build.gradle.kts` — the same tree, at two depths. A change to a
+#: module's build file used to select NOTHING while the module-level plan
+#: selected eleven tasks for the same path, so the two strategies disagreed
+#: exactly where a build file changed.
+BUILD_FILE_NAMES: tuple[str, ...] = (
+    'build.gradle.kts',
+    'settings.gradle.kts',
+)
+
+#: The build areas — the DIRECTORIES that change the build itself: the version
+#: catalogue and the build logic. The module-level plan calls these the build
+#: areas, and a change in one of them affects everything downstream — so the
+#: map answers about them and does not say that nothing claims them.
+#:
+#: A directory carries its trailing slash, because a prefix match is not a
+#: path match: `gradle/` is the catalogue, and `gradle-wrapper` is not it.
+BUILD_AREAS: tuple[str, ...] = (
+    'gradle/',
+    'build-logic/',
+)
+
+#: The FILES at the repository root that change the build itself: the wrapper
+#: and the properties. They are matched EXACTLY, because a prefix match is
+#: not a file match: `gradlew-wrapper` is not the wrapper, and
+#: `gradle.properties.backup` is not the properties file. A look-alike that
+#: lands in the build tree widens the selection for a file that changes
+#: nothing.
+BUILD_ROOT_FILES: tuple[str, ...] = (
+    'gradle.properties',
+    'gradlew',
+    'gradlew.bat',
+)
 
 #: The Gradle property that switches the coverage agent off. The property
 #: DEFAULTS to on (`settings.gradle.kts`), so a run that does not name it is
@@ -248,26 +362,13 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'mcp-server/src/test': 'mcp-server',
 }
 
-#: The source roots that hold production code and do NOT follow the KMP layout.
+#: The source roots that hold production code — every root of the
+#: inventory, the platform sets included.
 #:
-#: A KMP module keeps its code in `<module>/src/<sourceSet>`, and a source set
-#: that holds production code is named by the RULE rather than by a list: it
-#: ends in `Main` — `commonMain`, `jvmMain`, `androidMain` — and a source set
-#: that holds tests ends in `Test`. The rule is what keeps this map honest when
-#: a platform is added: a list written down here goes stale the day a platform
-#: appears, and a stale list is a map that quietly stopped looking — the
-#: platform root exists, the map does not know it, and the change that breaks
-#: the published surface selects nothing.
-#:
-#: The roots below are the ones that break the layout: the Android application
-#: and the MCP server keep their code in `src/main`.
-PRODUCTION_SOURCE_DIRS: tuple[str, ...] = (
-    'androidApp/src/main',
-    'mcp-server/src/main',
-)
-
-#: The tree the production code of the KMP modules belongs to.
-KMP_TREE = 'commonMain'
+#: The roots come from the inventory and not from a rule, because a rule is
+#: what the build cannot check: which source sets hold production code is a
+#: fact of the build, and the build says which ones they are.
+PRODUCTION_SOURCE_DIRS: tuple[str, ...] = INVENTORY.production_paths()
 
 #: The areas where a change is a change to the *gates*, not to the app.
 GATE_AREAS: tuple[str, ...] = (
@@ -501,21 +602,6 @@ def roots_read_by(test: TestClass) -> set[str] | None:
     return found or None
 
 
-def _reads_changed_tree(test: TestClass, paths: list[str]) -> bool:
-    """Does this test read any of the trees the change touches?
-
-    A test that reads an unnamed tree reads everything, so it always qualifies.
-    """
-    roots = roots_read_by(test)
-    if roots is None:
-        return True
-    for path in paths:
-        for root in roots:
-            if any(path.startswith(prefix) for prefix in TREE_PATHS[root]):
-                return True
-    return False
-
-
 def _roots_for_path(path: str) -> set[str] | None:
     """The trees a change to this file touches, or None when it touches one
     this map does not name.
@@ -524,17 +610,47 @@ def _roots_for_path(path: str) -> set[str] | None:
     every gate that reads a tree is a candidate. A file the map knows is read
     by exactly the gates that read that tree.
 
-    A platform source set of a KMP module — `mvi/src/jvmMain` — belongs to the
-    tree of the module's `commonMain`: it is the same production code, and a
-    gate that reads one can be broken by the other. The rule covers a platform
-    root added tomorrow, which a list of paths would not.
+    A platform source set of a KMP module — `core-base/src/androidMain` —
+    belongs to the tree of the module's `commonMain`: it is the same
+    production code, and a gate that reads one can be broken by the other.
+    Which roots those are is the inventory's fact (`config/source-roots.tsv`),
+    and the Gradle task checks the inventory against the build — so a platform
+    root that appears tomorrow is a missing entry the build reports, and not a
+    change the map silently stops seeing.
     """
     for root, prefixes in TREE_PATHS.items():
         if any(path.startswith(prefix) for prefix in prefixes):
             return {root}
-    if _is_kmp_production(path):
-        return {KMP_TREE}
+    if _is_build_file(path):
+        # A build file is a build file at any depth: the root script and a
+        # module's own script belong to the same tree.
+        return {'buildFiles'}
     return None
+
+
+def _is_build_file(path: str) -> bool:
+    """Is this path a file that changes the build?
+
+    Three rules, and each of them is exact:
+
+    * a build AREA — a directory of the build — matched by its path WITH the
+      trailing slash, so `gradle/` is the version catalogue and
+      `gradle-wrapper` is not it;
+    * a build file at the repository ROOT — `gradlew`, `gradle.properties` —
+      matched exactly, so `gradlew-wrapper` and `gradle.properties.backup`
+      are not the files they look like;
+    * a build SCRIPT, matched by its NAME at any depth, because a module's
+      own build script sits at `shared/build.gradle.kts` and the root script
+      at `build.gradle.kts` — the same tree, at two depths.
+
+    A prefix match is not a path match, and a look-alike that lands in the
+    build tree widens the selection for a file that changes nothing.
+    """
+    if path in BUILD_ROOT_FILES:
+        return True
+    if path.startswith(BUILD_AREAS):
+        return True
+    return path.rsplit('/', 1)[-1] in BUILD_FILE_NAMES
 
 
 def _reads_roots(test: TestClass, roots: set[str] | None) -> bool:
@@ -701,32 +817,13 @@ def _declared_names(path: str) -> list[str]:
     return [name for name, _ in _class_blocks(text)]
 
 
-def _source_set_of(path: str) -> str | None:
-    """The source set a path lives in — `jvmMain` for `mvi/src/jvmMain/…`.
-
-    None when the path does not sit in a module's `src` directory.
-    """
-    parts = path.split('/')
-    if len(parts) < 3 or parts[1] != 'src':
-        return None
-    return parts[2]
-
-
-def _is_kmp_production(path: str) -> bool:
-    """Is this path in the production source set of a KMP module?
-
-    The rule is the name of the source set: one that holds production code ends
-    in `Main` — `commonMain`, `jvmMain`, `androidMain` — and one that holds
-    tests ends in `Test`. It is the rule the library's own API scan uses to
-    find the library's production source sets, so the map and the scan cannot
-    disagree about what "production" means.
-    """
-    source_set = _source_set_of(path)
-    return source_set is not None and source_set.endswith('Main')
-
-
 def _is_production(path: str) -> bool:
-    return _is_kmp_production(path) or any(
+    """Is this path in the production code of the repository?
+
+    The roots are the inventory's — every production source set of every
+    module the selector maps, the platform sets included.
+    """
+    return any(
         path.startswith(directory) for directory in PRODUCTION_SOURCE_DIRS
     )
 
@@ -736,6 +833,62 @@ def _test_source_of(path: str) -> str | None:
         if path.startswith(source_dir):
             return source_dir
     return None
+
+
+def _reach_of(module: str) -> set[str] | None:
+    """The modules a change in this module can break, or None when unknown.
+
+    None means "nobody can say": the module graph does not name the module,
+    so the modules that compile against it are unknown — and a selection that
+    leaves a test out is worse than a wide one.
+    """
+    reach = REACH.get(module.lstrip(':'))
+    return set(reach) if reach else None
+
+
+def _select_production_fallback(
+    path: str,
+    tests: list[TestClass],
+    tree_wide: list[TestClass],
+    selected: dict[str, str],
+) -> str:
+    """Production code the selector cannot narrow — the conservative fallback.
+
+    A Java file, a resource, a properties file: production code that the
+    Kotlin rules cannot read. The map does not parse it to find the classes it
+    declares, so it cannot say which test mentions it — and a selection that
+    leaves a test out is the failure this map refuses to produce: the change
+    looks harmless, the suite is green, and the test that would have said
+    otherwise never ran.
+
+    The fallback is therefore wide: the tests of the module that owns the file
+    and of the modules that compile against it (the reach the module graph
+    declares), plus every tree-wide gate. When the reach is unknown, the
+    answer is EVERY test — the whole population, and not the gates that happen
+    to read a tree: a gate reads a tree, and a Java file is not a tree.
+    """
+    module = INVENTORY.module_of(path)
+    reach = _reach_of(module) if module else None
+    if reach is None:
+        reason = (
+            f'{path} — production code the selector cannot narrow — the '
+            f'conservative fallback: every test, because the reach of '
+            f'{module or "the module"} is unknown'
+        )
+        for test in tests:
+            selected.setdefault(test.qualified_name, reason)
+    else:
+        reason = (
+            f'{path} — production code the selector cannot narrow — the '
+            f'conservative fallback: the tests of {module} and of the modules '
+            f'it reaches'
+        )
+        for test in tests:
+            if test.module in reach:
+                selected.setdefault(test.qualified_name, reason)
+    for test in tree_wide:
+        selected.setdefault(test.qualified_name, reason)
+    return reason
 
 
 def _relative(path: pathlib.Path) -> str:
@@ -786,12 +939,30 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
 
         if not path.endswith('.kt'):
             # A file outside the Kotlin rules: a flow, a skill, a document, a
-            # migration. The gates that read it are the gates whose tree it is
-            # in, and no others — a change to a Maestro flow cannot break a gate
-            # that reads `commonMain` and never opens the flows.
+            # migration, a Java file, a resource.
+            #
+            # PRODUCTION CODE THE SELECTOR CANNOT READ is the case that needs
+            # a decision: the Kotlin rules name the classes a file declares and
+            # the scope it belongs to, and neither is available for a `.java`
+            # or a `.xml`. The map does not parse Java to find the classes it
+            # declares — so the honest answer is the WIDEST one the map can
+            # give for production code: the tests of the module that owns the
+            # file and of the modules that compile against it, plus every
+            # tree-wide gate.
+            if _is_production(path):
+                reasons.append(
+                    _select_production_fallback(path, tests, tree_wide, selected)
+                )
+                continue
+            # A file that is NOT production code: the gates that read it are
+            # the gates whose tree it is in, and no others — a change to a
+            # Maestro flow cannot break a gate that reads `commonMain` and
+            # never opens the flows.
             roots = _roots_for_path(path)
             if roots is None:
-                reasons.append(f'{path} — no test class claims it')
+                reasons.append(
+                    f'{path} — no test class claims it',
+                )
                 continue
             for test in tree_wide:
                 if not _reads_roots(test, roots):
@@ -941,6 +1112,21 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
                               'local recipe passes the private wrapper (./gw), '
                               'not the shared ~/.gradle.'))
     args = parser.parse_args(argv)
+
+    # The inventory of the production roots is the map's INPUT, and a broken
+    # input is not an empty answer: a malformed line, a duplicate or a root
+    # that does not exist would leave the map selecting fewer tests and say
+    # nothing about it. The problems are reported, and the run refuses to
+    # answer over them.
+    if INVENTORY_PROBLEMS:
+        print(
+            'test-impact-map: the source roots inventory is broken, and the map '
+            'cannot answer over it:',
+            file=sys.stderr,
+        )
+        for problem in INVENTORY_PROBLEMS:
+            print(f'  {problem}', file=sys.stderr)
+        return 2
 
     try:
         population = args.population or default_population()
