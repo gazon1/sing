@@ -150,7 +150,7 @@ class TextFieldStateBridgeUiTest {
     @Test
     fun an_upstream_that_lags_behind_does_not_overwrite_the_field() =
         runIsolatedComposeTest {
-            val upstream = Upstream()
+            val upstream = Upstream(echoPushes = false)
             setContent { BridgeField(upstream) }
 
             awaitTag(FIELD).performTextInput("abc")
@@ -159,9 +159,10 @@ class TextFieldStateBridgeUiTest {
             waitForIdle()
             assertTagTextEquals(FIELD, "a")
 
-            // The upstream is behind: it hands back "abc", a value the field pushed a moment
-            // ago and no longer holds. Applying it would undo the user's latest edit with a
-            // value the app already moved past.
+            // The upstream is still behind: neither edit has reached it yet, and it now
+            // hands back "abc", a value the field pushed a moment ago and no longer holds.
+            // Applying it would undo the user's latest edit with a value the app already
+            // moved past.
             upstream.rewrite("abc")
             waitForIdle()
 
@@ -416,7 +417,9 @@ class TextFieldStateBridgeUiTest {
             // For an owned source the rewrite is declared, so it lands. For a static
             // source it is dropped — and the owner is not told, which is exactly why
             // the static shape is a promise and not a convenience.
-            val static = Upstream()
+            // The static upstream lags: it has not acknowledged either push, so the value
+            // it eventually hands back is an in-flight echo, not a rewrite.
+            val static = Upstream(echoPushes = false)
             val owned = OwnedUpstream()
             setContent {
                 Column {
@@ -448,7 +451,7 @@ class TextFieldStateBridgeUiTest {
      * the field made to it. The string is snapshot state, so a rewrite from the
      * outside recomposes the field the way a ViewModel rewrite does.
      */
-    private class Upstream(initial: String = "") {
+    private class Upstream(initial: String = "", private val echoPushes: Boolean = true) {
         var value: String by mutableStateOf(initial)
 
         var pushes: Int = 0
@@ -464,6 +467,13 @@ class TextFieldStateBridgeUiTest {
          * counter to keep.
          */
         val source: StaticText get() = StaticText(value)
+
+        /** The field's own write. A lagging upstream records it without acknowledging it. */
+        fun push(text: String) {
+            pushes++
+            writes += text
+            if (echoPushes) value = text
+        }
 
         /** Replaces the value from the outside, the way a ViewModel rewrite does. */
         fun rewrite(text: String) {
@@ -514,11 +524,7 @@ class TextFieldStateBridgeUiTest {
         val state =
             rememberBridgedTextFieldState(
                 source = upstream.source,
-                onTextChanged = { newText ->
-                    upstream.pushes++
-                    upstream.writes += newText
-                    upstream.rewrite(newText)
-                },
+                onTextChanged = upstream::push,
                 flush = flush,
             )
         OutlinedTextField(
