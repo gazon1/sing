@@ -91,6 +91,8 @@ abstract class EntityMapperCompletenessTest {
                 "AttachmentEntity",
                 "SyncOutboxEntity",
                 "ChecklistItemEntity", // toItem() is private; createdAt/updatedAt/rowVersion managed by repo
+                "ChatConversationEntity", // toDomain() is private; the chat feature maps its own rows
+                "ChatMessageEntity", // toDomain() is private; the chat feature maps its own rows
             )
 
         /**

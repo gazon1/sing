@@ -108,6 +108,31 @@ def visible_entries(directory: pathlib.Path) -> list[pathlib.Path]:
     )
 
 
+def unlink_link(link: pathlib.Path) -> None:
+    """Remove a link, tolerating the process that removed it first.
+
+    Two worktrees may start at the same moment, and then both processes reach
+    for the same link. The one that is slower finds it gone: the link it was
+    going to remove is not there, which is the state it wanted anyway.
+
+    A real directory in the place of the link is the other half of that race:
+    one process unlinked the link and made a directory of its own there, and
+    the second process -- which saw the link a moment ago -- tries to unlink a
+    directory now. That directory holds state this worktree owns, so it stays,
+    and the call that found it is not an error either: the caller wanted the
+    link gone, and the link is gone.
+
+    @param link: the path of the link to remove.
+    """
+    try:
+        link.unlink()
+    except FileNotFoundError:
+        pass
+    except IsADirectoryError:
+        if link.is_symlink() or not link.is_dir():
+            raise
+
+
 def link_entry(target: pathlib.Path, link: pathlib.Path, kept: list[pathlib.Path]) -> None:
     """Link `target` at `link`, unless something that is not a link is there.
 
@@ -115,16 +140,40 @@ def link_entry(target: pathlib.Path, link: pathlib.Path, kept: list[pathlib.Path
     owns, and replacing it would throw that state away. A link at `link` is
     replaced -- a link is a link, wherever it points.
 
+    Two worktrees may start at the same moment, and then both processes reach
+    for the same link. Neither of them may remove the other's link to make
+    room for its own: the second one would find the link gone, and the first
+    one would find something that is not a link where its link was. So the
+    link is made under a name of its own and moved into place with a rename,
+    which replaces what is there in one step: whoever moves last wins, both
+    point at the same target, and no one of them sees a half-made link.
+
     @param target: the directory the link points at.
     @param link: the path the link is created at.
     @param kept: collects the links that were left alone, for the report.
     """
-    if link.is_symlink():
-        link.unlink()
-    elif link.exists():
+    if not link.is_symlink() and link.exists():
         kept.append(link)
         return
-    link.symlink_to(target)
+
+    temporary = link.with_name(f'.{link.name}.{os.getpid()}.tmp')
+    unlink_link(temporary)
+    try:
+        temporary.symlink_to(target)
+    except FileExistsError:
+        # The name is this process's own, so only a leftover of an earlier run
+        # of it can be in the way.
+        unlink_link(temporary)
+        temporary.symlink_to(target)
+    try:
+        os.replace(temporary, link)
+    except IsADirectoryError:
+        # A real directory appeared at `link` while the link was being made:
+        # it holds state this worktree owns, and it is left alone.
+        unlink_link(temporary)
+        kept.append(link)
+    finally:
+        unlink_link(temporary)
 
 
 def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.Path,
@@ -147,7 +196,7 @@ def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.P
     # one, and the keystore came with it. The link goes; the shared directory
     # it pointed at is untouched.
     if local_version.is_symlink():
-        local_version.unlink()
+        unlink_link(local_version)
     local_version.mkdir(parents=True, exist_ok=True)
 
     # The shared home owns the cache content, and the local directory is a
@@ -156,7 +205,11 @@ def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.P
     # into the shared home and linked back, so the next worktree finds it there.
     if not shared_version.is_dir():
         try:
-            shared_version.mkdir(parents=True)
+            # Another process may be giving the shared home the same version
+            # at the same moment; the directory it created is the directory
+            # this call wanted, and the rest of the version is still set up
+            # here.
+            shared_version.mkdir(parents=True, exist_ok=True)
         except OSError:
             err.write(f'{MESSAGE_PREFIX}the shared home has no {name} and cannot be given '
                       'one - it stays local\n')
@@ -192,7 +245,7 @@ def share_version_directory(local_caches: pathlib.Path, shared_caches: pathlib.P
 
     keystore = local_version / PRIVATE_ENTRY
     if keystore.is_symlink():
-        keystore.unlink()
+        unlink_link(keystore)
     keystore.mkdir(parents=True, exist_ok=True)
 
 
@@ -213,8 +266,8 @@ def share_caches(private_home: pathlib.Path, shared_home: pathlib.Path,
     # dangling link is still a link into the shared home, and the day that
     # directory is back, the keystore lands in it again.
     if local_caches.is_symlink():
-        local_caches.unlink()
-        local_caches.mkdir(parents=True)
+        unlink_link(local_caches)
+        local_caches.mkdir(parents=True, exist_ok=True)
 
     if not shared_caches.is_dir():
         # The shared home has no caches at all. A version directory that is
@@ -223,7 +276,7 @@ def share_caches(private_home: pathlib.Path, shared_home: pathlib.Path,
         # directory is back.
         for entry in visible_entries(local_caches):
             if entry.is_symlink():
-                entry.unlink()
+                unlink_link(entry)
         return
 
     local_caches.mkdir(parents=True, exist_ok=True)

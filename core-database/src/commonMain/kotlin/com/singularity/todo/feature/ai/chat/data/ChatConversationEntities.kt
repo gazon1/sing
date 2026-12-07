@@ -68,6 +68,18 @@ data class ChatMessageEntity(
     @ColumnInfo("updated_at") val updatedAt: Long,
 )
 
+/**
+ * The owner of a chat row, with the id of the row it owns.
+ *
+ * The two batch reads answer "who owns this id" for a whole list of ids at
+ * once, and they answer it in the shape the caller wants: a row per id, so
+ * the answer can be paired with the id it was asked about.
+ */
+data class ChatOwnerRow(
+    val id: String,
+    @ColumnInfo("user_id") val userId: String,
+)
+
 @Dao
 interface ChatConversationDao {
     @Upsert
@@ -89,6 +101,69 @@ interface ChatConversationDao {
         userId: String,
     ): ChatConversationEntity?
 
+    /**
+     * The profile that owns the conversation with this id — whoever owns it.
+     *
+     * The id is the table's primary key on its own, so the id alone does not
+     * say whose row this is: it is unique in the table, and it says nothing
+     * about the owner. Two profiles cannot hold a conversation under one id —
+     * but an id that comes from an archive can stand where a row of another
+     * profile stands, and a restore has to know whose row that is before it
+     * writes over it. The owner is what a restore has to look at, and it is
+     * the one question a scoped read cannot answer — the question here is
+     * precisely "whose row is this", so the read crosses the profile on
+     * purpose and returns nothing but the owner's id.
+     */
+    @Query("SELECT user_id FROM chat_conversations WHERE id = :id LIMIT 1")
+    suspend fun ownerOfConversation(id: String): String?
+
+    /**
+     * The profiles that own the conversations with these ids — whoever owns them.
+     *
+     * The same question as [ownerOfConversation], asked of a whole list at
+     * once: a restore that asked it id by id asked the database once per row of
+     * the transcript, and a long transcript is thousands of questions about
+     * one thing. The rows that are not there are not in the answer — an id
+     * that is free belongs to nobody.
+     *
+     * The list is bound as parameters, and SQLite has a limit on how many a
+     * statement may bind: the caller reads the ids in batches.
+     */
+    @Query("SELECT id, user_id FROM chat_conversations WHERE id IN (:ids)")
+    suspend fun ownersOfConversations(ids: List<String>): List<ChatOwnerRow>
+
+    /**
+     * Writes the conversation's own fields, under the profile that owns it.
+     *
+     * The statement is scoped on purpose: a conversation of another profile
+     * that stands under this id is not touched, and the write says so by
+     * changing no row.
+     */
+    @Query(
+        """
+        UPDATE chat_conversations
+        SET created_at = :createdAt, updated_at = :updatedAt
+        WHERE id = :id AND user_id = :userId
+        """,
+    )
+    suspend fun updateForUser(
+        id: String,
+        userId: String,
+        createdAt: Long,
+        updatedAt: Long,
+    ): Int
+
+    /**
+     * Inserts the conversation unless the id is taken.
+     *
+     * The insert is ignored rather than replacing the row that stands in the
+     * way: a conversation of another profile must not be moved to this one by
+     * a restore, and the caller has to hear about it rather than see a row
+     * that says it was written.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entity: ChatConversationEntity): Long
+
     @Query(
         """
         UPDATE chat_conversations
@@ -105,11 +180,49 @@ interface ChatConversationDao {
     @Query("SELECT * FROM chat_conversations WHERE user_id = :userId ORDER BY updated_at DESC, created_at DESC")
     suspend fun listAllForUser(userId: String): List<ChatConversationEntity>
 
+    /** Takes one conversation out, under the profile that owns it. */
+    @Query("DELETE FROM chat_conversations WHERE id = :id AND user_id = :userId")
+    suspend fun deleteForUser(
+        id: String,
+        userId: String,
+    ): Int
+
     @Query("DELETE FROM chat_conversations WHERE user_id = :userId")
     suspend fun deleteAllForUser(userId: String): Int
+
+    /**
+     * The profile that owns a message of this conversation that is not this
+     * profile's own — whoever owns it.
+     *
+     * The messages table carries a foreign key to the conversation, and that
+     * key checks the id and not the owner: a message of another profile can
+     * hang off a conversation of this one. Deleting that conversation takes
+     * that message with it — the key cascades — so whoever takes a
+     * conversation out has to know first whether a word of another profile
+     * hangs off it.
+     *
+     * The question is asked of the conversation, so it belongs to the
+     * conversation's own dao: it is what the conversation carries, not what
+     * the message table is.
+     */
+    @Query(
+        """
+        SELECT user_id FROM chat_messages
+        WHERE conversation_id = :conversationId AND user_id != :userId
+        LIMIT 1
+        """,
+    )
+    suspend fun ownerOfForeignMessageInConversation(
+        conversationId: String,
+        userId: String,
+    ): String?
 }
 
 @Dao
+// The DAO of the transcript: the reads the chat asks of it and the reads the
+// backup asks of it — the second set came with the archive's own transcript,
+// and both are questions about the same rows.
+@Suppress("TooManyFunctions")
 interface ChatMessageDao {
     /**
      * Inserts a chat message, failing when a row with the same id already exists.
@@ -120,6 +233,78 @@ interface ChatMessageDao {
      */
     @Insert(onConflict = OnConflictStrategy.FAIL)
     suspend fun insertMessage(entity: ChatMessageEntity)
+
+    /**
+     * The profile that owns the message with this id — whoever owns it.
+     *
+     * The same reason as [ChatConversationDao.ownerOfConversation]: the id is
+     * the primary key on its own, so it does not say whose row this is — and
+     * an id that comes from an archive can stand where a row of another
+     * profile stands. A restore has to know before it writes.
+     */
+    @Query("SELECT user_id FROM chat_messages WHERE id = :id LIMIT 1")
+    suspend fun ownerOfMessage(id: String): String?
+
+    /**
+     * The profiles that own the messages with these ids — whoever owns them.
+     *
+     * The same question as [ownerOfMessage], asked of a whole list at once,
+     * for the same reason: a restore that checks the ownership of a long
+     * transcript id by id asks the database once per message.
+     */
+    @Query("SELECT id, user_id FROM chat_messages WHERE id IN (:ids)")
+    suspend fun ownersOfMessages(ids: List<String>): List<ChatOwnerRow>
+
+    /**
+     * The profile that owns the message standing at this place in the
+     * conversation — whoever owns it.
+     *
+     * The place is unique per conversation, so a message written there has to
+     * give way. Which message that is — and whose it is — is what a restore
+     * has to know before it takes it out.
+     */
+    @Query(
+        """
+        SELECT user_id FROM chat_messages
+        WHERE conversation_id = :conversationId AND position = :position
+        LIMIT 1
+        """,
+    )
+    suspend fun ownerAtPosition(
+        conversationId: String,
+        position: Int,
+    ): String?
+
+    /**
+     * Takes the message standing at this place in the conversation out — under
+     * the profile that owns it.
+     *
+     * The place is unique per conversation, so the row in the way has to give
+     * way; the scope is what keeps the row of another profile out of it.
+     */
+    @Query(
+        """
+        DELETE FROM chat_messages
+        WHERE conversation_id = :conversationId AND position = :position AND user_id = :userId
+        """,
+    )
+    suspend fun deleteAtPositionForUser(
+        conversationId: String,
+        position: Int,
+        userId: String,
+    ): Int
+
+    /**
+     * Inserts the message unless its id or its place in the conversation is
+     * taken.
+     *
+     * The insert is ignored rather than replacing the row that stands in the
+     * way: a message of another profile must not be taken over by a restore,
+     * and the caller has to hear about it rather than see a row that says it
+     * was written.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entity: ChatMessageEntity): Long
 
     @Query(
         """
@@ -199,4 +384,11 @@ interface ChatMessageDao {
 
     @Query("DELETE FROM chat_messages WHERE user_id = :userId")
     suspend fun deleteAllForUser(userId: String): Int
+
+    /** Takes one message out, under the profile that owns it. */
+    @Query("DELETE FROM chat_messages WHERE id = :id AND user_id = :userId")
+    suspend fun deleteForUser(
+        id: String,
+        userId: String,
+    ): Int
 }

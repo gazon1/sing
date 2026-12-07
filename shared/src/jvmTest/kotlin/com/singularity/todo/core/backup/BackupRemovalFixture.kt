@@ -35,6 +35,8 @@ internal fun removalSeedPayload(
         savedSearches = removalSavedSearchRows(now),
         timeEntries = removalTimeEntryRows(now),
         profiles = removalProfileRows(now, owner),
+        chatConversations = removalChatConversationRows(now),
+        chatMessages = removalChatMessageRows(now),
     )
 
 /** The task, and the task the dependency hangs off. */
@@ -211,3 +213,28 @@ internal fun removalProfileRows(
         userId = owner.value,
     ),
 )
+
+/** The chat conversation. */
+internal fun removalChatConversationRows(now: Long) =
+    listOf(
+        ChatConversationDto(
+            id = "chat-conversation-1",
+            createdAt = now,
+            updatedAt = now,
+        ),
+    )
+
+/** The message of the conversation. */
+internal fun removalChatMessageRows(now: Long) =
+    listOf(
+        ChatMessageDto(
+            id = "chat-message-1",
+            conversationId = "chat-conversation-1",
+            role = "user",
+            content = "a question",
+            status = "completed",
+            position = 0,
+            createdAt = now,
+            updatedAt = now,
+        ),
+    )

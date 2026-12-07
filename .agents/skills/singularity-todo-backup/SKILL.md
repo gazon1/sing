@@ -16,10 +16,11 @@ BackupImporter:  BackupCodec.import() → validate → migrate → DAOs upsert
 
 **Key files** (all under `shared/src/commonMain/kotlin/com/singularity/todo/`):
 
-- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=1, SCHEMA_VERSION=7, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
+- `core/backup/BackupFormat.kt` — constants (FORMAT_VERSION=1, SCHEMA_VERSION=9, MIN_SUPPORTED_SCHEMA_VERSION=1, entry names)
 - `core/backup/BackupManifest.kt` — `@Serializable`; compatibility is checked by `BackupDomain.validateManifest()`, not by the manifest itself
 - `core/backup/BackupPayload.kt` — `@Serializable` wrapper with schemaVersion, all DTO lists, and `removals` (the rows an archive says are gone)
-- `core/backup/BackupTaskDtos.kt` — the task rows and the rows that hang off a task; the other domains have a file each (`core/backup/BackupNoteDtos.kt`, `core/backup/BackupProjectDtos.kt`, `core/backup/BackupTagDtos.kt`, `core/backup/BackupAttachmentDtos.kt`, `core/backup/BackupSavedViewDtos.kt`, `core/backup/BackupProfileDtos.kt`). **Sync metadata stripped on toDto()**
+- `core/backup/BackupTaskDtos.kt` — the task rows and the rows that hang off a task; the other domains have a file each (`core/backup/BackupNoteDtos.kt`, `core/backup/BackupProjectDtos.kt`, `core/backup/BackupTagDtos.kt`, `core/backup/BackupAttachmentDtos.kt`, `core/backup/BackupSavedViewDtos.kt`, `core/backup/BackupProfileDtos.kt`, `core/backup/BackupChatDtos.kt`). **Sync metadata stripped on toDto()**
+- `core/backup/BackupChatDtos.kt` — the built-in chat transcript (payload v9): the conversations and their messages; the role travels as `user`/`assistant`, the status as `completed`/`interrupted`, and a turn that was still running comes back interrupted
 - `core/backup/BackupDomain.kt` — pure: `sha256Hex()`, `extractUserIdHash()`, `buildManifest()`, `validateManifest()`
 - `core/backup/BackupMigrations.kt` — `Map<Int, (JsonObject) → JsonObject>` chain via `fold()`
 - `core/backup/BackupError.kt` — sealed root of the failures; catching it catches every family
@@ -163,11 +164,11 @@ thing in the report and another on the screen is worse than no code at all.
 ```kotlin
 // BackupMigrations.kt:
 object BackupMigrations {
-    const val CURRENT = BackupFormat.SCHEMA_VERSION  // 7 today
+    const val CURRENT = BackupFormat.SCHEMA_VERSION  // 9 today
 
     // Map<fromVersion, transform> — the key is the version the step comes FROM
     private val migrations: Map<Int, (JsonObject) -> JsonObject> =
-        mapOf(1 to v1ToV2, 2 to v2ToV3, 3 to v3ToV4, 4 to v4ToV5, 5 to v5ToV6, 6 to v6ToV7)
+        mapOf(1 to v1ToV2, 2 to v2ToV3, 3 to v3ToV4, 4 to v4ToV5, 5 to v5ToV6, 6 to v6ToV7, 7 to v7ToV8, 8 to v8ToV9)
 
     fun migrate(payload: JsonObject, from: Int, to: Int = CURRENT): JsonObject {
         require(from <= to) { "from ($from) > to ($to)" }
@@ -191,6 +192,8 @@ The fold used to skip a version it had no transform for, so a payload written at
 | v4 → v5 | `verb` on every entry of `taskDependencies` (`BLOCKS`) |
 | v5 → v6 | `workflowState` on every task (`Open`) |
 | v6 → v7 | nothing but `schemaVersion` — `removals` is optional and defaults to empty |
+| v7 → v8 | the wire names of the values: a task's priority and workflow state and a note's kind become the lower-case names the format declares (`high`, `next_up`, `daily`) |
+| v8 → v9 | `chatConversations` and `chatMessages` (empty lists — a v8 archive has no transcript; the tables were added to the database after the format was last shaped) |
 
 Every step also writes the `schemaVersion` it lands on, so the payload that comes out of a migration is the payload this build writes.
 
@@ -300,6 +303,6 @@ the next attempt.
 ## Dual Versioning
 
 - `FORMAT_VERSION` — zip container format (currently 1)
-- `SCHEMA_VERSION` — payload schema (currently 7); `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
+- `SCHEMA_VERSION` — payload schema (currently 9); `MIN_SUPPORTED_SCHEMA_VERSION` is 1, and a payload below it is rejected with `BackupPayloadError.SchemaTooOld`
 - The **remote** container has versions of its own (`ArchiveFormat`): 1 is a full snapshot, 2 is a chain, 3 is a chain sealed under a device key
 - `validateManifest()` checks: formatVersion ≤ current, schemaVersion ≤ current, schemaVersion ≥ MIN_SUPPORTED_SCHEMA_VERSION, payload checksum

@@ -27,6 +27,17 @@ data class BackupPayload(
     val timeEntries: List<TimeEntryDto> = emptyList(),
     val profiles: List<ProfileDto> = emptyList(),
     /**
+     * The built-in chat transcript: the conversations, and the messages that
+     * hang off them.
+     *
+     * A v8 payload carries neither — the tables were added to the database
+     * after the archive format was last shaped — so an archive written before
+     * v9 restores without a transcript, and the v8 → v9 step says so rather
+     * than leaving the reader to the default.
+     */
+    val chatConversations: List<ChatConversationDto> = emptyList(),
+    val chatMessages: List<ChatMessageDto> = emptyList(),
+    /**
      * The rows that were removed, by kind.
      *
      * ## Keys, not rows

@@ -1101,6 +1101,31 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
         .file(rootProject.file("docs/specs/search-query-grammar.md"))
         .withPropertyName("searchQueryGrammarSpec")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The archive's inventory, read by `BackupInventoryTest`.
+    //
+    // That test answers "does the document account for every table of the
+    // schema?" — which means it has to read the document itself and the schema
+    // export, not a copy of either. The paths are declared rather than derived
+    // for the reason `searchQueryGrammar.spec` is declared: a derived path is
+    // invisible to scripts/check-test-task-inputs.py, which fails when a
+    // path-valued system property points outside its module with no input
+    // covering it.
+    systemProperty(
+        "backupDoc",
+        rootProject.file("docs/architecture/backup.md").absolutePath,
+    )
+    // Neither the document nor the schema export is a compile input of :shared,
+    // so without this the task went UP-TO-DATE on every edit of either and
+    // re-reported the previous run's verdict — a gate that cannot be invalidated
+    // by the change it watches.
+    inputs
+        .file(rootProject.file("docs/architecture/backup.md"))
+        .withPropertyName("backupDoc")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-database/schemas"))
+        .withPropertyName("roomSchemaExports")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     // The backup bucket's RLS policy, read by `BackupBucketPolicyTest`.
     //
     // That test answers "is every policy on the backups bucket scoped to the

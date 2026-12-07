@@ -6,6 +6,7 @@ import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.test.fakes.FakeAppDatabase
+import com.singularity.todo.test.fakes.FakeReadSnapshot
 import com.singularity.todo.test.fakes.MapFileSystem
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -68,6 +69,9 @@ class BackupExportAtomicityTest {
             attachmentDao = db.attachmentDao(),
             annotationDao = db.annotationDao(),
             agendaViewDao = db.agendaViewDao(),
+            chatConversationDao = db.chatConversationDao(),
+            chatMessageDao = db.chatMessageDao(),
+            snapshot = FakeReadSnapshot(),
             codec = JvmBackupCodec(),
             clock = Clock.System,
             fs = fileSystem,

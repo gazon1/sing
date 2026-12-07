@@ -60,6 +60,7 @@ import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
+import com.singularity.todo.feature.ai.chat.data.ChatOwnerRow
 import com.singularity.todo.feature.calendarSync.data.CalendarImportEventDao
 import com.singularity.todo.feature.calendarSync.data.CalendarImportEventEntity
 import com.singularity.todo.feature.calendarSync.data.CalendarSyncStateDao
@@ -157,6 +158,22 @@ class FakeAppDatabase : AppDatabase() {
     @Suppress("BackingPropertyNaming")
     private val _chatMessages = MutableStateFlow<Map<String, ChatMessageEntity>>(emptyMap())
 
+    /**
+     * Whether the read that is happening now happens inside a read snapshot.
+     *
+     * The exporter reads the chat transcript in one snapshot — the two tables
+     * hang off each other, so they have to be read together — and a fake that
+     * cannot tell would let a test pass that should not: the archive of a
+     * transcript read in two moments is a picture of two moments.
+     */
+    var insideReadSnapshot: Boolean = false
+
+    /**
+     * The chat reads that happened, and whether each of them was inside the
+     * snapshot: the table, and the answer.
+     */
+    val chatReads: MutableList<Pair<String, Boolean>> = mutableListOf()
+
     override fun taskDao(): TaskDao =
         FakeTaskDao(_tasks, _taskTags, _taskDependencies, _tags, _projectTagGroups, _checklist)
 
@@ -220,9 +237,10 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun proposalItemDao(): ProposalItemDao = FakeProposalItemDao(_proposals, _proposalItems)
 
-    override fun chatConversationDao(): ChatConversationDao = FakeChatConversationDao(_chatConversations)
+    override fun chatConversationDao(): ChatConversationDao =
+        FakeChatConversationDao(_chatConversations, _chatMessages, this)
 
-    override fun chatMessageDao(): ChatMessageDao = FakeChatMessageDao(_chatMessages)
+    override fun chatMessageDao(): ChatMessageDao = FakeChatMessageDao(_chatMessages, this)
 
     /**
      * Makes every ownership transfer fail, the way a disk that goes away mid-write does.
@@ -4658,8 +4676,11 @@ private class FakeSelectorCrossRefs(
         }
 }
 
-private class FakeChatConversationDao(private val store: MutableStateFlow<Map<String, ChatConversationEntity>>) :
-    ChatConversationDao {
+private class FakeChatConversationDao(
+    private val store: MutableStateFlow<Map<String, ChatConversationEntity>>,
+    private val messages: MutableStateFlow<Map<String, ChatMessageEntity>>,
+    private val owner: FakeAppDatabase,
+) : ChatConversationDao {
     override suspend fun upsertConversation(entity: ChatConversationEntity) {
         store.update { it + (entity.id to entity) }
     }
@@ -4678,10 +4699,42 @@ private class FakeChatConversationDao(private val store: MutableStateFlow<Map<St
         userId: String,
     ): ChatConversationEntity? = store.value[id]?.takeIf { it.userId == userId }
 
-    override suspend fun listAllForUser(userId: String): List<ChatConversationEntity> =
-        store.value.values
+    override suspend fun ownerOfConversation(id: String): String? = store.value[id]?.userId
+
+    override suspend fun ownersOfConversations(ids: List<String>): List<ChatOwnerRow> =
+        ids.distinct().mapNotNull { id -> store.value[id]?.let { ChatOwnerRow(id = it.id, userId = it.userId) } }
+
+    override suspend fun updateForUser(
+        id: String,
+        userId: String,
+        createdAt: Long,
+        updatedAt: Long,
+    ): Int {
+        val current = store.value[id] ?: return 0
+        if (current.userId != userId) return 0
+        store.update { it + (id to current.copy(createdAt = createdAt, updatedAt = updatedAt)) }
+        return 1
+    }
+
+    override suspend fun insertIfAbsent(entity: ChatConversationEntity): Long {
+        var inserted = false
+        store.update { current ->
+            if (current.containsKey(entity.id)) {
+                current
+            } else {
+                inserted = true
+                current + (entity.id to entity)
+            }
+        }
+        return if (inserted) 1L else -1L
+    }
+
+    override suspend fun listAllForUser(userId: String): List<ChatConversationEntity> {
+        owner.chatReads += "chat_conversations" to owner.insideReadSnapshot
+        return store.value.values
             .filter { it.userId == userId }
             .sortedWith(compareByDescending<ChatConversationEntity> { it.updatedAt }.thenByDescending { it.createdAt })
+    }
 
     override suspend fun touchForUser(
         id: String,
@@ -4702,10 +4755,31 @@ private class FakeChatConversationDao(private val store: MutableStateFlow<Map<St
         store.update { current -> current - doomed.toSet() }
         return doomed.size
     }
+
+    /** Takes one conversation out, under the profile that owns it. */
+    override suspend fun deleteForUser(
+        id: String,
+        userId: String,
+    ): Int {
+        val current = store.value[id] ?: return 0
+        if (current.userId != userId) return 0
+        store.update { it - id }
+        return 1
+    }
+
+    override suspend fun ownerOfForeignMessageInConversation(
+        conversationId: String,
+        userId: String,
+    ): String? =
+        messages.value.values
+            .firstOrNull { it.conversationId == conversationId && it.userId != userId }
+            ?.userId
 }
 
-private class FakeChatMessageDao(private val store: MutableStateFlow<Map<String, ChatMessageEntity>>) :
-    ChatMessageDao {
+private class FakeChatMessageDao(
+    private val store: MutableStateFlow<Map<String, ChatMessageEntity>>,
+    private val owner: FakeAppDatabase,
+) : ChatMessageDao {
     override suspend fun insertMessage(entity: ChatMessageEntity) {
         store.update { current ->
             require(!current.containsKey(entity.id)) {
@@ -4789,14 +4863,16 @@ private class FakeChatMessageDao(private val store: MutableStateFlow<Map<String,
         return changed
     }
 
-    override suspend fun listAllForUser(userId: String): List<ChatMessageEntity> =
-        store.value.values
+    override suspend fun listAllForUser(userId: String): List<ChatMessageEntity> {
+        owner.chatReads += "chat_messages" to owner.insideReadSnapshot
+        return store.value.values
             .filter { it.userId == userId }
             .sortedWith(
                 compareBy<ChatMessageEntity> {
                     it.conversationId
                 }.thenBy { it.position }.thenBy { it.createdAt }.thenBy { it.id },
             )
+    }
 
     override suspend fun deleteAllForUser(userId: String): Int {
         val doomed =
@@ -4805,5 +4881,58 @@ private class FakeChatMessageDao(private val store: MutableStateFlow<Map<String,
                 .map { it.id }
         store.update { current -> current - doomed.toSet() }
         return doomed.size
+    }
+
+    override suspend fun ownerOfMessage(id: String): String? = store.value[id]?.userId
+
+    override suspend fun ownersOfMessages(ids: List<String>): List<ChatOwnerRow> =
+        ids.distinct().mapNotNull { id -> store.value[id]?.let { ChatOwnerRow(id = it.id, userId = it.userId) } }
+
+    override suspend fun ownerAtPosition(
+        conversationId: String,
+        position: Int,
+    ): String? =
+        store.value.values
+            .firstOrNull { it.conversationId == conversationId && it.position == position }
+            ?.userId
+
+    override suspend fun deleteAtPositionForUser(
+        conversationId: String,
+        position: Int,
+        userId: String,
+    ): Int {
+        val doomed =
+            store.value.values
+                .filter { it.conversationId == conversationId && it.position == position && it.userId == userId }
+                .map { it.id }
+        store.update { current -> current - doomed.toSet() }
+        return doomed.size
+    }
+
+    override suspend fun insertIfAbsent(entity: ChatMessageEntity): Long {
+        var inserted = false
+        store.update { current ->
+            val taken =
+                current.containsKey(entity.id) ||
+                    current.values.any { it.conversationId == entity.conversationId && it.position == entity.position }
+            if (taken) {
+                current
+            } else {
+                inserted = true
+                current + (entity.id to entity)
+            }
+        }
+        return if (inserted) 1L else -1L
+    }
+
+    /** Takes one message out, under the profile that owns it. */
+    override suspend fun deleteForUser(
+        id: String,
+        userId: String,
+    ): Int {
+        val current = store.value[id] ?: return 0
+        if (current.userId != userId) return 0
+        store.update { it - id }
+        return 1
     }
 }

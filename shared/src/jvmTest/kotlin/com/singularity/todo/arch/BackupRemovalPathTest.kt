@@ -225,6 +225,7 @@ class BackupRemovalPathTest {
                 "TASK_TAGS",
                 "TASK_DEPENDENCIES",
                 "CHECKLIST_ITEMS",
+                "CHAT_MESSAGES",
                 "PROJECT_TAG_GROUPS",
                 // Then the rows themselves.
                 "ATTACHMENT_ANNOTATIONS",
@@ -240,6 +241,7 @@ class BackupRemovalPathTest {
                 "TASKS",
                 "NOTES",
                 "PROJECTS",
+                "CHAT_CONVERSATIONS",
                 "PROFILES",
             )
 

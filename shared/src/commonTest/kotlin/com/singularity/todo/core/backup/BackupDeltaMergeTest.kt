@@ -171,4 +171,93 @@ class BackupDeltaMergeTest {
         assertEquals(base.tasks, merged.tasks)
         assertTrue(merged.tasks.isNotEmpty())
     }
+
+    /**
+     * A conversation the change takes out takes its messages with it.
+     *
+     * The messages hang off the conversation by a foreign key with a cascade,
+     * so the database takes them out with it — and a merged payload that still
+     * held them would be a state that never was: the count the restore reports
+     * would name messages the account does not hold.
+     *
+     * The change says so in the one way it can: by naming the conversation
+     * that is gone. It does not have to name every message of it.
+     */
+    @Test
+    fun `a conversation the change takes out takes its messages with it`() {
+        val base =
+            BackupPayload(
+                schemaVersion = 1,
+                chatConversations = listOf(ChatConversationDto(id = "chat-1", createdAt = 1L, updatedAt = 1L)),
+                chatMessages =
+                    listOf(
+                        ChatMessageDto(
+                            id = "msg-1",
+                            conversationId = "chat-1",
+                            content = "A question",
+                            position = 0,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    ),
+            )
+        val delta =
+            BackupPayload(
+                schemaVersion = 1,
+                removals = mapOf(BackupEntityKind.CHAT_CONVERSATIONS to listOf("chat-1")),
+            )
+
+        val merged = merge(base, delta)
+
+        assertTrue(merged.chatConversations.isEmpty(), "the conversation the change took out is still there")
+        assertTrue(merged.chatMessages.isEmpty(), "the messages of a conversation that is gone are still there")
+    }
+
+    /**
+     * The messages of another conversation are not touched by it.
+     *
+     * The cascade follows the conversation: the messages that hang off another
+     * conversation stay where they are, however many conversations are gone.
+     */
+    @Test
+    fun `the messages of another conversation survive the removal of this one`() {
+        val base =
+            BackupPayload(
+                schemaVersion = 1,
+                chatConversations =
+                    listOf(
+                        ChatConversationDto(id = "chat-1", createdAt = 1L, updatedAt = 1L),
+                        ChatConversationDto(id = "chat-2", createdAt = 1L, updatedAt = 1L),
+                    ),
+                chatMessages =
+                    listOf(
+                        ChatMessageDto(
+                            id = "msg-1",
+                            conversationId = "chat-1",
+                            content = "A question",
+                            position = 0,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                        ChatMessageDto(
+                            id = "msg-2",
+                            conversationId = "chat-2",
+                            content = "Another question",
+                            position = 0,
+                            createdAt = 1L,
+                            updatedAt = 1L,
+                        ),
+                    ),
+            )
+        val delta =
+            BackupPayload(
+                schemaVersion = 1,
+                removals = mapOf(BackupEntityKind.CHAT_CONVERSATIONS to listOf("chat-1")),
+            )
+
+        val merged = merge(base, delta)
+
+        assertEquals(listOf("chat-2"), merged.chatConversations.map { it.id })
+        assertEquals(listOf("msg-2"), merged.chatMessages.map { it.id })
+    }
 }

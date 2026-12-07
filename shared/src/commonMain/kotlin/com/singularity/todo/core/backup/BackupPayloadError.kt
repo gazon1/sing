@@ -44,4 +44,60 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
 
     /** The manifest is not a manifest this build can read. */
     class MalformedManifest(reason: String) : BackupPayloadError("malformed manifest: $reason")
+
+    /**
+     * The archive carries a row that another profile already owns.
+     *
+     * The ids of the chat tables are the primary key on their own, so the id
+     * alone does not say whose row this is: a row of another profile can
+     * stand where the archive's row wants to be. Writing over it would move
+     * another profile's transcript into this one, and taking it out would
+     * take the other profile's words away — neither is something a restore may
+     * do on its own.
+     *
+     * So the restore refuses. Nothing is written, and the rows that were
+     * already there stay as they were.
+     */
+    class ForeignProfileOwnership(val table: String, val id: String, val owner: String?, val reason: String) :
+        BackupPayloadError("`$table` row '$id' cannot be restored: $reason")
+
+    /**
+     * The archive names a role this build does not know.
+     *
+     * A role is either a question or an answer, and a name this build cannot
+     * read is neither: reading it as an answer would put words in the user's
+     * mouth that they did not say there. So the archive is refused instead —
+     * on the way out as well as on the way in.
+     */
+    class UnknownChatRole(val role: String) : BackupPayloadError("unknown chat role '$role'")
+
+    /**
+     * The archive names a status this build does not know.
+     *
+     * The archive carries the end of a turn — `completed` or `interrupted` —
+     * and nothing else. A name this build cannot read is not something it may
+     * guess at: read as interrupted, it would hide a corrupted transcript
+     * behind a plausible row; written as interrupted, it would hide a
+     * corrupted row behind a plausible archive. So the archive is refused
+     * instead, on the way out as well as on the way in.
+     */
+    class UnknownChatStatus(val status: String) : BackupPayloadError("unknown chat status '$status'")
+
+    /**
+     * The archive carries a transcript that contradicts itself.
+     *
+     * A payload that says the same thing twice is a payload that cannot be
+     * written: the transcript of a conversation holds one message per place,
+     * and one row per id. The importer resolves such a collision by taking the
+     * row that stands in the way out — which would quietly delete a message
+     * the archive carries, and the archive would restore without saying so.
+     *
+     * So the payload is refused before the first row of it is written. This
+     * is not a conflict of ownership — the transcript belongs to the profile
+     * being restored into — and it is not said as one: a damaged archive and a
+     * foreign row are two different things, and the person restoring has to
+     * be able to tell them apart.
+     */
+    class InvalidChatTranscript(val reason: String) :
+        BackupPayloadError("the archive's transcript does not hold together: $reason")
 }

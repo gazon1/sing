@@ -18,6 +18,7 @@ import com.singularity.todo.core.backup.importOptions
 import com.singularity.todo.core.backup.toEntity
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomReadSnapshot
 import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.textIndex
 import com.singularity.todo.core.files.FileSystem
@@ -488,6 +489,9 @@ class BackupRoundTripTest {
             attachmentDao = sourceDb.attachmentDao(),
             annotationDao = sourceDb.annotationDao(),
             agendaViewDao = sourceDb.agendaViewDao(),
+            chatConversationDao = sourceDb.chatConversationDao(),
+            chatMessageDao = sourceDb.chatMessageDao(),
+            snapshot = RoomReadSnapshot(sourceDb),
             codec = JvmBackupCodec(),
             clock = Clock.System,
             fs = fs,
@@ -514,6 +518,8 @@ class BackupRoundTripTest {
             agendaViewDao = targetDb.agendaViewDao(),
             attachmentDao = targetDb.attachmentDao(),
             annotationDao = targetDb.annotationDao(),
+            chatConversationDao = targetDb.chatConversationDao(),
+            chatMessageDao = targetDb.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachments").absolutePath),
             codec = JvmBackupCodec(),
             clock = Clock.System,

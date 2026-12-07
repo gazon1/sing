@@ -25,6 +25,18 @@ internal class BackupExistingRows(
     val ids: Map<BackupEntityKind, Set<String>>,
     /** The series of the task rows the account holds: the task id to the series id. */
     val taskSeries: Map<String, String>,
+    /**
+     * The places the account's chat messages stand at: the conversation and
+     * the position, one pair per message.
+     *
+     * A chat message stands at a place in its conversation, and the place is
+     * unique: two messages cannot stand at the same place. So the place is a
+     * second way for the account to hold a message, and a restore that keeps
+     * the rows the account holds has to keep the place too — the archive's
+     * message cannot take a place the account's message stands at without
+     * taking that message away.
+     */
+    val chatPlaces: Set<Pair<String, Int>>,
 )
 
 /**
@@ -125,8 +137,85 @@ internal fun withoutExistingRows(
                 skip = { it.taskId in kept.excludedTasks() },
             ),
         profiles = keepNewRows(payload.profiles, BackupEntityKind.PROFILES, existing, kept) { it.id },
+        chatConversations =
+            keepChatRows(payload.chatConversations, BackupEntityKind.CHAT_CONVERSATIONS, existing, kept) { it.id },
+        chatMessages = keepChatMessages(payload.chatMessages, existing, kept),
         removals = emptyMap(),
     )
+}
+
+/**
+ * The chat rows of this payload that travel.
+ *
+ * A chat row that an earlier payload of the chain wrote may travel again: the
+ * change behind it carries the same row under the same id — a message with
+ * other words, a conversation with another timestamp — and the writer of a
+ * chat row puts the archive's row where the account's row stands. So the
+ * second write is the update the change carries, and the row is not dropped.
+ *
+ * The rows the account held before the restore are a different matter: those
+ * stay, and they are counted as kept.
+ */
+private fun <T> keepChatRows(
+    rows: List<T>,
+    kind: BackupEntityKind,
+    existing: BackupExistingRows,
+    kept: BackupKeptRows,
+    key: (T) -> String,
+): List<T> = keepNewRows(rows, kind, existing, kept, repeatable = true, key = key)
+
+/**
+ * The chat messages of this payload that travel.
+ *
+ * ## Why the place is a second way to hold a message
+ *
+ * A chat message stands at a place in its conversation, and the place is
+ * unique: two messages cannot stand at the same place. The account therefore
+ * holds a place as well as an id, and a restore that keeps the rows the
+ * account holds keeps the place too: the archive's message does not take a
+ * place the account's message stands at, because taking that place takes that
+ * message away — and a restore that was asked to leave the account's rows
+ * alone is not allowed to take one away.
+ *
+ * So the archive's message at that place does not travel. It is not counted
+ * as kept either: the account never held it, and the count of the kept rows
+ * says what the account had, not what the archive brought and the account did
+ * not take.
+ *
+ * ## What is left of the chat rule
+ *
+ * The rest is the rule of [keepChatRows]: a message that an earlier payload of
+ * the chain wrote may travel again, because the writer of a chat row puts the
+ * archive's row where the account's row stands, and the second write is the
+ * update the change carries.
+ */
+private fun keepChatMessages(
+    messages: List<ChatMessageDto>,
+    existing: BackupExistingRows,
+    kept: BackupKeptRows,
+): List<ChatMessageDto> {
+    if (messages.isEmpty()) return messages
+    val present = existing.ids[BackupEntityKind.CHAT_MESSAGES].orEmpty()
+    return messages.filterNot { message ->
+        when {
+            // The account held it at restore start: leave it alone and count it once.
+            message.id in present -> {
+                kept.add(BackupEntityKind.CHAT_MESSAGES, message.id)
+                true
+            }
+
+            // The account holds another message at that place: the place is
+            // the account's, and the archive's message does not take it.
+            (message.conversationId to message.position) in existing.chatPlaces -> {
+                true
+            }
+
+            else -> {
+                kept.markWritten(BackupEntityKind.CHAT_MESSAGES, message.id)
+                false
+            }
+        }
+    }
 }
 
 /**
@@ -289,6 +378,18 @@ internal fun <T> keepNewRows(
     kind: BackupEntityKind,
     existing: BackupExistingRows,
     kept: BackupKeptRows,
+    /**
+     * Whether a row an earlier payload of this restore wrote may travel again.
+     *
+     * A row that travels twice is written twice, and what the second write
+     * means—no second row, or the second row replacing the first—is the
+     * writer's business. The kinds whose writer writes a plain insert cannot
+     * have it: the second write would collide with the first on the primary
+     * key, and the row would be dropped. The kinds whose writer puts the
+     * archive's row where the account's row stands can have it, and for them
+     * the second write is an update — which is what a change of a chain means.
+     */
+    repeatable: Boolean = false,
     skip: (T) -> Boolean = { false },
     key: (T) -> String,
 ): List<T> {
@@ -305,7 +406,9 @@ internal fun <T> keepNewRows(
 
             // An earlier payload in this same restore wrote it (e.g. the base): do
             // not re-insert — plain @Insert link rows would collide on their PK.
-            kept.wasWritten(kind, rowKey) -> {
+            // A kind whose writer replaces the row it finds may travel again:
+            // the second write is the update the change carries.
+            kept.wasWritten(kind, rowKey) && !repeatable -> {
                 true
             }
 
@@ -361,6 +464,8 @@ internal class BackupKeptRows {
             BackupEntityKind.TASKS,
             BackupEntityKind.NOTES,
             BackupEntityKind.PROJECTS,
+            BackupEntityKind.CHAT_CONVERSATIONS,
+            BackupEntityKind.CHAT_MESSAGES,
             BackupEntityKind.PROFILES,
             -> Unit
         }
@@ -421,6 +526,8 @@ internal class BackupKeptRows {
             savedSearches = c.value(BackupEntityKind.SAVED_SEARCHES),
             timeEntries = c.value(BackupEntityKind.TIME_ENTRIES),
             profiles = c.value(BackupEntityKind.PROFILES),
+            chatConversations = c.value(BackupEntityKind.CHAT_CONVERSATIONS),
+            chatMessages = c.value(BackupEntityKind.CHAT_MESSAGES),
         ).also { assertAllKindsCounted(c) }
     }
 

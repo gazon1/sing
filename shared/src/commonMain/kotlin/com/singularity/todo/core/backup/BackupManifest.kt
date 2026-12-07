@@ -42,4 +42,7 @@ data class EntityCounts(
     val savedSearches: Int = 0,
     val timeEntries: Int = 0,
     val profiles: Int = 0,
+    /** The built-in chat transcript: the conversations, and their messages. */
+    val chatConversations: Int = 0,
+    val chatMessages: Int = 0,
 )

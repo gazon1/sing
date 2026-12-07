@@ -196,6 +196,8 @@ class BackupRemovalPathTest {
             agendaViewDao = db.agendaViewDao(),
             attachmentDao = db.attachmentDao(),
             annotationDao = db.annotationDao(),
+            chatConversationDao = db.chatConversationDao(),
+            chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachments").absolutePath),
             codec = JvmBackupCodec(),
             clock = Clock.System,
@@ -243,5 +245,7 @@ class BackupRemovalPathTest {
             BackupEntityKind.SAVED_SEARCHES to db.savedSearchDao().listAllForUser(owner.value).size,
             BackupEntityKind.TIME_ENTRIES to db.timeEntryDao().listAllForUser(owner.value).size,
             BackupEntityKind.PROFILES to db.profileDao().listAll().size,
+            BackupEntityKind.CHAT_CONVERSATIONS to db.chatConversationDao().listAllForUser(owner.value).size,
+            BackupEntityKind.CHAT_MESSAGES to db.chatMessageDao().listAllForUser(owner.value).size,
         )
 }

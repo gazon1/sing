@@ -39,8 +39,15 @@ object BackupFormat {
      * off the device. The step rewrites the old spellings, so a v7 backup still
      * restores; and the reader accepts both spellings, so a payload that meets
      * the reader under either name is read as what it says.
+     *
+     * v9: a payload carries the **built-in chat transcript** — the conversations
+     * and the messages that hang off them. The transcript is what the user and
+     * the assistant said to each other: without it, an archive restored onto a
+     * new device kept every task and every note and left the chat empty, and
+     * the person found that out only after they had already moved. A v8 payload
+     * has no transcript to carry, so the step writes the two lists empty.
      */
-    const val SCHEMA_VERSION = 8 // entity shape version — full field parity for TaskDto and NoteDto
+    const val SCHEMA_VERSION = 9 // entity shape version — full field parity for TaskDto and NoteDto
 
     /** Oldest schema version this client can restore. Backups with schemaVersion < this are rejected. */
     const val MIN_SUPPORTED_SCHEMA_VERSION = 1

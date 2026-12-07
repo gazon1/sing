@@ -30,6 +30,16 @@ enum class BackupEntityKind(val removalPhase: BackupRemovalPhase) {
     /** The rows of a checklist, which hang off the task that holds it. */
     CHECKLIST_ITEMS(BackupRemovalPhase.CHILDREN_FIRST),
 
+    /**
+     * The messages of a chat conversation, which hang off the conversation that
+     * holds them.
+     *
+     * They go before the conversation: the table carries a foreign key with a
+     * cascade, so the conversation would take its messages with it anyway — and
+     * the order the kinds declare is the order the removals happen in.
+     */
+    CHAT_MESSAGES(BackupRemovalPhase.CHILDREN_FIRST),
+
     /** The link between a project and the tag group it inherits. */
     PROJECT_TAG_GROUPS(BackupRemovalPhase.CHILDREN_FIRST),
 
@@ -68,6 +78,9 @@ enum class BackupEntityKind(val removalPhase: BackupRemovalPhase) {
 
     /** The projects. */
     PROJECTS(BackupRemovalPhase.PARENTS_LAST),
+
+    /** The built-in chat conversations, and the transcripts they hold. */
+    CHAT_CONVERSATIONS(BackupRemovalPhase.PARENTS_LAST),
 
     /**
      * The profiles.
