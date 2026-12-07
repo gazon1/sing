@@ -2088,8 +2088,9 @@ jobs:
       # fails every publication.
       deployments: read
     concurrency:
-      group: allure-pages-${{ github.ref }}
+      group: pages-publish
       cancel-in-progress: false
+      queue: max
     env:
       TEST_POPULATION: ${{ needs.changes.outputs.population }}
       ALLURE_PAGES_INPUT: allure-pages-input-${{ github.run_id }}-${{ github.run_attempt }}

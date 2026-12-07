@@ -1,7 +1,8 @@
 name: Release
 
 # Tag `v1.2.3` (or `v1.2.3-rc.1`) on a commit that already passed CI on main
-#   -> signed Android APK + Linux .deb/.rpm + Windows .msi -> DRAFT GitHub Release.
+#   -> signed Android APK + Linux .deb/.rpm + Windows .msi -> verified GitHub Release
+#      plus the signed DNF repository. The repository and HTTPS smoke precede release.
 # workflow_dispatch = dry run: everything is built, only workflow artifacts are kept.
 
 on:
@@ -36,7 +37,9 @@ jobs:
       version_code: ${{ steps.v.outputs.version_code }}
       prerelease: ${{ steps.v.outputs.prerelease }}
       package_version: ${{ steps.v.outputs.package_version }}
+      linux_package_version: ${{ steps.v.outputs.linux_package_version }}
       windows_cert: ${{ steps.cert.outputs.present }}
+      rpm_signing: ${{ steps.rpm.outputs.present }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,7 +49,7 @@ jobs:
         env:
           RAW: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: |
-          # All of this arithmetic lives in scripts/release_version.py, with tests.
+          # All of this version logic lives in scripts/release_version.py, with tests.
           # It used to be bash here, where nothing could check it: six defects had to
           # be found by running the pipeline before it completed once. The shell now
           # runs the decision; it does not make it.
@@ -62,6 +65,7 @@ jobs:
             echo "version_code=$version_code"
             echo "prerelease=$prerelease"
             echo "package_version=$package_version"
+            echo "linux_package_version=$linux_package_version"
           } >> "$GITHUB_OUTPUT"
 
       - id: cert
@@ -85,6 +89,24 @@ jobs:
             echo "::notice::No WINDOWS_CERT_BASE64/WINDOWS_CERT_PASSWORD — the Windows MSI is skipped and the release ships without one"
           fi
 
+      - id: rpm
+        name: Require the RPM repository signing key
+        env:
+          RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
+          RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            for var in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
+              [ -n "${!var}" ] || { echo "::error::secret $var is not set"; exit 1; }
+            done
+          fi
+          if [ -n "${RPM_GPG_PRIVATE_KEY_BASE64:-}" ] && [ -n "${RPM_GPG_KEY_ID:-}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No RPM_GPG_PRIVATE_KEY_BASE64/RPM_GPG_KEY_ID — this dry run does not sign an RPM"
+          fi
+
       - name: Tag must be on main and have a green CI run
         if: github.event_name == 'push'
         env:
@@ -105,21 +127,26 @@ jobs:
                 --json databaseId --jq 'length')
           [ "$n" = 1 ] || { echo "::error::no successful ci.yml run for $GITHUB_SHA"; exit 1; }
 
-          # A tag that already has a release must not be rebuilt.
-          #
-          # The tag is force-movable, so a tag that has been through three runs can
-          # sit on a commit whose artifacts are attached to a release built from an
-          # earlier one — the tag says 0.2.1-rc.1 while the release holds binaries
-          # from whatever the tag pointed at before. Nothing detected that: `gh release
-          # create` fails on an existing release, but only after the whole pipeline has
-          # spent ten minutes building everything it is about to throw away.
-          #
-          # A draft is a release. If this needs to happen again, delete the release
-          # first, so the tag and the artifacts it names never disagree even briefly.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "::error::a release already exists for $GITHUB_REF_NAME; delete it (and the tag) rather than force-moving the tag"
+          # A published release is immutable. A draft is a staging artifact and can
+          # be replaced after a partial publish, so a retry recreates it instead of
+          # requiring a human to delete it first.
+          is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft' 2>/dev/null || true)
+          if [ -n "$is_draft" ] && [ "$is_draft" != "true" ]; then
+            echo "::error::a published release already exists for $GITHUB_REF_NAME"
             exit 1
           fi
+          if [ "$is_draft" = "true" ]; then
+            echo "::notice::the existing draft release for $GITHUB_REF_NAME will be replaced"
+          fi
+
+      - name: A new release cannot reuse or lower an Android versionCode
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          git fetch --prune --tags --force origin +refs/heads/main:refs/remotes/origin/main
+          python3 scripts/release_version.py verify-history \
+            --tag "$VERSION" --exclude-tag "$GITHUB_REF_NAME" --ref origin/main
 
   android:
     needs: meta
@@ -224,11 +251,9 @@ jobs:
             exit 1
           fi
           aapt2="${aapt2_candidates[${#aapt2_candidates[@]} - 1]}"
-          embedded=$("$aapt2" dump badging "$apk" \
-            | sed -n "s/^package: name='[^']*' versionCode='[^']*' versionName='\([^']*\)'.*/\1/p")
-          echo "embedded versionName: $embedded"
-          [[ "$embedded" == "$VERSION" ]] \
-            || { echo "::error::APK declares version '$embedded' but the tag says '$VERSION'"; exit 1; }
+          "$aapt2" dump badging "$apk" > apk-badging.txt
+          python3 scripts/release_version.py verify-apk \
+            --badging apk-badging.txt --tag "$VERSION" --package com.singularity.todo
 
           # The instrumented-test host is declared in src/debug so that
           # createAndroidComposeRule can launch it in the app-under-test process.
@@ -299,26 +324,22 @@ jobs:
 
       - name: Package
         run: |
-          # The version was derived once, in `meta`, by scripts/release_version.py, and
-          # is passed through unchanged. It has to be acceptable to BOTH formats:
-          # `packageVersion` is a single property on `nativeDistributions`, which
-          # declares Deb and Rpm together, and Compose validates it against every
-          # declared format while *configuring* the project — so a string one format
-          # refuses fails the whole build, including in the job that packages only the
-          # other. Two tag runs were lost to getting this wrong; the reasoning and the
-          # measurement are in
-          # docs/decisions/2026-10-16-desktop-package-version-must-satisfy-rpm-and-deb.md
-          # and in scripts/tests/test_release_version.py.
-          echo "package version: $PKG_VERSION (tag version: $VERSION)"
+          # The versions were derived once, in `meta`, by scripts/release_version.py.
+          # `packageVersion` stays the MSI-safe numeric base; Deb and Rpm get the
+          # `~`-prerelease form through their own Linux properties. RPM orders
+          # `0.2.2rc.1` above `0.2.2`, which blocked RC-to-final upgrades. See
+          # docs/decisions/2026-12-07-fedora-prerelease-version-order.md.
+          echo "linux package version: $LINUX_PKG_VERSION (tag version: $VERSION)"
           case "$FMT" in
-            deb) ./gradlew :desktopApp:packageDeb -PpackageVersion="$PKG_VERSION" -PdesktopAppVersion="$VERSION" -PdesktopAppVersionCode="$VERSION_CODE" ;;
-            rpm) ./gradlew :desktopApp:packageRpm -PpackageVersion="$PKG_VERSION" -PdesktopAppVersion="$VERSION" -PdesktopAppVersionCode="$VERSION_CODE" ;;
+            deb) ./gradlew :desktopApp:packageDeb -PpackageVersion="$PKG_VERSION" -PlinuxPackageVersion="$LINUX_PKG_VERSION" -PdesktopAppVersion="$VERSION" -PdesktopAppVersionCode="$VERSION_CODE" ;;
+            rpm) ./gradlew :desktopApp:packageRpm -PpackageVersion="$PKG_VERSION" -PlinuxPackageVersion="$LINUX_PKG_VERSION" -PdesktopAppVersion="$VERSION" -PdesktopAppVersionCode="$VERSION_CODE" ;;
           esac
         env:
           FMT: ${{ matrix.fmt }}
           VERSION: ${{ needs.meta.outputs.version }}
           VERSION_CODE: ${{ needs.meta.outputs.version_code }}
           PKG_VERSION: ${{ needs.meta.outputs.package_version }}
+          LINUX_PKG_VERSION: ${{ needs.meta.outputs.linux_package_version }}
 
       - name: Stage and verify the packaged version
         env:
@@ -393,7 +414,7 @@ jobs:
               ;;
             rpm)
               src=(desktopApp/build/compose/binaries/main/rpm/*.rpm)
-              image=fedora:41
+              image=fedora:45
               install='dnf install -y ./app.rpm'
               bootstrap='dnf install -y python3'
               ;;
@@ -409,7 +430,7 @@ jobs:
           # a Gradle tree and measure the runner instead of the package.
           #
           # The script that reads it is Python, and neither image carries a Python:
-          # ubuntu:24.04 and fedora:41 are package-manager images with no interpreter
+          # ubuntu:24.04 and fedora:45 are package-manager images with no interpreter
           # in them. So the container installs python3 first — in the same `docker run`,
           # before the smoke script starts — and then execs it. The install of python3
           # is the image's own package manager and cannot touch the package under test,
@@ -532,20 +553,26 @@ jobs:
     # `always()`, because `desktop-windows` can be SKIPPED — this repository has
     # no Windows signing certificate — and a skipped dependency skips the whole
     # job that needs it. The explicit result checks are what actually decide:
-    # the Android APK and the Linux packages are the release, and a missing MSI
-    # is not a reason to ship nothing.
+    # Android and Linux are always required, and the MSI is required only when
+    # its signing certificate is configured.
     #
     # The `desktop` job is a matrix; `needs.desktop.result` is `success` only
-    # when every matrix leg succeeded, so a failed .deb or .rpm still stops
-    # the release.
+    # when every matrix leg succeeded. The Windows job is optional only when no
+    # signing certificate is configured; when it is, a Windows failure blocks release.
     if: >-
       always()
       && github.event_name == 'push'
       && needs.meta.result == 'success'
       && needs.android.result == 'success'
       && needs.desktop.result == 'success'
+      && needs.meta.outputs.rpm_signing == 'true'
+      && (needs.meta.outputs.windows_cert != 'true' || needs.desktop-windows.result == 'success')
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
+    concurrency:
+      group: pages-publish
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     steps:
@@ -559,6 +586,45 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Install RPM repository tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends createrepo-c gnupg rpm
+
+      - name: Import the RPM signing key
+        env:
+          RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
+          RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/rpm-gnupg"
+          key="$RUNNER_TEMP/rpm-signing-key"
+          printf '%s' "$RPM_GPG_PRIVATE_KEY_BASE64" | base64 -d > "$key"
+          gpg --batch --homedir "$RUNNER_TEMP/rpm-gnupg" --import "$key"
+          rm -f "$key"
+          echo "GNUPGHOME=$RUNNER_TEMP/rpm-gnupg" >> "$GITHUB_ENV"
+          echo "RPM_GPG_KEY_ID=$RPM_GPG_KEY_ID" >> "$GITHUB_ENV"
+
+      - name: Sign the RPM that will be published
+        run: |
+          python3 scripts/release/rpm_repository.py sign \
+            --dist dist \
+            --key-id "$RPM_GPG_KEY_ID" \
+            --gnupg-home "$GNUPGHOME"
+
+      - name: Record the RPM scriptlets
+        run: |
+          shopt -s nullglob
+          rpms=(dist/*.rpm)
+          if (( ${#rpms[@]} != 1 )); then
+            echo "::error::expected exactly one RPM, found ${#rpms[@]}"
+            exit 1
+          fi
+          {
+            echo "file=${rpms[0]##*/}"
+            rpm -qp --scripts "${rpms[0]}"
+          } > dist/RPM-SCRIPTS.txt
+          cat dist/RPM-SCRIPTS.txt
+
       - name: Artifact manifest
         env:
           VERSION: ${{ needs.meta.outputs.version }}
@@ -566,7 +632,7 @@ jobs:
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
           shopt -s nullglob
-          artifacts=(dist/*.apk dist/*.deb dist/*.rpm dist/*.msi)
+          artifacts=(dist/*.apk dist/*.deb dist/*.rpm dist/*.msi dist/RPM-SCRIPTS.txt)
           if (( ! ${#artifacts[@]} )); then
             echo "::error::no artifacts to describe — the release would ship a manifest naming nothing"
             exit 1
@@ -621,14 +687,368 @@ jobs:
           PATH="$HOME/ci-venv/bin:$PATH" \
             python3 scripts/check-release-tags.py --dist dist --tag "$GITHUB_REF_NAME" "$flag"
 
-      # --draft so a human reads the notes first.
-      # TODO: actions/attest-build-provenance (once OCI attestations support KMP).
-      - name: Create draft release
+      # Build and verify the repository tree locally before any external channel
+      # becomes visible. The gh-pages checkout is not pushed until the draft assets
+      # are complete and checksum-verified.
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          path: gh-pages
+          fetch-depth: 1
+
+      # Prepare the exact tree the Fedora smoke will install from, under a
+      # run-scoped staging URL. The production rpm/ tree is not touched until the
+      # staging smoke passes and the tested files are promoted verbatim.
+      - name: Stage the signed DNF repository
+        env:
+          STAGING_BASE_URL: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm-staging/${{ github.run_id }}/rpm
+        run: |
+          staging_site="$RUNNER_TEMP/rpm-staging-site"
+          mkdir -p "$staging_site"
+          if [ -d gh-pages/rpm ]; then
+            cp -a gh-pages/rpm "$staging_site/rpm"
+          fi
+          python3 scripts/release/rpm_repository.py publish \
+            --dist dist \
+            --site "$staging_site" \
+            --base-url "$STAGING_BASE_URL" \
+            --key-id "$RPM_GPG_KEY_ID" \
+            --gnupg-home "$GNUPGHOME"
+          staging_dir="gh-pages/rpm-staging/${{ github.run_id }}"
+          mkdir -p "$staging_dir"
+          cp -a "$staging_site/rpm" "$staging_dir/rpm"
+
+      # Stage the release before publishing either external channel. A stale draft is
+      # deleted and recreated from the current tag, then the complete asset set is
+      # downloaded back and checksum-verified.
+      - name: Create or replace the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
+          git fetch --tags --force origin
+          actual=$(git rev-parse "$GITHUB_REF_NAME^{}")
+          [ "$actual" = "$GITHUB_SHA" ] \
+            || { echo "::error::tag $GITHUB_REF_NAME moved from $GITHUB_SHA to $actual"; exit 1; }
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft')
+            [ "$is_draft" = "true" ] \
+              || { echo "::error::the release for $GITHUB_REF_NAME is already published"; exit 1; }
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
           flags=(--draft --generate-notes --verify-tag)
           [ "$PRERELEASE" = true ] && flags+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
+
+      - name: Verify the draft release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          download_dir="$RUNNER_TEMP/release-assets"
+          mkdir -p "$download_dir"
+          gh release download "$GITHUB_REF_NAME" --dir "$download_dir" --clobber
+          expected=$(find dist -maxdepth 1 -type f -printf '%f\n' | sort)
+          actual=$(find "$download_dir" -maxdepth 1 -type f -printf '%f\n' | sort)
+          [ "$expected" = "$actual" ] \
+            || { echo "::error::draft asset names do not match dist"; printf '%s\n' "$expected" "$actual"; exit 1; }
+          (
+            cd "$download_dir"
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      # Deploy the staging tree first. Production rpm/ keeps serving the previous
+      # release while this runs; a failed smoke leaves it untouched.
+      - name: Publish the staged gh-pages tree
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: gh-pages
+
+      - name: Verify HTTPS staging repository install and upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECT_VERSION: ${{ needs.meta.outputs.version }}
+          EXPECT_VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+          EXPECTED_REPOMD: ${{ runner.temp }}/rpm-staging-site/rpm/x86_64/repodata/repomd.xml
+          REPO_ROOT: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm-staging/${{ github.run_id }}/rpm
+        run: bash scripts/release/smoke-rpm-repository.sh "$REPO_ROOT"
+
+      # Always remove this run's public staging tree, including when the staging
+      # smoke failed. The deploy is under the job-level `pages-publish`
+      # concurrency group, so it cannot race an Allure publication.
+      - name: Remove this run's staging tree
+        id: remove-staging
+        if: always()
+        continue-on-error: true
+        run: |
+          if [[ ! "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::refusing cleanup for invalid run id: $GITHUB_RUN_ID"
+            exit 1
+          fi
+          staging_dir="gh-pages/rpm-staging/${GITHUB_RUN_ID}"
+          case "$staging_dir" in
+            gh-pages/rpm-staging/*) rm -rf -- "$staging_dir" ;;
+            *) echo "::error::refusing to remove unexpected staging path: $staging_dir"; exit 1 ;;
+          esac
+          if [ -e "$staging_dir" ]; then
+            echo "::error::staging directory still exists after removal: $staging_dir"
+            exit 1
+          fi
+
+      - name: Publish the staging cleanup to gh-pages
+        id: cleanup-staging
+        if: always() && steps.remove-staging.outcome == 'success'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: gh-pages
+
+      - name: Verify the staging repository is no longer public
+        if: always() && steps.remove-staging.outcome == 'success' && steps.cleanup-staging.outcome == 'success'
+        id: verify-staging-gone
+        continue-on-error: true
+        env:
+          STAGING_BASE: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm-staging/${{ github.run_id }}/rpm
+        run: |
+          bash scripts/release/verify-staging-gone.sh \
+            "$STAGING_BASE" "${{ needs.meta.outputs.version }}"
+
+      - name: Report staging cleanup
+        if: always()
+        run: |
+          if [ "${{ steps.remove-staging.outcome }}" != "success" ]; then
+            echo "::error::staging cleanup could not remove gh-pages/rpm-staging/${GITHUB_RUN_ID}; inspect the public staging URL"
+            exit 1
+          fi
+          if [ "${{ steps.cleanup-staging.outcome }}" != "success" ]; then
+            echo "::error::staging cleanup could not be published; gh-pages/rpm-staging/${GITHUB_RUN_ID} may still be public"
+            exit 1
+          fi
+          if [ "${{ steps.verify-staging-gone.outcome }}" != "success" ]; then
+            echo "::error::staging repository was not confirmed gone after cleanup"
+            exit 1
+          fi
+          echo "staging repository removed from gh-pages: rpm-staging/${GITHUB_RUN_ID}"
+
+      # Promote exactly the files the staging smoke installed from. Only the
+      # unsigned .repo file is rewritten to the production base URL; the signed
+      # RPM and signed repomd.xml are copied unchanged, so production serves the
+      # same bytes the smoke tested.
+      - name: Promote the tested repository to production
+        id: promote
+        run: |
+          production_base=https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm
+          staging_site="$RUNNER_TEMP/rpm-staging-site"
+          previous_site="$RUNNER_TEMP/rpm-production-before-$GITHUB_RUN_ID"
+          mkdir -p "$previous_site"
+          if [ -d gh-pages/rpm ]; then
+            cp -a gh-pages/rpm "$previous_site/rpm"
+            echo true > "$previous_site/existed"
+          else
+            echo false > "$previous_site/existed"
+          fi
+          echo "previous_site=$previous_site" >> "$GITHUB_OUTPUT"
+          mkdir -p gh-pages/rpm
+          cp -a "$staging_site/rpm/." gh-pages/rpm/
+          python3 scripts/release/rpm_repository.py render-repo \
+            --site gh-pages \
+            --base-url "$production_base"
+          diff -r "$staging_site/rpm/x86_64" gh-pages/rpm/x86_64
+          python3 scripts/release/rpm_repository.py verify \
+            --site gh-pages \
+            --base-url "$production_base" \
+            --key-id "$RPM_GPG_KEY_ID" \
+            --gnupg-home "$GNUPGHOME"
+
+      - name: Publish the promoted gh-pages tree
+        id: publish-production
+        continue-on-error: true
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: gh-pages
+
+      - name: Verify HTTPS production repository install and upgrade
+        id: production-smoke
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECT_VERSION: ${{ needs.meta.outputs.version }}
+          EXPECT_VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+          EXPECTED_REPOMD: gh-pages/rpm/x86_64/repodata/repomd.xml
+          REPO_ROOT: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm
+        run: bash scripts/release/smoke-rpm-repository.sh "$REPO_ROOT"
+
+      # Promotion and its smoke are one publish attempt. If either fails, put
+      # back the exact production tree saved before promotion and prove over
+      # HTTPS that it is live. A failed rollback is a hard failure and leaves
+      # the GitHub Release as a draft.
+      - name: Roll back the production repository
+        id: rollback-production
+        if: >-
+          always()
+          && steps.promote.outcome == 'success'
+          && (steps.publish-production.outcome != 'success'
+              || steps.production-smoke.outcome != 'success')
+        continue-on-error: true
+        env:
+          PRODUCTION_BASE: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm
+          PREVIOUS_SITE: ${{ steps.promote.outputs.previous_site }}
+        run: |
+          if [ ! -d gh-pages/rpm ]; then
+            mkdir -p gh-pages/rpm
+          fi
+          find gh-pages/rpm -depth -delete
+          if [ "$(cat "$PREVIOUS_SITE/existed")" = true ]; then
+            cp -a "$PREVIOUS_SITE/rpm" gh-pages/rpm
+          else
+            mkdir -p gh-pages/rpm
+          fi
+
+      - name: Publish the production rollback
+        id: publish-rollback
+        if: >-
+          always()
+          && steps.rollback-production.outcome == 'success'
+        continue-on-error: true
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: gh-pages
+
+      - name: Verify the production rollback
+        id: verify-rollback
+        if: >-
+          always()
+          && steps.rollback-production.outcome == 'success'
+          && steps.publish-rollback.outcome == 'success'
+        env:
+          PRODUCTION_BASE: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm
+          PREVIOUS_SITE: ${{ steps.promote.outputs.previous_site }}
+        run: |
+          bash scripts/release/verify-production-rollback.sh \
+            "$PRODUCTION_BASE" "$PREVIOUS_SITE" "${{ needs.meta.outputs.version }}"
+
+      - name: Report production publication outcome
+        if: always()
+        run: |
+          if [ "${{ steps.production-smoke.outcome }}" = "success" ] \
+            && [ "${{ steps.publish-production.outcome }}" = "success" ]; then
+            exit 0
+          fi
+          if [ "${{ steps.promote.outcome }}" != "success" ]; then
+            echo "::error::the tested repository could not be prepared for production; it was not published"
+            exit 1
+          fi
+          if [ "${{ steps.rollback-production.outcome }}" != "success" ]; then
+            echo "::error::production repository rollback could not be prepared; the promoted repository may still be live"
+            exit 1
+          fi
+          if [ "${{ steps.publish-rollback.outcome }}" != "success" ]; then
+            echo "::error::production repository rollback could not be published; the promoted repository may still be live"
+            exit 1
+          fi
+          if [ "${{ steps.verify-rollback.outcome }}" != "success" ]; then
+            echo "::error::production repository rollback was not confirmed over HTTPS"
+            exit 1
+          fi
+          echo "::error::production smoke failed; the previous repository was restored over HTTPS"
+          exit 1
+
+      - name: Publish the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          git fetch --tags --force origin
+          actual=$(git rev-parse "$GITHUB_REF_NAME^{}")
+          [ "$actual" = "$GITHUB_SHA" ] \
+            || { echo "::error::tag $GITHUB_REF_NAME moved from $GITHUB_SHA to $actual"; exit 1; }
+          gh release edit "$GITHUB_REF_NAME" --draft=false
+
+  # A cancelled or unexpectedly interrupted publish job must not leave its
+  # public staging tree behind. This job waits for publish, then removes only
+  # this run's directory and verifies the staging URL is gone. It joins the same
+  # Pages concurrency group, so it cannot overwrite Allure or another release.
+  cleanup-staging:
+    needs: [meta, publish]
+    if: always() && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: pages-publish
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          path: gh-pages
+          fetch-depth: 1
+
+      - name: Remove any remaining staging tree for this run
+        id: remove
+        run: |
+          if [[ ! "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::refusing cleanup for invalid run id: $GITHUB_RUN_ID"
+            exit 1
+          fi
+          staging_dir="gh-pages/rpm-staging/${GITHUB_RUN_ID}"
+          if [ ! -e "$staging_dir" ]; then
+            echo "removed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$staging_dir" in
+            gh-pages/rpm-staging/*) rm -rf -- "$staging_dir" ;;
+            *) echo "::error::refusing to remove unexpected staging path: $staging_dir"; exit 1 ;;
+          esac
+          if [ -e "$staging_dir" ]; then
+            echo "::error::staging directory still exists after removal: $staging_dir"
+            exit 1
+          fi
+          echo "removed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the fallback staging cleanup
+        id: publish-cleanup
+        if: steps.remove.outputs.removed == 'true'
+        continue-on-error: true
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: gh-pages
+
+      - name: Verify the staging URL is gone
+        id: verify
+        if: always() && (steps.remove.outputs.removed != 'true' || steps.publish-cleanup.outcome == 'success')
+        continue-on-error: true
+        env:
+          STAGING_BASE: https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm-staging/${{ github.run_id }}/rpm
+        run: |
+          bash scripts/release/verify-staging-gone.sh \
+            "$STAGING_BASE" "${{ needs.meta.outputs.version }}"
+
+      - name: Report fallback cleanup
+        if: always()
+        run: |
+          if [ "${{ steps.remove.outcome }}" != "success" ]; then
+            echo "::error::fallback cleanup could not inspect gh-pages/rpm-staging/${GITHUB_RUN_ID}"
+            exit 1
+          fi
+          if [ "${{ steps.publish-cleanup.outcome }}" = "failure" ]; then
+            echo "::error::fallback cleanup could not publish the removal; gh-pages/rpm-staging/${GITHUB_RUN_ID} may still be public"
+            exit 1
+          fi
+          if [ "${{ steps.verify.outcome }}" != "success" ]; then
+            echo "::error::staging URL was not confirmed gone after cleanup"
+            exit 1
+          fi
+          echo "staging cleanup confirmed for run ${GITHUB_RUN_ID}"

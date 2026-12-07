@@ -8,45 +8,66 @@ of them was found by *running* the pipeline, because the logic lived in shell in
 a workflow file where nothing can unit-test it: the repository's own doctrine is that
 orchestration belongs in shell and decisions belong in Python, and this was a decision.
 
-The sharpest example is the packaging version. `nativeDistributions` carries one
-`packageVersion` for both Deb and Rpm and validates it against every declared format
-while *configuring* the project — so rpm rejecting a dash also fails the job that only
-builds the deb. Getting that wrong twice cost two failed tag runs, each of which is
-about ten minutes of CI.
+The sharpest example is the packaging version. One tag spells three ways: the Android
+version name is the tag (`0.2.2-rc.1`), MSI needs the numeric base (`0.2.2`), and RPM
+and Debian need the `~` prerelease marker (`0.2.2~rc.1`) so an RC sorts below its final
+release. Getting the Linux form wrong made DNF refuse the RC-to-stable upgrade.
 
-So: the arithmetic that decides what a release is called and what its packages may be
-named lives here, is covered by `scripts/tests/test_release_version.py`, and the
+So: the version logic that decides what a release is called, what its packages may be
+named and which Android counter it consumes lives here, is covered by
+`scripts/tests/test_release_version.py`, and the
 workflow asks this module rather than doing it in bash. The shell left in
 `release.yml` now runs something; it no longer decides anything.
 
 ## What it does not do
 
-It does not build, sign, verify or upload anything. Those stay in the workflow and in
-Gradle. This module only answers questions about version *strings*.
+It does not build, sign or upload anything. It answers questions about version
+*strings* and the one Android package-identity line the release needs to read.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 #: `X.Y.Z` with an optional `-suffix`. The suffix may not contain another dash, which
-#: is what makes the single substitution in `package_version` below sufficient.
+#: is what makes the single substitution in `linux_package_version` below sufficient.
 _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$")
 
-#: versionCode scheme, from the workflow it replaces: major*1000000 + minor*1000 + patch.
-_CODE_UNIT_MINOR = 1_000
-_CODE_UNIT_MAJOR = 1_000_000
+#: The one line aapt2 dump badging prints that names the installed identity.
+_APK_PACKAGE_RE = re.compile(
+    r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'",
+    re.MULTILINE,
+)
 
-#: The minor and patch components occupy the low three decimal digits of `versionCode`,
-#: so anything larger silently overlaps the component above it.
-_MAX_COMPONENT = _CODE_UNIT_MINOR - 1
+ROOT = Path(__file__).resolve().parent.parent
+
+#: The explicit counter shared by every release, prerelease and stable.
+VERSION_CODE_FILE = ROOT / "config" / "release" / "version-code.txt"
+VERSION_CODE_RELATIVE = "config/release/version-code.txt"
+
+#: Android's documented maximum.
+ANDROID_MAX_VERSION_CODE = 2_100_000_000
+
+_GIT_ENV_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
 
 class ReleaseVersionError(ValueError):
     """A version string the release pipeline cannot use."""
+
+
+def git_env() -> dict[str, str]:
+    """The caller's environment with Git's repository redirects removed."""
+    env = dict(os.environ)
+    for name in _GIT_ENV_VARS:
+        env.pop(name, None)
+    return env
 
 
 @dataclass(frozen=True)
@@ -57,7 +78,7 @@ class ReleaseVersion:
     """`X.Y.Z[-suffix]` with the optional leading `v` stripped."""
 
     version_code: int
-    """Android `versionCode`; `major*1000000 + minor*1000 + patch`."""
+    """Android `versionCode` from the explicit release counter."""
 
     prerelease: bool
     """True when a `-suffix` is present."""
@@ -75,53 +96,205 @@ class ReleaseVersion:
 
     @property
     def package_version(self) -> str:
-        """The version string the desktop packages must carry.
+        """The MSI-safe numeric version the shared `packageVersion` property carries.
 
-        Neither packaging format accepts everything the tag may contain, and
-        `packageVersion` is one property validated against *both* of them while the
-        project is configured:
-
-        - rpm rejects a dash outright;
-        - deb's `UPSTREAM_VERSION` accepts only alphanumerics and `.`, `+`, `-`, `~`,
-          so an underscore is rejected too.
-
-        No replacement character is acceptable to both, so the dash is dropped:
-        `v0.2.1-rc.1` ships `0.2.1rc.1`. Measured, not assumed — see
-        `docs/decisions/2026-10-16-desktop-package-version-must-satisfy-rpm-and-deb.md`.
-
-        The tag and the package therefore legitimately spell the same release
-        differently. The Android APK keeps the dashed form: Android imposes no such
-        restriction.
+        MSI accepts `X.Y.Z` only, so a prerelease tag has to lose its suffix here:
+        `v0.2.1-rc.1` yields `0.2.1`. Linux packages do NOT use this string — they
+        get `linux_package_version` per format, because RPM orders `0.2.1rc.1` ABOVE
+        `0.2.1` and would refuse an RC-to-final upgrade. See
+        `docs/decisions/2026-12-07-fedora-prerelease-version-order.md`.
         """
-        return self.version.replace("-", "")
+        return self.base
+
+    @property
+    def linux_package_version(self) -> str:
+        """The Linux package version, with RPM's prerelease ordering marker.
+
+        Both RPM and Debian's `UPSTREAM_VERSION` treat `~` as "sorts before":
+        `0.2.2~rc.1 < 0.2.2~rc.2 < 0.2.2`. Replacing the dash with `~` (instead of
+        dropping it) is what lets an RC upgrade to its final release.
+        """
+        return self.version.replace("-", "~")
 
 
-def parse(raw: str) -> ReleaseVersion:
-    """Parse and validate a tag name or a manual version input.
+@dataclass(frozen=True)
+class ApkIdentity:
+    """The package identity Android uses to decide whether an update is allowed."""
+
+    package_name: str
+    version_code: int
+    version_name: str
+
+
+def validate_version_code(version_code: int) -> int:
+    """The Android versionCode must be positive and within the platform limit."""
+    if version_code <= 0:
+        raise ReleaseVersionError(f"versionCode {version_code} must be positive")
+    if version_code > ANDROID_MAX_VERSION_CODE:
+        raise ReleaseVersionError(
+            f"versionCode {version_code} exceeds Android's maximum {ANDROID_MAX_VERSION_CODE}"
+        )
+    return version_code
+
+
+def read_version_code(path: Path = VERSION_CODE_FILE) -> int:
+    """Read the explicit counter that every release consumes once."""
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ReleaseVersionError(f"cannot read version code from {path}: {exc}") from exc
+    if not raw.isdigit():
+        raise ReleaseVersionError(f"{path} must contain one positive integer, got {raw!r}")
+    return validate_version_code(int(raw))
+
+
+def _semver(raw: str) -> tuple[str, bool]:
+    version = raw[1:] if raw.startswith("v") else raw
+    if not _VERSION_RE.match(version):
+        raise ReleaseVersionError(f"{raw!r} is not X.Y.Z[-suffix]")
+    return version, "-" in version
+
+
+def legacy_version_code(raw: str) -> int:
+    """The old arithmetic, used only to compare tags created before the counter."""
+    version, _ = _semver(raw)
+    major, minor, patch = (int(part) for part in version.split("-", 1)[0].split("."))
+    return validate_version_code(major * 1_000_000 + minor * 1_000 + patch)
+
+
+def parse(raw: str, version_code: int | None = None) -> ReleaseVersion:
+    """Parse a tag and attach the explicit release counter.
 
     Accepts an optional leading `v`, so `v0.2.1-rc.1` and `0.2.1-rc.1` are the same
     version. Raises [ReleaseVersionError] with a message meant for a CI log.
     """
-    version = raw[1:] if raw.startswith("v") else raw
+    version, prerelease = _semver(raw)
+    code = read_version_code() if version_code is None else validate_version_code(version_code)
+    return ReleaseVersion(version=version, version_code=code, prerelease=prerelease)
 
-    if not _VERSION_RE.match(version):
-        raise ReleaseVersionError(f"{raw!r} is not X.Y.Z[-suffix]")
 
-    base = version.split("-", 1)[0]
-    # Leading zeros are stripped the way the shell did: "01" -> 1, "" -> 0. `int`
-    # subsumes that, and refuses nothing the regex already allowed.
-    major, minor, patch = (int(part) for part in base.split("."))
+def parse_apk_badging(text: str) -> ApkIdentity:
+    """Read the package identity from aapt2 dump badging output.
 
-    if minor >= _MAX_COMPONENT + 1:
-        raise ReleaseVersionError(f"minor={minor} must be < {_MAX_COMPONENT + 1}")
-    if patch >= _MAX_COMPONENT + 1:
-        raise ReleaseVersionError(f"patch={patch} must be < {_MAX_COMPONENT + 1}")
-
-    return ReleaseVersion(
-        version=version,
-        version_code=major * _CODE_UNIT_MAJOR + minor * _CODE_UNIT_MINOR + patch,
-        prerelease="-" in version,
+    A missing package line is an error rather than an empty identity: the caller is
+    about to publish the file, and an APK whose package line cannot be read is not a
+    file this pipeline knows how to update in place.
+    """
+    match = _APK_PACKAGE_RE.search(text)
+    if match is None:
+        raise ReleaseVersionError(
+            "aapt2 output has no package: name=... versionCode=... versionName=... line"
+        )
+    return ApkIdentity(
+        package_name=match.group(1),
+        version_code=int(match.group(2)),
+        version_name=match.group(3),
     )
+
+
+def verify_apk(
+    identity: ApkIdentity,
+    tag: str,
+    package_name: str,
+    version_code: int | None = None,
+) -> None:
+    """Assert that the APK can update the package this release claims to be.
+
+    The application id and signing certificate decide whether Android treats the file
+    as an update at all; the version code decides whether it is newer. The certificate
+    is checked by apksigner in the workflow, where the repository variable lives.
+    """
+    version = parse(tag, version_code)
+    if identity.package_name != package_name:
+        raise ReleaseVersionError(
+            f"APK package is {identity.package_name!r}, expected {package_name!r}"
+        )
+    if identity.version_name != version.version:
+        raise ReleaseVersionError(
+            f"APK versionName is {identity.version_name!r}, tag says {version.version!r}"
+        )
+    if identity.version_code != version.version_code:
+        raise ReleaseVersionError(
+            f"APK versionCode is {identity.version_code}, tag maps to {version.version_code}"
+        )
+
+
+def verify_upgrade(current_code: int, previous_codes: list[int]) -> int | None:
+    """Refuse a release that reuses or lowers any previous Android versionCode."""
+    current = validate_version_code(current_code)
+    valid_previous = [validate_version_code(code) for code in previous_codes]
+    if not valid_previous:
+        return None
+    highest = max(valid_previous)
+    if current <= highest:
+        raise ReleaseVersionError(
+            f"versionCode {current} is not greater than the previous release code {highest}"
+        )
+    return highest
+
+
+def _git_tags(ref: str, repo: Path = ROOT) -> list[str]:
+    result = subprocess.run(
+        ["git", "-C", str(repo), "tag", "--merged", ref],
+        capture_output=True,
+        text=True,
+        env=git_env(),
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ReleaseVersionError(f"git tag --merged {ref} failed: {result.stderr.strip()}")
+    return [line for line in result.stdout.splitlines() if line]
+
+
+def _code_for_tag(tag: str, repo: Path = ROOT) -> int | None:
+    try:
+        _semver(tag)
+    except ReleaseVersionError:
+        return None
+    target = f"{tag}:{VERSION_CODE_RELATIVE}"
+    exists = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-e", target],
+        capture_output=True,
+        text=True,
+        env=git_env(),
+        check=False,
+    )
+    if exists.returncode != 0:
+        try:
+            return legacy_version_code(tag)
+        except ReleaseVersionError:
+            return None
+    result = subprocess.run(
+        ["git", "-C", str(repo), "show", target],
+        capture_output=True,
+        text=True,
+        env=git_env(),
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ReleaseVersionError(f"cannot read {target}: {result.stderr.strip()}")
+    raw = result.stdout.strip()
+    if not raw.isdigit():
+        raise ReleaseVersionError(f"{target} must contain one positive integer, got {raw!r}")
+    return validate_version_code(int(raw))
+
+
+def verify_history(
+    tag: str,
+    exclude_tag: str,
+    ref: str = "origin/main",
+    repo: Path = ROOT,
+) -> int | None:
+    """Compare this tag's counter with every earlier tag merged into ref."""
+    _semver(tag)
+    current = read_version_code(repo / VERSION_CODE_RELATIVE)
+    previous = [
+        code
+        for tagged in _git_tags(ref, repo)
+        if tagged != exclude_tag
+        if (code := _code_for_tag(tagged, repo)) is not None
+    ]
+    return verify_upgrade(current, previous)
 
 
 def rpm_embedded(version_field: str, release_field: str) -> str:
@@ -156,7 +329,7 @@ def verify(fmt: str, embedded: str, tag: str) -> None:
     already disagreed once.
     """
     version = parse(tag)
-    expected = version.package_version
+    expected = version.linux_package_version if fmt in {"deb", "rpm"} else version.package_version
     if embedded != expected:
         raise ReleaseVersionError(
             f"{fmt} declares version {embedded!r} but tag {tag!r} maps to {expected!r} for this format"
@@ -181,7 +354,7 @@ def manifest(version: ReleaseVersion, files: list[str]) -> str:
 
 def _cmd_parse(args: argparse.Namespace) -> int:
     try:
-        version = parse(args.raw)
+        version = parse(args.raw, args.version_code)
     except ReleaseVersionError as exc:
         # A `::error::` line, not a traceback: this runs in a CI log, and the reader
         # needs the sentence, not a stack. Callers that use command substitution in an
@@ -196,6 +369,7 @@ def _cmd_parse(args: argparse.Namespace) -> int:
                 "version_code": version.version_code,
                 "prerelease": version.prerelease,
                 "package_version": version.package_version,
+                "linux_package_version": version.linux_package_version,
             },
             sys.stdout,
         )
@@ -206,6 +380,7 @@ def _cmd_parse(args: argparse.Namespace) -> int:
         sys.stdout.write(f"version_code={version.version_code}\n")
         sys.stdout.write(f"prerelease={'true' if version.prerelease else 'false'}\n")
         sys.stdout.write(f"package_version={version.package_version}\n")
+        sys.stdout.write(f"linux_package_version={version.linux_package_version}\n")
     return 0
 
 
@@ -215,7 +390,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     except ReleaseVersionError as exc:
         print(f"::error::{exc}")
         return 1
-    expected = parse(args.tag).package_version
+    parsed = parse(args.tag)
+    expected = (
+        parsed.linux_package_version if args.format in {"deb", "rpm"} else parsed.package_version
+    )
     print(f"embedded {args.format} version: {args.embedded}")
     print(f"expected from tag '{args.tag}': {expected}")
     return 0
@@ -232,12 +410,58 @@ def _cmd_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_verify_apk(args: argparse.Namespace) -> int:
+    try:
+        identity = parse_apk_badging(Path(args.badging).read_text(encoding="utf-8"))
+        verify_apk(identity, args.tag, args.package)
+    except (OSError, ReleaseVersionError) as exc:
+        print(f"::error::{exc}")
+        return 1
+    print(
+        f"APK identity: {identity.package_name} versionCode={identity.version_code} "
+        f"versionName={identity.version_name}"
+    )
+    return 0
+
+
+def _cmd_verify_upgrade(args: argparse.Namespace) -> int:
+    try:
+        previous = verify_upgrade(args.version_code, args.previous)
+    except ReleaseVersionError as exc:
+        print(f"::error::{exc}")
+        return 1
+    if previous is None:
+        print("Android versionCode: no previous release to compare against")
+    else:
+        print(f"Android versionCode {args.version_code} is greater than the previous {previous}")
+    return 0
+
+
+def _cmd_verify_history(args: argparse.Namespace) -> int:
+    try:
+        previous = verify_history(args.tag, args.exclude_tag, args.ref)
+        current = read_version_code()
+    except ReleaseVersionError as exc:
+        print(f"::error::{exc}")
+        return 1
+    if previous is None:
+        print("Android versionCode: no earlier merged tag to compare against")
+    else:
+        print(f"Android versionCode {current} is greater than every earlier tag (max {previous})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="release_version", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
 
     p_parse = sub.add_parser("parse", help="validate a version and print what the release needs")
     p_parse.add_argument("raw", help="tag name or version, e.g. v0.2.1-rc.1")
+    p_parse.add_argument(
+        "--version-code",
+        type=int,
+        help="override the explicit counter file (tests and diagnosis only)",
+    )
     p_parse.add_argument("--json", action="store_true", help="emit JSON instead of key=value lines")
     p_parse.set_defaults(func=_cmd_parse)
 
@@ -249,8 +473,31 @@ def main(argv: list[str] | None = None) -> int:
 
     p_manifest = sub.add_parser("manifest", help="render MANIFEST.txt to stdout")
     p_manifest.add_argument("--tag", required=True)
-    p_manifest.add_argument("--file", dest="files", action="append", required=True, help="repeat per artifact")
+    p_manifest.add_argument(
+        "--file", dest="files", action="append", required=True, help="repeat per artifact"
+    )
     p_manifest.set_defaults(func=_cmd_manifest)
+
+    p_apk = sub.add_parser("verify-apk", help="check the package identity in an APK")
+    p_apk.add_argument("--badging", required=True, help="path to aapt2 dump badging output")
+    p_apk.add_argument("--tag", required=True)
+    p_apk.add_argument("--package", required=True, help="the application id the update must keep")
+    p_apk.set_defaults(func=_cmd_verify_apk)
+
+    p_upgrade = sub.add_parser("verify-upgrade", help="check two explicit version codes")
+    p_upgrade.add_argument("--version-code", type=int, required=True)
+    p_upgrade.add_argument(
+        "--previous", type=int, action="append", default=[], help="repeat for each earlier code"
+    )
+    p_upgrade.set_defaults(func=_cmd_verify_upgrade)
+
+    p_history = sub.add_parser(
+        "verify-history", help="check the counter against every earlier merged tag"
+    )
+    p_history.add_argument("--tag", required=True)
+    p_history.add_argument("--exclude-tag", required=True)
+    p_history.add_argument("--ref", default="origin/main")
+    p_history.set_defaults(func=_cmd_verify_history)
 
     args = ap.parse_args(argv)
     return args.func(args)

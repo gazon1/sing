@@ -142,7 +142,6 @@
     <ID>TooManyFunctions:Prompts.kt:Prompts</ID>
     <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletable</ID>
     <ID>TooManyFunctions:TaskRepositoryImpl.kt:TaskRepositoryImpl : TaskRepository</ID>
-    <ID>UnusedParameter:AppVersionGateScreen.kt:playStoreUrl: String</ID>
     <ID>UnusedParameter:AttachmentUploadService.kt:StubAttachmentUploadService$remotePath: String</ID>
     <ID>UnusedParameter:AttachmentUploadService.kt:StubAttachmentUploadService$targetPath: String</ID>
     <ID>UnusedParameter:AttachmentsSheet.kt:taskId: TaskId?</ID>

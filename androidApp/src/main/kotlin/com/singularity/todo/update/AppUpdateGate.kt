@@ -6,6 +6,10 @@ import android.os.Looper
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.config.RemoteConfigSnapshot
 import com.singularity.todo.core.config.UpdateStoreType
+import com.singularity.todo.core.config.UpdateTarget
+import com.singularity.todo.core.config.resolveUpdateTarget
+
+private const val RELEASES_URL = "https://github.com/gazon1/sing/releases"
 
 /**
  * Coordinates update offers across different app stores.
@@ -25,6 +29,12 @@ import com.singularity.todo.core.config.UpdateStoreType
  * - [UpdateStoreType.RUSTORE] → [RuStoreUpdateStore] (SDK stub; falls back to browser)
  * - [UpdateStoreType.SAMSUNG] → [DirectUrlUpdateStore] (browser fallback until SDK added)
  * - [UpdateStoreType.DIRECT_URL] → [DirectUrlUpdateStore] using [RemoteConfigSnapshot.updateStoreUrl]
+ *
+ * This build is the GitHub Releases sideload channel, so a default
+ * `GOOGLE_PLAY` config whose Play update check finds nothing falls back to the
+ * releases page. It must not silently suppress the offer for an APK that Play
+ * did not install. A Play-distributed build can pass no sideload URL and keeps
+ * the previous behavior.
  */
 class AppUpdateGate(
     private val googlePlayStore: GooglePlayUpdateStore,
@@ -32,6 +42,7 @@ class AppUpdateGate(
     private val directUrlStore: DirectUrlUpdateStore,
     private val remoteConfigPort: RemoteConfigPort,
     private val prefs: AppUpdatePrefs,
+    private val sideloadUpdateUrl: String? = RELEASES_URL,
 ) {
     companion object {
         const val SHOW_IMMEDIATELY_THRESHOLD = 4
@@ -58,8 +69,7 @@ class AppUpdateGate(
         val snapshot = remoteConfigPort.observe().value
         val priority = snapshot.updatePriority ?: return false
 
-        val store = selectStore(snapshot, activity)
-        val isAvailable = store.isUpdateAvailable(activity)
+        val selected = selectStore(snapshot, activity)
 
         val daysSinceLastOffer = prefs.daysSinceLastOffer()
         val isImmediate = priority >= SHOW_IMMEDIATELY_THRESHOLD
@@ -67,34 +77,50 @@ class AppUpdateGate(
 
         if (!isImmediate && !isCooldownExpired) return false
 
-        // For DIRECT_URL and RUSTORE (stub): offer unconditionally since isAvailable is always false
-        if (!isAvailable && snapshot.updateStoreType == UpdateStoreType.GOOGLE_PLAY) return false
+        // Direct URL offers have no programmatic availability check. Google Play
+        // reaches this point only when it really has an update.
+        if (!selected.isAvailable && selected.isPlayStore) return false
 
-        return store.offerUpdate(activity)
+        return selected.store.offerUpdate(activity)
     }
+
+    private data class SelectedStore(val store: UpdateStorePort, val isPlayStore: Boolean, val isAvailable: Boolean)
 
     private fun selectStore(
         snapshot: RemoteConfigSnapshot,
         activity: Activity,
-    ): UpdateStorePort =
-        when (snapshot.updateStoreType) {
-            UpdateStoreType.GOOGLE_PLAY -> {
-                googlePlayStore
+    ): SelectedStore {
+        val googlePlayAvailable =
+            snapshot.updateStoreType == UpdateStoreType.GOOGLE_PLAY &&
+                googlePlayStore.isUpdateAvailable(activity)
+        return when (
+            val target =
+                resolveUpdateTarget(
+                    snapshot = snapshot,
+                    googlePlayUpdateAvailable = googlePlayAvailable,
+                    sideloadFallbackUrl = sideloadUpdateUrl,
+                    defaultDirectUrl = RELEASES_URL,
+                )
+        ) {
+            UpdateTarget.GooglePlay -> {
+                SelectedStore(googlePlayStore, true, googlePlayAvailable)
             }
 
-            UpdateStoreType.RUSTORE -> {
-                ruStore
+            UpdateTarget.RuStore -> {
+                SelectedStore(ruStore, false, false)
             }
 
-            UpdateStoreType.SAMSUNG -> {
-                directUrlStore
-            }
-
-            UpdateStoreType.DIRECT_URL -> {
-                val url =
-                    snapshot.updateStoreUrl
-                        ?: "https://play.google.com/store/apps/details?id=${activity.packageName}"
-                DirectUrlUpdateStore(activity.applicationContext, url)
+            is UpdateTarget.DirectUrl -> {
+                if (target.url == sideloadUpdateUrl && target.url == RELEASES_URL) {
+                    SelectedStore(directUrlStore, false, false)
+                } else {
+                    SelectedStore(
+                        DirectUrlUpdateStore(activity.applicationContext, target.url),
+                        isPlayStore = false,
+                        isAvailable = false,
+                    )
+                }
             }
         }
+    }
 }

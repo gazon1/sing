@@ -1,0 +1,32 @@
+# spec-kit issue record - hand-written at change creation.
+# The registry gate fails on a change with no record, so this file is created
+# in the same step as the change itself.
+---
+version: '1.0'
+type: openspec-change
+slug: supported-update-channels
+date: '2026-12-06'
+title: Supported Android and Fedora update channels
+status: accepted
+change_type: active
+speckit_imported: false
+adr_refs:
+- sequence: '20261206'
+  slug: supported-update-channels
+  title: Android updates come from GitHub Releases, Fedora updates from a signed DNF repository
+  status: accepted
+  notes: GitHub Releases plus Obtainium for Android; signed DNF repository on GitHub Pages for Fedora; COPR rejected on Fedora license policy.
+tags:
+- release
+- android
+- desktop
+- packaging
+- security
+documents:
+  proposal: openspec/changes/supported-update-channels/proposal.md
+  design: openspec/changes/supported-update-channels/design.md
+  adr: docs/decisions/2026-12-06-supported-update-channels.md
+  tasks: openspec/changes/supported-update-channels/tasks.md
+specs_dir: openspec/changes/supported-update-channels/specs
+is_stub: false
+openspec_path: openspec/changes/supported-update-channels

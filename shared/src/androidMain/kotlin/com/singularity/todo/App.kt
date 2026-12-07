@@ -40,7 +40,7 @@ import com.singularity.todo.feature.nav.rememberNav3State
 import com.singularity.todo.feature.whatsnew.presentation.screen.WhatsNewScreen
 import org.koin.compose.koinInject
 
-private const val PLAY_STORE_URI = "market://details?id=com.singularity.todo"
+private const val UPDATE_URL = "https://github.com/gazon1/sing/releases"
 
 /**
  * Android actual implementation of [App].
@@ -62,13 +62,12 @@ actual fun App(deepLinkTarget: DeepLinkTarget?) {
 
     // Capture context and build intent at composition time — LocalContext.current is @Composable.
     val context = LocalContext.current
-    val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(PLAY_STORE_URI))
+    val updateIntent = Intent(Intent.ACTION_VIEW, Uri.parse(UPDATE_URL))
 
     AppVersionGateScreen(
-        playStoreUrl = PLAY_STORE_URI,
-        onOpenStore = {
+        onOpenUpdatePage = {
             @Suppress("BatteryLife")
-            context.startActivity(storeIntent)
+            context.startActivity(updateIntent)
         },
         modifier =
             Modifier

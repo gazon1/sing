@@ -111,7 +111,7 @@ private class HangingRemoteConfigPort(
     override fun observe(): StateFlow<RemoteConfigSnapshot> = observed
 }
 
-private const val PLAY_STORE_URL = "market://details?id=com.singularity.todo"
+private const val UPDATE_URL = "https://github.com/gazon1/sing/releases"
 
 private val CURRENT = AppVersion("1.2.0", code = 12)
 
@@ -148,7 +148,7 @@ private fun TestScope.newVm(
         AppVersionGateViewModel(
             remoteConfigPort = port,
             appVersion = current,
-            playStoreUrl = PLAY_STORE_URL,
+            updateUrl = UPDATE_URL,
             scope = scope,
             // A no-op reporter is the default precisely so that a VM built in a test is silent.
             // These assertions are about what reached the reporting layer, so they must opt in
@@ -184,7 +184,7 @@ class AppVersionGateViewModelTest {
             val blocked = assertIs<AppVersionGateState.Blocked>(vm.stateFlow.value)
             assertEquals(AppVersion("2.0.0", code = 20), blocked.minSupportedVersion)
             assertEquals(CURRENT, blocked.currentVersion)
-            assertEquals(PLAY_STORE_URL, blocked.updateUrl, "the block screen must offer the store URL")
+            assertEquals(UPDATE_URL, blocked.updateUrl, "the block screen must offer the update URL")
             scope.close()
         }
 
@@ -429,7 +429,7 @@ class AppVersionGateViewModelTest {
                 AppVersionGateViewModel(
                     remoteConfigPort = HangingRemoteConfigPort(),
                     appVersion = CURRENT,
-                    playStoreUrl = PLAY_STORE_URL,
+                    updateUrl = UPDATE_URL,
                     scope = scope,
                 )
             advanceUntilIdle()

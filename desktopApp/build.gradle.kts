@@ -221,7 +221,23 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Msi)
             packageName = "singularity-todo"
-            packageVersion = (project.findProperty("packageVersion") as String?) ?: "0.1.0"
+
+            // `packageVersion` is the shared, MSI-safe string: MSI accepts only
+            // X.Y.Z, so a prerelease tag loses its suffix here.
+            val sharedPackageVersion =
+                (project.findProperty("packageVersion") as String?) ?: "0.1.0"
+            packageVersion = sharedPackageVersion
+
+            // Linux has its own per-format version property in Compose 1.12.2.
+            // Both formats must receive `0.2.2~rc.1`: RPM orders `0.2.2rc.1`
+            // ABOVE `0.2.2`, which blocked an RC-to-final upgrade; `~` sorts a
+            // prerelease below its final release in both RPM and Debian.
+            val linuxVersion =
+                (project.findProperty("linuxPackageVersion") as String?) ?: sharedPackageVersion
+            linux {
+                debPackageVersion = linuxVersion
+                rpmPackageVersion = linuxVersion
+            }
 
             modules("jdk.unsupported")
             includeAllModules = false
@@ -446,7 +462,7 @@ tasks.withType<Test>().configureEach {
 
     // The test JVM is headless BY CONSTRUCTION, not by accident of the host.
     //
-    // AppVersionGateScreenTest calls openStoreOnDesktop(), which reaches
+    // AppVersionGateScreenTest calls openUpdatePageOnDesktop(), which reaches
     // Desktop.getDesktop().browse(...). On a host where a display is reachable
     // (DISPLAY=:0 here) that launches a REAL browser: Firefox starts, crashes
     // with a minidump, and the Gradle test worker hangs forever — two full

@@ -125,7 +125,7 @@ Silent drop + warn log (not crash, not silent accept) for old protocol versions 
 
 ## Errata
 
-### `catch (e: Throwable)` not `catch (e: Exception)` in Desktop `onOpenStore` (#201)
+### `catch (e: Throwable)` not `catch (e: Exception)` in the Desktop update callback (#201)
 
 The Min-version gate section describes "Open the Play Store (Android) or releases page (desktop)."
 On Desktop this calls `java.awt.Desktop.getDesktop().browse(URI(...))`. In a **headless CI
@@ -136,7 +136,7 @@ environment** — no display, no X11/Wayland session — `Desktop.getDesktop()` 
 used `catch (e: Exception)` which does not catch `Error` subclasses, so the exception
 propagated and crashed the process in headless CI.
 
-The fix is `catch (e: Throwable)` in `openStoreOnDesktop()` (`App.kt:openStoreOnDesktop`).
+The fix is `catch (e: Throwable)` in `openUpdatePageOnDesktop()` (`App.kt:openUpdatePageOnDesktop`).
 The same pattern was applied to `DesktopShellNav3.openGitHub()`.
 
 When writing similar platform-browse code in future: catch `Throwable`, not `Exception`.

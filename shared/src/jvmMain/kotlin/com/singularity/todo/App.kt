@@ -34,7 +34,7 @@ import java.awt.Desktop
 import java.net.URI
 import kotlin.time.Clock
 
-private const val RELEASES_URL = "https://github.com/singularity-todo/singularity/releases"
+private const val RELEASES_URL = "https://github.com/gazon1/sing/releases"
 
 /**
  * Opens the releases page in the system browser, or silently ignores any error
@@ -43,7 +43,7 @@ private const val RELEASES_URL = "https://github.com/singularity-todo/singularit
  * Exposed as a public function so the headless-CI path can be exercised by
  * [com.singularity.todo.feature.gate.AppVersionGateScreenTest][AppVersionGateScreenTest].
  */
-public fun openStoreOnDesktop() {
+public fun openUpdatePageOnDesktop() {
     try {
         Desktop.getDesktop().browse(URI(RELEASES_URL))
     } catch (_: Throwable) {
@@ -69,8 +69,7 @@ actual fun App(deepLinkTarget: DeepLinkTarget?) {
     val fontSizeScale by appearance.fontSizeScale.collectAsState(initial = 1f)
 
     AppVersionGateScreen(
-        playStoreUrl = RELEASES_URL,
-        onOpenStore = { openStoreOnDesktop() },
+        onOpenUpdatePage = { openUpdatePageOnDesktop() },
         modifier = Modifier,
         content = {
             AppContent(

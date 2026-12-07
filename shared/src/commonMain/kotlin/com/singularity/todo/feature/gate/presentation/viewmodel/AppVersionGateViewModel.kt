@@ -34,13 +34,13 @@ sealed interface AppVersionGateIntent : MviIntent {
  * against the current [appVersion]. If the version is below minimum, emits [AppVersionGateState.Blocked].
  * Otherwise emits [AppVersionGateState.Allowed].
  *
- * The Play Store / releases URL is passed at construction time because it differs
- * between Android (`market://details?id=…`) and Desktop (GitHub releases page).
+ * The update URL is passed at construction time because it differs between the
+ * Android sideload page and the Desktop releases page.
  *
  * @param remoteConfigPort The remote config repository.
  * @param appVersion The current app version (injected from platform-specific [appVersion]).
- * @param playStoreUrl Platform-specific URL to open for update (Play Store on Android,
- *   releases page on Desktop). Used in the [AppVersionGateState.Blocked] state.
+ * @param updateUrl Platform-specific URL to open for update (the GitHub releases
+ *   page on both platforms today). Used in the [AppVersionGateState.Blocked] state.
  * @param readTimeoutMs Upper bound on one remote-config read, in milliseconds. The gate is a
  *   full-screen splash in front of the whole app, so a read that never comes back cannot be
  *   waited for indefinitely; see [check]. Defaults to [RemoteConfigPort.READ_TIMEOUT_MS] —
@@ -50,7 +50,7 @@ sealed interface AppVersionGateIntent : MviIntent {
 class AppVersionGateViewModel(
     private val remoteConfigPort: RemoteConfigPort,
     private val appVersion: AppVersion,
-    private val playStoreUrl: String,
+    private val updateUrl: String,
     private val readTimeoutMs: Long = RemoteConfigPort.READ_TIMEOUT_MS,
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     private val scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
@@ -196,7 +196,7 @@ class AppVersionGateViewModel(
                 AppVersionGateState.Blocked(
                     minSupportedVersion = min,
                     currentVersion = appVersion,
-                    updateUrl = playStoreUrl,
+                    updateUrl = updateUrl,
                 )
             } else {
                 AppVersionGateState.Allowed(snapshot)

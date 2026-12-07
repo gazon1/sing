@@ -10,21 +10,21 @@ import org.koin.dsl.module
 /**
  * DI module for [AppVersionGateViewModel].
  *
- * Each platform provides its own [playStoreUrl] when calling [gateModule]:
- * - Android: `market://details?id=com.singularity.todo`
- * - Desktop: `https://github.com/singularity-todo/singularity/releases`
+ * Each platform provides its own [updateUrl] when calling [gateModule]:
+ * - Android: `https://github.com/gazon1/sing/releases`
+ * - Desktop: `https://github.com/gazon1/sing/releases`
  *
  * Screen composables use [org.koin.compose.viewmodel.koinViewModel] without parameters
  * (Koin resolves all three constructor arguments via `get()`).
  * The [scope][AppVersionGateViewModel] defaults to [AutoCloseableCoroutineScope].
  */
-fun gateModule(playStoreUrl: String): Module =
+fun gateModule(updateUrl: String): Module =
     module {
         viewModel {
             AppVersionGateViewModel(
                 remoteConfigPort = get<RemoteConfigPort>(),
                 appVersion = appVersion(),
-                playStoreUrl = playStoreUrl,
+                updateUrl = updateUrl,
                 crashReporter = get(),
             )
         }
