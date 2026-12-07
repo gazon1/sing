@@ -1,7 +1,0 @@
-[singularity-todo]
-name=Singularity Todo
-baseurl=https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm-staging/47943579409/rpm/x86_64/
-enabled=1
-gpgcheck=1
-repo_gpgcheck=1
-gpgkey=https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm-staging/47943579409/rpm/RPM-GPG-KEY-singularity
