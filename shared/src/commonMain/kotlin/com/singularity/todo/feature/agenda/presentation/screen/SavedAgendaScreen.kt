@@ -89,22 +89,15 @@ private fun SavedAgendaScreenBody(
 ) {
     if (state is SavedAgendaViewState.Results) {
         val results = state as SavedAgendaViewState.Results
-        BackTopAppBar(
-            title = results.viewName,
+        // The agenda's own bar is the results screen's bar. Drawing a second
+        // BackTopAppBar above it produced two title bars, and the inner bar's
+        // "no leading control" publication suppressed the outer back arrow.
+        AgendaScreen(
+            definition = results.definition,
             onBack = { navigator.back() },
-            modifier = modifier,
-            // The shell's bar is the only bar on Android, and the shell cannot
-            // leave the agenda's own stack: the results screen lives inside the
-            // agenda graph, whose route the shell does not see. The screen knows
-            // how to leave it, so the screen hands its title and its back arrow
-            // to the shell.
             overrideShell = true,
-        ) { paddingValues ->
-            AgendaScreen(
-                definition = results.definition,
-                modifier = Modifier.padding(paddingValues),
-            )
-        }
+            modifier = modifier,
+        )
         return
     }
 

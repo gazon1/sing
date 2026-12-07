@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.flows.agenda
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.singularity.todo.core.ids.UserId
@@ -15,6 +14,8 @@ import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
+import com.singularity.todo.test.helpers.clickScreenBack
+import com.singularity.todo.test.helpers.clickTag
 import com.singularity.todo.test.helpers.clickText
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.tapTab
@@ -83,11 +84,11 @@ class SavedAgendaEditFlowTest {
             createView(koin, "My View")
 
             tapTab("Inbox")
-            awaitTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON).performClick()
+            clickTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON)
             assertTagDisplayed(TestTags.savedAgendaCard("my_view"))
 
             // Tapping the card opens Results — no name input should be visible
-            awaitTag(TestTags.savedAgendaCard("my_view")).performClick()
+            clickTag(TestTags.savedAgendaCard("my_view"))
             awaitTagGone(TestTags.SAVED_AGENDA_NAME_INPUT)
             // Results shows the agenda section for the view
             assertTagDisplayed(TestTags.agendaSection("No Date"))
@@ -100,15 +101,15 @@ class SavedAgendaEditFlowTest {
             createView(koin, "Back Test View")
 
             tapTab("Inbox")
-            awaitTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON).performClick()
+            clickTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON)
             assertTagDisplayed(TestTags.savedAgendaCard("back_test_view"))
 
             // Navigate to Results
-            awaitTag(TestTags.savedAgendaCard("back_test_view")).performClick()
+            clickTag(TestTags.savedAgendaCard("back_test_view"))
             assertTagDisplayed(TestTags.agendaSection("No Date"))
 
             // Go back — should return to list with card
-            awaitTag(TestTags.TOP_BAR_BACK_BUTTON).performClick()
+            clickScreenBack()
             assertTagDisplayed(TestTags.savedAgendaCard("back_test_view"))
         }
 
@@ -118,7 +119,7 @@ class SavedAgendaEditFlowTest {
             createView(koin, "Editable View")
 
             tapTab("Inbox")
-            awaitTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON).performClick()
+            clickTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON)
             assertTagDisplayed(TestTags.savedAgendaCard("editable_view"))
 
             // Open overflow menu (⋮) on the card. The menu items are selected by
@@ -128,7 +129,7 @@ class SavedAgendaEditFlowTest {
             clickText("⋮")
             awaitTag(TestTags.SAVED_AGENDA_MENU_EDIT)
             awaitTag(TestTags.SAVED_AGENDA_MENU_DELETE)
-            awaitTag(TestTags.SAVED_AGENDA_MENU_EDIT).performClick()
+            clickTag(TestTags.SAVED_AGENDA_MENU_EDIT)
 
             // Edit mode: name input is shown pre-filled
             assertTagDisplayed(TestTags.SAVED_AGENDA_NAME_INPUT)
@@ -141,12 +142,12 @@ class SavedAgendaEditFlowTest {
             createView(koin, "Old Name")
 
             tapTab("Inbox")
-            awaitTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON).performClick()
+            clickTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON)
             assertTagDisplayed(TestTags.savedAgendaCard("old_name"))
 
             // Open menu → Edit
             clickText("⋮")
-            awaitTag(TestTags.SAVED_AGENDA_MENU_EDIT).performClick()
+            clickTag(TestTags.SAVED_AGENDA_MENU_EDIT)
 
             awaitTag(TestTags.SAVED_AGENDA_NAME_INPUT).performTextClearance()
             awaitTag(TestTags.SAVED_AGENDA_NAME_INPUT).performTextInput("New Name")
@@ -160,7 +161,7 @@ class SavedAgendaEditFlowTest {
             // unrelated await. `assertIsDisplayed` before the click is what pins it.
             assertTagDisplayed(TestTags.SAVED_AGENDA_SAVE_BUTTON)
 
-            awaitTag(TestTags.SAVED_AGENDA_SAVE_BUTTON).performClick()
+            clickTag(TestTags.SAVED_AGENDA_SAVE_BUTTON)
 
             // Save navigates back to list
             awaitTagGone(TestTags.SAVED_AGENDA_NAME_INPUT)
@@ -178,12 +179,12 @@ class SavedAgendaEditFlowTest {
             createView(koin, "To Delete")
 
             tapTab("Inbox")
-            awaitTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON).performClick()
+            clickTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON)
             assertTagDisplayed(TestTags.savedAgendaCard("to_delete"))
 
             // Open menu → Edit
             clickText("⋮")
-            awaitTag(TestTags.SAVED_AGENDA_MENU_EDIT).performClick()
+            clickTag(TestTags.SAVED_AGENDA_MENU_EDIT)
 
             assertTagDisplayed(TestTags.SAVED_AGENDA_NAME_INPUT)
 
@@ -192,11 +193,11 @@ class SavedAgendaEditFlowTest {
             // the last item of the scrolling column.
             // Delete button exists in edit mode
             assertTagDisplayed(TestTags.SAVED_AGENDA_DELETE_BUTTON)
-            awaitTag(TestTags.SAVED_AGENDA_DELETE_BUTTON).performClick()
+            clickTag(TestTags.SAVED_AGENDA_DELETE_BUTTON)
 
             // ConfirmActionDialog confirm button (tagged dialog_confirm, label "Delete")
             assertTagDisplayed(TestTags.Dialog.CONFIRM)
-            awaitTag(TestTags.Dialog.CONFIRM).performClick()
+            clickTag(TestTags.Dialog.CONFIRM)
 
             // Should navigate back to list and show empty state
             awaitTagGone(TestTags.SAVED_AGENDA_NAME_INPUT)

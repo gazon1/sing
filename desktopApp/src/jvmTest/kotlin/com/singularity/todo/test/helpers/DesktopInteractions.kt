@@ -8,7 +8,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -23,11 +23,14 @@ import androidx.compose.ui.test.swipeUp
 import com.singularity.todo.core.ui.TestTags
 
 /**
- * Clicks a node with contentDescription [desc]. Waits for it to appear first.
+ * Clicks a node with contentDescription [desc]. Waits for it to be displayed first.
  */
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickContentDescription(desc: String) {
-    awaitContentDescription(desc).performClick()
+    awaitDisplayedNode(
+        matcher = hasContentDescription(desc),
+        description = "node with contentDescription '$desc' is on screen",
+    ).performClick()
 }
 
 /**
@@ -48,24 +51,43 @@ fun DesktopComposeUiTest.clickContentDescription(desc: String) {
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickScreenBack() {
     val screenBack =
-        onAllNodes(
-            hasContentDescription(DesktopShell.BACK) and
-                hasTestTag(TestTags.SHELL_BACK_BUTTON).not(),
-        )
-    if (screenBack.fetchSemanticsNodes().isEmpty()) {
-        // No screen drew an arrow of its own — the shell's is the only way back.
-        awaitTag(TestTags.SHELL_BACK_BUTTON).performClick()
+        hasContentDescription(DesktopShell.BACK) and
+            hasTestTag(TestTags.SHELL_BACK_BUTTON).not()
+    val shellBack = hasTestTag(TestTags.SHELL_BACK_BUTTON)
+    var screenIndex = -1
+    var shellIndex = -1
+    waitUntil(
+        conditionDescription = "a back control is displayed",
+        timeoutMillis = TIMEOUT_MS,
+    ) {
+        screenIndex =
+            onAllNodes(screenBack)
+                .fetchSemanticsNodes()
+                .indexOfFirst { it.isDisplayedInItsRoot() }
+        if (screenIndex >= 0) return@waitUntil true
+        shellIndex =
+            onAllNodes(shellBack)
+                .fetchSemanticsNodes()
+                .indexOfFirst { it.isDisplayedInItsRoot() }
+        shellIndex >= 0
+    }
+    if (screenIndex >= 0) {
+        onAllNodes(screenBack)[screenIndex].performClick()
     } else {
-        screenBack.onFirst().performClick()
+        onAllNodes(shellBack)[shellIndex].performClick()
     }
 }
 
 /**
- * Clicks a node with text [text]. Waits for it to appear first.
+ * Clicks a node with text [text]. Waits for it to be displayed first.
  */
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickText(text: String) {
-    awaitText(text).performClick()
+    awaitDisplayedNode(
+        matcher = hasText(text),
+        description = "node with text '$text' is on screen",
+        useUnmergedTree = true,
+    ).performClick()
 }
 
 /**
@@ -78,12 +100,12 @@ fun DesktopComposeUiTest.clickCheckbox(testTag: String) {
 }
 
 /**
- * Waits for a node with [tag] and clicks it — the click-and-wait counterpart
- * of [awaitTag] for interactions.
+ * Waits for a node with [tag] to be displayed and clicks it — the click-and-wait
+ * counterpart of [awaitTag] for interactions.
  */
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickTag(tag: String) {
-    awaitTag(tag).performClick()
+    awaitAnyDisplayed(tag).performClick()
 }
 
 /**
@@ -109,8 +131,7 @@ fun DesktopComposeUiTest.clickTag(tag: String) {
  */
 @OptIn(ExperimentalTestApi::class)
 suspend fun DesktopComposeUiTest.longClickTag(tag: String) {
-    awaitAnyDisplayed(tag)
-    onAllNodes(hasTestTag(tag), useUnmergedTree = true).onFirst().performSemanticsAction(SemanticsActions.OnLongClick)
+    awaitAnyDisplayed(tag).performSemanticsAction(SemanticsActions.OnLongClick)
 }
 
 /**
@@ -185,7 +206,8 @@ fun DesktopComposeUiTest.submitTag(tag: String) {
  */
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickTagScrolled(tag: String) {
-    awaitTag(tag).performScrollTo().performClick()
+    awaitTag(tag).performScrollTo()
+    clickTag(tag)
 }
 
 /**
@@ -235,8 +257,11 @@ fun DesktopComposeUiTest.revealMoreParameter(name: String) {
  */
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickTagFirst(tag: String) {
-    awaitAnyDisplayed(tag)
-    onAllNodes(hasTestTag(tag), useUnmergedTree = true).onFirst().performClick()
+    awaitDisplayedNode(
+        matcher = hasTestTag(tag),
+        description = "some node with testTag '$tag' is on screen",
+        useUnmergedTree = true,
+    ).performClick()
 }
 
 /**
@@ -271,7 +296,8 @@ fun DesktopComposeUiTest.scrollToTag(tag: String) {
  */
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickContentDescriptionScrolled(desc: String) {
-    awaitContentDescription(desc).performScrollTo().performClick()
+    awaitContentDescription(desc).performScrollTo()
+    clickContentDescription(desc)
 }
 
 /**

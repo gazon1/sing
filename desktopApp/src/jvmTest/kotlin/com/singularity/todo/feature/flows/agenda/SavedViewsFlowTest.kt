@@ -15,6 +15,7 @@ import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
+import com.singularity.todo.test.helpers.clickScreenBack
 import com.singularity.todo.test.helpers.clickTag
 import com.singularity.todo.test.helpers.clickText
 import com.singularity.todo.test.helpers.countNodes
@@ -114,7 +115,7 @@ class SavedViewsFlowTest {
             createView(koin, "Gamma View")
 
             tapTab("Inbox")
-            awaitTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON).performClick()
+            clickTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON)
             assertTagDisplayed(TestTags.savedAgendaCard("alpha_view"))
             assertTagDisplayed(TestTags.savedAgendaCard("beta_view"))
             assertTagDisplayed(TestTags.savedAgendaCard("gamma_view"))
@@ -172,12 +173,12 @@ class SavedViewsFlowTest {
             assertTagDisplayed(TestTags.savedAgendaCard("navigation_test"))
 
             // Tap card → Results ("No Date" section holds the undated task)
-            awaitTag(TestTags.savedAgendaCard("navigation_test")).performClick()
+            clickTag(TestTags.savedAgendaCard("navigation_test"))
             assertTagDisplayed(TestTags.agendaSection("No Date"))
             assertTagDisplayed(TestTags.taskItem("Navigation task"))
 
             // Back → list with card
-            awaitTag(TestTags.TOP_BAR_BACK_BUTTON).performClick()
+            clickScreenBack()
             assertTagDisplayed(TestTags.savedAgendaCard("navigation_test"))
         }
 

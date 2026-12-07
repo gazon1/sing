@@ -49,7 +49,7 @@ internal const val TIMEOUT_MS = 5_000L
  * `awaitTag` + `scrollToTag` flows, which is why the presence wait and the
  * display wait stay separate helpers rather than one strengthened wait.
  */
-private fun SemanticsNode.isDisplayedInItsRoot(): Boolean {
+internal fun SemanticsNode.isDisplayedInItsRoot(): Boolean {
     val bounds = boundsInRoot
     if (bounds.width <= 0f || bounds.height <= 0f) return false
     var root = this
@@ -62,6 +62,32 @@ private fun SemanticsNode.isDisplayedInItsRoot(): Boolean {
 }
 
 /**
+ * Waits until some node matching [matcher] is displayed ([isDisplayedInItsRoot]),
+ * then returns that exact node. The index is chosen under the same wait, so a
+ * duplicate that is composed off screen cannot win the click.
+ */
+@OptIn(ExperimentalTestApi::class)
+internal fun DesktopComposeUiTest.awaitDisplayedNode(
+    matcher: SemanticsMatcher,
+    description: String,
+    useUnmergedTree: Boolean = false,
+    timeoutMs: Long = TIMEOUT_MS,
+): SemanticsNodeInteraction {
+    var displayedIndex = -1
+    waitUntil(
+        conditionDescription = description,
+        timeoutMillis = timeoutMs,
+    ) {
+        displayedIndex =
+            onAllNodes(matcher, useUnmergedTree = useUnmergedTree)
+                .fetchSemanticsNodes()
+                .indexOfFirst { it.isDisplayedInItsRoot() }
+        displayedIndex >= 0
+    }
+    return onAllNodes(matcher, useUnmergedTree = useUnmergedTree)[displayedIndex]
+}
+
+/**
  * Waits until some node matching [matcher] is displayed ([isDisplayedInItsRoot]).
  * The counterpart of [awaitTag] for assertions that need the node on screen, not
  * merely composed.
@@ -71,12 +97,7 @@ private fun DesktopComposeUiTest.awaitDisplayed(
     matcher: SemanticsMatcher,
     description: String,
     timeoutMs: Long = TIMEOUT_MS,
-) = waitUntil(
-    conditionDescription = description,
-    timeoutMillis = timeoutMs,
-) {
-    onAllNodes(matcher).fetchSemanticsNodes().any { it.isDisplayedInItsRoot() }
-}
+) = awaitDisplayedNode(matcher, description, timeoutMs = timeoutMs).fetchSemanticsNode()
 
 /**
  * Waits until a node with [tag] exists, then returns a handle to it.
@@ -152,9 +173,9 @@ fun DesktopComposeUiTest.awaitTag(tag: String): SemanticsNodeInteraction =
  * indexed pick.
  */
 @OptIn(ExperimentalTestApi::class)
-fun DesktopComposeUiTest.awaitAnyDisplayed(tag: String) =
+fun DesktopComposeUiTest.awaitAnyDisplayed(tag: String): SemanticsNodeInteraction =
     step("awaitAnyDisplayed", tag) {
-        awaitDisplayed(
+        awaitDisplayedNode(
             matcher = hasTestTag(tag),
             description = "some node with testTag '$tag' is on screen",
         )

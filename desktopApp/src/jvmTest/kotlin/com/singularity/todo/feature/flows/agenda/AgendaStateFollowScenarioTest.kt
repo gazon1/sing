@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.flows.agenda
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.performClick
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.flows.agenda.AgendaStateScenarioSupport.CLOCK
 import com.singularity.todo.feature.flows.agenda.AgendaStateScenarioSupport.VIEW_NAME
@@ -13,6 +12,8 @@ import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTagNotExists
 import com.singularity.todo.test.helpers.awaitTag
+import com.singularity.todo.test.helpers.clickScreenBack
+import com.singularity.todo.test.helpers.clickTag
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.tapTab
 import org.junit.jupiter.api.DisplayName
@@ -45,11 +46,11 @@ class AgendaStateFollowScenarioTest {
 
             // Leave the results screen, move the task through its own write
             // path, then open the same card again — the view is not edited.
-            awaitTag(TestTags.TOP_BAR_BACK_BUTTON).performClick()
+            clickScreenBack()
             awaitTag(TestTags.savedAgendaCard(VIEW_NAME))
             moveToInProgress(koin, "Idle task")
 
-            awaitTag(TestTags.savedAgendaCard(VIEW_NAME)).performClick()
+            clickTag(TestTags.savedAgendaCard(VIEW_NAME))
             assertTagDisplayed(TestTags.agendaSection("In progress"))
             assertTagDisplayed(TestTags.taskItem("Idle task"))
             assertTagNotExists(TestTags.taskItem("Other task"))

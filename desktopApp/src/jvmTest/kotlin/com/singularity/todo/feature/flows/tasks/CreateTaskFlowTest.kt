@@ -309,7 +309,7 @@ class CreateTaskFlowTest {
      */
     @Test
     fun a_task_created_with_high_priority_and_today_due_date_appears_in_today_with_its_priority() =
-        runDesktopAppTest(clock = CLOCK, checkA11y = true) {
+        runDesktopAppTest(clock = CLOCK, checkA11y = true, height = 1600) {
             tapTab("Inbox")
             clickContentDescription(DesktopShell.FAB_ADD_TASK)
             typeIntoTag(TestTags.TASK_EDITOR_TITLE_INPUT, "Plan release")

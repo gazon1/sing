@@ -18,7 +18,6 @@ import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.clickScreenBack
-import com.singularity.todo.test.helpers.clickTag
 import com.singularity.todo.test.helpers.openAllProjects
 import com.singularity.todo.test.helpers.openDrawer
 import com.singularity.todo.test.helpers.runDesktopAppTest
@@ -111,14 +110,12 @@ class NavigationFlowTest {
         }
 
     /**
-     * #2527 — every menu destination can be left again through the shell's own arrow.
+     * #2527 — every menu destination can be left again through its back control.
      *
-     * The drawer is the only way into these destinations on desktop, and a menu
-     * destination draws its own screen bar with no navigation icon of its own — the AI
-     * chat's is titled "AI Assistant" and carries none. So the shell's arrow
-     * (`TestTags.SHELL_BACK_BUTTON`) is the only control a flow can leave one by, and it
-     * has to be there on **all** of them, not just the one a single destination test
-     * happens to cover.
+     * Some destinations draw their own arrow; the rest let the shell draw one. The
+     * harness picks whichever control is displayed, so this test checks the user-facing
+     * contract — a menu destination can be left — without pinning which layer owns the
+     * arrow for every destination.
      *
      * The list comes from [DestinationKind.menuEntries] and not from
      * `DesktopShell.MENU_ENTRIES`: the helper is a hand-written copy of the drawer's
@@ -127,7 +124,7 @@ class NavigationFlowTest {
      * destinations — exactly the gap this test exists to close — so it reads the list
      * the drawer itself draws.
      *
-     * Arrival is asserted by the shell's own selection, not by the arrow alone: an arrow
+     * Arrival is asserted by the shell's own selection, not by the back control alone: it
      * only says the navigation state permits a pop, and would still appear on a
      * destination that pushed its route and rendered nothing.
      */
@@ -140,12 +137,8 @@ class NavigationFlowTest {
 
                 assertCurrentTab(label)
 
-                // The arrow exists on the destination. `awaitTag` because the top bar
-                // and the destination's own content are composed in the same frame and
-                // the order between them is not guaranteed.
-                awaitTag(TestTags.SHELL_BACK_BUTTON)
-
-                clickTag(TestTags.SHELL_BACK_BUTTON)
+                // Waits for whichever back control the destination draws, and clicks it.
+                clickScreenBack()
 
                 // Back on the tab the flow came from — the FAB only exists there.
                 assertContentDescriptionDisplayed(DesktopShell.FAB_ADD_TASK)
@@ -174,7 +167,7 @@ class NavigationFlowTest {
             tapTab("Statistics")
             assertCurrentTab("Statistics")
 
-            clickTag(TestTags.SHELL_BACK_BUTTON)
+            clickScreenBack()
 
             // Inbox, not Today: the flow came from Inbox, and Today is where a
             // hardcoded back would land.

@@ -2,7 +2,6 @@ package com.singularity.todo.feature.flows.agenda
 
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.performClick
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
@@ -16,7 +15,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.testTask
-import com.singularity.todo.test.helpers.awaitTag
+import com.singularity.todo.test.helpers.clickTag
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
@@ -96,7 +95,7 @@ internal object AgendaStateScenarioSupport {
         ui: DesktopComposeUiTest,
         name: String,
     ) {
-        ui.awaitTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON).performClick()
-        ui.awaitTag(TestTags.savedAgendaCard(name)).performClick()
+        ui.clickTag(TestTags.AGENDA_SAVED_VIEWS_BUTTON)
+        ui.clickTag(TestTags.savedAgendaCard(name))
     }
 }
