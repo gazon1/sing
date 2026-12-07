@@ -220,6 +220,10 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(["meta", "publish"], cleanup_job["needs"])
         self.assertEqual("pages-publish", cleanup_job["concurrency"]["group"])
         self.assertEqual("max", cleanup_job["concurrency"]["queue"])
+        checkouts = [step for step in steps(cleanup_job) if str(step.get("uses", "")).startswith("actions/checkout")]
+        self.assertEqual(2, len(checkouts), "cleanup needs the tagged scripts and gh-pages")
+        self.assertNotIn("ref", checkouts[0].get("with", {}))
+        self.assertEqual("gh-pages", checkouts[1]["with"]["ref"])
         verify = step_named(cleanup_job, "Verify the staging URL is gone")
         self.assertIn("verify-staging-gone.sh", verify["run"])
         self.assertIn("needs.meta.outputs.version", str(verify["run"]))
