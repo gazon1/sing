@@ -988,6 +988,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The verifier is a script in the tagged revision. Checking out only
+      # `gh-pages` leaves `scripts/release/verify-staging-gone.sh` absent, and
+      # the cleanup job then fails with exit 127 instead of checking absence.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
       - uses: actions/checkout@v7
         with:
           ref: gh-pages
