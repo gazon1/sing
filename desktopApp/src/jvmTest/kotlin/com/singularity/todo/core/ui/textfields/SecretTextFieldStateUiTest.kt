@@ -16,8 +16,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
+import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -66,7 +66,7 @@ class SecretTextFieldStateUiTest {
                 }
             }
             waitForIdle()
-            onNodeWithTag(SECRET_FIELD).performTextInput(secret)
+            awaitTag(SECRET_FIELD).performTextInput(secret)
             waitForIdle()
 
             // The field holds the secret while it is open: the text is in the
@@ -108,7 +108,7 @@ class SecretTextFieldStateUiTest {
                 }
             }
             waitForIdle()
-            onNodeWithTag(SECRET_FIELD).performTextInput(secret)
+            awaitTag(SECRET_FIELD).performTextInput(secret)
             waitForIdle()
 
             val saved = registry.performSave()
@@ -128,7 +128,7 @@ class SecretTextFieldStateUiTest {
 
     /** The text the field holds, as the platform reports it to the user. */
     private fun DesktopComposeUiTest.editableTextOf(tag: String): String =
-        onNodeWithTag(tag)
+        awaitTag(tag)
             .fetchSemanticsNode()
             .config
             .getOrNull(SemanticsProperties.EditableText)
