@@ -61,7 +61,7 @@ place where bindings live, and document the per-domain layout as the actual conv
   isolation). Profile bindings are the documented exception — inlined at root scope.
 - **Modules that need a runtime argument are registered by the app entry point, not by
   `domainModule()`.** `gateModule(updateUrl)` is the example: each platform passes its
-  own store URL (`PLAY_STORE_URI` in `androidApp/SingularityApp.kt`, `RELEASES_URL` in
+  own update URL (`UPDATE_URL` in `androidApp/SingularityApp.kt`, `RELEASES_URL` in
   `desktopApp/main.kt`). Do not add such modules to `domainModule()`.
 
 ## Rationale

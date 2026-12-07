@@ -84,11 +84,7 @@ class AppUpdateGate(
         return selected.store.offerUpdate(activity)
     }
 
-    private data class SelectedStore(
-        val store: UpdateStorePort,
-        val isPlayStore: Boolean,
-        val isAvailable: Boolean,
-    )
+    private data class SelectedStore(val store: UpdateStorePort, val isPlayStore: Boolean, val isAvailable: Boolean)
 
     private fun selectStore(
         snapshot: RemoteConfigSnapshot,
@@ -106,9 +102,15 @@ class AppUpdateGate(
                     defaultDirectUrl = RELEASES_URL,
                 )
         ) {
-            UpdateTarget.GooglePlay -> SelectedStore(googlePlayStore, true, googlePlayAvailable)
-            UpdateTarget.RuStore -> SelectedStore(ruStore, false, false)
-            is UpdateTarget.DirectUrl ->
+            UpdateTarget.GooglePlay -> {
+                SelectedStore(googlePlayStore, true, googlePlayAvailable)
+            }
+
+            UpdateTarget.RuStore -> {
+                SelectedStore(ruStore, false, false)
+            }
+
+            is UpdateTarget.DirectUrl -> {
                 if (target.url == sideloadUpdateUrl && target.url == RELEASES_URL) {
                     SelectedStore(directUrlStore, false, false)
                 } else {
@@ -118,6 +120,7 @@ class AppUpdateGate(
                         isAvailable = false,
                     )
                 }
+            }
         }
     }
 }

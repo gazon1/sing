@@ -43,6 +43,19 @@ class UpdateTargetTest {
     }
 
     @Test
+    fun `a Play listing URL never replaces the sideload fallback`() {
+        assertEquals(
+            UpdateTarget.DirectUrl(GITHUB_RELEASES),
+            resolveUpdateTarget(
+                snapshot = snapshot(url = "market://details?id=com.singularity.todo"),
+                googlePlayUpdateAvailable = false,
+                sideloadFallbackUrl = GITHUB_RELEASES,
+                defaultDirectUrl = "https://example.test/default",
+            ),
+        )
+    }
+
+    @Test
     fun `a Play-distributed build with no sideload URL keeps the Google Play gate`() {
         assertEquals(
             UpdateTarget.GooglePlay,

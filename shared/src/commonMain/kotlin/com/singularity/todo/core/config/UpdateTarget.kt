@@ -31,17 +31,29 @@ fun resolveUpdateTarget(
     defaultDirectUrl: String,
 ): UpdateTarget {
     val explicitDirectUrl = snapshot.updateStoreUrl?.takeIf { it.isNotBlank() }
-    val directUrl = explicitDirectUrl ?: sideloadFallbackUrl?.takeIf { it.isNotBlank() } ?: defaultDirectUrl
+    val sideloadUrl = sideloadFallbackUrl?.takeIf { it.isNotBlank() }
+    val directUrl = explicitDirectUrl ?: sideloadUrl ?: defaultDirectUrl
     return when (snapshot.updateStoreType) {
-        UpdateStoreType.GOOGLE_PLAY ->
-            if (googlePlayUpdateAvailable || sideloadFallbackUrl.isNullOrBlank()) {
+        UpdateStoreType.GOOGLE_PLAY -> {
+            if (googlePlayUpdateAvailable || sideloadUrl == null) {
                 UpdateTarget.GooglePlay
             } else {
-                UpdateTarget.DirectUrl(directUrl)
+                // A Play listing URL in updateStoreUrl belongs to the Play build;
+                // it must not route a sideloaded APK back to Google Play.
+                UpdateTarget.DirectUrl(sideloadUrl)
             }
+        }
 
-        UpdateStoreType.RUSTORE -> UpdateTarget.RuStore
-        UpdateStoreType.SAMSUNG -> UpdateTarget.DirectUrl(directUrl)
-        UpdateStoreType.DIRECT_URL -> UpdateTarget.DirectUrl(directUrl)
+        UpdateStoreType.RUSTORE -> {
+            UpdateTarget.RuStore
+        }
+
+        UpdateStoreType.SAMSUNG -> {
+            UpdateTarget.DirectUrl(directUrl)
+        }
+
+        UpdateStoreType.DIRECT_URL -> {
+            UpdateTarget.DirectUrl(directUrl)
+        }
     }
 }

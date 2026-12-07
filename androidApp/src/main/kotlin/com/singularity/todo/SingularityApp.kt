@@ -61,6 +61,9 @@ private fun appUpdateModule() =
                 directUrlStore = get(),
                 remoteConfigPort = get(),
                 prefs = get(),
+                // This APK is the GitHub Releases sideload channel. A Play build
+                // must pass null here to keep Play-only behavior.
+                sideloadUpdateUrl = UPDATE_URL,
             )
         }
     }

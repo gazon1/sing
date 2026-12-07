@@ -24,7 +24,8 @@ The remaining layer — Server-Driven Content (static remote content) — is def
 
 Platform-specific update callback:
 
-- Android: `market://details?id=com.singularity.todo`
+- Android sideload build: `https://github.com/gazon1/sing/releases`
+- Android Play build: `market://details?id=com.singularity.todo`
 - Desktop: `https://github.com/singularity-todo/singularity/releases`
 
 ### Layer 2: Play In-App Update (Android only)
@@ -38,6 +39,8 @@ Platform-specific update callback:
 | `≥ 4` | Flexible update offered immediately |
 
 Uses `AppUpdateManager.startUpdateFlow` with `AppUpdateType.FLEXIBLE`. No immediate/forced flow — flexible is sufficient combined with the hard gate.
+
+The GitHub Releases sideload build keeps the default `updateStoreType = GOOGLE_PLAY`, but when Play Core reports no update it falls back to GitHub Releases. A Play build passes no sideload fallback and keeps Play-only behavior.
 
 Cooldown tracking uses `SharedPreferences` (`AppUpdatePrefs`) — deliberately lightweight (2 fields, no Flow, no DataStore).
 
