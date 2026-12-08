@@ -105,10 +105,24 @@ def fetch_https(
 ) -> subprocess.CompletedProcess[str]:
     """Fetch one URL, rejecting redirects and any non-HTTPS hop.
 
-    Metadata payloads can be binary (createrepo_c writes `.zst` by default), so
-    only `repomd.xml` is captured as text; everything else is discarded.
+    Only `repomd.xml` is captured as text; everything else is discarded or
+    written to a file by [fetch_https_to_file].
     """
     return runner(_curl(url, "-" if capture else "/dev/null"))
+
+
+def fetch_https_to_file(
+    url: str,
+    destination: Path,
+    runner: Runner = run,
+) -> subprocess.CompletedProcess[str]:
+    """Fetch a binary-safe payload without decoding it as text.
+
+    Repository metadata is compressed (createrepo_c writes `.zst` by default),
+    so it cannot go through the text-mode runner's stdout. curl writes the bytes
+    to [destination], and the checksum is computed from that file.
+    """
+    return runner(_curl(url, str(destination)))
 
 
 def check_repo_file(path: Path, repo_root: str) -> None:
@@ -308,15 +322,13 @@ def main(
         for checksum_type, checksum, url in metadata_entries(
             repomd_xml, f"{repo_root}/{ARCH}/"
         ):
-            checked = fetch_https(url, runner, capture=True)
-            if checked.returncode != 0:
-                raise RuntimeError(
-                    f"HTTPS fetch failed or redirected for metadata {url}: "
-                    f"{checked.stderr.strip()}"
-                )
             with tempfile.NamedTemporaryFile() as observed:
-                observed.write(checked.stdout.encode())
-                observed.flush()
+                checked = fetch_https_to_file(url, Path(observed.name), runner)
+                if checked.returncode != 0:
+                    raise RuntimeError(
+                        f"HTTPS fetch failed or redirected for metadata {url}: "
+                        f"{checked.stderr.strip()}"
+                    )
                 actual = hashlib.new(checksum_type)
                 with open(observed.name, "rb") as stream:
                     for chunk in iter(lambda: stream.read(65536), b""):
