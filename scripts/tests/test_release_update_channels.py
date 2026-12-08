@@ -249,6 +249,14 @@ class ReleaseWorkflowTest(unittest.TestCase):
         remove = step_named(cleanup_job, "Remove any remaining staging tree for this run")
         self.assertIn("gh-pages/rpm-staging/${GITHUB_RUN_ID}", remove["run"])
 
+    def test_the_pages_budget_belongs_to_the_job_that_publishes(self):
+        """The budget that timed out is the publish job's, not another job's.
+
+        #3412 raised the android job's timeout instead; v0.2.3-rc.6 then spent
+        the publish job's 30 minutes inside the production publish.
+        """
+        self.assertGreaterEqual(self.jobs["publish"]["timeout-minutes"], 60)
+
     def test_production_failure_restores_the_saved_tree_before_the_release_is_published(self):
         publish_job = self.jobs["publish"]
         promote = step_named(publish_job, "Promote the tested repository to production")
