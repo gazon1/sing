@@ -172,6 +172,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('endswith("-linux-x64.rpm")', script)
         self.assertIn('-e REPO_ROOT="$repo_root"', script)
         self.assertIn("verify-rpm-repository.py", script)
+        self.assertIn('select(.tagName | startswith("v"))', script)
 
     def test_pages_keeps_large_rpm_off_the_tree(self):
         stage = step_named(self.jobs["publish"], "Stage the signed DNF repository")

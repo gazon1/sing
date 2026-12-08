@@ -175,6 +175,38 @@ class ExternalPackageMetadataTest(unittest.TestCase):
                     runner=runner,
                 )
 
+    def test_createrepo_scans_the_rpm_the_pages_tree_does_not_hold(self):
+        calls = []
+
+        def runner(args, cwd=None, env=None):
+            calls.append(list(args))
+            source = pathlib.Path(args[-1])
+            self.assertTrue((source / "app.rpm").is_file())
+            packages = pathlib.Path(args[args.index("--outputdir") + 1])
+            (packages / "repodata").mkdir(parents=True, exist_ok=True)
+            (packages / "repodata" / "repomd.xml").write_text(
+                '<repomd><location href="repodata/primary.xml.zst"/></repomd>\n',
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            packages = root / "site" / "rpm" / "x86_64"
+            content = root / "payload"
+            packages.mkdir(parents=True)
+            content.mkdir()
+            (content / "app.rpm").write_bytes(b"signed rpm")
+
+            rpm_repository.create_metadata(
+                packages,
+                package_base_url="https://github.example/assets/",
+                content_dir=content,
+                runner=runner,
+            )
+
+        self.assertEqual(content, pathlib.Path(calls[0][-1]))
+
 
 class SignTest(unittest.TestCase):
     def test_sign_release_signs_and_checks_the_rpm(self):

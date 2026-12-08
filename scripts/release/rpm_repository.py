@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -187,15 +188,17 @@ def create_metadata(
     packages: Path,
     *,
     package_base_url: str | None = None,
+    content_dir: Path | None = None,
     runner: Runner = run,
 ) -> None:
+    source = packages if content_dir is None else content_dir
     args = ["createrepo_c", "--database"]
     if package_base_url is not None:
         # Keep the giant RPM on GitHub Release assets, where files over 100 MB
         # are allowed. The Pages tree holds signed metadata whose `xml:base`
         # points at that asset; putting the RPM itself on Pages fails the push.
         args.extend(["--baseurl", normalize_base_url(package_base_url).rstrip("/") + "/"])
-    args.extend(["--outputdir", str(packages), str(packages)])
+    args.extend(["--outputdir", str(packages), str(source)])
     checked(args, runner=runner)
     if package_base_url is not None:
         repomd = packages / "repodata" / "repomd.xml"
@@ -334,7 +337,20 @@ def publish(
     verify_rpm(rpm, key_id, gnupg_home, runner)
     if package_base_url is None:
         shutil.copy2(rpm, paths.packages / rpm.name)
-    create_metadata(paths.packages, package_base_url=package_base_url, runner=runner)
+        create_metadata(paths.packages, runner=runner)
+    else:
+        # createrepo_c must scan the release RPM to write its metadata, but the
+        # RPM itself stays on the GitHub Release asset rather than in the Pages
+        # tree. Scan a throwaway copy and write only metadata to the site.
+        with tempfile.TemporaryDirectory() as content:
+            content_dir = Path(content)
+            shutil.copy2(rpm, content_dir / rpm.name)
+            create_metadata(
+                paths.packages,
+                package_base_url=package_base_url,
+                content_dir=content_dir,
+                runner=runner,
+            )
     sign_metadata(paths.packages, key_id, gnupg_home, runner)
     export_public_key(paths, key_id, gnupg_home, runner)
     paths.repo_file.write_text(render_repo_file(base), encoding="utf-8")
@@ -342,7 +358,7 @@ def publish(
         expected_rpms = []
     else:
         expected_rpms = [paths.packages / rpm.name]
-    return verify_repository(
+    verified = verify_repository(
         paths,
         key_id,
         gnupg_home,
@@ -351,6 +367,7 @@ def publish(
         expected_rpms=expected_rpms,
         allow_external_packages=package_base_url is not None,
     )
+    return verified if package_base_url is None else [rpm]
 
 
 def rewrite_repo_file(site: Path, base_url: str) -> None:
