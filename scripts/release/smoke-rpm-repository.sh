@@ -70,7 +70,8 @@ previous_dir="$RUNNER_TEMP/previous-rpm-$(printf '%s' "$repo_root" | sha256sum |
 mkdir -p "$previous_dir"
 
 previous_rpm=""
-previous_tag=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')
+previous_tag=$(gh release list --exclude-drafts --limit 100 --json tagName \
+  --jq '[.[] | select(.tagName | startswith("v"))][0].tagName // ""')
 if [ -n "$previous_tag" ] && [ "$previous_tag" != "${GITHUB_REF_NAME:-}" ]; then
   has_previous_rpm=$(gh release view "$previous_tag" --json assets \
     --jq '[.assets[].name | select(endswith("-linux-x64.rpm"))] | length')
