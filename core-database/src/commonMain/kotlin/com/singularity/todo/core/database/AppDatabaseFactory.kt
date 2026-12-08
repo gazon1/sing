@@ -2,6 +2,7 @@ package com.singularity.todo.core.database
 
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteDriver
 import com.singularity.todo.core.database.contract.PlatformPragmas
 import com.singularity.todo.core.database.contract.wrappingDriver
@@ -29,6 +30,64 @@ import com.singularity.todo.core.database.contract.wrappingDriver
  * connection Room opens. [wrappingDriver] ensures this by intercepting `open()`.
  */
 object AppDatabaseFactory {
+    /**
+     * The hand-written migrations, in one place.
+     *
+     * A hand-written migration is the one an `AutoMigrationSpec` cannot express: it moves
+     * data, or it rebuilds a table in a way a schema differ cannot describe. The list is
+     * here — and not written down anywhere else — because a second copy is a second answer
+     * to "which migrations exist", and the two drift: a database opened through the
+     * shorter copy is silently behind the current schema, and the failure surfaces later
+     * as a missing column.
+     *
+     * The instances are exposed, not only registered, so that a test can hold Room to the
+     * versions they claim: `Migration` states the step it covers (`startVersion` /
+     * `endVersion`), and `ManualMigrationRegistrationTest` reads those numbers off the very
+     * instances Room is given. A gate that read the versions out of the Kotlin sources
+     * instead would be a second parser of a language it does not own.
+     *
+     * The order is the order the steps were written in, not the order they run in: Room
+     * walks the chain by version, not by position. [Migration42To43] sits last because it
+     * was added after the others.
+     */
+    val manualMigrations: List<Migration> =
+        listOf(
+            Migration31To32(),
+            // Clears the queue tables, so it cannot be an AutoMigrationSpec — that
+            // can only describe a schema change. See Migration37To38.
+            Migration37To38(),
+            Migration38To39(),
+            // Rewrites the stored links so the one grammar reads them, and
+            // backfills the note-to-task relation that was never filled.
+            Migration44To45(),
+            // Adds tasks.series_id without rewriting the `tasks` table: the
+            // derived auto-migration drops the table, and the notes that point
+            // at a task lose that point. See Migration45To46.
+            Migration45To46(),
+            // Adds tasks.workflow_state for the same reason: a column on
+            // `tasks` cannot be added by the derived auto-migration without
+            // rewriting the table. See Migration46To47.
+            Migration46To47(),
+            // Tag name uniqueness: normalized column, duplicate merge,
+            // re-pointed task_tags, partial unique index. See Migration47To48.
+            Migration47To48(),
+            // Adds profile_id to sync_outbox so a queued patch keeps the profile
+            // it was edited under. See Migration48To49.
+            Migration48To49(),
+            // Adds claimed_at to sync_outbox (later superseded by claim_token). See Migration49To50.
+            Migration49To50(),
+            // Adds claim_token to sync_outbox. See Migration51To52.
+            Migration51To52(),
+            // Drops claimed_at from sync_outbox. See Migration52To53.
+            Migration52To53(),
+            // Adds tasks.sort_order without rewriting the `tasks` table: subtasks
+            // keep a stable order. See Migration54To55.
+            Migration54To55(),
+            // Creates the full-text indexes — virtual tables, which an
+            // AutoMigrationSpec cannot describe. See Migration42To43.
+            Migration42To43(),
+        )
+
     /**
      * Build the production [AppDatabase] bound to an absolute file path.
      *
@@ -97,51 +156,12 @@ object AppDatabaseFactory {
 /**
  * Registers the manual migrations for [AppDatabase] on a Room builder.
  *
- * This is the one place they are written down, because a second copy is a second answer
- * to "which migrations exist" and the two drift: a database opened through the shorter
- * copy is silently behind the current schema, and the failure surfaces later as a missing
- * column. Both entry points — [AppDatabaseFactory.build] here and
- * `buildInMemoryAppDatabase` on the JVM — register them through this function.
- *
- * The list stays a literal argument of `addMigrations` on purpose:
- * `scripts/check-room-schema-integrity.py` reads the names from inside that call to prove
- * every manual step is registered. A list that is spread into `addMigrations` is invisible
- * to it, and the gate then reports every migration as unregistered.
+ * The list itself lives in [AppDatabaseFactory.manualMigrations], because a second copy is
+ * a second answer to "which migrations exist" and the two drift: a database opened
+ * through the shorter copy is silently behind the current schema, and the failure surfaces
+ * later as a missing column. Both entry points — [AppDatabaseFactory.build] here and
+ * `buildInMemoryAppDatabase` on the JVM — register them through this function, and the
+ * test that holds the migrations to their versions reads the same list.
  */
 internal fun RoomDatabase.Builder<AppDatabase>.applyAppMigrations(): RoomDatabase.Builder<AppDatabase> =
-    addMigrations(
-        Migration31To32(),
-        // Clears the queue tables, so it cannot be an AutoMigrationSpec — that
-        // can only describe a schema change. See Migration37To38.
-        Migration37To38(),
-        Migration38To39(),
-        // Rewrites the stored links so the one grammar reads them, and
-        // backfills the note-to-task relation that was never filled.
-        Migration44To45(),
-        // Adds tasks.series_id without rewriting the `tasks` table: the
-        // derived auto-migration drops the table, and the notes that point
-        // at a task lose that point. See Migration45To46.
-        Migration45To46(),
-        // Adds tasks.workflow_state for the same reason: a column on
-        // `tasks` cannot be added by the derived auto-migration without
-        // rewriting the table. See Migration46To47.
-        Migration46To47(),
-        // Tag name uniqueness: normalized column, duplicate merge,
-        // re-pointed task_tags, partial unique index. See Migration47To48.
-        Migration47To48(),
-        // Adds profile_id to sync_outbox so a queued patch keeps the profile
-        // it was edited under. See Migration48To49.
-        Migration48To49(),
-        // Adds claimed_at to sync_outbox (later superseded by claim_token). See Migration49To50.
-        Migration49To50(),
-        // Adds claim_token to sync_outbox. See Migration51To52.
-        Migration51To52(),
-        // Drops claimed_at from sync_outbox. See Migration52To53.
-        Migration52To53(),
-        // Adds tasks.sort_order without rewriting the `tasks` table: subtasks
-        // keep a stable order. See Migration54To55.
-        Migration54To55(),
-        // Creates the full-text indexes — virtual tables, which an
-        // AutoMigrationSpec cannot describe. See Migration42To43.
-        Migration42To43(),
-    )
+    addMigrations(*AppDatabaseFactory.manualMigrations.toTypedArray())

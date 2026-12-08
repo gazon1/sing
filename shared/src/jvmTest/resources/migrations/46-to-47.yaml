@@ -1,0 +1,21 @@
+# The semantics of the v46 -> v47 upgrade, as data.
+#
+# The step adds the workflow state a task is in. Like the series column before
+# it, the column is added without rewriting the `tasks` table, and the column
+# is NOT NULL: a task that predates it has a workflow state -- the open one --
+# rather than no state at all, because a task with no state is not a state the
+# code can read.
+from: 46
+to: 47
+scenarios:
+  - name: a task that predates the column starts open
+    seed:
+      - task: t1
+        columns:
+          title: Pay the rent
+    expect:
+      - sql: "SELECT title FROM tasks WHERE id = 't1'"
+        equals: Pay the rent
+      - sql: "SELECT workflow_state FROM tasks WHERE id = 't1'"
+        equals: Open
+

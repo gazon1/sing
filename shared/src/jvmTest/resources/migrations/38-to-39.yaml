@@ -1,0 +1,33 @@
+# The semantics of the v38 -> v39 upgrade, as data.
+#
+# The step gives a profile an owner and leaves it empty. A profile created
+# before sign-in belongs to nobody yet, and "nobody" is a real state: the
+# column is nullable with no default, so an existing row reads NULL rather
+# than an owner that was guessed. Guessing would file one account's profile
+# under another -- the same silent misattribution the 37 -> 38 outbox step
+# refused -- and it would then decide which profile an owner-scoped erase
+# removes.
+#
+# So the step's promise is: the rows stay, and they carry no owner.
+from: 38
+to: 39
+scenarios:
+  - name: a profile that predates the owner column keeps its row and has no owner
+    seed:
+      - table: profiles
+        row:
+          id: pr1
+          name: Work
+          emoji: "💼"
+          color_idx: 0
+          is_default: 1
+          created_at: 1000
+          updated_at: 1000
+    expect:
+      - sql: "SELECT COUNT(*) FROM profiles WHERE id = 'pr1'"
+        equals: 1
+      - sql: "SELECT name FROM profiles WHERE id = 'pr1'"
+        equals: Work
+      - sql: "SELECT user_id FROM profiles WHERE id = 'pr1'"
+        equals: null
+

@@ -1,0 +1,30 @@
+# The semantics of the v48 -> v49 upgrade, as data.
+#
+# The step gives the outbox a `profile_id`, so a queued patch belongs to an
+# account *and* to a profile. A row that predates the column has no profile:
+# the column defaults to the empty string, and the row itself is kept -- the
+# queue is work the user still owns.
+from: 48
+to: 49
+scenarios:
+  - name: a queued patch gains an empty profile and stays queued
+    seed:
+      - table: sync_outbox
+        row:
+          patch_id: o1
+          owner_id: u1
+          entity_id: t1
+          entity_type: TASK
+          payload: '{"title":"Pay the rent"}'
+          created_at: 1000
+          attempts: 0
+          next_attempt_at: 2000
+    expect:
+      - sql: "SELECT COUNT(*) FROM sync_outbox"
+        equals: 1
+      - sql: "SELECT profile_id FROM sync_outbox WHERE patch_id = 'o1'"
+        equals: ''
+      - sql: "SELECT payload FROM sync_outbox WHERE patch_id = 'o1'"
+        equals: '{"title":"Pay the rent"}'
+      - sql: "SELECT next_attempt_at FROM sync_outbox WHERE patch_id = 'o1'"
+        equals: 2000

@@ -1,0 +1,30 @@
+# The semantics of the v52 -> v53 upgrade, as data.
+#
+# The step drops `claimed_at` -- the claim was a timestamp, and a timestamp is
+# not what says a row is taken: the token is. The column goes, and the row it
+# was on stays, with everything else it holds.
+from: 52
+to: 53
+scenarios:
+  - name: the claim timestamp is gone and the queued patch is not
+    seed:
+      - table: sync_outbox
+        row:
+          patch_id: o1
+          owner_id: u1
+          profile_id: p1
+          entity_id: t1
+          entity_type: TASK
+          payload: '{}'
+          created_at: 1000
+          attempts: 0
+          claimed_at: 1234
+    expect:
+      - sql: "SELECT COUNT(*) FROM pragma_table_info('sync_outbox') WHERE name = 'claimed_at'"
+        equals: 0
+      - sql: "SELECT COUNT(*) FROM sync_outbox"
+        equals: 1
+      - sql: "SELECT payload FROM sync_outbox WHERE patch_id = 'o1'"
+        equals: '{}'
+      - sql: "SELECT owner_id FROM sync_outbox WHERE patch_id = 'o1'"
+        equals: u1

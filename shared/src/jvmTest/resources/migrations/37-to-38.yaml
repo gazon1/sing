@@ -1,0 +1,47 @@
+# The semantics of the v37 -> v38 upgrade, as data.
+#
+# The step gives the outbox and the dead-letter table an `owner_id`, and empties
+# both. A queued patch that predates the column cannot be attributed to an
+# account: guessing would file one account's unsent work under another, and
+# dropping it says plainly that nothing here is known to be anybody's.
+#
+# The loss is real and is the point of the step -- so the scenario says it out
+# loud, and says that everything else is untouched by it.
+from: 37
+to: 38
+scenarios:
+  - name: a queued patch that cannot be attributed is dropped
+    seed:
+      - table: sync_outbox
+        row:
+          patch_id: o1
+          entity_id: t1
+          entity_type: TASK
+          payload: '{}'
+          created_at: 1000
+          attempts: 0
+      - table: sync_dead_letter
+        row:
+          patch_id: d1
+          entity_id: t1
+          entity_type: TASK
+          payload: '{}'
+          created_at: 1000
+          failed_at: 1100
+          attempts: 3
+    expect:
+      - sql: "SELECT COUNT(*) FROM sync_outbox"
+        equals: 0
+      - sql: "SELECT COUNT(*) FROM sync_dead_letter"
+        equals: 0
+
+  - name: the owner's own rows are untouched by the step
+    seed:
+      - task: t1
+        columns:
+          title: Pay the rent
+    expect:
+      - sql: "SELECT COUNT(*) FROM tasks"
+        equals: 1
+      - sql: "SELECT title FROM tasks WHERE id = 't1'"
+        equals: Pay the rent

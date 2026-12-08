@@ -83,24 +83,61 @@
 # Nothing in the app's change touches the task detail's fields, the insets or
 # the menu, so a red instrumented run on this device is not this change's.
 #
-# The run the block below comes from delivered twenty-one classes and
-# sixty-one tests with three classes failing on the emulator it ran on:
-# `MenuSheetBoundsTest` (2), `TaskDetailOverflowActionsTest` (2, the overflow
-# menu that did not open) and `DebugSeedOrderTest` (2, an `ActivityScenario`
-# that outlived its activity). None of the three touches the back gesture.
+# `AndroidDatabaseUpgradeTest` and `AndroidConcurrentWriteTest` — the classes
+# this change adds, the upgrade of a populated database on a device and two
+# Room instances writing the same file (#3395, #3388) — are the twenty-third
+# and twenty-fourth classes and three more tests, and the floor moved with
+# them: twenty-two classes and sixty-two tests became twenty-four classes and
+# sixty-five tests. The fixture moved with the floor, for the same reason it
+# moved the last time.
 #
-# `SearchPredictiveBackTest` — the class this change adds — was run on its own
-# on API 34, API 35 and API 36 (an AOSP emulator, a real phone, and a
-# Play-Store emulator) and passed on all three: the search screen's back
-# gesture previews, and the pop lands once. The rest of the tier is the
-# recorded run above, which is why the floor moved by exactly that class and
-# that test and not by more.
+# The same two classes grew once more: the upgrade class carries the links of
+# the version before the `tasks` table is rebuilt (the note that points at its
+# task, the dependency, the profile, the sync bookkeeping and the attachment
+# annotation — on a device, whose filesystem and page size a rebuild meets
+# there), and the concurrency class checks that the refusal it observes is
+# SQLite's result code and not a word in somebody else's message. Three more
+# tests, and the floor moved with them: twenty-four classes and sixty-five
+# tests became twenty-four classes and sixty-eight tests. The fixture moved
+# with the floor, for the same reason it moved the last time.
+#
+# An earlier run on the emulator delivered twenty-four classes and sixty-eight
+# tests with four classes failing on it: `MenuSheetBoundsTest` (2),
+# `TaskDetailOverflowActionsTest` (2, the overflow menu that did not open),
+# `TaskDetailImeInsetsTest` (1, the fields above the soft keyboard) and
+# `DebugSeedOrderTest` (2, an `ActivityScenario` that outlived its activity).
+# None of the four touches the database, and all four were failing before this
+# change.
+#
+# A later run on the API 36 AVD added a fifth failing class: `NestedGraphRootBackTest`
+# (1), failing with the same stale `UiObject2` that `MenuSheetBoundsTest` shows. It
+# failed on its own, with the rest of the suite off the device, and passed in the
+# full run — so it is flaky rather than broken, and this change touches no
+# production behaviour that could make it so. The floor counts what the tier
+# delivers, and it delivered twenty-four classes and sixty-eight tests.
+#
+# The same two classes grew once more. The refusal the concurrency class observes
+# is now accepted only as SQLite's own answer: the driver's exception type, the
+# driver's own message format, and the result code it carries (5 or 6), with the
+# code and the symbolic name agreeing — a number quoted in somebody else's words
+# is not a refusal. And the device tier's query helper now holds the JVM tier's
+# contract: exactly one row, a NULL read as the text `null`, a missing row or a
+# second row a failure rather than a value. Two more tests, and the floor moved
+# with them: twenty-four classes and sixty-eight tests became twenty-four classes
+# and seventy tests. The fixture moved with the floor, for the same reason it
+# moved the last time.
+#
+# The run the block below comes from delivered twenty-four classes and seventy
+# tests with the same four classes failing on the emulator it ran on —
+# `MenuSheetBoundsTest` (2), `TaskDetailOverflowActionsTest` (2),
+# `TaskDetailImeInsetsTest` (1) and `DebugSeedOrderTest` (2) — while
+# `NestedGraphRootBackTest` passed in it.
 #
 # The floor records what the suite *delivered*, not what passed: the run the
 # numbers below come from delivered them with those failures in it.
 #
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
-classes 22
-tests 62
+classes 24
+tests 70
 skipped 0
 # GENERATED:END

@@ -29,10 +29,16 @@ was never checked against itself.
    reconciled them.
 2. **The chain is continuous.** For every `N` in `first+1 … SCHEMA_VERSION`,
    there is an `AutoMigration(from = N-1, to = N)` in `AppDatabase.kt` **or** the
-   pair is listed in `MANUAL_MIGRATIONS`. Each such manual pair is named in
-   `AppDatabaseFactory.addMigrations`; this script asserts that too, so the list
-   cannot drift away from the code. A version nobody migrated across is the same
-   crash as a missing column.
+   pair is listed in `MANUAL_MIGRATIONS`. A version nobody migrated across is the
+   same crash as a missing column.
+
+   The manual steps are checked from two sides, and neither side parses Kotlin.
+   This script reads the list of manual steps and holds it to the names of the
+   classes that implement them; a Kotlin test reads the versions off the very
+   instances `AppDatabaseFactory` registers and holds them to the same names.
+   Reading a version out of a Kotlin declaration would make this script a second
+   parser of a language it does not own — and a parser that quietly stops
+   matching reports success having checked nothing.
 3. **Entities and exports agree on the head.** The set of `tableName`s in the
    head `NN.json` equals the set of entity table names in `AppDatabase.kt`'s
    `entities = [...]` list. This catches an entity added to the annotation
@@ -133,9 +139,12 @@ from sgate.gatekit.room import entities as room_entities  # noqa: E402
 from sgate.gatekit.scenarios import (  # noqa: E402
     MAX_FUNCTIONS_PER_CLASS,
     MAX_LINE_LENGTH,
+    ScenarioFormatError,
     kotlin_convention_findings,
     load_scenarios,
     render_scenario_test,
+    scenario_file_problems,
+    scenario_file_versions,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -143,17 +152,18 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_RELATIVE = Path("core-database/schemas/com.singularity.todo.core.database.AppDatabase")
 SCHEMA_DIR = ROOT / SCHEMA_RELATIVE
 APP_DATABASE = ROOT / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-FACTORY = ROOT / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabaseFactory.kt"
 
 # Version pairs that legitimately have no `AutoMigration` entry, because the
 # migration is a manual `Migration` registered via `addMigrations` and needs
 # `onPreMigrate`/`onPostMigrate` data movement an `AutoMigrationSpec` cannot
 # express.
 #
-# This is an assertion, not a tolerance. Each pair must ALSO appear in
-# `addMigrations` in AppDatabaseFactory.kt — asserted below — so adding a new
-# manual migration means editing this list deliberately, and forgetting to
-# register it in the factory is a finding rather than a silent pass.
+# This is an assertion, not a tolerance. The class named for a pair has to
+# exist (asserted below) and has to say the step it covers in its name (also
+# asserted below), and the Kotlin test holds the registered instance to the
+# same name. So adding a new manual migration means editing this list
+# deliberately, and a step that is claimed here but implemented nowhere is a
+# finding rather than a silent pass.
 MANUAL_MIGRATIONS: dict[tuple[int, int], str] = {
     (31, 32): "Migration31To32",
     (37, 38): "Migration37To38",
@@ -192,7 +202,8 @@ DECLARED_MANUAL_MIGRATIONS: dict[tuple[int, int], str] = dict(MANUAL_MIGRATIONS)
 # which is false, or a hand-written migration for a population of zero, which
 # is work spent on nobody.
 #
-# The gate asserts this equals the lowest `AutoMigration(from = …)`, so if
+# The gate asserts this equals the lowest migration step of any kind — the
+# lowest `AutoMigration(from = …)` or the lowest hand-written one — so if
 # someone later writes the 4 -> 5 migration the declaration must be revisited
 # rather than quietly outliving the fact that made it true.
 SUPPORTED_FROM_VERSION = 5
@@ -232,11 +243,11 @@ class Violation:
 # ── parsing ────────────────────────────────────────────────────────────────
 
 _VERSION_RE = re.compile(r"^\s*(?:const\s+val|public\s+const\s+val)\s+SCHEMA_VERSION\s*=\s*(\d+)\s*", re.MULTILINE)
+_OLDEST_SUPPORTED_RE = re.compile(
+    r"^\s*(?:const\s+val|public\s+const\s+val)\s+OLDEST_SUPPORTED_SCHEMA_VERSION\s*=\s*(\d+)\s*",
+    re.MULTILINE,
+)
 _AUTO_MIGRATION_RE = re.compile(r"AutoMigration\(\s*from\s*=\s*(\d+)\s*,\s*to\s*=\s*(\d+)\s*,\s*spec\s*=\s*(\w+)")
-# The argument list contains nested calls — `addMigrations(Migration31To32())` —
-# so a `[^)]*` class stops at the inner paren and reads as empty. Scan forward
-# and balance the parens instead.
-_ADD_MIGRATIONS_RE = re.compile(r"\baddMigrations\s*\(")
 _TABLE_NAME_RE = re.compile(r'tableName\s*=\s*"([^"]+)"')
 
 
@@ -258,25 +269,19 @@ def parse_auto_migrations(source: str) -> set[tuple[int, int]]:
     return {(int(a), int(b)) for a, b, _spec in _AUTO_MIGRATION_RE.findall(source)}
 
 
+def parse_oldest_supported_version(source: str) -> int | None:
+    """Read `OLDEST_SUPPORTED_SCHEMA_VERSION` out of AppDatabase.kt.
+
+    The declaration the app's own code carries: the oldest schema version the
+    build promises to upgrade a database from. `None` means the declaration is
+    absent, which is a finding rather than a value to compare.
+    """
+    match = _OLDEST_SUPPORTED_RE.search(source)
+    return int(match.group(1)) if match else None
+
+
 def parse_spec_classes(source: str) -> dict[tuple[int, int], str]:
     return {(int(a), int(b)): spec for a, b, spec in _AUTO_MIGRATION_RE.findall(source)}
-
-
-def parse_manual_migrations(factory_source: str) -> set[str]:
-    """Class names passed to `addMigrations` in the builder chain."""
-    names: set[str] = set()
-    for match in _ADD_MIGRATIONS_RE.finditer(factory_source):
-        depth = 1
-        index = match.end()
-        while index < len(factory_source) and depth:
-            char = factory_source[index]
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-            index += 1
-        names.update(re.findall(r"\b(Migration\w+)\s*\(\s*\)", factory_source[match.end() : index - 1]))
-    return names
 
 
 def parse_entity_table_names(source: str) -> set[str]:
@@ -402,10 +407,17 @@ def check_chain_continuous(
     schema_dir: Path,
     declared_version: int | None,
     auto: set[tuple[int, int]],
-    manual_names: set[str],
     root: Path,
 ) -> list[Violation]:
-    """Rule 2: every version step across the exported range is migrated."""
+    """Rule 2: every version step across the exported range is migrated.
+
+    A step is migrated by an `AutoMigration` or by one of the manual steps in
+    `MANUAL_MIGRATIONS`. The list says which steps are manual — it is an
+    assertion about the chain, not a copy of it: the classes themselves are
+    registered by `AppDatabaseFactory`, and a Kotlin test holds the registered
+    instances to the versions they claim. This rule only has to know which
+    steps exist, and the list is where that is written down.
+    """
     out: list[Violation] = []
     if declared_version is None:
         return [Violation("chain-continuous", "could not read SCHEMA_VERSION from AppDatabase.kt")]
@@ -426,22 +438,6 @@ def check_chain_continuous(
     for step in range(low, declared_version):
         pair = (step, step + 1)
         expected = MANUAL_MIGRATIONS.get(pair)
-        if expected is not None and expected not in manual_names:
-            # Checked *before* the `pair in auto` short-circuit below. A pair
-            # that has both an AutoMigration and a MANUAL_MIGRATIONS entry is
-            # exactly the case where the exemption list can rot unnoticed: the
-            # step looks covered either way, so nothing else would ever compare
-            # the list against the factory. The failure this prevents is a later
-            # edit deleting the AutoMigration on the belief that the manual
-            # migration registered in the factory is there — it is not.
-            out.append(
-                Violation(
-                    "chain-continuous",
-                    f"MANUAL_MIGRATIONS claims {pair[0]} -> {pair[1]} is manual via {expected}, but "
-                    f"{expected} is not registered in AppDatabaseFactory.addMigrations "
-                    f"(found: {sorted(manual_names) or 'none'})",
-                )
-            )
         if pair in auto:
             continue
         if expected is None:
@@ -571,7 +567,40 @@ def check_columns_agree(schema_dir: Path, declared_version: int | None, root: Pa
     return out
 
 
-def check_manual_list_matches_factory(manual_names: set[str], root: Path) -> list[Violation]:
+def check_manual_migration_names(manual: dict[tuple[int, int], str]) -> list[Violation]:
+    """A manual step names its class after the step it covers.
+
+    `MANUAL_MIGRATIONS` says which step is manual and which class implements
+    it, and the class name says the step again: `Migration45To46` covers
+    `45 -> 46`. The two statements are the same fact, so they have to agree.
+
+    The agreement is what lets the two sides check each other without either
+    side parsing Kotlin: this gate reads the list, and the Kotlin test
+    (`ManualMigrationRegistrationTest`) reads the versions off the instances
+    Room is given and holds them to the same convention. Neither side has to
+    read a Kotlin declaration to learn which step a class covers.
+
+    A class that does not exist is not this rule's business - the rule that
+    looks for the file says that.
+    """
+    out: list[Violation] = []
+    for pair, cls in sorted(manual.items()):
+        expected = f"Migration{pair[0]}To{pair[1]}"
+        if cls == expected:
+            continue
+        out.append(
+            Violation(
+                "manual-migration-names",
+                f"MANUAL_MIGRATIONS maps {pair[0]} -> {pair[1]} to {cls}, but a class that "
+                f"covers that step is named {expected}. The name is what says which step a "
+                f"manual migration covers — to the Kotlin test that reads the versions off "
+                f"the registered instances, and to the exemption list here",
+            )
+        )
+    return out
+
+
+def check_manual_migrations_exist(root: Path) -> list[Violation]:
     """The MANUAL_MIGRATIONS list must not name a class that does not exist."""
     out: list[Violation] = []
     src = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database"
@@ -833,6 +862,19 @@ def check_roundtrip_test_current(root: Path) -> list[Violation]:
     return out
 
 
+def read_scenario_files(scenario_dir: Path) -> tuple[list, str | None]:
+    """The scenario files, or the format finding that says why there are none.
+
+    A file that does not parse is the format rule's finding, not an exception
+    out of the loader: the generator must be able to say which file is wrong
+    instead of stopping with a traceback.
+    """
+    try:
+        return load_scenarios(scenario_dir), None
+    except ScenarioFormatError as error:
+        return [], str(error)
+
+
 def check_scenarios_current(root: Path) -> list[Violation]:
     """Rule 5: the generated scenario test is what the scenario files say.
 
@@ -846,7 +888,13 @@ def check_scenarios_current(root: Path) -> list[Violation]:
     scenario_dir = root / SCENARIO_DIR_RELATIVE
     if not scenario_dir.is_dir():
         return []
-    files = load_scenarios(scenario_dir)
+    try:
+        files = load_scenarios(scenario_dir)
+    except ScenarioFormatError:
+        # A file that does not say anything is the format rule's finding, not
+        # this one's: the generated test cannot be compared against a file
+        # that is not a scenario.
+        return []
     if not files:
         return []
     rendered = render_scenario_test(files)
@@ -880,6 +928,101 @@ def check_scenarios_current(root: Path) -> list[Violation]:
     return []
 
 
+def check_every_manual_migration_has_a_scenario(root: Path) -> list[Violation]:
+    """Every manual migration must carry a scenario that says what it does to the data.
+
+    A manual migration is the one an `AutoMigrationSpec` cannot express: it moves
+    data, or it rebuilds a table, or it empties a queue. Those are exactly the
+    steps where a schema-shaped test passes and the data is lost, so each of
+    them has to say what it does to the rows it touches.
+
+    The scenario files are named after the step they were written for, so the
+    rule is a lookup: `37-to-38.yaml` is the scenario for the 37 -> 38 step.
+    """
+    scenario_dir = root / SCENARIO_DIR_RELATIVE
+    if not scenario_dir.is_dir():
+        return [
+            Violation(
+                "manual-migration-has-a-scenario",
+                f"{SCENARIO_DIR_RELATIVE} is missing — there is nowhere for the manual "
+                "migrations to say what they do to the data",
+            )
+        ]
+    out: list[Violation] = []
+    for from_version, to_version in sorted(MANUAL_MIGRATIONS):
+        name = f"{from_version}-to-{to_version}.yaml"
+        if not (scenario_dir / name).is_file():
+            out.append(
+                Violation(
+                    "manual-migration-has-a-scenario",
+                    f"the manual migration {from_version} -> {to_version} has no scenario "
+                    f"file ({name}). A manual migration moves data, and a schema-shaped "
+                    "test cannot see data being lost — write the scenario that says what "
+                    "the step does to the rows it touches",
+                )
+            )
+    return out
+
+
+def check_scenarios_say_something(root: Path) -> list[Violation]:
+    """Every scenario file must actually say something.
+
+    The rule above asks whether a manual migration has a scenario *file*. A
+    file that exists but is empty of claims satisfies that rule and proves
+    nothing: `scenarios: []` is a file, and `seed: []` with no expectation is
+    a scenario that checks nothing. Both pass a rule about existence, so both
+    have to fail a rule about content.
+
+    The format is checked where the file is read — [scenario_file_problems] —
+    and every message names the file and the scenario it is about.
+    """
+    scenario_dir = root / SCENARIO_DIR_RELATIVE
+    if not scenario_dir.is_dir():
+        return []
+    out: list[Violation] = []
+    for path in sorted(scenario_dir.glob("*.yaml")):
+        for problem in scenario_file_problems(path):
+            out.append(Violation("scenario-format", problem))
+    return out
+
+
+def check_scenarios_are_about_a_step_of_the_chain(root: Path, auto: set[tuple[int, int]]) -> list[Violation]:
+    """Every scenario file must be about a step the chain actually runs.
+
+    A scenario names the step it was written for — `from` and `to` — and the
+    step has to be one the chain runs: an `AutoMigration` or one of the
+    manual migrations. A scenario about a step that does not exist is a claim
+    about nothing, and it is the kind of file nobody reads again.
+
+    The other direction — every manual migration has a scenario — is the rule
+    above. A scenario for an auto migration is allowed: the round-trip test
+    proves the *schema* of such a step, and a scenario may still say what it
+    does to the data (the v53 -> v54 step, which adds the rich description
+    column, is one).
+    """
+    scenario_dir = root / SCENARIO_DIR_RELATIVE
+    if not scenario_dir.is_dir():
+        return []
+    steps = auto | set(MANUAL_MIGRATIONS)
+    out: list[Violation] = []
+    for path in sorted(scenario_dir.glob("*.yaml")):
+        versions = scenario_file_versions(path)
+        if versions is None:
+            # The file does not claim two versions: the format rule reports it.
+            continue
+        if versions in steps:
+            continue
+        out.append(
+            Violation(
+                "scenario-is-a-step-of-the-chain",
+                f"{path.name} is about the step {versions[0]} -> {versions[1]}, which is not one "
+                "of the steps the chain runs. A scenario says what a step does to the data it "
+                "moves — a step the chain does not run is a claim about nothing",
+            )
+        )
+    return out
+
+
 def check_not_vacuous(schema_dir: Path, root: Path) -> list[Violation]:
     out: list[Violation] = []
     exports = exported_versions(schema_dir)
@@ -898,22 +1041,35 @@ def check_not_vacuous(schema_dir: Path, root: Path) -> list[Violation]:
     return out
 
 
-def check_floor_is_consistent(auto: set[tuple[int, int]], declared_version: int | None) -> list[Violation]:
+def check_floor_is_consistent(
+    auto: set[tuple[int, int]],
+    manual_steps: set[tuple[int, int]],
+    declared_version: int | None,
+) -> list[Violation]:
     """The declared support floor must match where the migration chain starts.
 
-    A floor lower than the lowest `AutoMigration` means the chain has a real
-    hole below the floor and the declaration is hiding it. A floor *higher*
-    than the lowest `AutoMigration` means a migration exists that this script
-    is not checking — the declaration has outlived the fact behind it.
+    A floor lower than the lowest migration means the chain has a real hole
+    below the floor and the declaration is hiding it. A floor *higher* than the
+    lowest migration means a migration exists that this script is not checking
+    — the declaration has outlived the fact behind it.
+
+    Both kinds of migration count. A step Room writes states its versions in
+    the annotation; a step a human writes states them in `MANUAL_MIGRATIONS`.
+    A floor that only knows the first kind is a floor a hand-written step can
+    slip under — and the step that slips under it is exactly the one the floor
+    exists to rule out.
     """
-    if declared_version is None or not auto:
+    if declared_version is None:
         return []
-    lowest = min(frm for frm, _to in auto)
+    steps = set(auto) | set(manual_steps)
+    if not steps:
+        return []
+    lowest = min(frm for frm, _to in steps)
     if lowest < SUPPORTED_FROM_VERSION:
         return [
             Violation(
                 "floor-consistent",
-                f"an AutoMigration starts at v{lowest}, below SUPPORTED_FROM_VERSION="
+                f"a migration starts at v{lowest}, below SUPPORTED_FROM_VERSION="
                 f"{SUPPORTED_FROM_VERSION}. The floor is stale: v{lowest} is upgradeable, so the "
                 f"comment justifying it no longer holds",
             )
@@ -922,9 +1078,41 @@ def check_floor_is_consistent(auto: set[tuple[int, int]], declared_version: int 
         return [
             Violation(
                 "floor-consistent",
-                f"the lowest AutoMigration starts at v{lowest}, above SUPPORTED_FROM_VERSION="
+                f"the lowest migration starts at v{lowest}, above SUPPORTED_FROM_VERSION="
                 f"{SUPPORTED_FROM_VERSION}. Steps between the floor and v{lowest} are not being "
                 f"checked — lower the floor or write the migration",
+            )
+        ]
+    return []
+
+
+def check_floor_is_declared_in_code(source: str) -> list[Violation]:
+    """The app's own code must declare the support floor the script holds.
+
+    `SUPPORTED_FROM_VERSION` is this script's answer to "how far back does the
+    upgrade promise reach". `OLDEST_SUPPORTED_SCHEMA_VERSION` is the app's
+    answer, and the tests read the app's one — so a chain that grows below the
+    floor would leave the tests upgrading from a version the app refuses. Two
+    declarations of the same fact drift; the gate is what keeps them one.
+    """
+    declared = parse_oldest_supported_version(source)
+    if declared is None:
+        return [
+            Violation(
+                "floor-declared-in-code",
+                "AppDatabase.kt does not declare OLDEST_SUPPORTED_SCHEMA_VERSION. The support "
+                "floor is a promise the code makes, and a promise nothing can read is a "
+                f"comment. The floor is v{SUPPORTED_FROM_VERSION}",
+            )
+        ]
+    if declared != SUPPORTED_FROM_VERSION:
+        return [
+            Violation(
+                "floor-declared-in-code",
+                f"AppDatabase.kt declares OLDEST_SUPPORTED_SCHEMA_VERSION={declared} and this "
+                f"script holds SUPPORTED_FROM_VERSION={SUPPORTED_FROM_VERSION}. One of them is "
+                "stale, and the tests read the code's — so the code's is the one that decides "
+                "which database is upgraded",
             )
         ]
     return []
@@ -933,28 +1121,36 @@ def check_floor_is_consistent(auto: set[tuple[int, int]], declared_version: int 
 def run_all(root: Path) -> list[Violation]:
     schema_dir = root / SCHEMA_RELATIVE
     app_db = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-    factory = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabaseFactory.kt"
 
     if not app_db.is_file():
         return [Violation("setup", f"{app_db} is missing")]
     app_source = app_db.read_text()
-    factory_source = factory.read_text() if factory.is_file() else ""
 
     version = parse_schema_version(app_source)
     auto = parse_auto_migrations(app_source)
-    manual = parse_manual_migrations(factory_source)
+    # The manual steps, as the list states them. The classes that implement
+    # them are registered by `AppDatabaseFactory` and hold their versions in a
+    # Kotlin test — this gate reads neither the registration nor the Kotlin
+    # declarations, because a second parser of Kotlin is a second thing to keep
+    # in step with the language.
+    manual_steps = set(MANUAL_MIGRATIONS)
 
     violations: list[Violation] = []
     violations += check_not_vacuous(schema_dir, root)
     violations += check_head_agrees(schema_dir, version, root)
-    violations += check_chain_continuous(schema_dir, version, auto, manual, root)
-    violations += check_floor_is_consistent(auto, version)
+    violations += check_chain_continuous(schema_dir, version, auto, root)
+    violations += check_floor_is_consistent(auto, manual_steps, version)
+    violations += check_floor_is_declared_in_code(app_source)
     violations += check_entities_agree(schema_dir, version, root)
     violations += check_columns_agree(schema_dir, version, root)
-    violations += check_manual_list_matches_factory(manual, root)
+    violations += check_manual_migrations_exist(root)
+    violations += check_manual_migration_names(MANUAL_MIGRATIONS)
     violations += check_exports_are_internally_consistent(schema_dir, root)
     violations += check_roundtrip_test_current(root)
     violations += check_scenarios_current(root)
+    violations += check_every_manual_migration_has_a_scenario(root)
+    violations += check_scenarios_say_something(root)
+    violations += check_scenarios_are_about_a_step_of_the_chain(root, auto)
     return violations
 
 
@@ -1011,6 +1207,7 @@ def _make_compliant(root: Path) -> None:
     (db_dir / "AppDatabase.kt").write_text(
         "package com.singularity.todo.core.database\n"
         "const val SCHEMA_VERSION = 6\n"
+        "const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5\n"
         "@Database(\n"
         "    entities = [TaskEntity::class],\n"
         "    version = SCHEMA_VERSION,\n"
@@ -1027,8 +1224,12 @@ def _make_compliant(root: Path) -> None:
     # honest as it grows: a hard-coded pair of names went stale silently, and
     # the self-test stopped passing for a reason that had nothing to do with
     # the rules it was proving.
-    for class_name in DECLARED_MANUAL_MIGRATIONS.values():
-        (db_dir / f"{class_name}.kt").write_text(f"class {class_name}\n")
+    for (from_version, to_version), class_name in DECLARED_MANUAL_MIGRATIONS.items():
+        # The class says which step it covers, the way a real one does — the
+        # rule that holds the registry to the classes reads it from there.
+        (db_dir / f"{class_name}.kt").write_text(
+            f"class {class_name} : Migration({from_version}, {to_version})\n"
+        )
     (db_dir / "AppDatabaseFactory.kt").write_text(
         "package com.singularity.todo.core.database\n"
         "object AppDatabaseFactory {\n"
@@ -1048,6 +1249,32 @@ def _make_compliant(root: Path) -> None:
     support_path = root / ROUND_TRIP_SUPPORT_RELATIVE
     support_path.parent.mkdir(parents=True, exist_ok=True)
     support_path.write_text("// the helper the generated test calls\n", encoding="utf-8")
+
+    # The scenarios: one file per manual migration, each saying what the step
+    # does to the rows it touches. The rule "every manual migration has a
+    # scenario" needs a file to look at, and the rule "the generated scenario
+    # test is what the scenarios say" needs the test that the files generate —
+    # so the fixture writes both, and the mutators below take them away.
+    scenario_dir = root / SCENARIO_DIR_RELATIVE
+    scenario_dir.mkdir(parents=True, exist_ok=True)
+    for from_version, to_version in DECLARED_MANUAL_MIGRATIONS:
+        (scenario_dir / f"{from_version}-to-{to_version}.yaml").write_text(
+            f"from: {from_version}\n"
+            f"to: {to_version}\n"
+            "scenarios:\n"
+            "  - name: a claim\n"
+            "    seed: []\n"
+            "    expect:\n"
+            "      - sql: \"SELECT 1\"\n"
+            "        equals: 1\n",
+            encoding="utf-8",
+        )
+    scenario_test_path = root / SCENARIO_TEST_RELATIVE
+    scenario_test_path.parent.mkdir(parents=True, exist_ok=True)
+    scenario_test_path.write_text(
+        render_scenario_test(load_scenarios(scenario_dir)),
+        encoding="utf-8",
+    )
 
 
 def _bump_export_to_six(root: Path) -> None:
@@ -1129,26 +1356,16 @@ def self_test() -> int:
         p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/TaskEntity.kt"
         p.write_text("class TaskEntity\n")
 
-    def _manual_not_registered(root: Path) -> None:
-        """MANUAL_MIGRATIONS claims 5->6 is manual, but the factory omits it.
+    def _manual_without_a_class(root: Path) -> None:
+        """MANUAL_MIGRATIONS claims a step whose class does not exist.
 
-        Removing `Migration5To6()` from `addMigrations` is not on its own a
-        finding — 5 -> 6 also has an `AutoMigration`, so the step is still
-        covered. The defect is the *combination*: the exemption list says this
-        pair needs the factory, and the factory does not have it. That is the
-        state where a later edit deletes the `AutoMigration` believing the manual
-        one is there.
+        The list is the gate's own statement about which steps are manual, and
+        a step it names has to be a step the tree can migrate across. A class
+        that was renamed or deleted leaves the list naming a migration that no
+        longer exists — and the chain looks continuous because the list says
+        so.
         """
-        saved = dict(MANUAL_MIGRATIONS)
-        MANUAL_MIGRATIONS.clear()
-        MANUAL_MIGRATIONS[(5, 6)] = "Migration5To6"
-        try:
-            p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabaseFactory.kt"
-            p.write_text(p.read_text().replace(".addMigrations(Migration5To6())\n        ", ""))
-        except Exception:  # pragma: no cover - restore before propagating
-            MANUAL_MIGRATIONS.clear()
-            MANUAL_MIGRATIONS.update(saved)
-            raise
+        MANUAL_MIGRATIONS[(6, 7)] = "Migration6To7"
 
     def _stale_floor(root: Path) -> None:
         """A migration starts below the declared floor — the floor has gone stale."""
@@ -1164,6 +1381,53 @@ def self_test() -> int:
     def _floor_above_chain(root: Path) -> None:
         """The floor sits above the chain start, so a step is going unchecked."""
         set_floor(get_floor() + 1)
+
+    def _manual_named_for_another_step(root: Path) -> None:
+        """The list names a class that says it covers a different step.
+
+        The name is the contract between the two sides: the Kotlin test holds
+        the registered instances to the step their name says, and the exemption
+        list here has to agree. A name that says another step breaks the
+        agreement, and the step it was meant for is left unmigrated.
+        """
+        MANUAL_MIGRATIONS[(45, 46)] = "Migration44To45"
+
+    def _manual_migration_below_the_floor(root: Path) -> None:
+        """A hand-written step below the declared floor — the floor is stale.
+
+        The step is written the way a real one is: a class that says the
+        versions it covers, and a list that names it. A floor rule that only
+        reads the `AutoMigration` list cannot see it, and a database at that
+        version would be upgradeable while the declaration says it is not.
+        """
+        db_dir = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database"
+        (db_dir / "Migration4To5.kt").write_text(
+            "package com.singularity.todo.core.database\n"
+            "class Migration4To5 : Migration(4, 5)\n"
+        )
+        MANUAL_MIGRATIONS[(4, 5)] = "Migration4To5"
+
+    def _code_declares_a_different_floor(root: Path) -> None:
+        """The code's declaration and the script's disagree.
+
+        The tests read the code's number, so a code-side floor that drifted
+        would make the tests upgrade a database the gate believes is out of
+        range — silently, because both numbers look plausible.
+        """
+        db = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
+        db.write_text(
+            db.read_text().replace(
+                "const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5",
+                "const val OLDEST_SUPPORTED_SCHEMA_VERSION = 4",
+            )
+        )
+
+    def _code_declares_no_floor(root: Path) -> None:
+        """The code carries no declaration at all."""
+        db = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
+        db.write_text(
+            db.read_text().replace("const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5\n", "")
+        )
 
     def _stale_roundtrip_test(root: Path) -> None:
         """The generated test no longer covers the step that was added last.
@@ -1232,6 +1496,190 @@ def self_test() -> int:
             "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
+        test_path = root / SCENARIO_TEST_RELATIVE
+        if test_path.exists():
+            test_path.unlink()
+
+    def _manual_migration_without_a_scenario(root: Path) -> None:
+        """A manual migration that says nothing about what it does to the data.
+
+        The step still exists and still runs, and the round-trip test still
+        passes — the schema is right and the rows are silently gone. Only a
+        scenario says what the step did to the rows, so a step without one is
+        a step whose data behaviour nobody has written down.
+        """
+        scenario_dir = root / mod_scenarios_dir(root)
+        (scenario_dir / "45-to-46.yaml").unlink()
+        test_path = root / SCENARIO_TEST_RELATIVE
+        test_path.write_text(
+            render_scenario_test(load_scenarios(scenario_dir)),
+            encoding="utf-8",
+        )
+
+    def _scenario_without_any_scenario(root: Path) -> None:
+        """A scenario file that says nothing at all.
+
+        The file exists, so the rule "every manual migration has a scenario"
+        is satisfied — and the step it was written for is proved by nothing.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text("from: 45\nto: 46\nscenarios: []\n", encoding="utf-8")
+
+    def _scenario_without_an_expectation(root: Path) -> None:
+        """A scenario that checks nothing.
+
+        It plants nothing and expects nothing: the file is there, and the
+        migration it names is still unproved.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_named_after_another_step(root: Path) -> None:
+        """A file whose name disagrees with the step it claims."""
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 44\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_about_a_step_that_is_not_manual(root: Path) -> None:
+        """A scenario about a step the chain does not run."""
+        path = root / mod_scenarios_dir(root) / "55-to-56.yaml"
+        path.write_text(
+            "from: 55\nto: 56\nscenarios:\n  - name: a claim\n    seed: []\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_seed_that_is_not_a_list(root: Path) -> None:
+        """A seed that is a string instead of a list of things to plant.
+
+        The loader reads a seed as a list and would walk the string a
+        character at a time — so the defect has to be caught where the file is
+        read, not where it is loaded.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: a statement\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_seed_entry_of_two_kinds(root: Path) -> None:
+        """A seed entry that is a statement and a row at once.
+
+        Which of the two it is decides what it plants, and the loader reads
+        the first kind it finds — so a file that says both says something the
+        reader cannot see.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
+            "      - sql: \"INSERT INTO tasks (id) VALUES ('t1')\"\n"
+            "        table: tasks\n        row:\n          id: t1\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_row_without_a_table(root: Path) -> None:
+        """A row that says what it holds but not where it goes."""
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
+            "      - row:\n          id: t1\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_query_that_is_not_a_string(root: Path) -> None:
+        """A query that is a number instead of a query."""
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
+            "    expect:\n      - sql: 7\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_value_that_is_not_a_scalar(root: Path) -> None:
+        """A value that is a mapping instead of what a column can hold."""
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals:\n          a: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_key_it_does_not_know(root: Path) -> None:
+        """A scenario that carries a key the format has no meaning for."""
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
+            "    note: something the reader would never see\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_seed_of_nothing(root: Path) -> None:
+        """A seed that says nothing at all.
+
+        `seed:` with nothing after it is not a list of things to plant — it is
+        a key the reader has to guess about, and two of them mean different
+        things to the loader and to the reader.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_row_column_that_is_not_a_name(root: Path) -> None:
+        """A row whose column is called by a number.
+
+        The generator writes the names of the columns into SQL, and a number
+        is not a name — so the defect has to be caught where the file is read.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
+            "      - table: tasks\n        row:\n          123: t1\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_task_that_says_its_columns_twice(root: Path) -> None:
+        """A task that carries its columns inside the mapping and beside it.
+
+        The loader reads the columns inside the mapping and drops the ones
+        beside it — so a file that says both says one thing and means another.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
+            "      - task:\n          id: t1\n          columns:\n            title: a task\n"
+            "        columns:\n          title: another task\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
+
+    def _scenario_with_a_key_written_twice(root: Path) -> None:
+        """A scenario file that says the same key twice.
+
+        PyYAML keeps the last value and says nothing, so the file reads as
+        something other than what it says — and the reader never learns that
+        a column, a statement or a version was lost on the way.
+        """
+        path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
+        path.write_text(
+            "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
+            "    name: another claim\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
+            encoding="utf-8",
+        )
 
     def _export_ddl_disagrees(root: Path) -> None:
         """The export's DDL declares a column its own column list does not.
@@ -1257,8 +1705,10 @@ def self_test() -> int:
     expect_caught("unparseable SCHEMA_VERSION", _unparseable_version, "head-agrees")
     expect_caught("empty schema dir", _empty_schema_dir, "not-vacuous")
     expect_caught("no entities in source", _no_entities_in_source, "not-vacuous")
-    expect_caught("manual migration claimed but unregistered", _manual_not_registered, "chain-continuous")
+    expect_caught("manual migration claimed without a class", _manual_without_a_class, "manual-migrations-real")
     expect_caught("stale support floor", _stale_floor, "floor-consistent")
+    expect_caught("the code declares a different floor", _code_declares_a_different_floor, "floor-declared-in-code")
+    expect_caught("the code declares no floor", _code_declares_no_floor, "floor-declared-in-code")
     expect_caught("stale round-trip test", _stale_roundtrip_test, "roundtrip-test-current")
     expect_caught(
         "over-long line in the generated test",
@@ -1269,12 +1719,101 @@ def self_test() -> int:
     expect_caught("export DDL disagrees with its columns", _export_ddl_disagrees, "export-ddl-matches-fields")
     expect_caught("a stale generated scenario test", _stale_scenario_test, "migration-scenarios-current")
     expect_caught("a missing generated scenario test", _missing_scenario_test, "migration-scenarios-current")
+    expect_caught(
+        "a manual migration without a scenario",
+        _manual_migration_without_a_scenario,
+        "manual-migration-has-a-scenario",
+    )
+    expect_caught(
+        "a scenario file with no scenarios",
+        _scenario_without_any_scenario,
+        "scenario-format",
+    )
+    expect_caught(
+        "a scenario that checks nothing",
+        _scenario_without_an_expectation,
+        "scenario-format",
+    )
+    expect_caught(
+        "a scenario file named after another step",
+        _scenario_named_after_another_step,
+        "scenario-format",
+    )
+    expect_caught(
+        "a scenario about a step the chain does not run",
+        _scenario_about_a_step_that_is_not_manual,
+        "scenario-is-a-step-of-the-chain",
+    )
+    expect_caught(
+        "a scenario whose seed is not a list",
+        _scenario_with_a_seed_that_is_not_a_list,
+        "scenario-format",
+    )
+    expect_caught(
+        "a seed entry that is two kinds at once",
+        _scenario_with_a_seed_entry_of_two_kinds,
+        "scenario-format",
+    )
+    expect_caught(
+        "a row without a table",
+        _scenario_with_a_row_without_a_table,
+        "scenario-format",
+    )
+    expect_caught(
+        "a query that is not a string",
+        _scenario_with_a_query_that_is_not_a_string,
+        "scenario-format",
+    )
+    expect_caught(
+        "a value that is not a scalar",
+        _scenario_with_a_value_that_is_not_a_scalar,
+        "scenario-format",
+    )
+    expect_caught(
+        "a key the format does not know",
+        _scenario_with_a_key_it_does_not_know,
+        "scenario-format",
+    )
+    expect_caught(
+        "a seed that says nothing",
+        _scenario_with_a_seed_of_nothing,
+        "scenario-format",
+    )
+    expect_caught(
+        "a row column that is not a name",
+        _scenario_with_a_row_column_that_is_not_a_name,
+        "scenario-format",
+    )
+    expect_caught(
+        "a task that says its columns twice",
+        _scenario_with_a_task_that_says_its_columns_twice,
+        "scenario-format",
+    )
+    expect_caught(
+        "a key written twice",
+        _scenario_with_a_key_written_twice,
+        "scenario-format",
+    )
     expect_caught("a column the export does not have", _column_in_entity_not_in_export, "columns-agree")
     expect_caught("a table the export does not have", _table_in_entity_not_in_export, "columns-agree")
 
     saved_floor = get_floor()
     try:
         expect_caught("floor above chain start", _floor_above_chain, "floor-consistent")
+    finally:
+        set_floor(saved_floor)
+
+    try:
+        expect_caught(
+            "a hand-written migration below the floor",
+            _manual_migration_below_the_floor,
+            "floor-consistent",
+        )
+        expect_caught(
+            "a manual class named for another step",
+            _manual_named_for_another_step,
+            "manual-migration-names",
+        )
     finally:
         set_floor(saved_floor)
 
@@ -1321,6 +1860,14 @@ def cli(ctx: click.Context, run_self_test: bool, emit_json: bool, do_write: bool
         steps = migration_steps(ROOT)
         path = generated_path(ROOT, ROUND_TRIP_TEST_RELATIVE)
         rendered = render_roundtrip_test(steps)
+        # The scenario files are read before anything is written. A file that
+        # does not parse is the format rule's finding, and the generator
+        # must not half-regenerate the tree on its way to reporting it.
+        scenario_dir = ROOT / SCENARIO_DIR_RELATIVE
+        scenario_files, format_finding = read_scenario_files(scenario_dir)
+        if format_finding is not None:
+            click.echo(f"[scenario-format] {format_finding}", err=True)
+            raise ctx.exit(VALIDATION_FAILURE)
         # The generator checks its own output before writing it: a file that
         # detekt would reject is a file that costs two Gradle runs to find out.
         findings = kotlin_convention_findings(rendered)
@@ -1332,18 +1879,16 @@ def cli(ctx: click.Context, run_self_test: bool, emit_json: bool, do_write: bool
             for finding in findings:
                 click.echo(f"  {finding}", err=True)
             raise ctx.exit(VALIDATION_FAILURE)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(rendered, encoding="utf-8")
-        click.echo(f"wrote {path.relative_to(ROOT)} — {len(steps)} migration step(s)")
 
         # The scenario test: the semantics of the migrations, generated from the
         # scenario files. Same rule as above — the generator checks its own
         # output before writing it.
-        scenario_dir = ROOT / SCENARIO_DIR_RELATIVE
-        scenario_files = load_scenarios(scenario_dir)
+        scenario_path = generated_path(ROOT, SCENARIO_TEST_RELATIVE)
+        scenario_rendered = ""
+        scenario_count = 0
         if scenario_files:
-            scenario_path = generated_path(ROOT, SCENARIO_TEST_RELATIVE)
             scenario_rendered = render_scenario_test(scenario_files)
+            scenario_count = sum(len(f.scenarios) for f in scenario_files)
             scenario_findings = kotlin_convention_findings(scenario_rendered)
             if scenario_findings:
                 click.echo(
@@ -1353,11 +1898,18 @@ def cli(ctx: click.Context, run_self_test: bool, emit_json: bool, do_write: bool
                 for finding in scenario_findings:
                     click.echo(f"  {finding}", err=True)
                 raise ctx.exit(VALIDATION_FAILURE)
+
+        # Both outputs are rendered and checked before either is written, so a
+        # run that finds a problem leaves the tree the way it found it instead
+        # of half-regenerated.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(rendered, encoding="utf-8")
+        click.echo(f"wrote {path.relative_to(ROOT)} — {len(steps)} migration step(s)")
+        if scenario_files:
             scenario_path.parent.mkdir(parents=True, exist_ok=True)
             scenario_path.write_text(scenario_rendered, encoding="utf-8")
-            count = sum(len(f.scenarios) for f in scenario_files)
             click.echo(
-                f"wrote {scenario_path.relative_to(ROOT)} — {count} scenario(s) "
+                f"wrote {scenario_path.relative_to(ROOT)} — {scenario_count} scenario(s) "
                 f"from {len(scenario_files)} file(s)"
             )
         raise ctx.exit(CLEAN)

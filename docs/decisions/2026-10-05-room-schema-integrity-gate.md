@@ -172,9 +172,34 @@ new obligation, and the gate that says so is the one that reads the filesystem
 rather than a list* — is the same one `check-room-schema-integrity.py` exists for
 three directories over.
 
+## Amendment, 2026-12-09: the gate stopped parsing Kotlin
+
+Rule 2 used to read the manual steps out of the Kotlin sources: the class names
+out of the `addMigrations(...)` call in `AppDatabaseFactory`, and the version pair
+out of the `Migration(from, to)` in each class declaration. That was a second
+parser of a language the gate does not own, and it was fragile in the way such
+parsers always are — a class declaration split over two lines stopped matching,
+and the rule reported nothing.
+
+The steps are read from the instances instead. `AppDatabaseFactory.manualMigrations`
+is the one list of hand-written migrations, the factory registers exactly it, and
+`Migration` states the step it covers in `startVersion` / `endVersion` — so
+`ManualMigrationRegistrationTest` reads the versions off the instances Room is
+given and holds them to the step the class is named for. The gate keeps its own
+list of manual steps and holds it to the same names, which is what the two sides
+agree through: the class name says which step a class covers, and neither side has
+to read a Kotlin declaration to learn it.
+
+What the gate lost is the static cross-check that the manual list and the factory
+agree — it cannot see the factory any more. What it gained is that the check it
+does have runs against the instances that are actually registered, and the chain
+itself is still proved at runtime by the generated round-trip test.
+
 ## Links
 
 - `scripts/check-room-schema-integrity.py` — the gate
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/database/ManualMigrationRegistrationTest.kt`
+  — the versions of the registered instances
 - `scripts/tests/test_check_room_schema_integrity.py` — 31 tests
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/database/Migration36To37Test.kt`
   — the migration test the gate cannot replace

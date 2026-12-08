@@ -46,6 +46,9 @@ private data class FixtureColumn(val name: String, val type: String, val notNull
  *    overwritten by the default.
  * 3. **The zero of the type is a zero** — a `NOT NULL` column the model knows
  *    nothing about gets `0`, `0.0` or `''`, never the word `null`.
+ * 4. **An override the schema does not declare is an error** — a typo in a
+ *    column name would otherwise be dropped silently, and the scenario would
+ *    pass without ever planting the value it declared.
  */
 fun insertLegacyTask(
     connection: SQLiteConnection,
@@ -70,6 +73,13 @@ fun insertLegacyTask(
         )
 
     val declared = fixtureColumns(connection, "tasks")
+    val declaredNames = declared.map { it.name }.toSet()
+    val unknown = columns.keys.filterNot { it in declaredNames }
+    require(unknown.isEmpty()) {
+        "the scenario overrides columns the schema of tasks does not declare: " +
+            unknown.joinToString(", ") +
+            "; the declared columns are " + declaredNames.joinToString(", ")
+    }
     val names = mutableListOf<String>()
     val values = mutableListOf<String>()
 
@@ -145,6 +155,14 @@ private fun zeroOf(type: String): String =
 /**
  * A value as a SQL literal — a number as itself, anything else as a quoted
  * string with the quotes inside it doubled.
+ *
+ * A value that carries a NUL is refused: SQLite reads a statement as text,
+ * and a NUL ends the text it reads — so the value would reach the database
+ * as a statement it cannot prepare, rather than as a finding that names it.
  */
-private fun literal(value: String): String =
-    if (value.toLongOrNull() != null) value else "'${value.replace("'", "''")}'"
+private fun literal(value: String): String {
+    require(!value.contains('\u0000')) {
+        "a value that carries a NUL is not a value SQLite can read — SQLite reads a statement as text"
+    }
+    return if (value.toLongOrNull() != null) value else "'${value.replace("'", "''")}'"
+}

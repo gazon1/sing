@@ -4,7 +4,9 @@ import androidx.sqlite.execSQL
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * The fixture helper — a row that fits the schema it is written into.
@@ -19,6 +21,8 @@ import kotlin.test.assertEquals
  *    by a default.
  * 3. **A column with a default is left to its default** — the helper does not
  *    write a value the schema already has one for.
+ * 4. **An override the schema does not declare is an error** — a typo must not
+ *    be swallowed, or the scenario would pass without planting its value.
  */
 @Tag("slow")
 class LegacyTaskFixtureTest {
@@ -128,6 +132,40 @@ class LegacyTaskFixtureTest {
                     listOf(statement.getInt(0), statement.getText(1))
                 }
             assertEquals(listOf(0, ""), row)
+        }
+    }
+
+    @Test
+    fun `an override of a column the schema does not declare is refused`() {
+        applyFixture()
+
+        fixture.connect().use { connection ->
+            val failure =
+                assertFailsWith<IllegalArgumentException> {
+                    insertLegacyTask(
+                        connection,
+                        id = "t5",
+                        columns = mapOf("titel" to "Buy milk"),
+                    )
+                }
+            assertContains(failure.message.orEmpty(), "titel")
+        }
+    }
+
+    @Test
+    fun `a value that carries a NUL is refused`() {
+        applyFixture()
+
+        fixture.connect().use { connection ->
+            val failure =
+                assertFailsWith<IllegalArgumentException> {
+                    insertLegacyTask(
+                        connection,
+                        id = "t6",
+                        columns = mapOf("title" to "a\u0000b"),
+                    )
+                }
+            assertContains(failure.message.orEmpty(), "NUL")
         }
     }
 }
