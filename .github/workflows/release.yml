@@ -151,7 +151,11 @@ jobs:
   android:
     needs: meta
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Three full gh-pages publishes (staging, cleanup, production) each clone
+    # and rewrite the report history, then the Fedora smoke runs twice. A
+    # 30-minute budget cancelled v0.2.3-rc.4 during the production publish;
+    # 60 leaves room for the measured clone/remove cost on a busy runner.
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       VERSION_CODE: ${{ needs.meta.outputs.version_code }}
