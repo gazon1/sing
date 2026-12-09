@@ -12,6 +12,10 @@ import kotlin.test.assertTrue
 /**
  * The contract of a scenario's expectation — the query that answers it.
  *
+ * The file is not named `Migration*Test` on purpose: the arch gate holds every
+ * migration test to the shared fixture, and this file builds no migrated
+ * database — it holds the reader of a scenario to its contract.
+ *
  * A scenario says what a column must hold after the migration, and the
  * runner reads that column with one query. The query has to answer exactly
  * one thing, so the runner insists on exactly one row:
@@ -33,7 +37,7 @@ import kotlin.test.assertTrue
  * integer.
  */
 @Tag("slow")
-class MigrationScenarioAssertionTest {
+class ScenarioAssertionTest {
     @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
 
