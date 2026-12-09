@@ -31,29 +31,34 @@ import kotlin.test.assertTrue
  * the fixture itself does everything the rule forbids, and it is the one file
  * allowed to.
  *
- * The exemption is pinned to the owner's path, not its name: a second copy of
- * `DatabaseTestFixture.kt` in another package is a copy, which is exactly what
- * this rule must report. Neither rule depends on how the code spells a path —
- * the database reference is what makes a temporary directory a *database*
- * directory, so renaming the file inside it does not hide it.
+ * The exemption is pinned to the owner's own file, not to a path suffix: a copy
+ * of the fixture in another package is a copy, which is exactly what this rule
+ * must report, and a copy of this guard under `commonTest` is a second guard,
+ * which is not this file and is not exempt.
  *
  * The scan reads the sources rather than the compiled classes on purpose — the
  * rule is about where a decision is written down, and a decision that is
  * written down in a test file is the thing being looked for.
  *
- * ## Why the matcher resolves names
+ * ## Why the rule follows the seam
  *
  * The rule is about the **seam** a file opens a database through, not about one
  * spelling of it. `AppDatabaseFactory.build(…)` is the production seam, but a
- * file that imports it under another name — `import …AppDatabaseFactory as
- * Factory`, or `import …AppDatabaseFactory.build as openDatabase` — reaches the
- * same seam through a name the rule has never heard of. So the file is read for
- * the names its own imports bind the seams to, and the rule asks what the file
- * *calls* under those names.
+ * file that reaches it through another name — `import …AppDatabaseFactory as
+ * Factory`, or `val factory = AppDatabaseFactory` — opens the same database
+ * through a name the rule has never heard of. So the rule asks two questions of
+ * every file:
  *
- * The one legitimate exception is the migration list the factory exposes:
- * `AppDatabaseFactory.manualMigrations` is a read of a list, not an opening of a
- * database, and the rule must not report it.
+ * 1. **Does the file bind an opening?** An import of a member of the factory
+ *    that opens, or of a function that opens, is a binding of an opening — the
+ *    file holds the seam in hand.
+ * 2. **Does the file name the factory?** Any mention of the factory under any
+ *    name it is bound to is an opening, because the factory's only other member
+ *    is the migration list, and a file that reads that list says so explicitly.
+ *
+ * The one legitimate exception is that list: `AppDatabaseFactory.manualMigrations`
+ * is a read of a list, not an opening of a database, and the rule must not
+ * report it — under any spelling, including through an alias.
  */
 @Tag("fast")
 class DatabaseTestFixtureHasOneOwnerTest {
@@ -73,7 +78,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     private val openingFunctions = listOf("buildInMemoryAppDatabase", "createSqlDriver")
 
     /** Room's builders: what matters is the builder, not the receiver holding it. */
-    private val roomBuilders = Regex("""\b(databaseBuilder|inMemoryDatabaseBuilder)\s*(<[^>]*>)?\s*\(""")
+    private val roomBuilders = Regex("""\b(databaseBuilder|inMemoryDatabaseBuilder)\b""")
 
     /** An import line: the path it names and the name the file calls it by. */
     private val importStatement = Regex("""(?m)^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?\s*$""")
@@ -88,23 +93,22 @@ class DatabaseTestFixtureHasOneOwnerTest {
     fun `there is exactly one DatabaseTestFixture, at the owner path`() {
         val copies =
             testSources
-                .map { it.first }
-                .filter { it.name == "DatabaseTestFixture.kt" }
+                .filter { it.file.name == "DatabaseTestFixture.kt" }
 
         assertEquals(
             1,
             copies.size,
-            "a copy of the fixture is a second owner — only $ownerPath may exist: ${copies.map { it.path }}",
+            "a copy of the fixture is a second owner — only $ownerPath may exist: ${copies.map { it.file.path }}",
         )
-        assertTrue(copies.single().isAt(ownerPath), "the fixture moved away from $ownerPath")
+        assertTrue(copies.single().isTheOwner(), "the fixture moved away from $ownerPath")
     }
 
     @Test
     fun `no test file opens a database outside the fixture`() {
         val offenders =
             exemptableSources()
-                .filter { source -> opensADatabase(source.second) }
-                .map { it.first.name }
+                .filter { source -> opensADatabase(source.source) }
+                .map { it.file.name }
 
         assertTrue(
             offenders.isEmpty(),
@@ -120,9 +124,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val offenders =
             exemptableSources()
                 .filter { source ->
-                    temporaryDirectoryWork.containsMatchIn(source.second) &&
-                        databaseReference.containsMatchIn(source.second)
-                }.map { it.first.name }
+                    temporaryDirectoryWork.containsMatchIn(source.source) &&
+                        databaseReference.containsMatchIn(source.source)
+                }.map { it.file.name }
 
         assertTrue(
             offenders.isEmpty(),
@@ -138,118 +142,142 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // empty tree, or over matchers that no longer match anything — a gate
         // that cannot fail is not a gate.
         val fixture =
-            testSources.firstOrNull { it.first.isAt(ownerPath) }
+            testSources.firstOrNull { it.isTheOwner() }
                 ?: error("$ownerPath is missing — the tests have no owner")
 
         assertTrue(
-            opensADatabase(fixture.second),
+            opensADatabase(fixture.source),
             "no opening matcher matched the fixture — the rule cannot fail",
         )
         assertTrue(
-            temporaryDirectoryWork.containsMatchIn(fixture.second) &&
-                databaseReference.containsMatchIn(fixture.second),
+            temporaryDirectoryWork.containsMatchIn(fixture.source) &&
+                databaseReference.containsMatchIn(fixture.source),
             "the temporary-directory rule cannot match the fixture — it cannot fail there either",
         )
     }
 
     @Test
-    fun `the matcher follows the seam, not one spelling of it`() {
+    fun `the matcher sees the opening under every spelling of the seam`() {
         // The positive control for the matcher itself. A matcher that knew only
-        // `AppDatabaseFactory.build(` would be bypassed by an aliased import; a
-        // matcher that named the factory without an exception would report the
-        // one legitimate read.
-        val plainOpening =
-            """
-            import com.singularity.todo.core.database.AppDatabaseFactory
+        // `AppDatabaseFactory.build(` would be bypassed by an aliased import, by a
+        // local name, or by the factory used as a receiver.
+        val openings =
+            mapOf(
+                "the production seam" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
 
-            fun open(path: String) = AppDatabaseFactory.build(path)
-            """.trimIndent()
-        val aliasedOpening =
-            """
-            import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+                    fun open(path: String) = AppDatabaseFactory.build(path)
+                    """.trimIndent(),
+                "an aliased import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
 
-            fun open(path: String) = Factory.build(path)
-            """.trimIndent()
-        val aliasedMemberOpening =
-            """
-            import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+                    fun open(path: String) = Factory.build(path)
+                    """.trimIndent(),
+                "an aliased member of the factory" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
 
-            fun open(path: String) = openDatabase(path)
-            """.trimIndent()
-        val aliasedSeamOpening =
-            """
-            import com.singularity.todo.core.database.buildInMemoryAppDatabase as openDatabase
+                    fun open(path: String) = openDatabase(path)
+                    """.trimIndent(),
+                "an imported member of the factory" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.build
 
-            fun open(driver: SQLiteDriver) = openDatabase(driver)
-            """.trimIndent()
-        val aliasedRoomBuilder =
-            """
-            import androidx.room3.Room as R
+                    fun open(path: String) = build(path)
+                    """.trimIndent(),
+                "an aliased seam that opens a database" to
+                    """
+                    import com.singularity.todo.core.database.buildInMemoryAppDatabase as openDatabase
 
-            fun open(name: String) = R.databaseBuilder<AppDatabase>(name)
-            """.trimIndent()
-        val aliasedRead =
-            """
-            import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+                    fun open(driver: SQLiteDriver) = openDatabase(driver)
+                    """.trimIndent(),
+                "Room's builder under an alias" to
+                    """
+                    import androidx.room3.Room as R
 
-            fun migrations() = Factory.manualMigrations
-            """.trimIndent()
-        val plainRead =
-            """
-            fun migrations() = AppDatabaseFactory.manualMigrations
-            """.trimIndent()
-        val plainImport =
-            """
-            import com.singularity.todo.core.database.AppDatabaseFactory
-            """.trimIndent()
+                    fun open(name: String) = R.databaseBuilder<AppDatabase>(name)
+                    """.trimIndent(),
+                "a factory held in a local name" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
 
-        assertTrue(
-            opensADatabase(plainOpening),
-            "the production seam opens a database — the matcher does not see it",
-        )
-        assertTrue(
-            opensADatabase(aliasedOpening),
-            "an aliased import hides the opening from a matcher that knows one spelling of the call",
-        )
-        assertTrue(
-            opensADatabase(aliasedMemberOpening),
-            "an aliased import of a member of the factory hides the opening",
-        )
-        assertTrue(
-            opensADatabase(aliasedSeamOpening),
-            "an aliased import of a seam that opens a database hides the opening",
-        )
-        assertTrue(
-            opensADatabase(aliasedRoomBuilder),
-            "Room's builder opens a database whatever the receiver is called",
-        )
-        assertTrue(
-            !opensADatabase(aliasedRead),
-            "reading the migration list through an alias opens no database — the matcher reports it anyway",
-        )
-        assertTrue(
-            !opensADatabase(plainRead),
-            "reading the migration list opens no database — the matcher reports it anyway",
-        )
-        assertTrue(
-            !opensADatabase(plainImport),
-            "an import binds the factory, it does not open a database — the matcher reports it anyway",
-        )
+                    fun open(path: String): AppDatabase {
+                        val factory = AppDatabaseFactory
+                        return factory.build(path)
+                    }
+                    """.trimIndent(),
+                "a factory used as a receiver" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    fun open(path: String) = with(AppDatabaseFactory) { build(path) }
+                    """.trimIndent(),
+            )
+
+        openings.forEach { (what, source) ->
+            assertTrue(
+                opensADatabase(source),
+                "$what opens a database — the matcher does not see it",
+            )
+        }
     }
 
+    @Test
+    fun `the matcher does not report the one legitimate read of the factory`() {
+        // The other half of the positive control: a matcher that named the factory
+        // without an exception would report the read of the migration list, and a
+        // gate that reports a legitimate file is a gate nobody keeps.
+        val reads =
+            mapOf(
+                "a read through an alias" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    fun migrations() = Factory.manualMigrations
+                    """.trimIndent(),
+                "a plain read" to
+                    """
+                    fun migrations() = AppDatabaseFactory.manualMigrations
+                    """.trimIndent(),
+                "an imported list" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.manualMigrations
+
+                    fun migrations() = manualMigrations
+                    """.trimIndent(),
+                "an import that binds nothing" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+                    """.trimIndent(),
+            )
+
+        reads.forEach { (what, source) ->
+            assertTrue(
+                !opensADatabase(source),
+                "$what opens no database — the matcher reports it anyway",
+            )
+        }
+    }
+
+    /** One file of the test tree: the file, its path inside the package, and its source. */
+    private data class TestFile(val file: File, val pathInPackage: String, val source: String)
+
     /** Every Kotlin file of this module's JVM test run: `jvmTest` and `commonTest`. */
-    private val testSources: List<Pair<File, String>> by lazy {
+    private val testSources: List<TestFile> by lazy {
         listOf(SourceScan.jvmTestSourcesRoot(), SourceScan.commonTestSourcesRoot())
             .flatMap { root ->
                 root
                     .walkTopDown()
                     .filter { it.isFile && it.name.endsWith(".kt") }
                     .toList()
-            }.map { it to KotlinText.stripComments(it.readText()) }
+            }.map { file ->
+                TestFile(file, file.pathInPackage(), KotlinText.stripComments(file.readText()))
+            }
     }
 
-    private fun exemptableSources(): List<Pair<File, String>> =
-        testSources.filterNot { it.first.isAt(ownerPath) || it.first.isAt(guardPath) }
+    private fun exemptableSources(): List<TestFile> = testSources.filterNot { it.isTheOwner() || it.isTheGuard() }
 
     /** What manages a temporary directory. */
     private val temporaryDirectoryWork =
@@ -269,52 +297,66 @@ class DatabaseTestFixtureHasOneOwnerTest {
             }.toList()
 
     /**
-     * Whether the source opens a database: it calls a seam that opens one, under whatever
-     * name its imports bind that seam to.
+     * Whether the source opens a database.
      *
-     * The imports are read first and the code that follows is read second, so the question
-     * is the same whatever the file calls the seam: `AppDatabaseFactory.build(` and
-     * `Factory.build(` after `import …AppDatabaseFactory as Factory` are one opening under
-     * two names.
+     * Two questions, both answered from the file itself:
+     *
+     * 1. Does it bind an opening — an import of a member of the factory that opens,
+     *    or of a function that opens? The import is the binding; the call may come
+     *    under any name.
+     * 2. Does it name the factory under any name it is bound to? The factory's only
+     *    member that opens no database is the migration list, so a mention that is not
+     *    that list is an opening — through an alias, through a local name, or as a
+     *    receiver.
      */
     private fun opensADatabase(source: String): Boolean {
-        val imports = importsOf(source)
-        val code = source.replace(importStatement, "")
+        val code = KotlinText.stripCode(source)
+        val imports = importsOf(code)
+        val body = code.replace(importStatement, "")
 
-        // The factory itself: reached through its own name or through an alias.
+        val bindsAnOpening =
+            imports.any { import ->
+                when {
+                    import.member == readOnlyMember -> false
+                    import.member == factoryName -> false
+                    import.path.contains(".$factoryName.") -> true
+                    import.member in openingFunctions -> true
+                    else -> false
+                }
+            }
+
         val factoryNames =
-            imports
-                .filter { it.member == factoryName }
-                .map { it.localName } + factoryName
-        val opensThroughTheFactory =
-            factoryNames.any { name ->
-                Regex("""\b${Regex.escape(name)}\s*(?:\.\s*build|::\s*build)""").containsMatchIn(code)
+            buildSet {
+                add(factoryName)
+                imports.filter { it.member == factoryName }.forEach { add(it.localName) }
             }
-
-        // A seam the file binds to a name of its own: a member of the factory, or one of the
-        // functions that opens a database. The functions are also looked for under their own
-        // names: a file in the seam's own package calls it without an import.
-        val boundNames =
-            imports
-                .filter { import ->
-                    import.member in openingFunctions ||
-                        (import.path.contains(".$factoryName.") && import.member != readOnlyMember)
-                }.map { it.localName }
-        val opensThroughASeam =
-            (boundNames + openingFunctions).any { name ->
-                Regex("""\b${Regex.escape(name)}\s*\(""").containsMatchIn(code) &&
-                    !declaresFunction(code, name)
+        val withoutTheRead =
+            factoryNames.fold(body) { text, name ->
+                text.replace(Regex("""\b${Regex.escape(name)}\s*\.\s*$readOnlyMember\b"""), "")
             }
+        val namesTheFactory =
+            factoryNames.any { name -> Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheRead) }
 
-        return opensThroughTheFactory || opensThroughASeam || roomBuilders.containsMatchIn(code)
+        return bindsAnOpening || namesTheFactory || roomBuilders.containsMatchIn(body)
     }
 
-    /** Whether the file declares a function of that name itself — then the call is its own. */
-    private fun declaresFunction(
-        code: String,
-        name: String,
-    ): Boolean = Regex("""\bfun\s+${Regex.escape(name)}\s*\(""").containsMatchIn(code)
+    /** The one file that owns the test database. */
+    private fun TestFile.isTheOwner(): Boolean = pathInPackage == ownerPath
 
-    private fun File.isAt(relativePath: String): Boolean =
-        path.replace(File.separatorChar, '/').endsWith("/$relativePath")
+    /** This file — the guard itself, exempt from what it forbids. */
+    private fun TestFile.isTheGuard(): Boolean = pathInPackage == guardPath
+
+    /**
+     * The path of the file inside the package it belongs to.
+     *
+     * The two test source roots are `…/kotlin` directories, so the package path is what
+     * is left after `com/singularity/todo/` is cut off. Comparing that path exactly —
+     * rather than matching a suffix of the absolute path — is what keeps a copy of the
+     * guard under `commonTest` from being exempt: it is a different file, and a second
+     * guard is not this one.
+     */
+    private fun File.pathInPackage(): String =
+        path
+            .replace(File.separatorChar, '/')
+            .substringAfter("/com/singularity/todo/", missingDelimiterValue = path)
 }
