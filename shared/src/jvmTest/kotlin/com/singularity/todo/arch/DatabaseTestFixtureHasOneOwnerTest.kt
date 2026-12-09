@@ -373,6 +373,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open(path: String) = opener(path)
                     """.trimIndent(),
+                "a callable reference invoked through invoke" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    val opener = Factory::build
+
+                    fun open(path: String) = opener.invoke(path)
+                    """.trimIndent(),
             )
 
         openings.forEach { (what, source) ->
@@ -615,11 +623,18 @@ class DatabaseTestFixtureHasOneOwnerTest {
         return reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
     }
 
-    /** Whether the body calls the given name directly. */
+    /**
+     * Whether the body calls the given name directly.
+     *
+     * A callable reference is invoked either by the call operator or by
+     * `invoke» - both are a call.
+     */
     private fun callsName(
         escaped: String,
         body: String,
-    ): Boolean = Regex("""(?<![\w.])$escaped\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)
+    ): Boolean =
+        Regex("""(?<![\w.])$escaped\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body) ||
+            Regex("""(?<![\w.])$escaped\s*\.\s*invoke\s*\(""").containsMatchIn(body)
 
     /**
      * The body with the reads of the migration list removed.
