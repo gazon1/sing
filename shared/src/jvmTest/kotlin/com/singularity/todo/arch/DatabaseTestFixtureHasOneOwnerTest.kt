@@ -50,9 +50,9 @@ import kotlin.test.assertTrue
  * of every file:
  *
  * 1. **Does the file call an opening it bound?** An import of a member of the
- *    factory that opens, or of a function that opens, binds the seam — but a
- *    bound seam the file never calls opens nothing, so the import counts only
- *    where the call is, under the name the import bound.
+ *    factory that opens, of a function that opens, or of Room's builder binds
+ *    the seam — but a bound seam the file never calls opens nothing, so the
+ *    import counts only where the call is, under the name the import bound.
  * 2. **Does the file name the factory?** Any mention of the factory under any
  *    name it is bound to is an opening — including under a local variable that
  *    holds it. The one exception is a local that holds the factory **only** to
@@ -92,6 +92,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
     /** Room's builders: what matters is the builder, not the receiver holding it. */
     private val roomBuilders = Regex("""\b(databaseBuilder|inMemoryDatabaseBuilder)\b""")
+
+    /** Room's builders by name: an import of one of them binds the builder it is. */
+    private val roomBuilderFunctions = listOf("databaseBuilder", "inMemoryDatabaseBuilder")
 
     /**
      * The seam functions, called by whatever name the file bound them to.
@@ -288,12 +291,6 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open(driver: SQLiteDriver) = openDatabase(driver)
                     """.trimIndent(),
-                "Room's builder under an alias" to
-                    """
-                    import androidx.room3.Room as R
-
-                    fun open(name: String) = R.databaseBuilder<AppDatabase>(name)
-                    """.trimIndent(),
                 "a factory held in a local name" to
                     """
                     import com.singularity.todo.core.database.AppDatabaseFactory
@@ -330,11 +327,57 @@ class DatabaseTestFixtureHasOneOwnerTest {
             )
 
         openings.forEach { (what, source) ->
-            assertTrue(
-                opensADatabase(source),
-                "$what opens a database — the matcher does not see it",
-            )
+            assertOpens(what, source)
         }
+    }
+
+    @Test
+    fun `the matcher sees the opening under every spelling of Room's builder`() {
+        // The same positive control for the other seam: Room's builders open a
+        // database too, and a matcher that knew only the factory would miss a
+        // file that opens one through Room.
+        val openings =
+            mapOf(
+                "Room's builder under an alias" to
+                    """
+                    import androidx.room3.Room as R
+
+                    fun open(name: String) = R.databaseBuilder<AppDatabase>(name)
+                    """.trimIndent(),
+                "an aliased member of Room" to
+                    """
+                    import androidx.room3.Room.databaseBuilder as openDatabase
+
+                    fun open(name: String) = openDatabase<AppDatabase>(name)
+                    """.trimIndent(),
+                "an imported member of Room" to
+                    """
+                    import androidx.room3.Room.databaseBuilder
+
+                    fun open(name: String) = databaseBuilder<AppDatabase>(name)
+                    """.trimIndent(),
+                "an imported in-memory builder of Room" to
+                    """
+                    import androidx.room3.Room.inMemoryDatabaseBuilder
+
+                    fun open() = inMemoryDatabaseBuilder<AppDatabase>()
+                    """.trimIndent(),
+            )
+
+        openings.forEach { (what, source) ->
+            assertOpens(what, source)
+        }
+    }
+
+    /** The claim every positive control makes: this spelling opens a database. */
+    private fun assertOpens(
+        what: String,
+        source: String,
+    ) {
+        assertTrue(
+            opensADatabase(source),
+            "$what opens a database — the matcher does not see it",
+        )
     }
 
     @Test
@@ -426,9 +469,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * Two questions, both answered from the file itself:
      *
      * 1. Does it call an opening it bound — an import of a member of the factory that
-     *    opens, or of a function that opens? The import is the binding; the call may
-     *    come under any name, and an import that is never called opens nothing, so
-     *    it is not an opening.
+     *    opens, of a function that opens, or of Room's builder? The import is the
+     *    binding; the call may come under any name, and an import that is never
+     *    called opens nothing, so it is not an opening.
      * 2. Does it name the factory under any name it is bound to? The factory's only
      *    member that opens no database is the migration list, so a mention that is not
      *    that list is an opening — through an alias, through a local name, or as a
@@ -449,6 +492,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     import.member == factoryName -> false
                     import.path.contains(".$factoryName.") -> callsTheBinding(import, body)
                     import.member in openingFunctions -> callsTheBinding(import, body)
+                    import.member in roomBuilderFunctions -> callsTheBinding(import, body)
                     else -> false
                 }
             }
@@ -498,7 +542,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     private fun callsTheBinding(
         import: Import,
         body: String,
-    ): Boolean = Regex("""(?<![\w.])${Regex.escape(import.localName)}\s*\(""").containsMatchIn(body)
+    ): Boolean = Regex("""(?<![\w.])${Regex.escape(import.localName)}\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)
 
     /**
      * The body with the reads of the migration list removed.
