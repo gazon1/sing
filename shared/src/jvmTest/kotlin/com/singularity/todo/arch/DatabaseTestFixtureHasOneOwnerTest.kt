@@ -54,8 +54,10 @@ import kotlin.test.assertTrue
  *    bound seam the file never calls opens nothing, so the import counts only
  *    where the call is, under the name the import bound.
  * 2. **Does the file name the factory?** Any mention of the factory under any
- *    name it is bound to is an opening, because the factory's only other member
- *    is the migration list, and a file that reads that list says so explicitly.
+ *    name it is bound to is an opening — including under a local variable that
+ *    holds it. The one exception is a local that holds the factory **only** to
+ *    read the migration list, which is the factory's one member that opens no
+ *    database: that file is a reader, not an owner.
  * 3. **Does the file call the seam?** A file in the package that declares the
  *    seam functions calls them without an import at all, and a wildcard import
  *    binds the factory's members under no name of its own — so the call, not
@@ -336,7 +338,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
-    fun `the matcher does not report the one legitimate read of the factory`() {
+    fun `the matcher does not report a file that opens no database`() {
         // The other half of the positive control: a matcher that named the factory
         // without an exception would report the read of the migration list, and a
         // gate that reports a legitimate file is a gate nobody keeps.
@@ -361,6 +363,15 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 "an import that binds nothing" to
                     """
                     import com.singularity.todo.core.database.AppDatabaseFactory
+                    """.trimIndent(),
+                "a local that holds the factory only to read the list" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    fun migrations(): List<Migration> {
+                        val factory = AppDatabaseFactory
+                        return factory.manualMigrations
+                    }
                     """.trimIndent(),
             )
 
@@ -421,7 +432,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * 2. Does it name the factory under any name it is bound to? The factory's only
      *    member that opens no database is the migration list, so a mention that is not
      *    that list is an opening — through an alias, through a local name, or as a
-     *    receiver.
+     *    receiver. A local that holds the factory only to read the list is a reader.
      */
     private fun opensADatabase(source: String): Boolean {
         // A backtick escapes an identifier; it does not change the name it
@@ -449,10 +460,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     .filter { it.member == factoryName && !it.isWildcard }
                     .forEach { add(it.localName) }
             }
-        val withoutTheRead =
-            factoryNames.fold(body) { text, name ->
-                text.replace(Regex("""\b${Regex.escape(name)}\s*\.\s*$readOnlyMember\b"""), "")
-            }
+        val withoutTheRead = withoutTheMigrationRead(body, factoryNames)
         val namesTheFactory =
             factoryNames.any { name -> Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheRead) }
 
@@ -491,6 +499,54 @@ class DatabaseTestFixtureHasOneOwnerTest {
         import: Import,
         body: String,
     ): Boolean = Regex("""(?<![\w.])${Regex.escape(import.localName)}\s*\(""").containsMatchIn(body)
+
+    /**
+     * The body with the reads of the migration list removed.
+     *
+     * The factory's one member that opens no database is the migration list, so
+     * a read of it must not be reported — not under the factory's own name, not
+     * under an alias, and not through a local variable that holds the factory.
+     * A local that holds the factory **only** to read the list is a reader; a
+     * local that also opens a database is an opening, and then nothing of it is
+     * removed.
+     */
+    private fun withoutTheMigrationRead(
+        body: String,
+        factoryNames: Set<String>,
+    ): String {
+        var text = body
+        for (name in factoryNames) {
+            text = text.replace(Regex("""\b${Regex.escape(name)}\s*\.\s*$readOnlyMember\b"""), "")
+        }
+
+        val names = factoryNames.joinToString("|") { Regex.escape(it) }
+        for (local in localsOf(text, names)) {
+            val read = Regex("""\b${Regex.escape(local)}\s*\.\s*$readOnlyMember\b""")
+            val declaration = Regex("""\b(?:val|var)\s+$local\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()""")
+            val rest = text.replace(read, "").replace(declaration, "")
+            // The local is a reader only if its declaration and its read were its
+            // only uses; anything else is an opening, and it stays.
+            if (!Regex("""\b${Regex.escape(local)}\b""").containsMatchIn(rest)) {
+                text = rest
+            }
+        }
+        return text
+    }
+
+    /**
+     * The local variables that hold the factory under one of the given names.
+     *
+     * The right-hand side has to be the factory itself: a local that holds a
+     * *call* of the factory is not a holder.
+     */
+    private fun localsOf(
+        body: String,
+        names: String,
+    ): List<String> =
+        Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()""")
+            .findAll(body)
+            .map { it.groupValues[1] }
+            .toList()
 
     /** The one file that owns the test database. */
     private fun TestFile.isTheOwner(): Boolean = isExempt(location, ownerPath)
