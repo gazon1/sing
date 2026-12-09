@@ -46,8 +46,8 @@ import kotlin.test.assertTrue
  * spelling of it. `AppDatabaseFactory.build(…)` is the production seam, but a
  * file that reaches it through another name — `import …AppDatabaseFactory as
  * Factory`, or `val factory = AppDatabaseFactory` — opens the same database
- * through a name the rule has never heard of. So the rule asks two questions of
- * every file:
+ * through a name the rule has never heard of. So the rule asks three questions
+ * of every file:
  *
  * 1. **Does the file bind an opening?** An import of a member of the factory
  *    that opens, or of a function that opens, is a binding of an opening — the
@@ -55,6 +55,10 @@ import kotlin.test.assertTrue
  * 2. **Does the file name the factory?** Any mention of the factory under any
  *    name it is bound to is an opening, because the factory's only other member
  *    is the migration list, and a file that reads that list says so explicitly.
+ * 3. **Does the file call the seam?** A file in the package that declares the
+ *    seam functions calls them without an import at all, and a wildcard import
+ *    binds the factory's members under no name of its own — so the call, not
+ *    the import, is what tells the rule that a database is opened.
  *
  * The one legitimate exception is that list: `AppDatabaseFactory.manualMigrations`
  * is a read of a list, not an opening of a database, and the rule must not
@@ -80,13 +84,38 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /** Room's builders: what matters is the builder, not the receiver holding it. */
     private val roomBuilders = Regex("""\b(databaseBuilder|inMemoryDatabaseBuilder)\b""")
 
+    /**
+     * The seam functions, called by whatever name the file bound them to.
+     *
+     * A file in the package that declares them calls them without an import at
+     * all, and a wildcard import binds them under no name of its own - so the
+     * call, not the import, is what tells the rule that a database is opened.
+     */
+    private val openingFunctionCall = Regex("""\b(buildInMemoryAppDatabase|createSqlDriver)\b""")
+
+    /**
+     * The member of the factory that opens a database, called unqualified.
+     *
+     * A wildcard import of the factory brings every member in without a name:
+     * the read of the migration list and the opening alike. The call tells them
+     * apart.
+     */
+    private val factoryMemberCall = Regex("""(?<![\w.])build\s*\(""")
+
     /** An import line: the path it names and the name the file calls it by. */
-    private val importStatement = Regex("""(?m)^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?\s*$""")
+    private val importStatement =
+        Regex("""(?m)^\s*import\s+([\w.]+(?:\.\*)?)(?:\s+as\s+(\w+))?\s*$""")
 
     /** One import: the path it names and the name the file calls it by. */
     private data class Import(val path: String, val localName: String) {
+        /** Whether the import brings in every member of what it names. */
+        val isWildcard: Boolean get() = path.endsWith(".*")
+
+        /** The path the import names, without the wildcard marker. */
+        val target: String get() = if (isWildcard) path.dropLast(2) else path
+
         /** The member of the package the import names. */
-        val member: String get() = path.substringAfterLast('.')
+        val member: String get() = target.substringAfterLast('.')
     }
 
     @Test
@@ -214,6 +243,18 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open(path: String) = with(AppDatabaseFactory) { build(path) }
                     """.trimIndent(),
+                "a wildcard import of the factory" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.*
+
+                    fun open(path: String) = build(path)
+                    """.trimIndent(),
+                "a wildcard import of the package" to
+                    """
+                    import com.singularity.todo.core.database.contract.*
+
+                    fun open(driver: SQLiteDriver) = createSqlDriver()
+                    """.trimIndent(),
             )
 
         openings.forEach { (what, source) ->
@@ -293,7 +334,8 @@ class DatabaseTestFixtureHasOneOwnerTest {
             .findAll(source)
             .map { match ->
                 val path = match.groupValues[1]
-                Import(path, match.groupValues[2].ifEmpty { path.substringAfterLast('.') })
+                val localName = match.groupValues[2]
+                Import(path, localName.ifEmpty { path.trimEnd('*').trimEnd('.').substringAfterLast('.') })
             }.toList()
 
     /**
@@ -317,6 +359,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val bindsAnOpening =
             imports.any { import ->
                 when {
+                    import.isWildcard -> bindsAnOpeningThrough(import, body)
                     import.member == readOnlyMember -> false
                     import.member == factoryName -> false
                     import.path.contains(".$factoryName.") -> true
@@ -328,7 +371,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val factoryNames =
             buildSet {
                 add(factoryName)
-                imports.filter { it.member == factoryName }.forEach { add(it.localName) }
+                imports
+                    .filter { it.member == factoryName && !it.isWildcard }
+                    .forEach { add(it.localName) }
             }
         val withoutTheRead =
             factoryNames.fold(body) { text, name ->
@@ -337,8 +382,28 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val namesTheFactory =
             factoryNames.any { name -> Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheRead) }
 
-        return bindsAnOpening || namesTheFactory || roomBuilders.containsMatchIn(body)
+        val callsTheSeam = openingFunctionCall.containsMatchIn(body)
+
+        return bindsAnOpening || namesTheFactory || roomBuilders.containsMatchIn(body) || callsTheSeam
     }
+
+    /**
+     * Whether a wildcard import binds an opening.
+     *
+     * A wildcard import names no member, so the import itself says nothing; the
+     * call does. A wildcard of the factory brings in the member that opens and
+     * the member that only reads - the call tells them apart. A wildcard of a
+     * package brings in the seam functions of that package under their own
+     * names, which the call to them names.
+     */
+    private fun bindsAnOpeningThrough(
+        import: Import,
+        body: String,
+    ): Boolean =
+        when {
+            import.member == factoryName -> factoryMemberCall.containsMatchIn(body)
+            else -> false
+        }
 
     /** The one file that owns the test database. */
     private fun TestFile.isTheOwner(): Boolean = pathInPackage == ownerPath
