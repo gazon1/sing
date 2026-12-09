@@ -114,7 +114,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * the read of the migration list and the opening alike. The call tells them
      * apart.
      */
-    private val factoryMemberCall = Regex("""(?<![\w.])build\s*\(""")
+    private val factoryMemberName = "build"
 
     /** An import line: the path it names and the name the file calls it by. */
     private val importStatement =
@@ -221,6 +221,12 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     val opener = Room::databaseBuilder
                     """.trimIndent(),
+                "a reference to a member of the factory" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    val opener = AppDatabaseFactory::build
+                    """.trimIndent(),
             )
 
         uncalled.forEach { (what, source) ->
@@ -299,14 +305,6 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open(path: String) = build(path)
                     """.trimIndent(),
-                "a callable reference invoked through a local" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
-
-                    val opener = ::openDatabase
-
-                    fun open(path: String) = opener(path)
-                    """.trimIndent(),
                 "an aliased seam that opens a database" to
                     """
                     import com.singularity.todo.core.database.buildInMemoryAppDatabase as openDatabase
@@ -345,6 +343,35 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     import com.singularity.todo.core.database.AppDatabaseFactory.*
 
                     fun open(path: String) = `build`(path)
+                    """.trimIndent(),
+            )
+
+        openings.forEach { (what, source) ->
+            assertOpens(what, source)
+        }
+    }
+
+    @Test
+    fun `the matcher sees the opening through a callable reference`() {
+        // The third spelling: a file that binds the seam as a callable reference
+        // and then invokes it opens a database - it just says so in two steps.
+        val openings =
+            mapOf(
+                "a callable reference to an imported member" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                    val opener = ::openDatabase
+
+                    fun open(path: String) = opener(path)
+                    """.trimIndent(),
+                "a callable reference to a wildcard-imported member" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.*
+
+                    val opener = ::build
+
+                    fun open(path: String) = opener(path)
                     """.trimIndent(),
             )
 
@@ -527,8 +554,11 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     .forEach { add(it.localName) }
             }
         val withoutTheRead = withoutTheMigrationRead(body, factoryNames)
+        val withoutTheReference = withoutTheUnusedReference(withoutTheRead, factoryNames)
         val namesTheFactory =
-            factoryNames.any { name -> Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheRead) }
+            factoryNames.any { name ->
+                Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheReference)
+            }
 
         val callsTheSeam = openingFunctionCall.containsMatchIn(body)
 
@@ -549,7 +579,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         body: String,
     ): Boolean =
         when {
-            import.member == factoryName -> factoryMemberCall.containsMatchIn(body)
+            import.member == factoryName -> callsThe(factoryMemberName, body)
             else -> false
         }
 
@@ -564,20 +594,32 @@ class DatabaseTestFixtureHasOneOwnerTest {
     private fun callsTheBinding(
         import: Import,
         body: String,
+    ): Boolean = callsThe(import.localName, body)
+
+    /**
+     * Whether the body calls the given name.
+     *
+     * The call may come under the name itself, or through a local variable that
+     * holds a callable reference to it: the file opens the database, it just
+     * says so in two steps. A reference that is never called opens nothing.
+     */
+    private fun callsThe(
+        name: String,
+        body: String,
     ): Boolean {
-        val name = Regex.escape(import.localName)
-        val direct = Regex("""(?<![\w.])$name\s*(?:<[^<>\n]*>)?\s*\(""")
-        if (direct.containsMatchIn(body)) {
+        val escaped = Regex.escape(name)
+        if (callsName(escaped, body)) {
             return true
         }
-        // A callable reference that is invoked through a local variable is a call
-        // too: the file opens the database, it just says so in two steps.
-        val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*::\s*$name\b""")
-        return reference.findAll(body).any { match ->
-            val local = Regex.escape(match.groupValues[1])
-            Regex("""(?<![\w.])$local\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)
-        }
+        val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*::\s*$escaped\b""")
+        return reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
     }
+
+    /** Whether the body calls the given name directly. */
+    private fun callsName(
+        escaped: String,
+        body: String,
+    ): Boolean = Regex("""(?<![\w.])$escaped\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)
 
     /**
      * The body with the reads of the migration list removed.
@@ -601,12 +643,37 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val names = factoryNames.joinToString("|") { Regex.escape(it) }
         for (local in localsOf(text, names)) {
             val read = Regex("""\b${Regex.escape(local)}\s*\.\s*$readOnlyMember\b""")
-            val declaration = Regex("""\b(?:val|var)\s+$local\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()""")
+            val declaration =
+                Regex("""\b(?:val|var)\s+$local\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()(?!"\s*::)""")
             val rest = text.replace(read, "").replace(declaration, "")
             // The local is a reader only if its declaration and its read were its
             // only uses; anything else is an opening, and it stays.
             if (!Regex("""\b${Regex.escape(local)}\b""").containsMatchIn(rest)) {
                 text = rest
+            }
+        }
+        return text
+    }
+
+    /**
+     * The body with the references to the factory that open nothing removed.
+     *
+     * A reference to a member of the factory — `AppDatabaseFactory::build` — is
+     * not a call: it opens nothing until it is invoked. A reference that is
+     * invoked through a local variable stays, because then the file does open a
+     * database.
+     */
+    private fun withoutTheUnusedReference(
+        body: String,
+        factoryNames: Set<String>,
+    ): String {
+        var text = body
+        for (name in factoryNames) {
+            val escaped = Regex.escape(name)
+            val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*$escaped\s*::\s*\w+""")
+            val invoked = reference.findAll(text).any { match -> callsName(Regex.escape(match.groupValues[1]), text) }
+            if (!invoked) {
+                text = text.replace(Regex("""\b$escaped\s*::\s*\w+"""), "")
             }
         }
         return text
@@ -622,7 +689,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         body: String,
         names: String,
     ): List<String> =
-        Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()""")
+        Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()(?!"\s*::)""")
             .findAll(body)
             .map { it.groupValues[1] }
             .toList()
