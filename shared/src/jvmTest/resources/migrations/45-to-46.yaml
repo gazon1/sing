@@ -1,0 +1,24 @@
+# The semantics of the v45 -> v46 upgrade, as data.
+#
+# The step adds the series a task belongs to. It adds the column and does not
+# rewrite the `tasks` table -- the derived auto-migration would rewrite the
+# whole table, and dropping it fires the foreign key that points the notes at
+# a task, so a note loses the task it belongs to. The column is added in place
+# for that reason.
+#
+# So the step's promise is: the task is still there, and it belongs to no
+# series yet.
+from: 45
+to: 46
+scenarios:
+  - name: a task that predates the column belongs to no series yet
+    seed:
+      - task: t1
+        columns:
+          title: Pay the rent
+    expect:
+      - sql: "SELECT title FROM tasks WHERE id = 't1'"
+        equals: Pay the rent
+      - sql: "SELECT series_id FROM tasks WHERE id = 't1'"
+        equals: null
+

@@ -55,6 +55,25 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 const val SCHEMA_VERSION = 56
 
 /**
+ * The oldest schema version this build can upgrade a database from.
+ *
+ * The chain starts here: the first `AutoMigration` is 5 → 6, so a database of
+ * version 5 is the oldest one with a path to the head. A database older than
+ * this has no migration to offer, and Room refuses it — the file keeps its rows
+ * and the app does not open it. That refusal is the behaviour, not a bug to be
+ * smoothed over: there is no destructive fallback on the builder, so an
+ * uncarryable database is never emptied to make the error go away.
+ *
+ * The declaration is here, next to [SCHEMA_VERSION], because the two ends of
+ * the range belong together and a reader of one wants the other. The gate
+ * `scripts/check-room-schema-integrity.py` holds this number, the lowest
+ * `AutoMigration` and its own `SUPPORTED_FROM_VERSION` in step — so a chain
+ * that grows below this line makes the declaration a finding rather than a
+ * stale comment.
+ */
+const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
+
+/**
  * Room database for Android.
  * Entity and DAO classes are defined in commonMain and are visible here.
  */

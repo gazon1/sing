@@ -1,0 +1,87 @@
+# The semantics of the v47 -> v48 upgrade, as data.
+#
+# The step makes a tag's name unique per owner. It cannot be an auto-migration:
+# Room's `@Index` cannot describe a partial index, and the rule is partial --
+# only the live tags are unique, so a deleted tag's name can be taken again.
+#
+# So the step does three things to the data: it writes the normalized name, it
+# merges the duplicates into the first row of the group, and it re-points the
+# task links that named a duplicate. The link is the part that is easy to lose:
+# a tag that is merged away takes its tasks with it unless the links are moved
+# first.
+#
+# A task linked to a tag *and* to that tag's duplicate cannot be carried by this
+# step: both links would be re-pointed at the survivor, and `task_tags` says a
+# task is linked to a tag once. The upgrade refuses such a database, and the
+# rows are still in the file when it does - `Migration47To48Test` holds that
+# claim, because a scenario describes what a step does to a database it carries.
+from: 47
+to: 48
+scenarios:
+  - name: a tag that differs only in case and padding is merged into the first one
+    seed:
+      - task: t1
+        columns:
+          title: Pay the rent
+      - table: tags
+        row:
+          id: g1
+          user_id: u1
+          name: Errands
+          color: 1
+          created_at: 1000
+          updated_at: 1000
+          sort_order: 0
+          server_version: 0
+          sync_status: LOCAL_ONLY
+      - table: tags
+        row:
+          id: g2
+          user_id: u1
+          name: "  errands  "
+          color: 2
+          created_at: 1000
+          updated_at: 1000
+          sort_order: 1
+          server_version: 0
+          sync_status: LOCAL_ONLY
+      - table: task_tags
+        row:
+          task_id: t1
+          tag_id: g2
+    expect:
+      - sql: "SELECT COUNT(*) FROM tags"
+        equals: 1
+      - sql: "SELECT name_normalized FROM tags WHERE id = 'g1'"
+        equals: errands
+      - sql: "SELECT tag_id FROM task_tags WHERE task_id = 't1'"
+        equals: g1
+
+  - name: a tag of another owner is not merged into this one
+    seed:
+      - table: tags
+        row:
+          id: g1
+          user_id: u1
+          name: Errands
+          color: 1
+          created_at: 1000
+          updated_at: 1000
+          sort_order: 0
+          server_version: 0
+          sync_status: LOCAL_ONLY
+      - table: tags
+        row:
+          id: g2
+          user_id: u2
+          name: Errands
+          color: 2
+          created_at: 1000
+          updated_at: 1000
+          sort_order: 1
+          server_version: 0
+          sync_status: LOCAL_ONLY
+    expect:
+      - sql: "SELECT COUNT(*) FROM tags"
+        equals: 2
+

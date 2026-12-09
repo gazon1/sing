@@ -1,0 +1,89 @@
+# The semantics of the v42 -> v43 upgrade, as data.
+#
+# The step creates the four full-text indexes and fills them from the rows
+# that are already on disk. The fill is the point: a search over an index that
+# holds only the rows written after the migration returns fewer results than
+# the database holds, and a search that silently finds less is the kind of
+# failure nobody reports.
+#
+# There are four indexes, and each of them is filled by its own `rebuild` --
+# so a step that creates the four tables and rebuilds one of them is a step
+# that looks right and searches three kinds of row into nothing. The scenarios
+# below therefore plant a row of every kind the four indexes cover and look
+# each of them up: an index that was created but not filled finds nothing,
+# and a row that was written after the upgrade would be found either way.
+from: 42
+to: 43
+scenarios:
+  - name: the full-text index is filled with the rows that were already on disk
+    seed:
+      - task: t1
+        columns:
+          title: Pay the rent
+    expect:
+      - sql: "SELECT COUNT(*) FROM tasks_fts WHERE tasks_fts MATCH 'rent'"
+        equals: 1
+
+  - name: a row that predates the index is still found by its title
+    seed:
+      - task: t1
+        columns:
+          title: Pay the rent
+    expect:
+      - sql: "SELECT COUNT(*) FROM tasks_fts WHERE tasks_fts MATCH 'pay'"
+        equals: 1
+
+  - name: the index over the notes is filled with the notes that were already on disk
+    seed:
+      - table: notes
+        row:
+          id: n1
+          user_id: u1
+          title: A note about the kangaroo
+          is_folder: 0
+          word_count: 5
+          char_count: 27
+          created_at: 1000
+          updated_at: 1000
+          server_version: 0
+          sync_status: LOCAL_ONLY
+    expect:
+      - sql: "SELECT COUNT(*) FROM notes_fts WHERE notes_fts MATCH 'kangaroo'"
+        equals: 1
+
+  - name: the index over the projects is filled with the projects that were already on disk
+    seed:
+      - table: projects
+        row:
+          id: p1
+          user_id: u1
+          name: Kitchen renovation
+          color: 0
+          created_at: 1000
+          updated_at: 1000
+          is_default: 0
+          is_deleted: 0
+          sort_order: 0
+          server_version: 0
+          sync_status: LOCAL_ONLY
+    expect:
+      - sql: "SELECT COUNT(*) FROM projects_fts WHERE projects_fts MATCH 'renovation'"
+        equals: 1
+
+  - name: the index over the tags is filled with the tags that were already on disk
+    seed:
+      - table: tags
+        row:
+          id: g1
+          user_id: u1
+          name: Errands
+          color: 0
+          created_at: 1000
+          updated_at: 1000
+          sort_order: 0
+          server_version: 0
+          sync_status: LOCAL_ONLY
+    expect:
+      - sql: "SELECT COUNT(*) FROM tags_fts WHERE tags_fts MATCH 'errands'"
+        equals: 1
+

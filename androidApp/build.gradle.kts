@@ -80,6 +80,18 @@ dependencies {
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.koin.test)
+
+    // Room's own migration test helper. The instrumented upgrade test builds
+    // the old database from Room's exported schema with it, instead of parsing
+    // the export by hand and writing out the DDL the helper already knows how
+    // to apply.
+    androidTestImplementation(libs.androidx.room3.testing)
+
+    // The database seam — the instrumented upgrade test opens a real Room
+    // database on the device and runs the migration chain on it. `:shared`
+    // depends on `:core-database` with `implementation`, so the seam is not
+    // visible here on its own.
+    androidTestImplementation(project(":core-database"))
 }
 
 // ---------------------------------------------------------------------------
@@ -313,6 +325,20 @@ android {
         }
     }
     sourceSets {
+        // The exported Room schemas, as assets of the test APK: the instrumented
+        // upgrade test plants a database of an older version and needs Room's own
+        // DDL for it — the same export the JVM fixture applies. The exports are
+        // read where they are written by Room, so the two tiers cannot drift.
+        //
+        // The fixture rows live next to the exports for the same reason: one
+        // file describes the database a user of the oldest supported version
+        // had, and both tiers read it — the JVM tier from the repository, the
+        // Android tier from this asset.
+        getByName("androidTest") {
+            // `directories`, not `srcDir(...)` / `srcDirs(...)`: both are deprecated in AGP 9.
+            assets.directories.add(rootProject.file("core-database/schemas").absolutePath)
+            assets.directories.add(rootProject.file("core-database/fixtures").absolutePath)
+        }
         if (withPro) {
             // Compiled only in the pro configuration. `getByName("main").kotlin.srcDir`
             // rather than a named source set: the files belong to the main variant (they

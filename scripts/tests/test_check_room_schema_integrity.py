@@ -91,38 +91,58 @@ class AutoMigrationParsingTest(unittest.TestCase):
         self.assertEqual(mod.parse_auto_migrations('// AutoMigration is a Room annotation\n'), set())
 
 
-class ManualMigrationParsingTest(unittest.TestCase):
-    """The `addMigrations` arguments contain nested calls.
+class ManualMigrationNameTest(unittest.TestCase):
+    """A manual step names its class after the step it covers.
 
-    A `[^)]*` capture reads the argument list as empty, because it stops at the
-    paren of `Migration31To32()`. That bug shipped in the first draft of this
-    gate: the rule reported "not registered in addMigrations (found: none)" for
-    a factory that did register it, which would have trained everyone to ignore
-    the finding.
+    The name is the contract between the two sides of the manual steps: this
+    gate reads the list of manual steps, and the Kotlin test reads the versions
+    off the instances Room is given. Neither side parses a Kotlin declaration,
+    so the name is what says which step a class covers — and the two have to
+    agree about it.
     """
 
-    FACTORY = (
-        'package com.singularity.todo.core.database\n'
-        'object AppDatabaseFactory {\n'
-        '    fun build() = Room.databaseBuilder<AppDatabase>(name = "x")\n'
-        '        .addMigrations(Migration31To32())\n'
-        '        .build()\n'
-        '}\n'
-    )
+    def test_a_name_that_agrees_with_the_step_is_clean(self):
+        found = mod.check_manual_migration_names({(45, 46): "Migration45To46"})
+        self.assertEqual(found, [])
 
-    def test_single_argument_with_nested_parens(self):
-        self.assertEqual(mod.parse_manual_migrations(self.FACTORY), {'Migration31To32'})
+    def test_a_name_that_says_another_step_is_a_finding(self):
+        found = mod.check_manual_migration_names({(45, 46): "Migration44To45"})
+        self.assertEqual([v.rule for v in found], ["manual-migration-names"])
+        self.assertIn("Migration45To46", found[0].message)
 
-    def test_multiple_arguments(self):
-        source = self.FACTORY.replace('Migration31To32()', 'Migration31To32(), Migration5To6()')
-        self.assertEqual(mod.parse_manual_migrations(source), {'Migration31To32', 'Migration5To6'})
+    def test_the_declared_list_agrees_with_its_own_names(self):
+        found = mod.check_manual_migration_names(mod.MANUAL_MIGRATIONS)
+        self.assertEqual(found, [])
 
-    def test_arguments_spanning_lines(self):
-        source = 'Room.databaseBuilder<AppDatabase>(name = "x")\n    .addMigrations(\n        Migration31To32(),\n    )\n    .build()\n'
-        self.assertEqual(mod.parse_manual_migrations(source), {'Migration31To32'})
 
-    def test_absent_add_migrations(self):
-        self.assertEqual(mod.parse_manual_migrations('fun build() = Room.databaseBuilder<X>("x").build()\n'), set())
+class ScenarioReadTest(unittest.TestCase):
+    """A scenario file that does not parse is a finding, not an exception.
+
+    The generator reads the files before it writes anything, so a file that
+    breaks the format ends the run with a message that names the file — and the
+    tree behind it is not half-rewritten on the way there.
+    """
+
+    def _dir_with(self, content: str) -> pathlib.Path:
+        root = pathlib.Path(tempfile.mkdtemp())
+        (root / "31-to-32.yaml").write_text(content)
+        return root
+
+    def test_a_file_that_parses_is_read(self):
+        root = self._dir_with(
+            "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n    expect:\n"
+            "      - sql: \"SELECT 1\"\n        equals: 1\n"
+        )
+        files, finding = mod.read_scenario_files(root)
+        self.assertIsNone(finding)
+        self.assertEqual(len(files), 1)
+
+    def test_a_file_that_does_not_parse_is_a_finding(self):
+        root = self._dir_with("from: 31\nto: 32\nscenarios: []\n")
+        files, finding = mod.read_scenario_files(root)
+        self.assertEqual(files, [])
+        self.assertIsNotNone(finding)
+        self.assertIn("31-to-32.yaml", finding)
 
 
 class ExportedSchemaTest(unittest.TestCase):
@@ -199,23 +219,35 @@ class FloorConsistencyTest(unittest.TestCase):
 
     def test_matching_floor_is_clean(self):
         mod.set_floor(5)
-        self.assertEqual(mod.check_floor_is_consistent({(5, 6), (6, 7)}, 7), [])
+        self.assertEqual(mod.check_floor_is_consistent({(5, 6), (6, 7)}, set(), 7), [])
 
     def test_migration_below_floor_is_stale(self):
         mod.set_floor(5)
-        found = mod.check_floor_is_consistent({(4, 5), (5, 6)}, 6)
+        found = mod.check_floor_is_consistent({(4, 5), (5, 6)}, set(), 6)
         self.assertEqual([v.rule for v in found], ['floor-consistent'])
 
     def test_floor_above_chain_leaves_a_step_unchecked(self):
         mod.set_floor(7)
-        found = mod.check_floor_is_consistent({(5, 6), (6, 7)}, 7)
+        found = mod.check_floor_is_consistent({(5, 6), (6, 7)}, set(), 7)
         self.assertEqual([v.rule for v in found], ['floor-consistent'])
 
     def test_no_migrations_is_not_a_floor_finding(self):
         # An empty chain is rule 2's business. Reporting it here too would be
         # two findings for one defect.
         mod.set_floor(5)
-        self.assertEqual(mod.check_floor_is_consistent(set(), 7), [])
+        self.assertEqual(mod.check_floor_is_consistent(set(), set(), 7), [])
+
+    def test_a_hand_written_step_below_the_floor_is_stale(self):
+        # A step written by hand states its versions in the class, not in the
+        # annotation. A floor that only reads the annotation lets it slip
+        # under, and the declaration goes stale without anybody noticing.
+        mod.set_floor(5)
+        found = mod.check_floor_is_consistent({(5, 6)}, {(4, 5)}, 6)
+        self.assertEqual([v.rule for v in found], ['floor-consistent'])
+
+    def test_a_hand_written_step_at_the_floor_is_clean(self):
+        mod.set_floor(5)
+        self.assertEqual(mod.check_floor_is_consistent({(5, 6)}, {(5, 6)}, 6), [])
 
 
 class ColumnsAgreeTest(unittest.TestCase):
