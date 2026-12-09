@@ -31,10 +31,10 @@ import kotlin.test.assertTrue
  * the fixture itself does everything the rule forbids, and it is the one file
  * allowed to.
  *
- * The exemption is pinned to the owner's own file, not to a path suffix: a copy
- * of the fixture in another package is a copy, which is exactly what this rule
- * must report, and a copy of this guard under `commonTest` is a second guard,
- * which is not this file and is not exempt.
+ * The exemption is pinned to the owner's own file — source set and package path
+ * together, not a path suffix: a copy of the fixture in another package is a copy,
+ * which is exactly what this rule must report, and a copy of this guard under
+ * `commonTest` is a second guard, which is not this file and is not exempt.
  *
  * The scan reads the sources rather than the compiled classes on purpose — the
  * rule is about where a decision is written down, and a decision that is
@@ -66,11 +66,17 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class DatabaseTestFixtureHasOneOwnerTest {
+    /** The source set this module's JVM test run executes; the other one is `commonTest`. */
+    private val jvmTestSet = "jvmTest"
+
+    /** The source set that compiles into the JVM test run rather than into a platform test. */
+    private val commonTestSet = "commonTest"
+
     /** The one file allowed to open a database and to own a temporary directory. */
-    private val ownerPath = "core/database/DatabaseTestFixture.kt"
+    private val ownerPath = "$jvmTestSet/core/database/DatabaseTestFixture.kt"
 
     /** This file: it names what it forbids, so it cannot be held to it. */
-    private val guardPath = "arch/DatabaseTestFixtureHasOneOwnerTest.kt"
+    private val guardPath = "$jvmTestSet/arch/DatabaseTestFixtureHasOneOwnerTest.kt"
 
     /** The factory that opens a database. */
     private val factoryName = "AppDatabaseFactory"
@@ -130,6 +136,27 @@ class DatabaseTestFixtureHasOneOwnerTest {
             "a copy of the fixture is a second owner — only $ownerPath may exist: ${copies.map { it.file.path }}",
         )
         assertTrue(copies.single().isTheOwner(), "the fixture moved away from $ownerPath")
+    }
+
+    @Test
+    fun `the exemption is pinned to the source set, not to the path alone`() {
+        // The guard's own documentation says a copy of it under `commonTest` is a
+        // second guard, not this one. A path that does not carry the source set
+        // cannot tell the two apart.
+        val copyUnderCommonTest = "$commonTestSet/arch/DatabaseTestFixtureHasOneOwnerTest.kt"
+
+        assertTrue(
+            !isExempt(copyUnderCommonTest, guardPath),
+            "a copy of the guard under $commonTestSet is exempt from the rule it guards",
+        )
+        assertTrue(
+            !isExempt("$commonTestSet/core/database/DatabaseTestFixture.kt", ownerPath),
+            "a copy of the fixture under $commonTestSet owns the database twice",
+        )
+        assertTrue(
+            isExempt(guardPath, guardPath),
+            "the guard is not exempt from its own rule",
+        )
     }
 
     @Test
@@ -255,6 +282,12 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open(driver: SQLiteDriver) = createSqlDriver()
                     """.trimIndent(),
+                "a backtick-escaped call" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.*
+
+                    fun open(path: String) = `build`(path)
+                    """.trimIndent(),
             )
 
         openings.forEach { (what, source) ->
@@ -302,19 +335,20 @@ class DatabaseTestFixtureHasOneOwnerTest {
         }
     }
 
-    /** One file of the test tree: the file, its path inside the package, and its source. */
-    private data class TestFile(val file: File, val pathInPackage: String, val source: String)
+    /** One file of the test tree: the file, where it sits, and its source. */
+    private data class TestFile(val file: File, val location: String, val source: String)
 
     /** Every Kotlin file of this module's JVM test run: `jvmTest` and `commonTest`. */
     private val testSources: List<TestFile> by lazy {
-        listOf(SourceScan.jvmTestSourcesRoot(), SourceScan.commonTestSourcesRoot())
-            .flatMap { root ->
+        listOf(jvmTestSet to SourceScan.jvmTestSourcesRoot(), commonTestSet to SourceScan.commonTestSourcesRoot())
+            .flatMap { (sourceSet, root) ->
                 root
                     .walkTopDown()
                     .filter { it.isFile && it.name.endsWith(".kt") }
                     .toList()
-            }.map { file ->
-                TestFile(file, file.pathInPackage(), KotlinText.stripComments(file.readText()))
+                    .map { file ->
+                        TestFile(file, "$sourceSet/${file.pathInPackage()}", KotlinText.stripComments(file.readText()))
+                    }
             }
     }
 
@@ -352,7 +386,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
      *    receiver.
      */
     private fun opensADatabase(source: String): Boolean {
-        val code = KotlinText.stripCode(source)
+        // A backtick escapes an identifier; it does not change the name it
+        // binds, so an escaped call is the same call.
+        val code = KotlinText.stripCode(source).replace("`", "")
         val imports = importsOf(code)
         val body = code.replace(importStatement, "")
 
@@ -406,10 +442,22 @@ class DatabaseTestFixtureHasOneOwnerTest {
         }
 
     /** The one file that owns the test database. */
-    private fun TestFile.isTheOwner(): Boolean = pathInPackage == ownerPath
+    private fun TestFile.isTheOwner(): Boolean = isExempt(location, ownerPath)
 
     /** This file — the guard itself, exempt from what it forbids. */
-    private fun TestFile.isTheGuard(): Boolean = pathInPackage == guardPath
+    private fun TestFile.isTheGuard(): Boolean = isExempt(location, guardPath)
+
+    /**
+     * Whether a location is the one file a rule exempts.
+     *
+     * The location carries the source set, so a copy of the fixture or of this
+     * guard under another source set is a different file — and a copy of the
+     * guard is a second guard, which no rule exempts.
+     */
+    private fun isExempt(
+        location: String,
+        exempt: String,
+    ): Boolean = location == exempt
 
     /**
      * The path of the file inside the package it belongs to.
