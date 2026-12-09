@@ -55,9 +55,11 @@ import kotlin.test.assertTrue
  *    import counts only where the call is, under the name the import bound.
  * 2. **Does the file name the factory?** Any mention of the factory under any
  *    name it is bound to is an opening — including under a local variable that
- *    holds it. The one exception is a local that holds the factory **only** to
- *    read the migration list, which is the factory's one member that opens no
- *    database: that file is a reader, not an owner.
+ *    holds it. Two kinds of mention open nothing: a local that holds the
+ *    factory **only** to read the migration list, which is the factory's one
+ *    member that opens no database, so that file is a reader and not an owner;
+ *    and a local that holds the factory and never uses it, because a mention is
+ *    not a call.
  * 3. **Does the file call the seam?** A file in the package that declares the
  *    seam functions calls them without an import at all, and a wildcard import
  *    binds the factory's members under no name of its own — so the call, not
@@ -477,6 +479,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
                         return factory.manualMigrations
                     }
                     """.trimIndent(),
+                "a local that holds the factory and never uses it" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    fun factory() {
+                        val held = AppDatabaseFactory
+                    }
+                    """.trimIndent(),
             )
 
         reads.forEach { (what, source) ->
@@ -566,7 +576,8 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     .forEach { add(it.localName) }
             }
         val withoutTheRead = withoutTheMigrationRead(body, factoryNames)
-        val withoutTheReference = withoutTheUnusedReference(withoutTheRead, factoryNames)
+        val withoutTheHolder = withoutTheUnusedFactoryHolder(withoutTheRead, factoryNames)
+        val withoutTheReference = withoutTheUnusedReference(withoutTheHolder, factoryNames)
         val namesTheFactory =
             factoryNames.any { name ->
                 Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheReference)
@@ -710,6 +721,34 @@ class DatabaseTestFixtureHasOneOwnerTest {
             val invoked = reference.findAll(text).any { match -> callsName(Regex.escape(match.groupValues[1]), text) }
             if (!invoked) {
                 text = text.replace(Regex("""\b$escaped\s*::\s*\w+"""), "")
+            }
+        }
+        return text
+    }
+
+    /**
+     * The body with the locals that hold the factory and never use it removed.
+     *
+     * A local that holds the factory and is never used opens no database: the
+     * mention is not a call, the same way a reference to a member is not. A
+     * local that is used at all stays — the rule cannot tell what the file does
+     * with it, and a file that hands the factory over may open a database with
+     * it.
+     */
+    private fun withoutTheUnusedFactoryHolder(
+        body: String,
+        factoryNames: Set<String>,
+    ): String {
+        var text = body
+        val names = factoryNames.joinToString("|") { Regex.escape(it) }
+        for (local in localsOf(text, names)) {
+            val mentions = Regex("""\b${Regex.escape(local)}\b""").findAll(text).count()
+            if (mentions <= 1) {
+                text =
+                    text.replace(
+                        Regex("""\b(?:val|var)\s+$local\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()(?!"\s*::)"""),
+                        "",
+                    )
             }
         }
         return text
