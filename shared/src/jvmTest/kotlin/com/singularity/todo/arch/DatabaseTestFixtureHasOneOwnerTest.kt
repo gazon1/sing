@@ -417,6 +417,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open() = inMemoryDatabaseBuilder<AppDatabase>()
                     """.trimIndent(),
+                "a call that follows another declaration" to
+                    """
+                    import com.singularity.todo.core.database.contract.*
+
+                    fun helper(): Unit = Unit
+
+                    fun open(driver: SQLiteDriver) = createSqlDriver()
+                    """.trimIndent(),
                 "a callable reference to a builder of Room" to
                     """
                     import androidx.room3.Room
@@ -486,6 +494,18 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     fun factory() {
                         val held = AppDatabaseFactory
                     }
+                    """.trimIndent(),
+                "a declaration of an opening function" to
+                    """
+                    private fun createSqlDriver(): Unit = Unit
+                    """.trimIndent(),
+                "a declaration of a builder of Room" to
+                    """
+                    fun databaseBuilder(): Unit = Unit
+                    """.trimIndent(),
+                "a declaration of the factory's builder" to
+                    """
+                    fun build(): Unit = Unit
                     """.trimIndent(),
             )
 
@@ -583,7 +603,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheReference)
             }
 
-        val callsTheSeam = openingFunctionCall.containsMatchIn(body)
+        val callsTheSeam = callsMatching(body, openingFunctionCall)
 
         return bindsAnOpening || namesTheFactory || callsRoomBuilder(body) || callsTheSeam
     }
@@ -598,7 +618,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     private fun callsRoomBuilder(body: String): Boolean =
         roomBuilderFunctions.any { builder ->
             val escaped = Regex.escape(builder)
-            if (Regex("""\b$escaped\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)) {
+            if (callsMatching(body, Regex("""\b$escaped\s*(?:<[^<>\n]*>)?\s*\("""))) {
                 return@any true
             }
             val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*)?::\s*$escaped\b""")
@@ -665,8 +685,43 @@ class DatabaseTestFixtureHasOneOwnerTest {
         escaped: String,
         body: String,
     ): Boolean =
-        Regex("""(?<![\w.])$escaped\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body) ||
-            Regex("""(?<![\w.])$escaped\s*\.\s*invoke\s*\(""").containsMatchIn(body)
+        callsMatching(body, Regex("""(?<![\w.])$escaped\s*(?:<[^<>\n]*>)?\s*\(""")) ||
+            callsMatching(body, Regex("""(?<![\w.])$escaped\s*\.\s*invoke\s*\("""))
+
+    /**
+     * Whether the body calls what the pattern names.
+     *
+     * A declaration is not a call: `fun createSqlDriver()` declares a helper of
+     * that name, and a helper opens no database. The name is a call when what
+     * stands in front of it is not a declaration head.
+     */
+    private fun callsMatching(
+        body: String,
+        pattern: Regex,
+    ): Boolean = pattern.findAll(body).any { match -> !isDeclarationHead(body, match.range.first) }
+
+    /**
+     * Whether the text in front of the given place declares what follows.
+     *
+     * The declaration head is the text since the last brace or semicolon: the
+     * word `fun` with nothing but a name between it and the call names a
+     * helper, while `fun helper() = create…` calls one — its parameter list
+     * ended before the call — and a call inside a body stands behind a brace.
+     */
+    private fun isDeclarationHead(
+        body: String,
+        at: Int,
+    ): Boolean {
+        val head =
+            body
+                .substring(0, at)
+                .substringAfterLast('{')
+                .substringAfterLast('}')
+                .substringAfterLast(';')
+        val declaration = Regex("""\bfun\b""").find(head) ?: return false
+        val between = head.substring(declaration.range.last + 1)
+        return !between.contains(')') && !between.contains('=')
+    }
 
     /**
      * The body with the reads of the migration list removed.
