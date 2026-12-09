@@ -299,6 +299,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open(path: String) = build(path)
                     """.trimIndent(),
+                "a callable reference invoked through a local" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                    val opener = ::openDatabase
+
+                    fun open(path: String) = opener(path)
+                    """.trimIndent(),
                 "an aliased seam that opens a database" to
                     """
                     import com.singularity.todo.core.database.buildInMemoryAppDatabase as openDatabase
@@ -556,7 +564,20 @@ class DatabaseTestFixtureHasOneOwnerTest {
     private fun callsTheBinding(
         import: Import,
         body: String,
-    ): Boolean = Regex("""(?<![\w.])${Regex.escape(import.localName)}\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)
+    ): Boolean {
+        val name = Regex.escape(import.localName)
+        val direct = Regex("""(?<![\w.])$name\s*(?:<[^<>\n]*>)?\s*\(""")
+        if (direct.containsMatchIn(body)) {
+            return true
+        }
+        // A callable reference that is invoked through a local variable is a call
+        // too: the file opens the database, it just says so in two steps.
+        val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*::\s*$name\b""")
+        return reference.findAll(body).any { match ->
+            val local = Regex.escape(match.groupValues[1])
+            Regex("""(?<![\w.])$local\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)
+        }
+    }
 
     /**
      * The body with the reads of the migration list removed.
