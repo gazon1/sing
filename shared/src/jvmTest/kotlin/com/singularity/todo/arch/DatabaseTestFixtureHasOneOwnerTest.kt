@@ -91,7 +91,8 @@ class DatabaseTestFixtureHasOneOwnerTest {
     private val openingFunctions = listOf("buildInMemoryAppDatabase", "createSqlDriver")
 
     /** Room's builders: what matters is the builder, not the receiver holding it. */
-    private val roomBuilders = Regex("""\b(databaseBuilder|inMemoryDatabaseBuilder)\b""")
+    private val roomBuilders =
+        Regex("""\b(databaseBuilder|inMemoryDatabaseBuilder)\s*(?:<[^<>\n]*>)?\s*\(""")
 
     /** Room's builders by name: an import of one of them binds the builder it is. */
     private val roomBuilderFunctions = listOf("databaseBuilder", "inMemoryDatabaseBuilder")
@@ -102,8 +103,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * A file in the package that declares them calls them without an import at
      * all, and a wildcard import binds them under no name of its own - so the
      * call, not the import, is what tells the rule that a database is opened.
+     * A reference to the function is not a call: it opens nothing.
      */
-    private val openingFunctionCall = Regex("""\b(buildInMemoryAppDatabase|createSqlDriver)\b""")
+    private val openingFunctionCall = Regex("""\b(buildInMemoryAppDatabase|createSqlDriver)\s*\(""")
 
     /**
      * The member of the factory that opens a database, called unqualified.
@@ -182,11 +184,11 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
-    fun `the matcher does not report an opening that is imported but never called`() {
+    fun `the matcher does not report an opening that is only referred to`() {
         // The other half of the positive control: an import binds the seam, but
-        // only a call opens a database. A file that imports an opening and never
-        // calls it opens nothing, and a gate that reports it is a gate nobody
-        // keeps.
+        // only a call opens a database - and a reference to a function is not a
+        // call. A file that only refers to an opening opens nothing, and a gate
+        // that reports it is a gate nobody keeps.
         val uncalled =
             mapOf(
                 "an aliased member of the factory" to
@@ -206,6 +208,18 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     import com.singularity.todo.core.database.contract.createSqlDriver
 
                     fun unrelated() = openNothing()
+                    """.trimIndent(),
+                "a reference to an imported seam" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    val opener = ::createSqlDriver
+                    """.trimIndent(),
+                "a reference to a builder of Room" to
+                    """
+                    import androidx.room3.Room
+
+                    val opener = Room::databaseBuilder
                     """.trimIndent(),
             )
 
