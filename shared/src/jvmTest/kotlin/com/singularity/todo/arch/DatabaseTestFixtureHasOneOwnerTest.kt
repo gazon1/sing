@@ -90,10 +90,6 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /** The functions that open a database wherever they are called. */
     private val openingFunctions = listOf("buildInMemoryAppDatabase", "createSqlDriver")
 
-    /** Room's builders: what matters is the builder, not the receiver holding it. */
-    private val roomBuilders =
-        Regex("""\b(databaseBuilder|inMemoryDatabaseBuilder)\s*(?:<[^<>\n]*>)?\s*\(""")
-
     /** Room's builders by name: an import of one of them binds the builder it is. */
     private val roomBuilderFunctions = listOf("databaseBuilder", "inMemoryDatabaseBuilder")
 
@@ -419,6 +415,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun open() = inMemoryDatabaseBuilder<AppDatabase>()
                     """.trimIndent(),
+                "a callable reference to a builder of Room" to
+                    """
+                    import androidx.room3.Room
+
+                    val opener = Room::databaseBuilder
+
+                    fun open(name: String) = opener<AppDatabase>(name)
+                    """.trimIndent(),
             )
 
         openings.forEach { (what, source) ->
@@ -570,8 +574,25 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
         val callsTheSeam = openingFunctionCall.containsMatchIn(body)
 
-        return bindsAnOpening || namesTheFactory || roomBuilders.containsMatchIn(body) || callsTheSeam
+        return bindsAnOpening || namesTheFactory || callsRoomBuilder(body) || callsTheSeam
     }
+
+    /**
+     * Whether the body opens a database through Room's builders.
+     *
+     * The call may come through a receiver (`R.databaseBuilder(…)»), under the
+     * builder's own name, or through a local that holds a callable reference to
+     * it — `val opener = Room::databaseBuilder».
+     */
+    private fun callsRoomBuilder(body: String): Boolean =
+        roomBuilderFunctions.any { builder ->
+            val escaped = Regex.escape(builder)
+            if (Regex("""\b$escaped\s*(?:<[^<>\n]*>)?\s*\(""").containsMatchIn(body)) {
+                return@any true
+            }
+            val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*)?::\s*$escaped\b""")
+            reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+        }
 
     /**
      * Whether a wildcard import binds an opening.
@@ -619,7 +640,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         if (callsName(escaped, body)) {
             return true
         }
-        val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*::\s*$escaped\b""")
+        val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*)?::\s*$escaped\b""")
         return reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
     }
 
