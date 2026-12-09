@@ -49,9 +49,10 @@ import kotlin.test.assertTrue
  * through a name the rule has never heard of. So the rule asks three questions
  * of every file:
  *
- * 1. **Does the file bind an opening?** An import of a member of the factory
- *    that opens, or of a function that opens, is a binding of an opening — the
- *    file holds the seam in hand.
+ * 1. **Does the file call an opening it bound?** An import of a member of the
+ *    factory that opens, or of a function that opens, binds the seam — but a
+ *    bound seam the file never calls opens nothing, so the import counts only
+ *    where the call is, under the name the import bound.
  * 2. **Does the file name the factory?** Any mention of the factory under any
  *    name it is bound to is an opening, because the factory's only other member
  *    is the migration list, and a file that reads that list says so explicitly.
@@ -173,6 +174,42 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 "memory or on disk, owns the temporary directory and closes what it " +
                 "opened: $offenders",
         )
+    }
+
+    @Test
+    fun `the matcher does not report an opening that is imported but never called`() {
+        // The other half of the positive control: an import binds the seam, but
+        // only a call opens a database. A file that imports an opening and never
+        // calls it opens nothing, and a gate that reports it is a gate nobody
+        // keeps.
+        val uncalled =
+            mapOf(
+                "an aliased member of the factory" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                    fun unrelated() = openNothing()
+                    """.trimIndent(),
+                "an imported member of the factory" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory.build
+
+                    fun unrelated() = openNothing()
+                    """.trimIndent(),
+                "an imported seam" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun unrelated() = openNothing()
+                    """.trimIndent(),
+            )
+
+        uncalled.forEach { (what, source) ->
+            assertTrue(
+                !opensADatabase(source),
+                "$what is imported but never called — it opens no database, and the matcher reports it anyway",
+            )
+        }
     }
 
     @Test
@@ -377,9 +414,10 @@ class DatabaseTestFixtureHasOneOwnerTest {
      *
      * Two questions, both answered from the file itself:
      *
-     * 1. Does it bind an opening — an import of a member of the factory that opens,
-     *    or of a function that opens? The import is the binding; the call may come
-     *    under any name.
+     * 1. Does it call an opening it bound — an import of a member of the factory that
+     *    opens, or of a function that opens? The import is the binding; the call may
+     *    come under any name, and an import that is never called opens nothing, so
+     *    it is not an opening.
      * 2. Does it name the factory under any name it is bound to? The factory's only
      *    member that opens no database is the migration list, so a mention that is not
      *    that list is an opening — through an alias, through a local name, or as a
@@ -398,8 +436,8 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     import.isWildcard -> bindsAnOpeningThrough(import, body)
                     import.member == readOnlyMember -> false
                     import.member == factoryName -> false
-                    import.path.contains(".$factoryName.") -> true
-                    import.member in openingFunctions -> true
+                    import.path.contains(".$factoryName.") -> callsTheBinding(import, body)
+                    import.member in openingFunctions -> callsTheBinding(import, body)
                     else -> false
                 }
             }
@@ -440,6 +478,19 @@ class DatabaseTestFixtureHasOneOwnerTest {
             import.member == factoryName -> factoryMemberCall.containsMatchIn(body)
             else -> false
         }
+
+    /**
+     * Whether the file calls what an import bound.
+     *
+     * An import of an opening is a binding, not an opening: a file that imports
+     * the factory's builder and never calls it opens no database, and a gate
+     * that reports such a file is a gate nobody keeps. The call may come under
+     * the name the import bound — the alias, or the member it names.
+     */
+    private fun callsTheBinding(
+        import: Import,
+        body: String,
+    ): Boolean = Regex("""(?<![\w.])${Regex.escape(import.localName)}\s*\(""").containsMatchIn(body)
 
     /** The one file that owns the test database. */
     private fun TestFile.isTheOwner(): Boolean = isExempt(location, ownerPath)
