@@ -70,6 +70,15 @@ class DatabaseOpeningScannerTest {
 
                 fun open(driver: SQLiteDriver) = buildInMemoryAppDatabase(driver)
                 """.trimIndent(),
+            "the seam called above a local of the same name" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    createSqlDriver()
+                    val createSqlDriver = { FakeDriver() }
+                }
+                """.trimIndent(),
         )
     }
 
@@ -191,6 +200,31 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
+    fun `the scanner sees an opening through a local in parentheses`() {
+        assertSeesAnOpening(
+            "the factory in a local in parentheses" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = (AppDatabaseFactory)
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local behind a local in parentheses" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = (AppDatabaseFactory)
+                    val alias = (factory)
+                    return alias.build(driver, path)
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
     fun `the scanner sees the seam beside a helper of the same name in a nested class`() {
         assertSeesAnOpening(
             "the seam beside a nested helper of the same name" to
@@ -293,6 +327,12 @@ class DatabaseOpeningScannerTest {
                 import com.singularity.todo.core.database.contract.createSqlDriver
 
                 fun open() = run(((::createSqlDriver)))
+                """.trimIndent(),
+            "a reference that is the receiver of a call" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = (::createSqlDriver).invoke()
                 """.trimIndent(),
             "a reference under a name somebody uses" to
                 """

@@ -196,6 +196,17 @@ class DatabaseTestFixtureHasOneOwnerTest {
                         createSqlDriver()
                     }
                     """.trimIndent(),
+                "a temporary file of its own" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+                    import java.nio.file.Files
+
+                    fun ownFile() {
+                        val file = Files.createTempFile("database-test-", ".db")
+                        file.toFile().deleteRecursively()
+                        createSqlDriver()
+                    }
+                    """.trimIndent(),
             )
 
         bindings.forEach { (what, source) ->

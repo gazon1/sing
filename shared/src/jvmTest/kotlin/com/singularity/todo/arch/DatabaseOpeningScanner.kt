@@ -308,7 +308,7 @@ internal object DatabaseOpeningScanner {
                 .collectElementsOfType(file, KtNameReferenceExpression::class.java)
                 .any { reference ->
                     reference.getReferencedName() == name &&
-                        isVisible(declaration, scopesAt(reference)) &&
+                        visibleAt(declaration, reference) &&
                         nearestDeclaration(reference, name) === declaration.declaration
                 }
         }
@@ -326,12 +326,11 @@ internal object DatabaseOpeningScanner {
             reference: KtNameReferenceExpression,
             name: String,
         ): PsiElement? {
-            val scopes = scopesAt(reference)
             val candidates =
                 declaredProperties.filter { it.declaration.name == name }.map { it.declaration } +
                     declaredFunctions.filter { it.declaration.name == name }.map { it.declaration }
             return candidates
-                .filter { candidate -> isVisible(declarationOf(candidate), scopes) }
+                .filter { candidate -> visibleAt(declarationOf(candidate), reference) }
                 .maxByOrNull { candidate -> depthOf(candidate) }
         }
 
@@ -442,7 +441,7 @@ internal object DatabaseOpeningScanner {
             visited: MutableSet<KtProperty>,
         ): String? {
             val property = declaration.declaration
-            val initializer = property.initializer ?: return null
+            val initializer = initializerOf(property) ?: return null
             return when (initializer) {
                 is KtNameReferenceExpression -> {
                     val name = initializer.getReferencedName()
@@ -461,6 +460,19 @@ internal object DatabaseOpeningScanner {
             }
         }
 
+        /**
+         * The expression a property starts with, without the parentheses around it.
+         *
+         * A parenthesized initializer holds the same object as an unparenthesized
+         * one - `val factory = (AppDatabaseFactory)` holds the factory - so the
+         * parentheses are no barrier to the resolution.
+         */
+        private fun initializerOf(property: KtProperty): KtExpression? {
+            var initializer: KtExpression? = property.initializer
+            while (initializer is KtParenthesizedExpression) initializer = initializer.expression
+            return initializer
+        }
+
         /** Whether a declaration of the same name shadows the seam where the call stands. */
         private fun isShadowed(
             element: PsiElement,
@@ -473,9 +485,25 @@ internal object DatabaseOpeningScanner {
                 }
             val properties =
                 declaredProperties.any { declaration ->
-                    declaration.declaration.name == name && isVisible(declaration, scopes)
+                    declaration.declaration.name == name && visibleAt(declaration, element)
                 }
             return functions || properties
+        }
+
+        /**
+         * Whether a declaration is visible where the element stands.
+         *
+         * A local is visible from its own text onwards: a variable does not shadow a
+         * name above it, so a call of the seam above the declaration of a local of the
+         * same name is still a call of the seam.
+         */
+        private fun visibleAt(
+            declaration: Declaration<*>,
+            element: PsiElement,
+        ): Boolean {
+            if (!isVisible(declaration, scopesAt(element))) return false
+            if (declaration.blocks.isEmpty()) return true
+            return declaration.declaration.textOffset < element.textOffset
         }
 
         /** Whether a call manages a temporary directory. */
@@ -590,7 +618,11 @@ internal object DatabaseOpeningScanner {
     }
 
     /** The classes and the blocks that enclose a declaration, innermost first. */
-    private class Declaration<T>(val declaration: T, val classes: List<KtClassOrObject>, val blocks: List<PsiElement>)
+    private class Declaration<T : PsiElement>(
+        val declaration: T,
+        val classes: List<KtClassOrObject>,
+        val blocks: List<PsiElement>,
+    )
 
     /** The classes and the blocks that enclose a call, innermost first. */
     private class Scopes(val classes: List<KtClassOrObject>, val blocks: List<PsiElement>)
