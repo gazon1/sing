@@ -202,7 +202,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val offenders =
             exemptableSources()
                 .filter { source ->
-                    temporaryDirectoryWork.containsMatchIn(source.source) &&
+                    managesTemporaryDirectory(source.source) &&
                         databaseReference.containsMatchIn(source.source)
                 }.map { it.file.name }
 
@@ -228,7 +228,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
             "no opening matcher matched the fixture — the rule cannot fail",
         )
         assertTrue(
-            temporaryDirectoryWork.containsMatchIn(fixture.source) &&
+            managesTemporaryDirectory(fixture.source) &&
                 databaseReference.containsMatchIn(fixture.source),
             "the temporary-directory rule cannot match the fixture — it cannot fail there either",
         )
@@ -267,6 +267,24 @@ class DatabaseTestFixtureHasOneOwnerTest {
         openings.forEach { (what, source) ->
             assertOpens(what, source)
         }
+    }
+
+    @Test
+    fun `the matcher sees a temporary directory under an alias`() {
+        // A file that binds the function under an alias calls it by the alias:
+        // the name the rule knows is not in the file, so the rule has to follow
+        // the binding, the way the opening matcher follows the seams it guards.
+        val aliased =
+            """
+            import kotlin.io.createTempDirectory as tempDir
+
+            fun directory() = tempDir("database")
+            """.trimIndent()
+
+        assertTrue(
+            managesTemporaryDirectory(aliased),
+            "a temporary directory created under an alias is not seen — the rule cannot fail there",
+        )
     }
 
     /** The claim every positive control makes: this spelling opens a database. */
@@ -317,6 +335,30 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /** What manages a temporary directory. */
     private val temporaryDirectoryWork =
         Regex("""\b(createTempDirectory|createTempFile|deleteRecursively)\b""")
+
+    /** The members whose call manages a temporary directory. */
+    private val temporaryDirectoryFunctions =
+        setOf("createTempDirectory", "createTempFile", "deleteRecursively")
+
+    /**
+     * Whether the source manages a temporary directory, under any spelling.
+     *
+     * The names themselves are what [temporaryDirectoryWork] matches. A file that
+     * binds one of them under an alias calls it by the alias, so the alias is matched
+     * too — the same rule the opening matcher follows for the seams it guards.
+     */
+    private fun managesTemporaryDirectory(source: String): Boolean {
+        if (temporaryDirectoryWork.containsMatchIn(source)) return true
+
+        val aliases =
+            importsOf(source)
+                .filter { it.member in temporaryDirectoryFunctions && it.localName != it.member }
+                .map { it.localName }
+
+        return aliases.any { alias ->
+            Regex("""\b${Regex.escape(alias)}\s*\(""").containsMatchIn(source)
+        }
+    }
 
     /** What makes a temporary directory a database directory, whatever it is named. */
     private val databaseReference =
