@@ -558,14 +558,15 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * Whether the body calls the given name directly.
      *
      * A callable reference is invoked either by the call operator or by
-     * `invoke» - both are a call.
+     * `invoke» — both are a call. The safe call `?.invoke(» is a call too:
+     * the reference is nullable, and the file opens the database when it is there.
      */
     private fun callsName(
         escaped: String,
         body: String,
     ): Boolean =
         callsMatching(body, Regex("""(?<![\w.])$escaped\s*(?:<[^<>\n]*>)?\s*\(""")) ||
-            callsMatching(body, Regex("""(?<![\w.])$escaped\s*\.\s*invoke\s*\("""))
+            callsMatching(body, Regex("""(?<![\w.])$escaped\s*\?*\.\s*invoke\s*\("""))
 
     /**
      * Whether the body calls what the pattern names.
@@ -763,6 +764,12 @@ private object SeamControls {
 
                 fun unrelated() = openNothing()
                 """.trimIndent(),
+            "a nullable reference to an aliased member of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                val opener: ((String) -> AppDatabase)? = ::openDatabase
+                """.trimIndent(),
             "a reference to an imported seam" to
                 """
                 import com.singularity.todo.core.database.contract.createSqlDriver
@@ -866,6 +873,14 @@ private object SeamControls {
 
                 fun open(driver: SQLiteDriver) = opener()
                 """.trimIndent(),
+            "a nullable reference to an imported seam" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                val opener: (() -> SQLiteDriver)? = ::createSqlDriver
+
+                fun open() = opener?.invoke()
+                """.trimIndent(),
             "a callable reference to an imported seam, called through invoke" to
                 """
                 import com.singularity.todo.core.database.contract.createSqlDriver
@@ -898,6 +913,14 @@ private object SeamControls {
                 val opener = ::build
 
                 fun open(path: String) = opener(path)
+                """.trimIndent(),
+            "a nullable reference to an aliased member of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                val opener: ((String) -> AppDatabase)? = ::openDatabase
+
+                fun open(path: String) = opener?.invoke(path)
                 """.trimIndent(),
             "a callable reference invoked through invoke" to
                 """
@@ -950,6 +973,14 @@ private object SeamControls {
                 fun helper(): Unit = Unit
 
                 fun open(driver: SQLiteDriver) = createSqlDriver()
+                """.trimIndent(),
+            "a nullable reference to a builder of Room" to
+                """
+                import androidx.room3.Room.databaseBuilder as openDatabase
+
+                val opener: ((String) -> AppDatabase)? = ::openDatabase
+
+                fun open(name: String) = opener?.invoke(name)
                 """.trimIndent(),
             "a callable reference to a builder of Room" to
                 """
