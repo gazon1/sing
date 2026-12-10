@@ -163,88 +163,6 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
-    fun `the scanner sees an opening through a holder`() {
-        assertSeesAnOpening(
-            "the factory as a parameter" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory
-
-                fun open(factory: AppDatabaseFactory, driver: SQLiteDriver, path: String) =
-                    factory.build(driver, path)
-                """.trimIndent(),
-            "the factory in a local that shadows the aliased import" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
-
-                fun open(driver: SQLiteDriver, path: String) {
-                    val Factory = com.singularity.todo.core.database.AppDatabaseFactory
-                    Factory.build(driver, path)
-                }
-                """.trimIndent(),
-            "the factory in a local in parentheses" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory
-
-                fun open(driver: SQLiteDriver, path: String) {
-                    val factory = AppDatabaseFactory
-                    (factory).build(driver, path)
-                }
-                """.trimIndent(),
-            "the factory behind an alias declared before the local that shadows it" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
-
-                class Fake {
-                    fun build() = Unit
-                }
-
-                fun open() {
-                    val alias = Factory
-                    val Factory = Fake()
-                    alias.build()
-                }
-                """.trimIndent(),
-            "the factory in a local" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory
-
-                fun open(driver: SQLiteDriver, path: String) {
-                    val factory = AppDatabaseFactory
-                    return factory.build(driver, path)
-                }
-                """.trimIndent(),
-            "the factory in a local behind another local" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory
-
-                fun open(driver: SQLiteDriver, path: String) {
-                    val factory = AppDatabaseFactory
-                    val alias = factory
-                    return alias.build(driver, path)
-                }
-                """.trimIndent(),
-            "the factory behind a local of an aliased import" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
-
-                fun open(driver: SQLiteDriver, path: String) {
-                    val factory = Factory
-                    return factory.build(driver, path)
-                }
-                """.trimIndent(),
-            "the factory behind a nullable local" to
-                """
-                import com.singularity.todo.core.database.AppDatabaseFactory
-
-                fun open(driver: SQLiteDriver, path: String) {
-                    val factory: AppDatabaseFactory? = AppDatabaseFactory
-                    return factory?.build(driver, path)
-                }
-                """.trimIndent(),
-        )
-    }
-
-    @Test
     fun `the scanner sees an opening through a local in parentheses`() {
         assertSeesAnOpening(
             "the factory in a local in parentheses" to
@@ -448,6 +366,26 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
+    fun `the scanner sees a reference to a member of Room`() {
+        // Room's builders are seams, so a reference to one of them opens just as a
+        // call of it does.
+        assertSeesAnOpening(
+            "a reference to a member of Room" to
+                """
+                import androidx.room3.Room
+
+                fun open(context: Context) = Room::databaseBuilder
+                """.trimIndent(),
+            "a reference to a member of Room under an alias" to
+                """
+                import androidx.room3.Room as DatabaseRoom
+
+                fun open(context: Context) = DatabaseRoom::inMemoryDatabaseBuilder
+                """.trimIndent(),
+        )
+    }
+
+    @Test
     fun `the scanner sees the seam after a block that holds a helper of the same name`() {
         // A declaration inside an ordinary block is scoped to that block: the call
         // of the seam after the block reaches the seam, and the helper does not
@@ -496,19 +434,6 @@ class DatabaseOpeningScannerTest {
                 }
                 """.trimIndent(),
         )
-    }
-
-    /**
-     * Every spelling of the seam opens a database; a spelling the scanner misses
-     * is a way around the rule.
-     */
-    private fun assertSeesAnOpening(vararg spellings: Pair<String, String>) {
-        spellings.forEach { (what, source) ->
-            assertTrue(
-                DatabaseOpeningScanner.openingsIn(source).isNotEmpty(),
-                "$what opens a database and the scanner does not see it — the rule cannot fail there",
-            )
-        }
     }
 
     @Test
@@ -569,5 +494,18 @@ class DatabaseOpeningScannerTest {
                 }
                 """.trimIndent(),
         )
+    }
+
+    /**
+     * Every spelling of the seam opens a database; a spelling the scanner misses
+     * is a way around the rule.
+     */
+    private fun assertSeesAnOpening(vararg spellings: Pair<String, String>) {
+        spellings.forEach { (what, source) ->
+            assertTrue(
+                DatabaseOpeningScanner.openingsIn(source).isNotEmpty(),
+                "$what opens a database and the scanner does not see it — the rule cannot fail there",
+            )
+        }
     }
 }

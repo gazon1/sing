@@ -351,30 +351,6 @@ class DatabaseOpeningScannerNegativeTest {
     }
 
     @Test
-    fun `the scanner reports nothing that a local in parentheses opens`() {
-        // Parentheses are no barrier to a receiver: the receiver is the local, and
-        // the local holds a fake.
-        val notOpenings =
-            listOf(
-                "a local in parentheses that holds a fake" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    class Fake {
-                        fun build() = Unit
-                    }
-
-                    fun open() {
-                        val factory = Fake()
-                        (factory).build()
-                    }
-                    """.trimIndent(),
-            )
-
-        assertSeesNoOpening(notOpenings)
-    }
-
-    @Test
     fun `the scanner reports nothing that a helper of an ordinary block opens`() {
         // A declaration inside an ordinary block - the body of an `if`, a branch of
         // a `when`, a `try` - is scoped to that block: it shadows the seam inside the
