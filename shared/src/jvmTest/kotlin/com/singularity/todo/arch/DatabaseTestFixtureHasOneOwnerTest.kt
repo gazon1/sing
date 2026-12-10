@@ -323,10 +323,22 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
             fun open(path: String) = createTempDirectory("database").let { AppDatabaseFactory.build(path) }
             """.trimIndent()
+        val member =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            class Helper {
+                fun createTempDirectory() = File("scratch")
+            }
+
+            fun open(path: String) = createTempDirectory("database").let { AppDatabaseFactory.build(path) }
+            """.trimIndent()
 
         listOf(
             "an escaped alias" to escaped,
             "a helper of the same name in another function" to nested,
+            "a member of the same name in another class" to member,
         ).forEach { (what, source) ->
             assertTrue(
                 FixtureRule.managesADatabaseDirectory(source),
@@ -368,6 +380,25 @@ class DatabaseTestFixtureHasOneOwnerTest {
         assertFalse(
             FixtureRule.managesADatabaseDirectory(helper),
             "a helper of the same name manages no temporary directory — " +
+                "the rule reports a file that manages nothing",
+        )
+        val member =
+            """
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            class Helper {
+                fun createTempDirectory() = File("scratch")
+
+                fun open(path: String) {
+                    createTempDirectory()
+                    AppDatabaseFactory.build(path)
+                }
+            }
+            """.trimIndent()
+
+        assertFalse(
+            FixtureRule.managesADatabaseDirectory(member),
+            "a member of the same name manages no temporary directory — " +
                 "the rule reports a file that manages nothing",
         )
         assertTrue(
@@ -782,40 +813,122 @@ private object FixtureRule {
     /**
      * The code with the calls of the directory functions the file declares removed.
      *
-     * A file that declares `createTempDirectory` at its top level shadows the
-     * function of the standard library: every unqualified call in it is a call of
-     * its own helper, and a helper that creates no temporary directory manages
-     * none. A declaration inside a function shadows the name only there — the
-     * call in another function is still the library's call. The call that names
-     * the library outright — `Files.createTempDirectory(` — stays a call of the
-     * library.
+     * A declaration shadows the function of the standard library where it stands:
+     * a top-level `createTempDirectory` shadows it in the whole file, a member of
+     * a class shadows it in the class, and a helper inside a function shadows it
+     * in that function. The call in the scope of the declaration is a call of the
+     * helper, and a helper that creates no temporary directory manages none. The
+     * call that names the library outright — `Files.createTempDirectory(` — stays
+     * a call of the library.
      */
     private fun withoutLocalDirectoryNames(code: String): String {
-        val declared =
-            Regex("""\bfun\b[^\n(=]*?\b(\w+)\s*\(""")
-                .findAll(code)
-                .filter { match -> bracesBefore(code, match.range.first) == 0 }
-                .map { it.groupValues[1] }
-                .toSet()
-        val shadowed = temporaryDirectoryFunctions.filter { it in declared }
-        if (shadowed.isEmpty()) return code
+        val shadows = shadowedDirectoryNames(code)
+        if (shadows.isEmpty()) return code
 
-        var text = code
-        for (name in shadowed) {
-            val escaped = Regex.escape(name)
-            text = text.replace(Regex("""(?<![\w.])::\s*$escaped\b"""), "")
-            text = text.replace(Regex("""(?<![\w.])$escaped\s*\("""), "")
+        val calls =
+            shadows.flatMap { (name, scope) ->
+                val escaped = Regex.escape(name)
+                val call = Regex("""(?<![\w.])::\s*$escaped\b|(?<![\w.])$escaped\s*\(""")
+                call
+                    .findAll(code)
+                    .filter { it.range.first in scope }
+                    .map { it.range }
+                    .toList()
+            }
+        if (calls.isEmpty()) return code
+
+        // The calls are blanked, not removed: the text keeps its length, so the
+        // places the other rules read still point at the same characters.
+        val text = code.toCharArray()
+        for (range in calls) {
+            for (index in range) text[index] = ' '
         }
-        return text
+        return String(text)
     }
 
-    /** How many braces are open in the code in front of the given place. */
+    /**
+     * The directory functions the file declares, each with the scope it shadows.
+     *
+     * The scope of a declaration is the block it stands in: the whole file for a
+     * top-level declaration, and the block that holds it for any other.
+     */
+    private fun shadowedDirectoryNames(code: String): List<Pair<String, IntRange>> =
+        Regex("""\bfun\b[^\n(=]*?\b(\w+)\s*\(""")
+            .findAll(code)
+            .mapNotNull { match ->
+                val name = match.groupValues[1]
+                if (name !in temporaryDirectoryFunctions) return@mapNotNull null
+                val depth = bracesBefore(code, match.range.first)
+                val scope = blockStart(code, match.range.first, depth)..endOfBlock(code, match.range.first, depth)
+                name to scope
+            }.toList()
+
+    /**
+     * The place where the block that holds the given place begins.
+     *
+     * The block is the one the place stands in: the body of a class, of an object
+     * or of a function. A top-level declaration stands in no block at all.
+     */
+    private fun blockStart(
+        code: String,
+        at: Int,
+        depth: Int,
+    ): Int {
+        if (depth == 0) return 0
+        var level = 0
+        var index = at - 1
+        while (index >= 0) {
+            when (code[index]) {
+                '}' -> {
+                    level++
+                }
+
+                '{' -> {
+                    if (level == 0) return index
+                    level--
+                }
+            }
+            index--
+        }
+        return 0
+    }
+
     private fun bracesBefore(
         code: String,
         at: Int,
     ): Int {
         val front = code.substring(0, at)
         return front.count { it == '{' } - front.count { it == '}' }
+    }
+
+    /**
+     * The place where the block that holds the given place ends.
+     *
+     * A top-level declaration holds the whole file; any other holds the block it
+     * stands in, and the block ends where its braces balance again.
+     */
+    private fun endOfBlock(
+        code: String,
+        at: Int,
+        depth: Int,
+    ): Int {
+        if (depth == 0) return code.length - 1
+        var open = depth
+        var index = at
+        while (index < code.length) {
+            when (code[index]) {
+                '{' -> {
+                    open++
+                }
+
+                '}' -> {
+                    open--
+                    if (open < depth) return index - 1
+                }
+            }
+            index++
+        }
+        return code.length - 1
     }
 
     /** What makes a temporary directory a database directory, whatever it is named. */
