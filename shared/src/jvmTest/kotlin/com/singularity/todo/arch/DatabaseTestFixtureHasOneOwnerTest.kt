@@ -380,7 +380,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
             import kotlin.io.deleteRecursively
             import com.singularity.todo.core.database.AppDatabaseFactory
 
-            fun open(path: String) = deleteRecursively().let {
+            fun open(path: String, directory: File) = directory.deleteRecursively().let {
                 AppDatabaseFactory.build(path)
             }
             """.trimIndent()
@@ -1117,6 +1117,7 @@ private object FixtureRule {
             // `AppDatabaseFactory::build.invoke(path)` opens the database.
             val invokedWhereItStands =
                 Regex("""\b$escaped\s*::\s*\w+\s*(?:\.\s*invoke\s*)?\(""").containsMatchIn(text)
+
             if (!invoked && !invokedWhereItStands) {
                 text = text.replace(Regex("""\b$escaped\s*::\s*\w+"""), "")
             }
@@ -1242,6 +1243,29 @@ private object SeamControls {
                 private fun buildInMemoryAppDatabase(): Unit = Unit
 
                 fun testSomething() = buildInMemoryAppDatabase()
+                """.trimIndent(),
+            "a reference to a member of the factory that is only handed over" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun inspect(opener: Any) = Unit
+
+                fun test() {
+                    val opener = AppDatabaseFactory::build
+                    inspect(opener)
+                }
+                """.trimIndent(),
+            "a reference through a local that holds the factory that is only handed over" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun inspect(opener: Any) = Unit
+
+                fun test() {
+                    val factory = AppDatabaseFactory
+                    val opener = factory::build
+                    inspect(opener)
+                }
                 """.trimIndent(),
             "a reference to a builder of Room that is only handed over" to
                 """
