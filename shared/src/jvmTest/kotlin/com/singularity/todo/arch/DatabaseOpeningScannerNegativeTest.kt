@@ -193,8 +193,9 @@ class DatabaseOpeningScannerNegativeTest {
         // A name under which a reference sits is an alias: the reference opens only
         // when that alias opens in turn, so a chain nobody calls opens nothing. A
         // name that is only read and dropped lets nothing leave either - unless it
-        // is the value of the block it stands in: that value is handed to whoever
-        // calls the function or the lambda that holds it.
+        // is the value of a **lambda**, for a lambda hands its last expression to
+        // whoever holds it. A block-bodied function returns `Unit`, so the last
+        // statement of one is dropped there too.
         assertSeesNoOpening(
             listOf(
                 "a reference under an alias chain nobody calls" to
@@ -215,6 +216,34 @@ class DatabaseOpeningScannerNegativeTest {
                             alias
                             Unit
                         }
+                    }
+                    """.trimIndent(),
+                "a reference under an alias that is read and dropped in a function" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        val opener = ::createSqlDriver
+                        val alias = opener
+                        alias
+                    }
+                    """.trimIndent(),
+                "a reference that is read and dropped in a function" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        ::createSqlDriver
+                    }
+                    """.trimIndent(),
+                "a reference that is read and dropped in a function, before another statement" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        val opener = ::createSqlDriver
+                        opener
+                        Unit
                     }
                     """.trimIndent(),
             ),

@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -65,9 +66,8 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * that alias leaves it in turn, so a chain of aliases nobody uses holds nothing that
  * ever leaves — and a name that is only read and dropped lets nothing leave either:
  * a name that stands on its own in a block is read and dropped, in a block of a
- * function and in a block of a lambda alike - unless it is the value of that block,
- * for the value of a block is handed to whoever calls the function or the lambda
- * that holds it.
+ * function and in a block of a lambda alike - unless it is the value of a **lambda**,
+ * for a lambda hands its last expression to whoever holds it.
  *
  * ## What shadows a seam
  *
@@ -361,9 +361,9 @@ internal object DatabaseOpeningScanner {
          * Whether the name stands on its own in a block, and its result is dropped.
          *
          * A name that stands on its own in a block is read and dropped - unless it
-         * is the value of that block. The value of a block is handed to whoever
-         * calls the function or the lambda that holds it, so a name that is that
-         * value is not dropped: it leaves the block.
+         * is the value of a **lambda**, for a lambda hands its last expression to
+         * whoever holds it. A block-bodied function returns `Unit`, so its last
+         * statement is dropped there too.
          */
         private fun isDiscarded(reference: KtNameReferenceExpression): Boolean {
             var parent: PsiElement? = reference.parent
@@ -377,10 +377,13 @@ internal object DatabaseOpeningScanner {
         /**
          * Whether the element is the value of the block it stands in.
          *
-         * The value of a block is its last statement: the result of the function
-         * or of the lambda that holds the block. Whoever calls that function or
-         * that lambda receives the value, so a name that is the value of a block
-         * leaves the file - it is read, but not dropped.
+         * The value of a **lambda** is its last statement: whoever holds the
+         * lambda receives it, so a name that is that value leaves the file - it is
+         * read, but not dropped.
+         *
+         * A **block-bodied function** returns `Unit`, so its last statement is
+         * dropped there as well: only an expression-bodied function and an
+         * explicit `return` hand a value to the caller.
          */
         private fun isValueOfABlock(element: PsiElement): Boolean {
             var statement: PsiElement = element
@@ -388,7 +391,8 @@ internal object DatabaseOpeningScanner {
                 statement = statement.parent
             }
             val block = statement.parent as? KtBlockExpression ?: return false
-            return block.statements.lastOrNull() === statement
+            if (block.statements.lastOrNull() !== statement) return false
+            return block.parent is KtFunctionLiteral
         }
 
         /** The property whose initializer is exactly this name, if there is one. */

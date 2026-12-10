@@ -442,16 +442,6 @@ class DatabaseOpeningScannerTest {
                     return run(alias)
                 }
                 """.trimIndent(),
-            "a reference under an alias that is the value of a function" to
-                """
-                import com.singularity.todo.core.database.contract.createSqlDriver
-
-                fun open() {
-                    val opener = ::createSqlDriver
-                    val alias = opener
-                    alias
-                }
-                """.trimIndent(),
             "a reference under an alias that is the value of a lambda" to
                 """
                 import com.singularity.todo.core.database.contract.createSqlDriver
