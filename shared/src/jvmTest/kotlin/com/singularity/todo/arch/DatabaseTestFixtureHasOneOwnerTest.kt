@@ -99,63 +99,6 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /** This file: it names what it forbids, so it cannot be held to it. */
     private val guardPath = "$jvmTestSet/arch/DatabaseTestFixtureHasOneOwnerTest.kt"
 
-    /** The factory that opens a database. */
-    private val factoryName = "AppDatabaseFactory"
-
-    /** The one member of the factory that opens no database: the list it registers. */
-    private val readOnlyMember = "manualMigrations"
-
-    /**
-     * The functions that open a database wherever they are called, and the package
-     * each of them is declared in.
-     *
-     * The package matters: a call of one of these names in a file that neither
-     * declares the package nor imports the function is a call of something else
-     * that happens to have the same name.
-     */
-    private val openingFunctions =
-        mapOf(
-            "buildInMemoryAppDatabase" to "com.singularity.todo.core.database",
-            "createSqlDriver" to "com.singularity.todo.core.database.contract",
-        )
-
-    /** Room's builders by name: an import of one of them binds the builder it is. */
-    private val roomBuilderFunctions = listOf("databaseBuilder", "inMemoryDatabaseBuilder")
-
-    /** The class the builders belong to: a call through it is a call of Room’s. */
-    private val roomClass = "Room"
-
-    /** The package Room lives in: a wildcard of it binds every builder. */
-    private val roomPackage = "androidx.room3"
-
-    /** The path of Room itself: a call through it needs no import. */
-    private val roomClassPath = "androidx.room3.Room"
-
-    /**
-     * The member of the factory that opens a database, called unqualified.
-     *
-     * A wildcard import of the factory brings every member in without a name:
-     * the read of the migration list and the opening alike. The call tells them
-     * apart.
-     */
-    private val factoryMemberName = "build"
-
-    /** An import line: the path it names and the name the file calls it by. */
-    private val importStatement =
-        Regex("""(?m)^\s*import\s+([\w.]+(?:\.\*)?)(?:\s+as\s+(\w+))?\s*$""")
-
-    /** One import: the path it names and the name the file calls it by. */
-    private data class Import(val path: String, val localName: String) {
-        /** Whether the import brings in every member of what it names. */
-        val isWildcard: Boolean get() = path.endsWith(".*")
-
-        /** The path the import names, without the wildcard marker. */
-        val target: String get() = if (isWildcard) path.dropLast(2) else path
-
-        /** The member of the package the import names. */
-        val member: String get() = target.substringAfterLast('.')
-    }
-
     @Test
     fun `there is exactly one DatabaseTestFixture, at the owner path`() {
         val copies =
@@ -195,7 +138,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     fun `no test file opens a database outside the fixture`() {
         val offenders =
             exemptableSources()
-                .filter { source -> opensADatabase(source.source) }
+                .filter { source -> FixtureRule.opensADatabase(source.source) }
                 .map { it.file.name }
 
         assertTrue(
@@ -217,7 +160,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
         uncalled.forEach { (what, source) ->
             assertTrue(
-                !opensADatabase(source),
+                !FixtureRule.opensADatabase(source),
                 "$what is imported but never called — it opens no database, and the matcher reports it anyway",
             )
         }
@@ -227,7 +170,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     fun `no test file manages a temporary database directory outside the fixture`() {
         val offenders =
             exemptableSources()
-                .filter { source -> managesADatabaseDirectory(source.source) }
+                .filter { source -> FixtureRule.managesADatabaseDirectory(source.source) }
                 .map { it.file.name }
 
         assertTrue(
@@ -248,11 +191,11 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 ?: error("$ownerPath is missing — the tests have no owner")
 
         assertTrue(
-            opensADatabase(fixture.source),
+            FixtureRule.opensADatabase(fixture.source),
             "no opening matcher matched the fixture — the rule cannot fail",
         )
         assertTrue(
-            managesADatabaseDirectory(fixture.source),
+            FixtureRule.managesADatabaseDirectory(fixture.source),
             "the temporary-directory rule cannot match the fixture — it cannot fail there either",
         )
     }
@@ -318,15 +261,15 @@ class DatabaseTestFixtureHasOneOwnerTest {
             """.trimIndent()
 
         assertFalse(
-            managesADatabaseDirectory(onlyTheDirectory),
+            FixtureRule.managesADatabaseDirectory(onlyTheDirectory),
             "a temporary directory that holds no database is none of the fixture's business",
         )
         assertFalse(
-            managesADatabaseDirectory(onlyTheDatabase),
+            FixtureRule.managesADatabaseDirectory(onlyTheDatabase),
             "a database that lives in no temporary directory is none of the fixture's business",
         )
         assertTrue(
-            managesADatabaseDirectory(both),
+            FixtureRule.managesADatabaseDirectory(both),
             "a temporary directory that holds a database is the fixture's business — the rule cannot fail there",
         )
     }
@@ -347,7 +290,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
             """.trimIndent()
 
         assertFalse(
-            managesADatabaseDirectory(uncalled),
+            FixtureRule.managesADatabaseDirectory(uncalled),
             "a reference to the directory function that nobody calls creates no directory — " +
                 "the rule reports a file that manages nothing",
         )
@@ -367,7 +310,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
             """.trimIndent()
 
         assertTrue(
-            managesADatabaseDirectory(aliased),
+            FixtureRule.managesADatabaseDirectory(aliased),
             "a temporary directory created under an alias is not seen — the rule cannot fail there",
         )
     }
@@ -398,7 +341,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
             assertTrue(scanned.isNotEmpty(), "the scan walked a root with a file in it and found nothing")
             assertTrue(
-                scanned.any { opensADatabase(it.source) },
+                scanned.any { FixtureRule.opensADatabase(it.source) },
                 "the scan found the planted file but does not read it as an opening",
             )
         } finally {
@@ -412,7 +355,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         source: String,
     ) {
         assertTrue(
-            opensADatabase(source),
+            FixtureRule.opensADatabase(source),
             "$what opens a database — the matcher does not see it",
         )
     }
@@ -426,7 +369,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
         reads.forEach { (what, source) ->
             assertTrue(
-                !opensADatabase(source),
+                !FixtureRule.opensADatabase(source),
                 "$what opens no database — the matcher reports it anyway",
             )
         }
@@ -463,6 +406,105 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
     private fun exemptableSources(): List<TestFile> = testSources.filterNot { it.isTheOwner() || it.isTheGuard() }
 
+    /** The one file that owns the test database. */
+    private fun TestFile.isTheOwner(): Boolean = isExempt(location, ownerPath)
+
+    /** This file — the guard itself, exempt from what it forbids. */
+    private fun TestFile.isTheGuard(): Boolean = isExempt(location, guardPath)
+
+    /**
+     * Whether a location is the one file a rule exempts.
+     *
+     * The location carries the source set, so a copy of the fixture or of this
+     * guard under another source set is a different file — and a copy of the
+     * guard is a second guard, which no rule exempts.
+     */
+    private fun isExempt(
+        location: String,
+        exempt: String,
+    ): Boolean = location == exempt
+
+    /**
+     * The path of the file inside the package it belongs to.
+     *
+     * The two test source roots are `…/kotlin` directories, so the package path is what
+     * is left after `com/singularity/todo/` is cut off. Comparing that path exactly —
+     * rather than matching a suffix of the absolute path — is what keeps a copy of the
+     * guard under `commonTest` from being exempt: it is a different file, and a second
+     * guard is not this one.
+     */
+    private fun File.pathInPackage(): String =
+        path
+            .replace(File.separatorChar, '/')
+            .substringAfter("/com/singularity/todo/", missingDelimiterValue = path)
+}
+
+/**
+ * The rule the guard applies: which files open a database, and which manage a
+ * temporary directory that holds one.
+ *
+ * The matcher lives outside the guard class on purpose: the class is the gate -
+ * what is scanned, what is exempt and what the controls are - and this is the
+ * matcher the gate drives.
+ */
+private object FixtureRule {
+    /** The factory that opens a database. */
+    private const val FACTORY_NAME = "AppDatabaseFactory"
+
+    /** The one member of the factory that opens no database: the list it registers. */
+    private const val READ_ONLY_MEMBER = "manualMigrations"
+
+    /**
+     * The functions that open a database wherever they are called, and the package
+     * each of them is declared in.
+     *
+     * The package matters: a call of one of these names in a file that neither
+     * declares the package nor imports the function is a call of something else
+     * that happens to have the same name.
+     */
+    private val openingFunctions =
+        mapOf(
+            "buildInMemoryAppDatabase" to "com.singularity.todo.core.database",
+            "createSqlDriver" to "com.singularity.todo.core.database.contract",
+        )
+
+    /** Room's builders by name: an import of one of them binds the builder it is. */
+    private val roomBuilderFunctions = listOf("databaseBuilder", "inMemoryDatabaseBuilder")
+
+    /** The class the builders belong to: a call through it is a call of Room’s. */
+    private const val ROOM_CLASS = "Room"
+
+    /** The package Room lives in: a wildcard of it binds every builder. */
+    private const val ROOM_PACKAGE = "androidx.room3"
+
+    /** The path of Room itself: a call through it needs no import. */
+    private const val ROOM_CLASS_PATH = "androidx.room3.Room"
+
+    /**
+     * The member of the factory that opens a database, called unqualified.
+     *
+     * A wildcard import of the factory brings every member in without a name:
+     * the read of the migration list and the opening alike. The call tells them
+     * apart.
+     */
+    private const val FACTORY_MEMBER_NAME = "build"
+
+    /** An import line: the path it names and the name the file calls it by. */
+    private val importStatement =
+        Regex("""(?m)^\s*import\s+([\w.]+(?:\.\*)?)(?:\s+as\s+(\w+))?\s*$""")
+
+    /** One import: the path it names and the name the file calls it by. */
+    private data class Import(val path: String, val localName: String) {
+        /** Whether the import brings in every member of what it names. */
+        val isWildcard: Boolean get() = path.endsWith(".*")
+
+        /** The path the import names, without the wildcard marker. */
+        val target: String get() = if (isWildcard) path.dropLast(2) else path
+
+        /** The member of the package the import names. */
+        val member: String get() = target.substringAfterLast('.')
+    }
+
     /** What manages a temporary directory: a call of one of these names. */
     private val temporaryDirectoryWork =
         Regex("""\b(createTempDirectory|createTempFile|deleteRecursively)\s*\(""")
@@ -482,7 +524,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * reports a file that manages a temporary directory and refers to a database,
      * and it cannot tell whether the one is the directory of the other.
      */
-    private fun managesADatabaseDirectory(source: String): Boolean =
+    fun managesADatabaseDirectory(source: String): Boolean =
         managesTemporaryDirectory(source) && databaseReference.containsMatchIn(source)
 
     /**
@@ -548,7 +590,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
      *    that list is an opening — through an alias, through a local name, or as a
      *    receiver. A local that holds the factory only to read the list is a reader.
      */
-    private fun opensADatabase(source: String): Boolean {
+    fun opensADatabase(source: String): Boolean {
         // A backtick escapes an identifier; it does not change the name it
         // binds, so an escaped call is the same call.
         val code = KotlinText.stripCode(source).replace("`", "")
@@ -559,9 +601,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
             imports.any { import ->
                 when {
                     import.isWildcard -> bindsAnOpeningThrough(import, body)
-                    import.member == readOnlyMember -> false
-                    import.member == factoryName -> false
-                    import.path.contains(".$factoryName.") -> callsTheBinding(import, body)
+                    import.member == READ_ONLY_MEMBER -> false
+                    import.member == FACTORY_NAME -> false
+                    import.path.contains(".$FACTORY_NAME.") -> callsTheBinding(import, body)
                     import.member in openingFunctions -> callsTheSeamBinding(import, body)
                     import.member in roomBuilderFunctions -> callsTheBinding(import, body)
                     else -> false
@@ -570,9 +612,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
         val factoryNames =
             buildSet {
-                add(factoryName)
+                add(FACTORY_NAME)
                 imports
-                    .filter { it.member == factoryName && !it.isWildcard }
+                    .filter { it.member == FACTORY_NAME && !it.isWildcard }
                     .forEach { add(it.localName) }
             }
         val withoutTheRead = withoutTheMigrationRead(body, factoryNames)
@@ -640,19 +682,19 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // A builder the file imported by name, or a wildcard that bound them all.
         val bound =
             imports.any { it.member in roomBuilderFunctions } ||
-                imports.any { it.isWildcard && it.target == roomPackage }
+                imports.any { it.isWildcard && it.target == ROOM_PACKAGE }
         if (bound && roomBuilderFunctions.any { builder -> callsThe(builder, body) }) return true
 
         // A builder called through the fully qualified path of Room: it needs
         // no import and no receiver to name Room's own builder.
-        if (callsTheQualified(roomClassPath, roomBuilderFunctions, body)) return true
+        if (callsTheQualified(ROOM_CLASS_PATH, roomBuilderFunctions, body)) return true
 
         // A builder called through the receiver it was bound to: `Room.databaseBuilder(…)`
         // or the alias the file imported it under. The receiver is what tells Room's
         // builder from a helper of the same name.
         val receivers =
             imports
-                .filter { it.member == roomClass && !it.isWildcard }
+                .filter { it.member == ROOM_CLASS && !it.isWildcard }
                 .map { it.localName }
         return receivers.any { receiver -> callsThrough(receiver, body) }
     }
@@ -733,7 +775,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         body: String,
     ): Boolean =
         when {
-            import.member == factoryName -> callsThe(factoryMemberName, body)
+            import.member == FACTORY_NAME -> callsThe(FACTORY_MEMBER_NAME, body)
             else -> false
         }
 
@@ -870,12 +912,12 @@ class DatabaseTestFixtureHasOneOwnerTest {
     ): String {
         var text = body
         for (name in factoryNames) {
-            text = text.replace(Regex("""\b${Regex.escape(name)}\s*\.\s*$readOnlyMember\b"""), "")
+            text = text.replace(Regex("""\b${Regex.escape(name)}\s*\.\s*$READ_ONLY_MEMBER\b"""), "")
         }
 
         val names = factoryNames.joinToString("|") { Regex.escape(it) }
         for (local in localsOf(text, names)) {
-            val read = Regex("""\b${Regex.escape(local)}\s*\.\s*$readOnlyMember\b""")
+            val read = Regex("""\b${Regex.escape(local)}\s*\.\s*$READ_ONLY_MEMBER\b""")
             val declaration =
                 Regex("""\b(?:val|var)\s+$local\s*(?::[^=\n]+)?=\s*(?:$names)\b(?!\s*\()(?!"\s*::)""")
             val rest = text.replace(read, "").replace(declaration, "")
@@ -967,38 +1009,6 @@ class DatabaseTestFixtureHasOneOwnerTest {
             .findAll(body)
             .map { it.groupValues[1] }
             .toList()
-
-    /** The one file that owns the test database. */
-    private fun TestFile.isTheOwner(): Boolean = isExempt(location, ownerPath)
-
-    /** This file — the guard itself, exempt from what it forbids. */
-    private fun TestFile.isTheGuard(): Boolean = isExempt(location, guardPath)
-
-    /**
-     * Whether a location is the one file a rule exempts.
-     *
-     * The location carries the source set, so a copy of the fixture or of this
-     * guard under another source set is a different file — and a copy of the
-     * guard is a second guard, which no rule exempts.
-     */
-    private fun isExempt(
-        location: String,
-        exempt: String,
-    ): Boolean = location == exempt
-
-    /**
-     * The path of the file inside the package it belongs to.
-     *
-     * The two test source roots are `…/kotlin` directories, so the package path is what
-     * is left after `com/singularity/todo/` is cut off. Comparing that path exactly —
-     * rather than matching a suffix of the absolute path — is what keeps a copy of the
-     * guard under `commonTest` from being exempt: it is a different file, and a second
-     * guard is not this one.
-     */
-    private fun File.pathInPackage(): String =
-        path
-            .replace(File.separatorChar, '/')
-            .substringAfter("/com/singularity/todo/", missingDelimiterValue = path)
 }
 
 /** The control sources: the seams and the shapes the matcher must tell apart. */
