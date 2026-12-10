@@ -2,6 +2,7 @@ package com.singularity.todo.arch
 
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -12,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
@@ -236,7 +238,12 @@ internal object DatabaseOpeningScanner {
             receiver: KtExpression,
             member: String,
         ): String? {
-            val owner = ownerOf(receiver.text.trim(), reference) ?: return null
+            val owner =
+                if (receiver is KtThisExpression) {
+                    thisOwner(reference)
+                } else {
+                    ownerOf(receiver.text.trim(), reference)
+                } ?: return null
             return memberOpening(owner, member)
         }
 
@@ -263,18 +270,26 @@ internal object DatabaseOpeningScanner {
             when (parent) {
                 is KtValueArgument -> true
                 is KtReturnExpression -> true
-                is KtNamedFunction -> parent.bodyExpression === element
-                is KtDotQualifiedExpression -> parent.receiverExpression === element
-                is KtProperty -> parent.name != null && usedNames().contains(parent.name)
+                is KtNamedFunction -> parent.bodyExpression === element && parent.bodyExpression !is KtBlockExpression
+                is KtQualifiedExpression -> parent.receiverExpression === element
+                is KtProperty -> propertyIsUsed(declarationOf(parent))
                 else -> false
             }
 
-        /** Every name the file uses. */
-        private fun usedNames(): Set<String> =
-            PsiTreeUtil
+        /**
+         * Whether a property is used where it stands.
+         *
+         * A name that appears elsewhere in the file is not a use of this property: a
+         * local of another scope, or of another declaration, is another name.
+         */
+        private fun propertyIsUsed(declaration: Declaration<KtProperty>): Boolean {
+            val name = declaration.declaration.name ?: return false
+            return PsiTreeUtil
                 .collectElementsOfType(file, KtNameReferenceExpression::class.java)
-                .mapNotNull { it.getReferencedName() }
-                .toSet()
+                .any { reference ->
+                    reference.getReferencedName() == name && isVisible(declaration, scopesAt(reference))
+                }
+        }
 
         /** A call of a name on its own: the seam it opens, if it opens one. */
         private fun unqualifiedOpening(
@@ -467,7 +482,7 @@ internal object DatabaseOpeningScanner {
 
         /** The receiver a call hangs on. */
         private fun receiverOf(call: KtCallExpression): Receiver {
-            val qualified = call.parent as? KtDotQualifiedExpression ?: return Receiver.None
+            val qualified = call.parent as? KtQualifiedExpression ?: return Receiver.None
             if (qualified.selectorExpression !== call) return Receiver.None
             return when (val receiver = qualified.receiverExpression) {
                 is KtNameReferenceExpression -> Receiver.Named(receiver.getReferencedName())
