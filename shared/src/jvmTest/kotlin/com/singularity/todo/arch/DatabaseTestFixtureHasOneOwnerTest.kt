@@ -128,6 +128,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /** The package Room lives in: a wildcard of it binds every builder. */
     private val roomPackage = "androidx.room3"
 
+    /** The path of Room itself: a call through it needs no import. */
+    private val roomClassPath = "androidx.room3.Room"
+
     /**
      * The member of the factory that opens a database, called unqualified.
      *
@@ -578,7 +581,8 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 imports.any { it.member == name && it.target.startsWith("$declaringPackage.") } ||
                     imports.any { it.isWildcard && it.target == declaringPackage }
             val samePackage = packageName == declaringPackage
-            (bound || samePackage) && callsThe(name, body)
+            ((bound || samePackage) && callsThe(name, body)) ||
+                callsTheQualified(declaringPackage, listOf(name), body)
         }
 
     /**
@@ -613,6 +617,10 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 imports.any { it.isWildcard && it.target == roomPackage }
         if (bound && roomBuilderFunctions.any { builder -> callsThe(builder, body) }) return true
 
+        // A builder called through the fully qualified path of Room: it needs
+        // no import and no receiver to name Room's own builder.
+        if (callsTheQualified(roomClassPath, roomBuilderFunctions, body)) return true
+
         // A builder called through the receiver it was bound to: `Room.databaseBuilder(…)`
         // or the alias the file imported it under. The receiver is what tells Room's
         // builder from a helper of the same name.
@@ -643,6 +651,42 @@ class DatabaseTestFixtureHasOneOwnerTest {
             reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
         val invokedWhereItStands =
             callsMatching(body, Regex("""\b${Regex.escape(receiver)}\s*::\s*(?:$names)\b\s*(?:\.\s*invoke\s*)?\("""))
+        return heldAndCalled || invokedWhereItStands
+    }
+
+    /**
+     * Whether the body calls one of the names through its package.
+     *
+     * A fully qualified call needs no import and no receiver: it names the
+     * owner of the function outright, so it is the seam or the builder itself.
+     */
+    private fun callsTheQualified(
+        qualifier: String,
+        names: List<String>,
+        body: String,
+    ): Boolean {
+        val alternatives = names.joinToString("|") { Regex.escape(it) }
+        val called =
+            callsMatching(
+                body,
+                Regex("""\b${Regex.escape(qualifier)}\s*\.\s*(?:$alternatives)\s*(?:<[^<>\n]*>)?\s*\("""),
+            )
+        if (called) return true
+
+        // The same name held as a callable reference: `val opener = pkg.Owner::name`.
+        val reference =
+            Regex(
+                """\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*${Regex.escape(
+                    qualifier,
+                )}\s*(?:\.|::)\s*(?:$alternatives)\b""",
+            )
+        val heldAndCalled =
+            reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+        val invokedWhereItStands =
+            callsMatching(
+                body,
+                Regex("""\b${Regex.escape(qualifier)}\s*::\s*(?:$alternatives)\b\s*(?:\.\s*invoke\s*)?\("""),
+            )
         return heldAndCalled || invokedWhereItStands
     }
 
@@ -1113,6 +1157,17 @@ private object SeamControls {
 
                 fun open(path: String) = `build`(path)
                 """.trimIndent(),
+            "a fully qualified call of the seam" to
+                """
+                fun open(driver: SQLiteDriver) =
+                    com.singularity.todo.core.database.contract.createSqlDriver()
+                """.trimIndent(),
+            "a fully qualified reference to the seam" to
+                """
+                val opener = com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(driver: SQLiteDriver) = opener()
+                """.trimIndent(),
         )
     val callableReferenceOpenings =
         mapOf(
@@ -1211,6 +1266,16 @@ private object SeamControls {
                 import androidx.room3.Room
 
                 val opener = Room::databaseBuilder
+
+                fun open(name: String) = opener<AppDatabase>(name)
+                """.trimIndent(),
+            "a fully qualified call of a builder of Room" to
+                """
+                fun open(name: String) = androidx.room3.Room.databaseBuilder<AppDatabase>(name)
+                """.trimIndent(),
+            "a fully qualified reference to a builder of Room" to
+                """
+                val opener = androidx.room3.Room::databaseBuilder
 
                 fun open(name: String) = opener<AppDatabase>(name)
                 """.trimIndent(),
