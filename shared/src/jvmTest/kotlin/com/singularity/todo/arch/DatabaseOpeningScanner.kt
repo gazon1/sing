@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -76,6 +77,10 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * shadows the import for the whole file; a member of a class shadows it inside
  * that class; a local function shadows it inside the function it is declared in -
  * and inside that function only, not outside a lambda it is declared in. A
+ * declaration inside an ordinary block - the body of an `if`, of a branch of a
+ * `when`, of a `try` - is scoped to that block: it shadows the seam inside the
+ * block and nowhere else, so a call of the seam after the block still reaches
+ * the seam. A
  * property of the same name shadows it in the same way. A member of a class
  * shadows the seam inside that class and inside the inner classes that capture
  * its instance — a plain nested class does not capture it, so the member does not
@@ -194,6 +199,9 @@ internal object DatabaseOpeningScanner {
 
         /** The properties this file declares, each with the scopes it stands in. */
         private val declaredProperties = declaredProperties(file)
+
+        /** The parameters this file declares, each with the scopes it stands in. */
+        private val declaredParameters = declaredParameters(file)
 
         init {
             file.importDirectives.forEach { directive ->
@@ -425,16 +433,38 @@ internal object DatabaseOpeningScanner {
         ): PsiElement? {
             val candidates =
                 declaredProperties.filter { it.declaration.name == name }.map { it.declaration } +
-                    declaredFunctions.filter { it.declaration.name == name }.map { it.declaration }
+                    declaredFunctions.filter { it.declaration.name == name }.map { it.declaration } +
+                    declaredParameters.filter { it.declaration.name == name }.map { it.declaration }
             return candidates
                 .filter { candidate -> visibleAt(declarationOf(candidate), reference) }
                 .maxByOrNull { candidate -> depthOf(candidate) }
         }
 
+        /**
+         * The nearest declaration of that name that is visible where the element
+         * stands: a property, a parameter or a function.
+         *
+         * A declaration inside a scope is nearer than one outside it, and a local of
+         * a function is nearer than a member of a class. The nearest declaration of a
+         * name is the one the name means - so a nearer declaration of the same name
+         * hides the farther one, and the import of that name is out of the way.
+         */
+        private fun nearestVisible(
+            name: String,
+            element: PsiElement,
+        ): PsiElement? =
+            (
+                declaredProperties.filter { it.declaration.name == name }.map { it.declaration } +
+                    declaredParameters.filter { it.declaration.name == name }.map { it.declaration } +
+                    declaredFunctions.filter { it.declaration.name == name }.map { it.declaration }
+            ).filter { candidate -> visibleAt(declarationOf(candidate), element) }
+                .maxByOrNull { candidate -> depthOf(candidate) }
+
         /** How deep a declaration stands: the scopes that enclose it. */
         private fun depthOf(element: PsiElement): Int {
             val declaration = declarationOf(element)
-            return declaration.blocks.size + declaration.classes.size
+            val parameter = if (element is KtParameter) 1 else 0
+            return declaration.blocks.size + declaration.classes.size + parameter
         }
 
         /** A call of a name on its own: the seam it opens, if it opens one. */
@@ -494,12 +524,16 @@ internal object DatabaseOpeningScanner {
             receiver: String,
             element: PsiElement,
         ): String? {
-            val local = localOf(receiver, element)
+            val local = nearestVisible(receiver, element)
             if (local != null) {
                 // A local of that name shadows the import of the same name where
                 // it stands: the receiver is the local, so the call is a call on
                 // the local - and it opens only if the local holds the object.
-                return ownerHeldBy(local, mutableSetOf())
+                return when (local) {
+                    is KtProperty -> ownerHeldBy(declarationOf(local), mutableSetOf())
+                    is KtParameter -> ownerOfParameter(local)
+                    else -> null
+                }
             }
             val candidates =
                 listOfNotNull(
@@ -510,56 +544,27 @@ internal object DatabaseOpeningScanner {
             return candidates.firstOrNull { candidate -> memberSeams.any { ownerOf(it) == candidate } }
         }
 
-        /**
-         * The nearest local of that name that is visible where the element stands.
-         *
-         * A local is visible from its own text onwards, so a call above the
-         * declaration of the local still names the import.
-         */
-        private fun localOf(
-            name: String,
-            element: PsiElement,
-        ): Declaration<KtProperty>? =
-            declaredProperties
-                .filter { declaration ->
-                    declaration.declaration.name == name && visibleAt(declaration, element)
-                }.maxByOrNull { declaration -> depthOf(declaration.declaration) }
+        /** The object a parameter holds, when its type is the opening object. */
+        private fun ownerOfParameter(parameter: KtParameter): String? =
+            parameter.typeReference?.text?.let { type -> ownerOfType(type) }
 
         /**
-         * The object a local of that name holds, or null when it holds none.
+         * The object a property holds, when its initializer names one.
          *
-         * A local may hold the opening object through another local: an alias of a
-         * local that holds it is a local that holds it. The chain is followed, and a
-         * cycle in it ends the walk.
+         * A property may hold the opening object through another property: an alias
+         * of a local that holds it is a local that holds it. The chain is followed,
+         * and a cycle in it ends the walk.
          */
-        private fun ownerHeldBy(
-            name: String,
-            scopes: Scopes,
-            visited: MutableSet<KtProperty>,
-        ): String? {
-            declaredProperties.forEach { declaration ->
-                val property = declaration.declaration
-                if (property.name != name) return@forEach
-                if (!isVisible(declaration, scopes)) return@forEach
-                if (!visited.add(property)) return@forEach
-                ownerHeldBy(declaration, visited)?.let { return it }
-            }
-            return null
-        }
-
-        /** The object a property holds, when its initializer names one. */
         private fun ownerHeldBy(
             declaration: Declaration<KtProperty>,
             visited: MutableSet<KtProperty>,
         ): String? {
             val property = declaration.declaration
+            if (!visited.add(property)) return null
             val initializer = initializerOf(property) ?: return null
             return when (initializer) {
                 is KtNameReferenceExpression -> {
-                    val name = initializer.getReferencedName()
-                    bindings[name]?.takeIf { bound -> memberSeams.any { ownerOf(it) == bound } }
-                        ?: "$packageName.$name".takeIf { own -> memberSeams.any { ownerOf(it) == own } }
-                        ?: ownerHeldBy(name, Scopes(declaration.classes, declaration.blocks), visited)
+                    ownerOfName(initializer, visited)
                 }
 
                 is KtDotQualifiedExpression -> {
@@ -570,6 +575,33 @@ internal object DatabaseOpeningScanner {
                     null
                 }
             }
+        }
+
+        /**
+         * The object a name in an initializer stands for, or null when it stands for
+         * none this rule knows.
+         *
+         * The **declaration** comes first: a local of that name shadows the import
+         * of the same name, so an initializer that names the local names the local -
+         * and the local is what the property holds. A name that no declaration
+         * shadows is the import it is bound to, or the name of the file's own
+         * package.
+         */
+        private fun ownerOfName(
+            reference: KtNameReferenceExpression,
+            visited: MutableSet<KtProperty>,
+        ): String? {
+            val name = reference.getReferencedName()
+            val nearest = nearestDeclaration(reference, name)
+            if (nearest != null) {
+                return when (nearest) {
+                    is KtProperty -> ownerHeldBy(declarationOf(nearest), visited)
+                    is KtParameter -> ownerOfParameter(nearest)
+                    else -> null
+                }
+            }
+            return bindings[name]?.takeIf { bound -> memberSeams.any { ownerOf(it) == bound } }
+                ?: "$packageName.$name".takeIf { own -> memberSeams.any { ownerOf(it) == own } }
         }
 
         /**
@@ -589,18 +621,7 @@ internal object DatabaseOpeningScanner {
         private fun isShadowed(
             element: PsiElement,
             name: String,
-        ): Boolean {
-            val scopes = scopesAt(element)
-            val functions =
-                declaredFunctions.any { declaration ->
-                    declaration.declaration.name == name && isVisible(declaration, scopes)
-                }
-            val properties =
-                declaredProperties.any { declaration ->
-                    declaration.declaration.name == name && visibleAt(declaration, element)
-                }
-            return functions || properties
-        }
+        ): Boolean = nearestVisible(name, element) != null
 
         /**
          * Whether a declaration is visible where the element stands.
@@ -696,7 +717,7 @@ internal object DatabaseOpeningScanner {
             while (parent != null && parent !is KtFile) {
                 when (parent) {
                     is KtClassOrObject -> classes += parent
-                    is KtNamedFunction, is KtLambdaExpression -> blocks += parent
+                    is KtNamedFunction, is KtLambdaExpression, is KtBlockExpression -> blocks += parent
                 }
                 parent = parent.parent
             }
@@ -707,12 +728,28 @@ internal object DatabaseOpeningScanner {
         private fun receiverOf(call: KtCallExpression): Receiver {
             val qualified = call.parent as? KtQualifiedExpression ?: return Receiver.None
             if (qualified.selectorExpression !== call) return Receiver.None
-            return when (val receiver = qualified.receiverExpression) {
+            return when (val receiver = unwrap(qualified.receiverExpression)) {
                 is KtNameReferenceExpression -> Receiver.Named(receiver.getReferencedName())
                 is KtDotQualifiedExpression -> Receiver.Named(receiver.text.trim())
                 is KtThisExpression -> Receiver.This
                 else -> Receiver.None
             }
+        }
+
+        /**
+         * The expression without the parentheses around it.
+         *
+         * Parentheses are no barrier to the receiver: `(factory).build(...)` is a
+         * call on the factory, and the factory is the same object the call would
+         * reach without them.
+         */
+        private fun unwrap(expression: KtExpression): KtExpression {
+            var unwrapped = expression
+            while (unwrapped is KtParenthesizedExpression) {
+                val inner = unwrapped.expression ?: break
+                unwrapped = inner
+            }
+            return unwrapped
         }
 
         /**
@@ -784,6 +821,22 @@ internal object DatabaseOpeningScanner {
             .collectElementsOfType(file, KtProperty::class.java)
             .map { property -> declarationOf(property) }
 
+    /**
+     * The parameters of the functions and of the lambdas of the file, each with the
+     * scopes it stands in.
+     *
+     * A parameter of a constructor is left out: it is visible in the class body and
+     * nowhere else, and the scanner cannot tell those places apart - so it does not
+     * let it shadow anything, and errs towards reporting a call it cannot resolve.
+     */
+    private fun declaredParameters(file: KtFile): List<Declaration<KtParameter>> =
+        PsiTreeUtil
+            .collectElementsOfType(file, KtParameter::class.java)
+            .filter { parameter ->
+                val owner = parameter.parent?.parent
+                owner is KtNamedFunction || owner is KtFunctionLiteral
+            }.map { parameter -> declarationOf(parameter) }
+
     /** The scopes a declaration stands in. */
     private fun <T : PsiElement> declarationOf(element: T): Declaration<T> {
         val classes = mutableListOf<KtClassOrObject>()
@@ -792,7 +845,7 @@ internal object DatabaseOpeningScanner {
         while (parent != null && parent !is KtFile) {
             when (parent) {
                 is KtClassOrObject -> classes += parent
-                is KtNamedFunction, is KtLambdaExpression -> blocks += parent
+                is KtNamedFunction, is KtLambdaExpression, is KtBlockExpression -> blocks += parent
             }
             parent = parent.parent
         }
