@@ -118,6 +118,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
             !isExempt("$commonTestSet/core/database/DatabaseTestFixture.kt", ownerPath),
             "a copy of the fixture under $commonTestSet owns the database twice",
         )
+        assertTrue(
+            !isExempt("$jvmTestSet/other/DatabaseTestFixtureHasOneOwnerTest.kt", guardPath),
+            "a copy of the guard under another package is exempt from the rule it guards",
+        )
+        assertTrue(
+            !isExempt("$jvmTestSet/other/DatabaseTestFixture.kt", ownerPath),
+            "a copy of the fixture under another package owns the database twice",
+        )
         assertTrue(isExempt(guardPath, guardPath), "the guard is not exempt from its own rule")
     }
 

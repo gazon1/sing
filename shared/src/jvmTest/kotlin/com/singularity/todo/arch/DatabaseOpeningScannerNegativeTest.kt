@@ -247,6 +247,146 @@ class DatabaseOpeningScannerNegativeTest {
                         AppDatabaseFactory::build
                     }
                     """.trimIndent(),
+                "an alias of a local that shadows an aliased import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        val Factory = Fake()
+                        val alias = Factory
+                        alias.build()
+                    }
+                    """.trimIndent(),
+                "an alias of a local that shadows an aliased import, in an enclosing scope" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        val Factory = Fake()
+                        run {
+                            val alias = Factory
+                            alias.build()
+                        }
+                    }
+                    """.trimIndent(),
+                "a parameter that shadows an aliased object import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open(Factory: Fake) {
+                        Factory.build()
+                    }
+                    """.trimIndent(),
+                "a parameter that shadows an ordinary object import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open(AppDatabaseFactory: Fake) {
+                        AppDatabaseFactory.build()
+                    }
+                    """.trimIndent(),
+                "a lambda parameter that shadows an aliased object import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        listOf(Unit).forEach { Factory: Fake ->
+                            Factory.build()
+                        }
+                    }
+                    """.trimIndent(),
+                "a parameter that shadows an imported function" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open(createSqlDriver: FakeDriver) {
+                        createSqlDriver()
+                    }
+                    """.trimIndent(),
+                "a local in parentheses that holds a fake" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        val factory = Fake()
+                        (factory).build()
+                    }
+                    """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
+    @Test
+    fun `the scanner reports nothing that a helper of an ordinary block opens`() {
+        // A declaration inside an ordinary block - the body of an `if`, a branch of
+        // a `when`, a `try` - is scoped to that block: it shadows the seam inside the
+        // block and nowhere else.
+        val notOpenings =
+            listOf(
+                "a helper of an if block, called inside it" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open(condition: Boolean) {
+                        if (condition) {
+                            fun createSqlDriver(): FakeDriver = FakeDriver()
+                            createSqlDriver()
+                        }
+                    }
+                    """.trimIndent(),
+                "a helper of a when branch, called inside it" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open(value: Int) {
+                        when (value) {
+                            1 -> {
+                                fun createSqlDriver(): FakeDriver = FakeDriver()
+                                createSqlDriver()
+                            }
+
+                            else -> Unit
+                        }
+                    }
+                    """.trimIndent(),
+                "a helper of a try block, called inside it" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        try {
+                            fun createSqlDriver(): FakeDriver = FakeDriver()
+                            createSqlDriver()
+                        } catch (failure: Exception) {
+                            Unit
+                        }
+                    }
+                    """.trimIndent(),
             )
 
         assertSeesNoOpening(notOpenings)

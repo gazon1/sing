@@ -159,6 +159,45 @@ class DatabaseOpeningScannerTest {
 
                 fun open(driver: SQLiteDriver, path: String) = AppDatabaseFactory.build(driver, path)
                 """.trimIndent(),
+            "the factory as a parameter" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(factory: AppDatabaseFactory, driver: SQLiteDriver, path: String) =
+                    factory.build(driver, path)
+                """.trimIndent(),
+            "the factory in a local that shadows the aliased import" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val Factory = com.singularity.todo.core.database.AppDatabaseFactory
+                    Factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local in parentheses" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = AppDatabaseFactory
+                    (factory).build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory behind an alias declared before the local that shadows it" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                class Fake {
+                    fun build() = Unit
+                }
+
+                fun open() {
+                    val alias = Factory
+                    val Factory = Fake()
+                    alias.build()
+                }
+                """.trimIndent(),
             "the factory in a local" to
                 """
                 import com.singularity.todo.core.database.AppDatabaseFactory
@@ -398,6 +437,57 @@ class DatabaseOpeningScannerTest {
             "a reference to a member of a fully qualified object" to
                 """
                 fun open() = com.singularity.todo.core.database.AppDatabaseFactory::build
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam after a block that holds a helper of the same name`() {
+        // A declaration inside an ordinary block is scoped to that block: the call
+        // of the seam after the block reaches the seam, and the helper does not
+        // shadow it there.
+        assertSeesAnOpening(
+            "the seam after an if block that holds a helper" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(condition: Boolean) {
+                    if (condition) {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    }
+                    createSqlDriver()
+                }
+                """.trimIndent(),
+            "the seam after a when branch that holds a helper" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(value: Int) {
+                    when (value) {
+                        1 -> {
+                            fun createSqlDriver(): FakeDriver = FakeDriver()
+                            createSqlDriver()
+                        }
+
+                        else -> Unit
+                    }
+                    createSqlDriver()
+                }
+                """.trimIndent(),
+            "the seam after a try block that holds a helper" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    try {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    } catch (failure: Exception) {
+                        Unit
+                    }
+                    createSqlDriver()
+                }
                 """.trimIndent(),
         )
     }
