@@ -47,8 +47,9 @@ import kotlin.test.assertTrue
  * The rule reads calls, not values. A reference counts as a call when the file
  * invokes it — `opener(path)`, `opener.invoke(path)`, `opener.let { it(path) }` —
  * and also when the file hands it to a call in the same expression,
- * `open(::createSqlDriver)`: the consumer receives the opener, and whether it
- * calls it is not visible here. A reference the file only keeps in a local and
+ * `open(::createSqlDriver)` or `open(androidx.room3.Room::databaseBuilder)`:
+ * the consumer receives the opener, and whether it calls it is not visible
+ * here. A reference the file only keeps in a local and
  * names opens nothing — the file itself never calls it. An opening that happens
  * in another file the rule does not follow is a call it cannot see: it holds the
  * tree it reads, not the whole program. Every shape it does claim to catch, it
@@ -907,7 +908,15 @@ private object FixtureRule {
                 body,
                 Regex("""\b${Regex.escape(qualifier)}\s*::\s*(?:$alternatives)\b\s*(?:\.\s*invoke\s*)?\("""),
             )
-        return heldAndCalled || invokedWhereItStands
+        // A reference handed to a call in the same expression -
+        // `open(androidx.room3.Room::databaseBuilder)` - is an opening the gate cannot
+        // follow: the consumer receives the builder.
+        val handedToACall =
+            callsMatching(
+                body,
+                Regex("""[(,]\s*(?:\w+\s*)?${Regex.escape(qualifier)}\s*::\s*(?:$alternatives)\b"""),
+            )
+        return heldAndCalled || invokedWhereItStands || handedToACall
     }
 
     /**
@@ -1237,6 +1246,10 @@ private object SeamControls {
                 import androidx.room3.Room
 
                 val opener = Room::databaseBuilder
+                """.trimIndent(),
+            "a fully qualified reference to a builder of Room that nobody invokes" to
+                """
+                val opener = androidx.room3.Room::databaseBuilder
                 """.trimIndent(),
             "a reference to a member of the factory that nobody invokes" to
                 """
@@ -1616,6 +1629,12 @@ private object SeamControls {
                 val opener = androidx.room3.Room::databaseBuilder
 
                 fun open(name: String) = opener<AppDatabase>(name)
+                """.trimIndent(),
+            "a fully qualified reference to a builder of Room handed to a call" to
+                """
+                private fun open(opener: () -> AppDatabase) = opener()
+
+                fun open2() = open(androidx.room3.Room::databaseBuilder)
                 """.trimIndent(),
             "a callable reference to a builder of Room, invoked through a lambda" to
                 """
