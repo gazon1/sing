@@ -264,6 +264,21 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
             fun open(path: String) = createTempDirectory("database").let { AppDatabaseFactory.build(path) }
             """.trimIndent()
+        val seam =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.buildInMemoryAppDatabase
+
+            fun open(path: String) = createTempDirectory("database").let { buildInMemoryAppDatabase(path) }
+            """.trimIndent()
+        val builder =
+            """
+            import kotlin.io.createTempDirectory
+            import androidx.room3.Room
+
+            fun open(path: String) =
+                createTempDirectory("database").let { Room.inMemoryDatabaseBuilder<AppDatabase>(it).build() }
+            """.trimIndent()
 
         assertFalse(
             FixtureRule.managesADatabaseDirectory(onlyTheDirectory),
@@ -273,10 +288,17 @@ class DatabaseTestFixtureHasOneOwnerTest {
             FixtureRule.managesADatabaseDirectory(onlyTheDatabase),
             "a database that lives in no temporary directory is none of the fixture's business",
         )
-        assertTrue(
-            FixtureRule.managesADatabaseDirectory(both),
-            "a temporary directory that holds a database is the fixture's business — the rule cannot fail there",
-        )
+        listOf(
+            "the factory" to both,
+            "a seam that opens" to seam,
+            "a builder of Room" to builder,
+        ).forEach { (what, source) ->
+            assertTrue(
+                FixtureRule.managesADatabaseDirectory(source),
+                "a temporary directory that holds a database through $what is the fixture's business — " +
+                    "the rule cannot fail there",
+            )
+        }
     }
 
     @Test
@@ -733,9 +755,14 @@ private object FixtureRule {
      */
     private const val FACTORY_MEMBER_NAME = "build"
 
-    /** An import line: the path it names and the name the file calls it by. */
+    /**
+     * An import line: the path it names and the name the file calls it by.
+     *
+     * The alias may be escaped: a backtick escapes an identifier without changing
+     * the name it binds, so the alias is the name either way.
+     */
     private val importStatement =
-        Regex("""(?m)^\s*import\s+([\w.]+(?:\.\*)?)(?:\s+as\s+(\w+))?\s*$""")
+        Regex("""(?m)^\s*import\s+([\w.]+(?:\.\*)?)(?:\s+as\s+(`?\w+`?))?\s*$""")
 
     /** One import: the path it names and the name the file calls it by. */
     private data class Import(val path: String, val localName: String) {
@@ -748,6 +775,15 @@ private object FixtureRule {
         /** The member of the package the import names. */
         val member: String get() = target.substringAfterLast('.')
     }
+
+    /**
+     * Whether the import binds a builder of Room.
+     *
+     * The builder has to come from Room: an import of a helper of the same name
+     * from another package binds a different function under that name.
+     */
+    private fun Import.bindsRoomBuilder(): Boolean =
+        member in roomBuilderFunctions && target.startsWith("$ROOM_PACKAGE.")
 
     /** What manages a temporary directory: a call of one of these names. */
     private val temporaryDirectoryWork =
@@ -931,9 +967,22 @@ private object FixtureRule {
         return code.length - 1
     }
 
+    /**
+     * The names that make a temporary directory a database directory.
+     *
+     * They are the names the opening matcher knows: a seam that opens, a builder
+     * of Room, the factory and the fixture itself. The two halves of the rule then
+     * agree on what a database is.
+     */
+    private val databaseNames =
+        (
+            openingFunctions.keys +
+                roomBuilderFunctions +
+                listOf(FACTORY_NAME, "DatabaseTestFixture", "AppDatabase")
+        ).distinct().joinToString("|") { Regex.escape(it) }
+
     /** What makes a temporary directory a database directory, whatever it is named. */
-    private val databaseReference =
-        Regex("""\b(AppDatabase|DatabaseTestFixture|AppDatabaseFactory|databaseBuilder|createSqlDriver)\b""")
+    private val databaseReference = Regex("""\b($databaseNames)\b""")
 
     /** The package the file declares, or an empty string when it declares none. */
     private fun packageOf(source: String): String =
@@ -949,7 +998,7 @@ private object FixtureRule {
             .findAll(source)
             .map { match ->
                 val path = match.groupValues[1]
-                val localName = match.groupValues[2]
+                val localName = match.groupValues[2].trim('`')
                 Import(path, localName.ifEmpty { path.trimEnd('*').trimEnd('.').substringAfterLast('.') })
             }.toList()
 
@@ -982,7 +1031,7 @@ private object FixtureRule {
                     import.member == FACTORY_NAME -> false
                     import.path.contains(".$FACTORY_NAME.") -> callsTheBinding(import, body)
                     import.member in openingFunctions -> callsTheSeamBinding(import, body)
-                    import.member in roomBuilderFunctions -> callsTheBinding(import, body)
+                    import.bindsRoomBuilder() -> callsTheBinding(import, body)
                     else -> false
                 }
             }
@@ -1056,10 +1105,12 @@ private object FixtureRule {
         body: String,
         imports: List<Import>,
     ): Boolean {
-        // A builder the file imported by name, or a wildcard that bound them all.
+        // A builder the file imported by name from Room, or a wildcard that bound
+        // them all. An import of a helper of the same name from another package
+        // binds a different function under that name.
         val bound =
-            imports.any { it.member in roomBuilderFunctions } ||
-                imports.any { it.isWildcard && it.target == ROOM_PACKAGE }
+            imports.any { it.bindsRoomBuilder() } ||
+                imports.any { it.isWildcard && it.target in setOf(ROOM_PACKAGE, ROOM_CLASS_PATH) }
         if (bound && roomBuilderFunctions.any { builder -> callsThe(builder, body) }) return true
 
         // A builder called through the fully qualified path of Room: it needs
@@ -1478,6 +1529,18 @@ private object SeamControls {
 
                 val opener = Room::databaseBuilder
                 """.trimIndent(),
+            "an imported helper of the same name as the builder of Room" to
+                """
+                import com.singularity.todo.test.databaseBuilder
+
+                fun unrelated() = databaseBuilder()
+                """.trimIndent(),
+            "an aliased import of a helper of the same name as the builder of Room" to
+                """
+                import com.singularity.todo.test.databaseBuilder as openDatabase
+
+                fun unrelated() = openDatabase()
+                """.trimIndent(),
             "a fully qualified reference to a builder of Room that nobody invokes" to
                 """
                 val opener = androidx.room3.Room::databaseBuilder
@@ -1852,6 +1915,12 @@ private object SeamControls {
             "a fully qualified call of a builder of Room" to
                 """
                 fun open(name: String) = androidx.room3.Room.databaseBuilder<AppDatabase>(name)
+                """.trimIndent(),
+            "a wildcard of Room" to
+                """
+                import androidx.room3.Room.*
+
+                fun open(name: String) = databaseBuilder<AppDatabase>(name)
                 """.trimIndent(),
             "a reference to a builder of Room handed to a call" to
                 """
