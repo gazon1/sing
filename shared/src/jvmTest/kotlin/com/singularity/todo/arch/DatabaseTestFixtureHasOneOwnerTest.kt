@@ -302,6 +302,47 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
+    fun `the temporary-directory rule wants the library's function, not a local helper`() {
+        // A file that declares a helper of the same name shadows the function of
+        // the standard library: the call in it is a call of the helper, and a
+        // helper that creates no temporary directory manages none. The call that
+        // names the library outright is the library's call all the same.
+        val helper =
+            """
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            private fun createTempDirectory(): File = File("scratch")
+
+            fun open(path: String) {
+                createTempDirectory()
+                AppDatabaseFactory.build(path)
+            }
+            """.trimIndent()
+        val named =
+            """
+            import com.singularity.todo.core.database.AppDatabaseFactory
+            import java.nio.file.Files
+
+            private fun createTempDirectory(): File = File("scratch")
+
+            fun open(path: String) {
+                createTempDirectory()
+                Files.createTempDirectory("database").let { AppDatabaseFactory.build(path) }
+            }
+            """.trimIndent()
+
+        assertFalse(
+            FixtureRule.managesADatabaseDirectory(helper),
+            "a helper of the same name manages no temporary directory — " +
+                "the rule reports a file that manages nothing",
+        )
+        assertTrue(
+            FixtureRule.managesADatabaseDirectory(named),
+            "a call that names the library is the library's call — the rule cannot fail there",
+        )
+    }
+
+    @Test
     fun `the matcher sees a temporary directory through a callable reference`() {
         // The same shape the opening matcher follows: a reference the file calls
         // creates a directory, wherever it is held.
@@ -678,12 +719,14 @@ private object FixtureRule {
      * database. A reference the file does invoke is a call, wherever it is held.
      * A file that binds one of the names under an alias calls it by the alias, so
      * the alias is matched too — the same rule the opening matcher follows for the
-     * seams it guards.
+     * seams it guards. A name the file declares itself is not the function of the
+     * standard library: the declaration shadows it, and a helper of its own name
+     * manages no temporary directory.
      */
     private fun managesTemporaryDirectory(source: String): Boolean {
         // The imports are not the work: an import of the function says nothing
         // about whether the file calls it, so the code is what is read.
-        val code = source.replace(importStatement, "")
+        val code = withoutLocalDirectoryNames(source.replace(importStatement, ""))
         // A call, not a mention: a reference to the function that nobody invokes
         // creates no directory, the same way an uncalled seam opens no database.
         if (callsMatching(code, temporaryDirectoryWork)) return true
@@ -698,6 +741,33 @@ private object FixtureRule {
                 .map { it.localName }
 
         return aliases.any { alias -> callsThe(alias, code) }
+    }
+
+    /**
+     * The code with the calls of the directory functions the file declares removed.
+     *
+     * A file that declares `createTempDirectory` shadows the function of the
+     * standard library: every unqualified call in it is a call of its own helper,
+     * and a helper that creates no temporary directory manages none. The call that
+     * names the library outright — `Files.createTempDirectory(` — stays a call of
+     * the library.
+     */
+    private fun withoutLocalDirectoryNames(code: String): String {
+        val declared =
+            Regex("""\bfun\b[^\n(=]*?\b(\w+)\s*\(""")
+                .findAll(code)
+                .map { it.groupValues[1] }
+                .toSet()
+        val shadowed = temporaryDirectoryFunctions.filter { it in declared }
+        if (shadowed.isEmpty()) return code
+
+        var text = code
+        for (name in shadowed) {
+            val escaped = Regex.escape(name)
+            text = text.replace(Regex("""(?<![\w.])::\s*$escaped\b"""), "")
+            text = text.replace(Regex("""(?<![\w.])$escaped\s*\("""), "")
+        }
+        return text
     }
 
     /** What makes a temporary directory a database directory, whatever it is named. */
