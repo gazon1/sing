@@ -684,6 +684,10 @@ private object SeamControls {
 
                 fun open(path: String) = AppDatabaseFactory.build(path)
                 """.trimIndent(),
+            "a seam call in the package that declares it" to
+                """
+                fun open(driver: SQLiteDriver) = buildInMemoryAppDatabase(driver)
+                """.trimIndent(),
             "an aliased import" to
                 """
                 import com.singularity.todo.core.database.AppDatabaseFactory as Factory
@@ -840,6 +844,15 @@ private object SeamControls {
 
                 fun migrations(): List<Migration> {
                     val factory = AppDatabaseFactory
+                    return factory.manualMigrations
+                }
+                """.trimIndent(),
+            "a local that holds an aliased factory only to read the list" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                fun migrations(): List<Migration> {
+                    val factory = Factory
                     return factory.manualMigrations
                 }
                 """.trimIndent(),
