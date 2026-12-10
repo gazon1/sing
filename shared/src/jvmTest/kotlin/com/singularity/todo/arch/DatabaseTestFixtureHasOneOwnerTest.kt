@@ -463,11 +463,13 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     .forEach { add(it.localName) }
             }
         val withoutTheRead = withoutTheMigrationRead(body, factoryNames)
-        val withoutTheHolder = withoutTheUnusedFactoryHolder(withoutTheRead, factoryNames)
-        val withoutTheReference = withoutTheUnusedReference(withoutTheHolder, factoryNames)
+        // The reference comes first: a holder that only ever held a reference nobody
+        // calls is not a holder the rule has to report.
+        val withoutTheReference = withoutTheUnusedReference(withoutTheRead, factoryNames)
+        val withoutTheHolder = withoutTheUnusedFactoryHolder(withoutTheReference, factoryNames)
         val namesTheFactory =
             factoryNames.any { name ->
-                Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheReference)
+                Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheHolder)
             }
 
         val callsTheSeam = callsMatching(body, openingFunctionCall)
@@ -637,8 +639,13 @@ class DatabaseTestFixtureHasOneOwnerTest {
         factoryNames: Set<String>,
     ): String {
         var text = body
-        for (name in factoryNames) {
-            val escaped = Regex.escape(name)
+        val names = factoryNames.joinToString("|") { Regex.escape(it) }
+        // The reference is written against the factory itself or against a local
+        // that holds it — `AppDatabaseFactory::build` and `factory::build` are the
+        // same reference, and both open nothing until they are called.
+        val holders = factoryNames + localsOf(text, names)
+        for (holder in holders) {
+            val escaped = Regex.escape(holder)
             val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*$escaped\s*::\s*\w+""")
             val invoked = reference.findAll(text).any { match -> callsName(Regex.escape(match.groupValues[1]), text) }
             if (!invoked) {
@@ -764,6 +771,13 @@ private object SeamControls {
 
                 val opener = AppDatabaseFactory::build
                 """.trimIndent(),
+            "a reference through a local that holds the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                val factory = AppDatabaseFactory
+                val opener = factory::build
+                """.trimIndent(),
         )
     val seamOpenings =
         mapOf(
@@ -860,6 +874,15 @@ private object SeamControls {
                 val opener = Factory::build
 
                 fun open(path: String) = opener.invoke(path)
+                """.trimIndent(),
+            "a callable reference through a local that holds the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                val factory = AppDatabaseFactory
+                val opener = factory::build
+
+                fun open(path: String) = opener(path)
                 """.trimIndent(),
         )
     val roomBuilderOpenings =
