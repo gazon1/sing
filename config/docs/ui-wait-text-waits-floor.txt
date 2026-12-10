@@ -40,4 +40,15 @@
 # harder to read than one that says the same thing about all four.
 #
 # Rewrite with: scripts/check-ui-wait-budgets.py --update-floor
-35
+# Raised 2026-12-11 from 35 to 37: the count of a project card is rendered as
+# the text of the card and has no id of its own, and the two backup flows that
+# restore a project now wait for that count instead of asserting it at once -
+# the card is on the screen before the rows it counts are loaded, and a bare
+# assertion raced that load. A wait on an id would say that a count is there
+# and not which count it is, and the count is the very thing the restore flow
+# checks: a restore that lost a row says another count, and that is what has to
+# fail. The waits were already there, as assertions; they became waits, and a
+# wait the catalogue cannot price is counted.
+#
+# Rewrite with: scripts/check-ui-wait-budgets.py --update-floor
+37
