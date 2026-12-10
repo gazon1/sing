@@ -498,4 +498,33 @@ class DatabaseOpeningScannerTest {
 
         assertSeesNoOpening(notOpenings)
     }
+
+    @Test
+    fun `the scanner reports nothing that stays in the file`() {
+        // A reference that stays in the file opens nothing: it is not returned, not
+        // handed to a call, and not bound to a name somebody uses.
+        val notOpenings =
+            listOf(
+                "an unused reference inside a block-bodied function" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        val opener = ::createSqlDriver
+                        Unit
+                    }
+                    """.trimIndent(),
+                "a reference that is not the last expression of a block" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        ::createSqlDriver
+                        Unit
+                    }
+                    """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
 }
