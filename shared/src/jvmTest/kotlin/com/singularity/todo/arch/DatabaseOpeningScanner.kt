@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
@@ -55,7 +56,8 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * A **reference** that is handed away opens as well. The scanner cannot see whether
  * the receiver of `run(::createSqlDriver)` calls it, so a reference that leaves the
  * file - as an argument, as the value a function returns, or under a name somebody
- * uses - is an opening. A reference nobody uses is not.
+ * uses - is an opening. A reference nobody uses is not, and a reference that merely
+ * sits inside a lambda somebody else is handed does not leave the file either.
  *
  * ## What shadows a seam
  *
@@ -64,7 +66,9 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * shadows the import for the whole file; a member of a class shadows it inside
  * that class; a local function shadows it inside the function it is declared in -
  * and inside that function only, not outside a lambda it is declared in. A
- * property of the same name shadows it in the same way.
+ * property of the same name shadows it in the same way. A name a property is bound
+ * to is a use of that property only where the name resolves to it: a nearer
+ * declaration of the same name is another name, and the property stays unused.
 
  * ## What else it reads
  *
@@ -252,6 +256,7 @@ internal object DatabaseOpeningScanner {
          * call, as the value a function returns, or under a name somebody uses.
          */
         private fun escapes(reference: KtCallableReferenceExpression): Boolean {
+            if (isArgumentOf(reference)) return true
             var element: PsiElement = reference
             var parent = reference.parent
             while (parent != null && parent !is KtFile) {
@@ -262,13 +267,26 @@ internal object DatabaseOpeningScanner {
             return false
         }
 
+        /**
+         * Whether the reference is the argument of a call: it leaves the file.
+         *
+         * The argument has to be the reference itself. A reference that sits in the
+         * body of a lambda somebody is handed does not leave the file - the lambda
+         * is the argument, and the reference is a statement in it.
+         */
+        private fun isArgumentOf(reference: KtCallableReferenceExpression): Boolean {
+            val parent =
+                (reference.parent as? KtParenthesizedExpression)?.parent ?: reference.parent
+            return parent is KtValueArgument
+        }
+
         /** Whether a reference leaves the file through the element it stands in. */
         private fun leavesThrough(
             parent: PsiElement,
             element: PsiElement,
         ): Boolean =
             when (parent) {
-                is KtValueArgument -> true
+                is KtValueArgument -> false
                 is KtReturnExpression -> true
                 is KtNamedFunction -> parent.bodyExpression === element && parent.bodyExpression !is KtBlockExpression
                 is KtQualifiedExpression -> parent.receiverExpression === element
@@ -287,8 +305,38 @@ internal object DatabaseOpeningScanner {
             return PsiTreeUtil
                 .collectElementsOfType(file, KtNameReferenceExpression::class.java)
                 .any { reference ->
-                    reference.getReferencedName() == name && isVisible(declaration, scopesAt(reference))
+                    reference.getReferencedName() == name &&
+                        isVisible(declaration, scopesAt(reference)) &&
+                        nearestDeclaration(reference, name) === declaration.declaration
                 }
+        }
+
+        /**
+         * The declaration a name stands for where it is written: the nearest one
+         * visible there.
+         *
+         * A declaration inside a scope is nearer than one outside it, and a local of
+         * a function is nearer than a member of a class. The nearest declaration of a
+         * name is the one the name means - so a nearer declaration of the same name
+         * hides the farther one.
+         */
+        private fun nearestDeclaration(
+            reference: KtNameReferenceExpression,
+            name: String,
+        ): PsiElement? {
+            val scopes = scopesAt(reference)
+            val candidates =
+                declaredProperties.filter { it.declaration.name == name }.map { it.declaration } +
+                    declaredFunctions.filter { it.declaration.name == name }.map { it.declaration }
+            return candidates
+                .filter { candidate -> isVisible(declarationOf(candidate), scopes) }
+                .maxByOrNull { candidate -> depthOf(candidate) }
+        }
+
+        /** How deep a declaration stands: the scopes that enclose it. */
+        private fun depthOf(element: PsiElement): Int {
+            val declaration = declarationOf(element)
+            return declaration.blocks.size + declaration.classes.size
         }
 
         /** A call of a name on its own: the seam it opens, if it opens one. */

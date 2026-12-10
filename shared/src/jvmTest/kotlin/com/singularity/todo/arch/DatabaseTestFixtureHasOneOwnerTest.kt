@@ -49,8 +49,8 @@ import kotlin.test.assertTrue
  * A **reference** that is handed away counts as an opening: the scanner cannot see
  * whether the receiver of `run(::createSqlDriver)` calls it, so a reference that
  * leaves the file — as an argument, as the value a function returns, or under a name
- * somebody uses — opens. A
- * reference nobody uses opens nothing.
+ * somebody uses — opens. A reference nobody uses opens nothing, and so does a
+ * reference that merely sits in the body of a lambda somebody else is handed.
  *
  * A check that cannot fail reports success having checked nothing, so the fixture
  * itself does everything the rule forbids. What the scanner behind the rule sees,

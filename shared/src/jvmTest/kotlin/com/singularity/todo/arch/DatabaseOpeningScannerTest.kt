@@ -465,4 +465,37 @@ class DatabaseOpeningScannerTest {
             )
         }
     }
+
+    @Test
+    fun `the scanner reports nothing that another name hides`() {
+        // A name is a name: a nearer declaration of it is another name, and a
+        // reference in the body of a lambda somebody is handed stays in the file.
+        val notOpenings =
+            listOf(
+                "a reference under a name a nearer declaration shadows" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    val opener = ::createSqlDriver
+
+                    fun unrelated() {
+                        val opener = { Unit }
+                        opener()
+                    }
+                    """.trimIndent(),
+                "a reference that sits in the body of a lambda somebody is handed" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        consume {
+                            ::createSqlDriver
+                            Unit
+                        }
+                    }
+                    """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
 }
