@@ -3792,8 +3792,8 @@ qualifications:
       api: 36
       device: sdk_gphone64_x86_64
       serial: emulator-5554
-    commit: a0ddfbe5742a
-    apk_commit_sha: a0ddfbe5742a
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -3806,8 +3806,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -3820,8 +3820,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -3834,20 +3834,20 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/backup/05-restore-survives-process-death.yaml:
-    fingerprint: sha256:639a2cf99fe1fbec43967879577b7fbdacaffeb14c8ca7ed18a7ad50b389295b
+    fingerprint: sha256:86678c9dbb75ce512162dd34812b4105469848404a3b372efff6f59d30554100
     qualified_at: '2026-12-10'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
       serial: emulator-5554
-    commit: a0ddfbe5742a
-    apk_commit_sha: a0ddfbe5742a
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -3860,8 +3860,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -3874,8 +3874,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -3888,20 +3888,20 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/backup/03-seeded-profile-round-trip.yaml:
-    fingerprint: sha256:d7e83753aa8ddcb45d41cfa71af84bdaf3c6bf599a58b4ef089dc37756449a36
+    fingerprint: sha256:361679e6e6e2a1cedc0d9e7ffcfc842102f189ee2b576c0cf2e868a5a402bbb2
     qualified_at: '2026-12-10'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
       serial: emulator-5554
-    commit: a0ddfbe5742a
-    apk_commit_sha: a0ddfbe5742a
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -3914,8 +3914,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -3928,8 +3928,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -3942,8 +3942,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/backup/07-seeded-content-round-trip.yaml:
@@ -3954,8 +3954,8 @@ qualifications:
       api: 36
       device: sdk_gphone64_x86_64
       serial: emulator-5554
-    commit: a0ddfbe5742a
-    apk_commit_sha: a0ddfbe5742a
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -3968,8 +3968,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -3982,8 +3982,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -3996,8 +3996,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/backup/06-invalid-archive.yaml:
@@ -4008,8 +4008,8 @@ qualifications:
       api: 36
       device: sdk_gphone64_x86_64
       serial: emulator-5554
-    commit: a0ddfbe5742a
-    apk_commit_sha: a0ddfbe5742a
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -4022,8 +4022,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -4036,8 +4036,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -4050,8 +4050,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: a0ddfbe5742a
-      apk_commit_sha: a0ddfbe5742a
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
 exceptions:

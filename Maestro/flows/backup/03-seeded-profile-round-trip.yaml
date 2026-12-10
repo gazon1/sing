@@ -183,8 +183,12 @@ tags:
 # The count: the project holds the seeded task and the three of the bulk - four.
 # The card says "0/4": four tasks, none of them done. A restore that lost one
 # of them says "0/3" and fails here.
-- assertVisible:
-    text: "0/4"
+# The count is loaded from the database after the card appears, so wait for it
+# instead of asserting at once - a bounded wait still fails on a wrong count.
+- extendedWaitUntil:
+    visible:
+      text: "0/4"
+    timeout: 8000
 
 # The edge: the blocked task is in the BLOCKED bucket only while the edge is
 # there. The section renders only when it holds a task, so the section is the

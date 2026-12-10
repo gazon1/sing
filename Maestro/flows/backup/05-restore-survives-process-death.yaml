@@ -127,6 +127,8 @@ tags:
 # The count: the project holds the seeded task and the two of the bulk - three.
 # The card says "0/3": three tasks, none of them done. A restore that lost one
 # of them says "0/2" and fails here, and one that doubled a row says "0/4".
+# The count is loaded from the database after the card appears, so wait for it
+# instead of asserting at once - a bounded wait still fails on a wrong count.
 - runFlow: ../../helpers/open-app-menu.yaml
 - scrollUntilVisible:
     element:
@@ -140,8 +142,10 @@ tags:
     visible:
       id: project_card_backupdeathproject
     timeout: 8000
-- assertVisible:
-    text: "0/3"
+- extendedWaitUntil:
+    visible:
+      text: "0/3"
+    timeout: 8000
 
 # ── Leave the device as the flow found it ─────────────────────────────────
 - runFlow:
