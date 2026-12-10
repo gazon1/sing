@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
 
@@ -40,7 +41,9 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * a **member** of an opening object imported on its own is still the member.
  *
  * A local that holds an opening object is followed too: a val that holds
- * AppDatabaseFactory and then a call of build on it is an opening.
+ * AppDatabaseFactory and then a call of build on it is an opening. The chain is
+ * followed as well - a val that holds another val that holds the object is a val
+ * that holds the object.
  *
  * A **receiver** opens as well. A call on an extension receiver of the opening type
  * - `this.build(...)` inside `fun AppDatabaseFactory.openForTest(...)` - is a call of
@@ -49,8 +52,8 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  *
  * A **reference** that is handed away opens as well. The scanner cannot see whether
  * the receiver of `run(::createSqlDriver)` calls it, so a reference that leaves the
- * file - as an argument, or under a name somebody uses - is an opening. A reference
- * nobody uses is not.
+ * file - as an argument, as the value a function returns, or under a name somebody
+ * uses - is an opening. A reference nobody uses is not.
  *
  * ## What shadows a seam
  *
@@ -58,7 +61,15 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * everywhere in the file. A function declared at the top level of the file
  * shadows the import for the whole file; a member of a class shadows it inside
  * that class; a local function shadows it inside the function it is declared in -
- * and inside that function only, not outside a lambda it is declared in.
+ * and inside that function only, not outside a lambda it is declared in. A
+ * property of the same name shadows it in the same way.
+
+ * ## What else it reads
+ *
+ * Two questions the openings do not answer: whether the file manages a temporary
+ * directory of its own, and whether it binds a seam that opens a database. The
+ * fixture owns the directory of a database, so a file that binds the seam and
+ * manages a directory beside it is mixing two owners.
  *
  * ## What it does not count
  *
@@ -81,6 +92,9 @@ internal object DatabaseOpeningScanner {
             "androidx.room3.Room.inMemoryDatabaseBuilder",
         )
 
+    /** The calls that create or delete a temporary directory. */
+    private val directoryCalls = setOf("createTempDirectory", "createTempFile", "deleteRecursively")
+
     /**
      * The openings of one source text, each named once.
      *
@@ -98,6 +112,37 @@ internal object DatabaseOpeningScanner {
                 .collectElementsOfType(file, KtCallExpression::class.java)
                 .mapNotNull { facts.openingIn(it) }
         return (calls + facts.escapedReferences()).distinct()
+    }
+
+    /**
+     * Whether the file manages a temporary directory of its own.
+     *
+     * A directory that holds a database belongs to the fixture: a file that creates
+     * or deletes one beside a database is a file that can leave it behind.
+     */
+    fun managesTemporaryDirectory(
+        source: String,
+        fileName: String = "Snippet.kt",
+    ): Boolean {
+        val file = KotlinPsi.file(fileName, source)
+        val facts = Facts(file)
+        return PsiTreeUtil
+            .collectElementsOfType(file, KtCallExpression::class.java)
+            .any { facts.managesDirectory(it) }
+    }
+
+    /**
+     * Whether the file binds a seam that opens a database.
+     *
+     * The binding is what the file knows, not what it calls: an import, an alias
+     * import, a star import, or the file's own package.
+     */
+    fun bindsDatabaseSeam(
+        source: String,
+        fileName: String = "Snippet.kt",
+    ): Boolean {
+        val file = KotlinPsi.file(fileName, source)
+        return Facts(file).bindsSeam()
     }
 
     /** The receiver a call hangs on. */
@@ -197,15 +242,32 @@ internal object DatabaseOpeningScanner {
 
         /**
          * Whether a reference leaves the file: as an argument, as the receiver of a
-         * call, or under a name somebody uses.
+         * call, as the value a function returns, or under a name somebody uses.
          */
         private fun escapes(reference: KtCallableReferenceExpression): Boolean {
-            val parent = reference.parent
-            if (parent is KtValueArgument) return true
-            if (parent is KtDotQualifiedExpression && parent.receiverExpression === reference) return true
-            val name = (parent as? KtProperty)?.name
-            return name != null && usedNames().contains(name)
+            var element: PsiElement = reference
+            var parent = reference.parent
+            while (parent != null && parent !is KtFile) {
+                if (leavesThrough(parent, element)) return true
+                element = parent
+                parent = parent.parent
+            }
+            return false
         }
+
+        /** Whether a reference leaves the file through the element it stands in. */
+        private fun leavesThrough(
+            parent: PsiElement,
+            element: PsiElement,
+        ): Boolean =
+            when (parent) {
+                is KtValueArgument -> true
+                is KtReturnExpression -> true
+                is KtNamedFunction -> parent.bodyExpression === element
+                is KtDotQualifiedExpression -> parent.receiverExpression === element
+                is KtProperty -> parent.name != null && usedNames().contains(parent.name)
+                else -> false
+            }
 
         /** Every name the file uses. */
         private fun usedNames(): Set<String> =
@@ -285,25 +347,43 @@ internal object DatabaseOpeningScanner {
         private fun holderOf(
             name: String,
             element: PsiElement,
+        ): String? = ownerHeldBy(name, scopesAt(element), mutableSetOf())
+
+        /**
+         * The object a local of that name holds, or null when it holds none.
+         *
+         * A local may hold the opening object through another local: an alias of a
+         * local that holds it is a local that holds it. The chain is followed, and a
+         * cycle in it ends the walk.
+         */
+        private fun ownerHeldBy(
+            name: String,
+            scopes: Scopes,
+            visited: MutableSet<KtProperty>,
         ): String? {
-            val scopes = scopesAt(element)
             declaredProperties.forEach { declaration ->
                 val property = declaration.declaration
                 if (property.name != name) return@forEach
                 if (!isVisible(declaration, scopes)) return@forEach
-                ownerHeldBy(property)?.let { return it }
+                if (!visited.add(property)) return@forEach
+                ownerHeldBy(declaration, visited)?.let { return it }
             }
             return null
         }
 
         /** The object a property holds, when its initializer names one. */
-        private fun ownerHeldBy(property: KtProperty): String? {
+        private fun ownerHeldBy(
+            declaration: Declaration<KtProperty>,
+            visited: MutableSet<KtProperty>,
+        ): String? {
+            val property = declaration.declaration
             val initializer = property.initializer ?: return null
             return when (initializer) {
                 is KtNameReferenceExpression -> {
                     val name = initializer.getReferencedName()
                     bindings[name]?.takeIf { bound -> memberSeams.any { ownerOf(it) == bound } }
                         ?: "$packageName.$name".takeIf { own -> memberSeams.any { ownerOf(it) == own } }
+                        ?: ownerHeldBy(name, Scopes(declaration.classes, declaration.blocks), visited)
                 }
 
                 is KtDotQualifiedExpression -> {
@@ -322,9 +402,34 @@ internal object DatabaseOpeningScanner {
             name: String,
         ): Boolean {
             val scopes = scopesAt(element)
-            return declaredFunctions.any { declaration ->
-                declaration.declaration.name == name && isVisible(declaration, scopes)
-            }
+            val functions =
+                declaredFunctions.any { declaration ->
+                    declaration.declaration.name == name && isVisible(declaration, scopes)
+                }
+            val properties =
+                declaredProperties.any { declaration ->
+                    declaration.declaration.name == name && isVisible(declaration, scopes)
+                }
+            return functions || properties
+        }
+
+        /** Whether a call manages a temporary directory. */
+        fun managesDirectory(call: KtCallExpression): Boolean {
+            val callee = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return false
+            if (callee !in directoryCalls) return false
+            return !isShadowed(call, callee)
+        }
+
+        /**
+         * Whether the file binds a seam that opens a database.
+         *
+         * A binding is an import, an alias import, a star import, or the file's own
+         * package: the seam is known to the file whether or not the file calls it.
+         */
+        fun bindsSeam(): Boolean {
+            if (bindings.values.any { it in functionSeams || it in memberSeams }) return true
+            val owners = (functionSeams + memberSeams).map { ownerOf(it) }.toSet()
+            return owners.contains(packageName) || starImports.any { owners.contains(it) }
         }
 
         /**

@@ -23,12 +23,14 @@ import kotlin.test.assertTrue
  *
  * ## What the rule checks
  *
- * Two things, over the sources this module's JVM tests run: `jvmTest` and
+ * Three things, over the sources this module's JVM tests run: `jvmTest` and
  * `commonTest` (the latter executes inside `:shared:jvmTest`, so a database opened
  * there is the same duplication this rule forbids).
  *
  * 1. there is exactly one `DatabaseTestFixture.kt`, and it is at the owner path;
  * 2. no other file opens a database — it calls none of the seams that open one.
+ * 3. no other file manages the temporary directory of a database it knows: it binds
+ *    a seam that opens one and creates or deletes a directory of its own.
  *
  * The opening is read from the syntax tree ([DatabaseOpeningScanner]), not from the
  * text: a name in a comment is not a call, and a call behind an alias or behind a
@@ -36,7 +38,8 @@ import kotlin.test.assertTrue
  * through its own package, so a helper of the same name is not mistaken for the seam;
  * an object imported under another name is still that object, a member of an opening
  * object imported on its own is still that member, and a local that holds the object
- * is still the object. A receiver opens too: a call on an extension receiver of the
+ * is still the object — and so is a local that holds a local that holds it. A
+ * receiver opens too: a call on an extension receiver of the
  * opening type opens, and so does the call that uses that receiver implicitly.
  * A declaration of the same name shadows the seam only where it stands — in the class
  * it is a member of, in the function it is a local of — so a helper in a nested class
@@ -45,7 +48,8 @@ import kotlin.test.assertTrue
  *
  * A **reference** that is handed away counts as an opening: the scanner cannot see
  * whether the receiver of `run(::createSqlDriver)` calls it, so a reference that
- * leaves the file — as an argument, or under a name somebody uses — opens. A
+ * leaves the file — as an argument, as the value a function returns, or under a name
+ * somebody uses — opens. A
  * reference nobody uses opens nothing.
  *
  * A check that cannot fail reports success having checked nothing, so the fixture
@@ -59,9 +63,13 @@ import kotlin.test.assertTrue
  * for a shape it cannot judge is a gate nobody keeps.
  *
  * The rule says nothing either about a temporary directory that holds no database,
- * or about a database opened through a seam this scanner does not know. The fixture
- * still owns the directory by convention; the gate enforces the part of the contract
- * it can check.
+ * or about a database opened through a seam this scanner does not know.
+ *
+ * The directory rule asks for a **binding** of a seam — an import, an alias import, a
+ * star import, or the file's own package — and not for a mention of the word
+ * "database" anywhere in the text. A comment that names the seam, and a fake that
+ * is called `FakeAppDatabase`, bind no seam: they are not a second owner of a
+ * directory.
  *
  * The exemption is pinned to the owner's own file — source set and package path
  * together, not a path suffix: a copy of the fixture in another package is a copy,
@@ -124,6 +132,46 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
+    fun `no test file manages the temporary directory of a database outside the fixture`() {
+        val offenders = directoryOffendersIn(testSources)
+
+        assertTrue(
+            offenders.isEmpty(),
+            "These files manage a temporary directory beside a database they know. The " +
+                "fixture owns that directory — a file that manages it is a file that can " +
+                "leave it behind: $offenders",
+        )
+    }
+
+    @Test
+    fun `the rule reports a file that manages the directory of a database`() {
+        // The rule's own pipeline, on a file that is not the fixture: the directory
+        // work and the seam binding are the ones the gate runs. Without this, a rule
+        // that looked at nothing would pass the rule above.
+        val offender =
+            TestFile(
+                file = File("OtherDatabaseDirectoryTest.kt"),
+                location = "$jvmTestSet/core/database/OtherDatabaseDirectoryTest.kt",
+                source =
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+                    import java.nio.file.Files
+
+                    fun ownDirectory() {
+                        val directory = Files.createTempDirectory("database-test-")
+                        directory.toFile().deleteRecursively()
+                        createSqlDriver()
+                    }
+                    """.trimIndent(),
+            )
+
+        assertTrue(
+            directoryOffendersIn(listOf(offender)).isNotEmpty(),
+            "the rule does not report a file that manages the directory of a database — the gate cannot fail",
+        )
+    }
+
+    @Test
     fun `the rule reports a file that opens a database outside the fixture`() {
         // The rule's own pipeline, on a file that is not the fixture: the exemption
         // and the offender detection are the ones the gate runs. Without this, a
@@ -158,6 +206,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
             DatabaseOpeningScanner.openingsIn(fixture.source, fixture.file.name).isNotEmpty(),
             "no opening matched the fixture — the rule cannot fail",
         )
+        assertTrue(
+            DatabaseOpeningScanner.managesTemporaryDirectory(fixture.source, fixture.file.name),
+            "the fixture manages no directory — the directory rule cannot fail",
+        )
+        assertTrue(
+            DatabaseOpeningScanner.bindsDatabaseSeam(fixture.source, fixture.file.name),
+            "the fixture binds no seam — the directory rule cannot fail",
+        )
     }
 
     @Test
@@ -184,6 +240,12 @@ class DatabaseTestFixtureHasOneOwnerTest {
             "the driver seam through a star import" to
                 """
                 import com.singularity.todo.core.database.contract.*
+
+                fun open() = createSqlDriver()
+                """.trimIndent(),
+            "the driver seam in the file's own package" to
+                """
+                package com.singularity.todo.core.database.contract
 
                 fun open() = createSqlDriver()
                 """.trimIndent(),
@@ -298,6 +360,25 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     return factory.build(driver, path)
                 }
                 """.trimIndent(),
+            "the factory in a local behind another local" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = AppDatabaseFactory
+                    val alias = factory
+                    return alias.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory behind a local of an aliased import" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = Factory
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
         )
     }
 
@@ -313,6 +394,18 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 }
 
                 fun open() = createSqlDriver()
+                """.trimIndent(),
+            "the seam beside a helper of the same name in a nested class of a class" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                class Outer {
+                    class Helper {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                    }
+
+                    fun open() = createSqlDriver()
+                }
                 """.trimIndent(),
         )
     }
@@ -396,6 +489,20 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     return opener()
                 }
                 """.trimIndent(),
+            "a reference a function returns" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = ::createSqlDriver
+                """.trimIndent(),
+            "a reference a function returns in a block" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(): FakeDriver {
+                    return ::createSqlDriver
+                }
+                """.trimIndent(),
         )
     }
 
@@ -416,8 +523,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     fun `the scanner reports nothing that opens nothing`() {
         // The other half of the control: a name in a comment is not a call, an
         // import that is never called opens nothing, the factory's list of
-        // migrations is a read and not an opening, and a helper of the same name is
-        // the file's own function and not the seam.
+        // migrations is a read and not an opening.
         val notOpenings =
             listOf(
                 "a name in a comment" to
@@ -439,6 +545,17 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                     fun migrations() = AppDatabaseFactory.manualMigrations
                     """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
+    @Test
+    fun `the scanner reports nothing that a helper of the same name opens`() {
+        // A helper of the same name is the file's own function and not the seam, and
+        // it shadows the seam only where it stands.
+        val notOpenings =
+            listOf(
                 "a helper of the same name" to
                     """
                     import com.singularity.todo.core.database.contract.createSqlDriver
@@ -472,6 +589,25 @@ class DatabaseTestFixtureHasOneOwnerTest {
                         return Unit
                     }
                     """.trimIndent(),
+                "a local behind another local that holds the factory, and never calls it" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    fun open() {
+                        val factory = AppDatabaseFactory
+                        val alias = factory
+                        return Unit
+                    }
+                    """.trimIndent(),
+                "a local of the same name as the seam" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        val createSqlDriver = { FakeDriver() }
+                        createSqlDriver()
+                    }
+                    """.trimIndent(),
                 "a helper declared inside a lambda, called inside it" to
                     """
                     import com.singularity.todo.core.database.contract.createSqlDriver
@@ -485,7 +621,12 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     """.trimIndent(),
             )
 
-        notOpenings.forEach { (what, source) ->
+        assertSeesNoOpening(notOpenings)
+    }
+
+    /** Nothing here opens a database, so the scanner must report nothing. */
+    private fun assertSeesNoOpening(shapes: List<Pair<String, String>>) {
+        shapes.forEach { (what, source) ->
             assertTrue(
                 DatabaseOpeningScanner.openingsIn(source).isEmpty(),
                 "$what opens no database and the scanner reports it anyway — the rule forbids a shape it cannot judge",
@@ -532,6 +673,24 @@ class DatabaseTestFixtureHasOneOwnerTest {
             .map { source -> source to DatabaseOpeningScanner.openingsIn(source.source, source.file.name) }
             .filter { (_, openings) -> openings.isNotEmpty() }
             .map { (source, openings) -> "${source.file.name} opens $openings" }
+
+    /**
+     * The files that manage a temporary directory beside a database they know.
+     *
+     * The fixture owns the directory of a database. A file that binds the seam and
+     * manages a directory of its own is mixing the two owners — and it is the file
+     * that leaves the directory behind.
+     */
+    private fun directoryOffendersIn(sources: List<TestFile>): List<String> =
+        sources
+            .filterNot { it.isTheOwner() || it.isTheGuard() }
+            .filter { source -> managesTheDirectoryOfADatabase(source) }
+            .map { source -> source.file.name }
+
+    /** Whether the file manages a temporary directory beside a database it binds. */
+    private fun managesTheDirectoryOfADatabase(source: TestFile): Boolean =
+        DatabaseOpeningScanner.managesTemporaryDirectory(source.source, source.file.name) &&
+            DatabaseOpeningScanner.bindsDatabaseSeam(source.source, source.file.name)
 
     /** The one file that owns the test database. */
     private fun TestFile.isTheOwner(): Boolean = isExempt(location, ownerPath)
