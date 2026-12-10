@@ -302,6 +302,40 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
+    fun `the temporary-directory rule follows an escaped alias`() {
+        // A backtick escapes an identifier; it does not change the name it binds.
+        // The alias of the directory function is the alias, whatever escapes it.
+        val escaped =
+            """
+            import kotlin.io.createTempDirectory as `tempDir`
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun open(path: String) = tempDir("database").let { AppDatabaseFactory.build(path) }
+            """.trimIndent()
+        val nested =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun unrelated() {
+                fun createTempDirectory() = File("scratch")
+            }
+
+            fun open(path: String) = createTempDirectory("database").let { AppDatabaseFactory.build(path) }
+            """.trimIndent()
+
+        listOf(
+            "an escaped alias" to escaped,
+            "a helper of the same name in another function" to nested,
+        ).forEach { (what, source) ->
+            assertTrue(
+                FixtureRule.managesADatabaseDirectory(source),
+                "$what is a temporary directory that holds a database — the rule cannot fail there",
+            )
+        }
+    }
+
+    @Test
     fun `the temporary-directory rule wants the library's function, not a local helper`() {
         // A file that declares a helper of the same name shadows the function of
         // the standard library: the call in it is a call of the helper, and a
@@ -707,7 +741,9 @@ private object FixtureRule {
         // A name in a string is text, not code: `createTempDirectory(` inside a
         // message opens no directory. The same rule the opening matcher follows
         // for the seams it guards.
-        val code = KotlinText.stripCode(source)
+        // A backtick escapes an identifier; it does not change the name it
+        // binds, so an escaped alias is the same alias.
+        val code = KotlinText.stripCode(source).replace("`", "")
         return managesTemporaryDirectory(code) && databaseReference.containsMatchIn(code)
     }
 
@@ -746,16 +782,19 @@ private object FixtureRule {
     /**
      * The code with the calls of the directory functions the file declares removed.
      *
-     * A file that declares `createTempDirectory` shadows the function of the
-     * standard library: every unqualified call in it is a call of its own helper,
-     * and a helper that creates no temporary directory manages none. The call that
-     * names the library outright — `Files.createTempDirectory(` — stays a call of
-     * the library.
+     * A file that declares `createTempDirectory` at its top level shadows the
+     * function of the standard library: every unqualified call in it is a call of
+     * its own helper, and a helper that creates no temporary directory manages
+     * none. A declaration inside a function shadows the name only there — the
+     * call in another function is still the library's call. The call that names
+     * the library outright — `Files.createTempDirectory(` — stays a call of the
+     * library.
      */
     private fun withoutLocalDirectoryNames(code: String): String {
         val declared =
             Regex("""\bfun\b[^\n(=]*?\b(\w+)\s*\(""")
                 .findAll(code)
+                .filter { match -> bracesBefore(code, match.range.first) == 0 }
                 .map { it.groupValues[1] }
                 .toSet()
         val shadowed = temporaryDirectoryFunctions.filter { it in declared }
@@ -768,6 +807,15 @@ private object FixtureRule {
             text = text.replace(Regex("""(?<![\w.])$escaped\s*\("""), "")
         }
         return text
+    }
+
+    /** How many braces are open in the code in front of the given place. */
+    private fun bracesBefore(
+        code: String,
+        at: Int,
+    ): Int {
+        val front = code.substring(0, at)
+        return front.count { it == '{' } - front.count { it == '}' }
     }
 
     /** What makes a temporary directory a database directory, whatever it is named. */
@@ -1556,6 +1604,12 @@ private object SeamControls {
                 private fun open(opener: () -> SQLiteDriver) = opener()
 
                 fun open2() = open(::createSqlDriver)
+                """.trimIndent(),
+            "an escaped alias of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as `Factory`
+
+                fun open(path: String) = Factory.build(path)
                 """.trimIndent(),
             "a fully qualified reference to the seam" to
                 """
