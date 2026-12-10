@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -202,10 +203,8 @@ class DatabaseTestFixtureHasOneOwnerTest {
     fun `no test file manages a temporary database directory outside the fixture`() {
         val offenders =
             exemptableSources()
-                .filter { source ->
-                    managesTemporaryDirectory(source.source) &&
-                        databaseReference.containsMatchIn(source.source)
-                }.map { it.file.name }
+                .filter { source -> managesADatabaseDirectory(source.source) }
+                .map { it.file.name }
 
         assertTrue(
             offenders.isEmpty(),
@@ -229,8 +228,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
             "no opening matcher matched the fixture — the rule cannot fail",
         )
         assertTrue(
-            managesTemporaryDirectory(fixture.source) &&
-                databaseReference.containsMatchIn(fixture.source),
+            managesADatabaseDirectory(fixture.source),
             "the temporary-directory rule cannot match the fixture — it cannot fail there either",
         )
     }
@@ -268,6 +266,45 @@ class DatabaseTestFixtureHasOneOwnerTest {
         openings.forEach { (what, source) ->
             assertOpens(what, source)
         }
+    }
+
+    @Test
+    fun `the temporary-directory rule needs a directory and a database`() {
+        // The rule reports a file that manages a temporary directory AND refers to
+        // a database. Either half alone is a file the rule has no business in, so
+        // the halves need controls of their own.
+        val onlyTheDirectory =
+            """
+            import kotlin.io.createTempDirectory
+
+            fun directory() = createTempDirectory("scratch")
+            """.trimIndent()
+        val onlyTheDatabase =
+            """
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun open(path: String) = AppDatabaseFactory.build(path)
+            """.trimIndent()
+        val both =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun open(path: String) = createTempDirectory("database").let { AppDatabaseFactory.build(path) }
+            """.trimIndent()
+
+        assertFalse(
+            managesADatabaseDirectory(onlyTheDirectory),
+            "a temporary directory that holds no database is none of the fixture's business",
+        )
+        assertFalse(
+            managesADatabaseDirectory(onlyTheDatabase),
+            "a database that lives in no temporary directory is none of the fixture's business",
+        )
+        assertTrue(
+            managesADatabaseDirectory(both),
+            "a temporary directory that holds a database is the fixture's business — the rule cannot fail there",
+        )
     }
 
     @Test
@@ -386,6 +423,16 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /** The members whose call manages a temporary directory. */
     private val temporaryDirectoryFunctions =
         setOf("createTempDirectory", "createTempFile", "deleteRecursively")
+
+    /**
+     * Whether the source manages a temporary directory that holds a database.
+     *
+     * Both halves are needed: a temporary directory is none of the fixture's
+     * business on its own, and a database that lives in memory is none of it
+     * either. The fixture owns the directory that holds a database.
+     */
+    private fun managesADatabaseDirectory(source: String): Boolean =
+        managesTemporaryDirectory(source) && databaseReference.containsMatchIn(source)
 
     /**
      * Whether the source manages a temporary directory, under any spelling.
@@ -675,7 +722,11 @@ class DatabaseTestFixtureHasOneOwnerTest {
             val escaped = Regex.escape(holder)
             val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*$escaped\s*::\s*\w+""")
             val invoked = reference.findAll(text).any { match -> callsName(Regex.escape(match.groupValues[1]), text) }
-            if (!invoked) {
+            // A reference that is invoked where it stands is called all the same:
+            // `AppDatabaseFactory::build.invoke(path)` opens the database.
+            val invokedWhereItStands =
+                Regex("""\b$escaped\s*::\s*\w+\s*(?:\.\s*invoke\s*)?\(""").containsMatchIn(text)
+            if (!invoked && !invokedWhereItStands) {
                 text = text.replace(Regex("""\b$escaped\s*::\s*\w+"""), "")
             }
         }
@@ -798,6 +849,12 @@ private object SeamControls {
 
                 val opener = Room::databaseBuilder
                 """.trimIndent(),
+            "a reference to a member of the factory that nobody invokes" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                val database = AppDatabaseFactory::build
+                """.trimIndent(),
             "a reference to a member of the factory" to
                 """
                 import com.singularity.todo.core.database.AppDatabaseFactory
@@ -896,6 +953,21 @@ private object SeamControls {
                 val opener: (() -> SQLiteDriver)? = ::createSqlDriver
 
                 fun open() = opener?.invoke()
+                """.trimIndent(),
+            "a reference to a member of the factory, invoked where it stands" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(path: String) = AppDatabaseFactory::build.invoke(path)
+                """.trimIndent(),
+            "a reference through a local that holds the factory, invoked where it stands" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(path: String) {
+                    val factory = AppDatabaseFactory
+                    return factory::build.invoke(path)
+                }
                 """.trimIndent(),
             "a callable reference to a seam, invoked where it stands" to
                 """
