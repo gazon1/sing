@@ -105,21 +105,28 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /** The one member of the factory that opens no database: the list it registers. */
     private val readOnlyMember = "manualMigrations"
 
-    /** The functions that open a database wherever they are called. */
-    private val openingFunctions = listOf("buildInMemoryAppDatabase", "createSqlDriver")
+    /**
+     * The functions that open a database wherever they are called, and the package
+     * each of them is declared in.
+     *
+     * The package matters: a call of one of these names in a file that neither
+     * declares the package nor imports the function is a call of something else
+     * that happens to have the same name.
+     */
+    private val openingFunctions =
+        mapOf(
+            "buildInMemoryAppDatabase" to "com.singularity.todo.core.database",
+            "createSqlDriver" to "com.singularity.todo.core.database.contract",
+        )
 
     /** Room's builders by name: an import of one of them binds the builder it is. */
     private val roomBuilderFunctions = listOf("databaseBuilder", "inMemoryDatabaseBuilder")
 
-    /**
-     * The seam functions, called by whatever name the file bound them to.
-     *
-     * A file in the package that declares them calls them without an import at
-     * all, and a wildcard import binds them under no name of its own - so the
-     * call, not the import, is what tells the rule that a database is opened.
-     * A reference to the function is not a call: it opens nothing.
-     */
-    private val openingFunctionCall = Regex("""\b(buildInMemoryAppDatabase|createSqlDriver)\s*\(""")
+    /** The class the builders belong to: a call through it is a call of Room’s. */
+    private val roomClass = "Room"
+
+    /** The package Room lives in: a wildcard of it binds every builder. */
+    private val roomPackage = "androidx.room3"
 
     /**
      * The member of the factory that opens a database, called unqualified.
@@ -480,6 +487,14 @@ class DatabaseTestFixtureHasOneOwnerTest {
     private val databaseReference =
         Regex("""\b(AppDatabase|DatabaseTestFixture|AppDatabaseFactory|databaseBuilder|createSqlDriver)\b""")
 
+    /** The package the file declares, or an empty string when it declares none. */
+    private fun packageOf(source: String): String =
+        Regex("""(?m)^\s*package\s+([\w.]+)""")
+            .find(source)
+            ?.groupValues
+            ?.get(1)
+            ?: ""
+
     /** The imports of the file: the path each names, and the name the file calls it. */
     private fun importsOf(source: String): List<Import> =
         importStatement
@@ -518,7 +533,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     import.member == readOnlyMember -> false
                     import.member == factoryName -> false
                     import.path.contains(".$factoryName.") -> callsTheBinding(import, body)
-                    import.member in openingFunctions -> callsTheBinding(import, body)
+                    import.member in openingFunctions -> callsTheSeamBinding(import, body)
                     import.member in roomBuilderFunctions -> callsTheBinding(import, body)
                     else -> false
                 }
@@ -541,9 +556,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheHolder)
             }
 
-        val callsTheSeam = callsTheSeam(body)
+        val callsTheSeam = callsTheSeam(body, imports, packageOf(code))
 
-        return bindsAnOpening || namesTheFactory || callsRoomBuilder(body) || callsTheSeam
+        return bindsAnOpening || namesTheFactory || callsRoomBuilder(body, imports) || callsTheSeam
     }
 
     /**
@@ -553,8 +568,33 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * holds a callable reference to it — a file in the package that declares the
      * seam calls it without an import, so the call has to be found without one.
      */
-    private fun callsTheSeam(body: String): Boolean =
-        callsMatching(body, openingFunctionCall) || openingFunctions.any { name -> callsThe(name, body) }
+    private fun callsTheSeam(
+        body: String,
+        imports: List<Import>,
+        packageName: String,
+    ): Boolean =
+        openingFunctions.any { (name, declaringPackage) ->
+            val bound =
+                imports.any { it.member == name && it.target.startsWith("$declaringPackage.") } ||
+                    imports.any { it.isWildcard && it.target == declaringPackage }
+            val samePackage = packageName == declaringPackage
+            (bound || samePackage) && callsThe(name, body)
+        }
+
+    /**
+     * Whether the body calls the seam an import bound.
+     *
+     * The import binds the name only when it comes from the package that
+     * declares the seam: an import of a same-named helper of another package
+     * binds a different function under the same name.
+     */
+    private fun callsTheSeamBinding(
+        import: Import,
+        body: String,
+    ): Boolean {
+        val declaring = openingFunctions[import.member].orEmpty()
+        return import.target.startsWith("$declaring.") && callsTheBinding(import, body)
+    }
 
     /**
      * Whether the body opens a database through Room's builders.
@@ -563,14 +603,48 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * builder's own name, or through a local that holds a callable reference to
      * it — `val opener = Room::databaseBuilder».
      */
-    private fun callsRoomBuilder(body: String): Boolean =
-        roomBuilderFunctions.any { builder ->
-            val escaped = Regex.escape(builder)
-            if (callsMatching(body, Regex("""\b$escaped\s*(?:<[^<>\n]*>)?\s*\("""))) {
-                return@any true
-            }
-            callsTheReference(escaped, body)
-        }
+    private fun callsRoomBuilder(
+        body: String,
+        imports: List<Import>,
+    ): Boolean {
+        // A builder the file imported by name, or a wildcard that bound them all.
+        val bound =
+            imports.any { it.member in roomBuilderFunctions } ||
+                imports.any { it.isWildcard && it.target == roomPackage }
+        if (bound && roomBuilderFunctions.any { builder -> callsThe(builder, body) }) return true
+
+        // A builder called through the receiver it was bound to: `Room.databaseBuilder(…)`
+        // or the alias the file imported it under. The receiver is what tells Room's
+        // builder from a helper of the same name.
+        val receivers =
+            imports
+                .filter { it.member == roomClass && !it.isWildcard }
+                .map { it.localName }
+        return receivers.any { receiver -> callsThrough(receiver, body) }
+    }
+
+    /**
+     * Whether the body calls a builder of Room through the given receiver.
+     *
+     * The call may come under the receiver (`Room.databaseBuilder(…)`) or through
+     * a local that holds a callable reference to it — `val opener = Room::databaseBuilder`.
+     */
+    private fun callsThrough(
+        receiver: String,
+        body: String,
+    ): Boolean {
+        val names = roomBuilderFunctions.joinToString("|") { Regex.escape(it) }
+        val direct = Regex("""\b${Regex.escape(receiver)}\s*\.\s*(?:$names)\s*(?:<[^<>\n]*>)?\s*\(""")
+        if (callsMatching(body, direct)) return true
+
+        val reference =
+            Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*${Regex.escape(receiver)}\s*::\s*(?:$names)\b""")
+        val heldAndCalled =
+            reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+        val invokedWhereItStands =
+            callsMatching(body, Regex("""\b${Regex.escape(receiver)}\s*::\s*(?:$names)\b\s*(?:\.\s*invoke\s*)?\("""))
+        return heldAndCalled || invokedWhereItStands
+    }
 
     /**
      * Whether a wildcard import binds an opening.
@@ -890,6 +964,30 @@ private object SeamControls {
                 val factory = AppDatabaseFactory
                 val opener = factory::build
                 """.trimIndent(),
+            "a helper of the same name as the seam" to
+                """
+                package com.singularity.todo.arch
+
+                private fun createSqlDriver(): FakeDriver = FakeDriver()
+
+                fun testSomething() = createSqlDriver()
+                """.trimIndent(),
+            "a helper of the same name as the seam of the fixture" to
+                """
+                package com.singularity.todo.arch
+
+                private fun buildInMemoryAppDatabase(): Unit = Unit
+
+                fun testSomething() = buildInMemoryAppDatabase()
+                """.trimIndent(),
+            "a helper of the same name as the builder of Room" to
+                """
+                package com.singularity.todo.arch
+
+                private fun databaseBuilder(): Unit = Unit
+
+                fun testSomething() = databaseBuilder()
+                """.trimIndent(),
         )
     val seamOpenings =
         mapOf(
@@ -901,6 +999,8 @@ private object SeamControls {
                 """.trimIndent(),
             "a seam call in the package that declares it" to
                 """
+                package com.singularity.todo.core.database
+
                 fun open(driver: SQLiteDriver) = buildInMemoryAppDatabase(driver)
                 """.trimIndent(),
             "an aliased import" to
@@ -956,6 +1056,8 @@ private object SeamControls {
                 """.trimIndent(),
             "a callable reference to a seam in the package that declares it" to
                 """
+                package com.singularity.todo.core.database
+
                 val opener = ::buildInMemoryAppDatabase
 
                 fun open(driver: SQLiteDriver) = opener()
@@ -993,6 +1095,8 @@ private object SeamControls {
                 """.trimIndent(),
             "a callable reference to a seam, invoked where it stands" to
                 """
+                package com.singularity.todo.core.database.contract
+
                 val driver = ::createSqlDriver.invoke()
                 """.trimIndent(),
             "a callable reference to an imported seam, called through invoke" to
