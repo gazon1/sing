@@ -537,7 +537,6 @@ fun coreModule(): org.koin.core.module.Module =
                 get(), // chatMessageDao
                 get(), // attachmentStorage
                 get(), // codec
-                get(), // clock
                 createFileSource = get(),
                 tasksSettings = get(),
                 unitOfWork = get(),

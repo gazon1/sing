@@ -653,7 +653,6 @@ class BackupChainTest {
             chatMessageDao = targetDb.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(tempDir, "attachments").absolutePath),
             codec = JvmBackupCodec(),
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = FakeUnitOfWork(),

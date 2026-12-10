@@ -522,7 +522,6 @@ class BackupRoundTripTest {
             chatMessageDao = targetDb.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachments").absolutePath),
             codec = JvmBackupCodec(),
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = repairSettings,
             unitOfWork = RoomUnitOfWork(targetDb),

@@ -32,7 +32,6 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlin.time.Clock
 
 /**
  * Reads an archive back.
@@ -47,6 +46,31 @@ interface ArchiveImporter {
     suspend fun import(options: ImportOptions): Result<RestoreResult>
 }
 
+/**
+ * Reads an archive back into the database.
+ *
+ * ## The timestamps of a restored row
+ *
+ * A restored row keeps the **source** timestamps: the `created_at` and the
+ * `updated_at` the archive carries. The restore time is not written over them
+ * — the row was not changed by the restore, it was copied, and the archive
+ * already says when the person last changed it.
+ *
+ * What the restore does reset is the *engine's* state of the row: the sync
+ * columns come back empty (`SyncColumns()`), so a restored row is a local
+ * change the sync engine pushes. The engine's clock is the HLC, not
+ * `updated_at`, and the HLC is minted by the push — so the source's
+ * `updated_at` says nothing about the row's place in the sync order.
+ *
+ * The alternative — stamping every restored row with the restore time — is
+ * what this importer used to do, and it cost the person the order their
+ * content had: the full-text search and the related-task picker both read
+ * `ORDER BY updated_at DESC`, and after a restore every row looked equally
+ * fresh. The chat transcript already kept its timestamps, and the test that
+ * says so is the oldest witness of the contract.
+ *
+ * See `docs/decisions/2026-12-09-a-restored-row-keeps-its-source-timestamps.md`.
+ */
 class BackupImporter(
     private val log: Logger,
     private val taskDao: TaskDao,
@@ -68,7 +92,6 @@ class BackupImporter(
     private val chatMessageDao: ChatMessageDao,
     private val attachmentStorage: AttachmentStorage,
     private val codec: BackupCodec,
-    private val clock: Clock,
     private val createFileSource: FileSourceFactory,
     private val tasksSettings: TasksSettingsRepository,
     /**
@@ -99,8 +122,6 @@ class BackupImporter(
      */
     override suspend fun import(options: ImportOptions): Result<RestoreResult> =
         runCatchingCancellable {
-            val now = clock.now().toEpochMilliseconds()
-
             // 1. Read zip — use FileSource so content:// URIs from SAF work on Android
             val read = codec.importFromSource(createFileSource(options.sourcePath)).getOrThrow()
 
@@ -174,7 +195,6 @@ class BackupImporter(
                                 options = options,
                                 migrated = migrated,
                                 decodedChanges = decodedChanges,
-                                now = now,
                                 attachments = read.attachments,
                                 kept = kept,
                             )
@@ -217,7 +237,6 @@ class BackupImporter(
         options: ImportOptions,
         migrated: BackupPayload,
         decodedChanges: List<BackupPayload>,
-        now: Long,
         attachments: Map<String, ByteArray>,
         kept: BackupKeptRows,
     ): Pair<AttachmentOutcome, BackupPayload> {
@@ -267,7 +286,6 @@ class BackupImporter(
                 migrated,
                 targetUser,
                 ownerId,
-                now,
                 attachments,
                 survivingIds,
                 existing,
@@ -279,7 +297,6 @@ class BackupImporter(
                 changePayload,
                 targetUser,
                 ownerId,
-                now,
                 emptyMap(),
                 survivingIds,
                 existing,
@@ -326,7 +343,6 @@ class BackupImporter(
         payload: BackupPayload,
         targetUserId: UserId,
         ownerId: UserId?,
-        now: Long,
         attachmentBytes: Map<String, ByteArray>,
         survivingIds: Set<String>,
         existing: BackupExistingRows?,
@@ -346,16 +362,16 @@ class BackupImporter(
         // one path, and what it writes is exactly what the account did not have.
         val applied = if (existing == null) payload else withoutExistingRows(payload, existing, kept)
 
-        applyRows(applied, targetUserId, now, survivingIds)
+        applyRows(applied, targetUserId, survivingIds)
         applyLinks(applied)
-        applyViews(applied, targetUserId, now)
-        applyGroups(applied, targetUserId, now)
-        applySavedSearches(applied.savedSearches, targetUserId, now)
-        applyReminders(applied, targetUserId, now)
-        applyChecklistItems(applied.checklistItems, now)
-        applyTimeEntries(applied.timeEntries, targetUserId, now)
+        applyViews(applied, targetUserId)
+        applyGroups(applied, targetUserId)
+        applySavedSearches(applied.savedSearches, targetUserId)
+        applyReminders(applied, targetUserId)
+        applyChecklistItems(applied.checklistItems)
+        applyTimeEntries(applied.timeEntries, targetUserId)
         applyChat(applied, targetUserId)
-        val attachments = applyAttachments(applied.attachments, targetUserId, now, attachmentBytes)
+        val attachments = applyAttachments(applied.attachments, targetUserId, attachmentBytes)
 
         // The removals go last, and they go last for the same reason the merge
         // puts them after the upserts: everything this payload carries is written
@@ -583,31 +599,21 @@ class BackupImporter(
     private suspend fun applyRows(
         payload: BackupPayload,
         userId: UserId,
-        now: Long,
         survivingIds: Set<String>,
     ) {
         for (task in payload.tasks) {
             taskDao.upsert(
-                task.withResolvedParent(survivingIds).toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = task.createdAt,
-                ),
+                task.withResolvedParent(survivingIds).toEntity(userId.value),
             )
         }
         for (project in payload.projects) {
             projectDao.upsert(
-                project.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = project.createdAt,
-                ),
+                project.toEntity(userId.value),
             )
         }
         for (note in payload.notes) {
             noteDao.upsert(
-                note.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = note.createdAt,
-                ),
+                note.toEntity(userId.value),
             )
         }
         // The tags, with names made unique the way the account's index demands.
@@ -622,10 +628,7 @@ class BackupImporter(
                 .associateTo(HashMap()) { it.nameNormalized to it.id }
         for (tag in payload.tags) {
             var entity =
-                tag.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = tag.createdAt,
-                )
+                tag.toEntity(userId.value)
             val owner = owners[entity.nameNormalized]
             if (owner != null && owner != entity.id) {
                 val base = entity.name.trim()
@@ -661,22 +664,15 @@ class BackupImporter(
     private suspend fun applyViews(
         payload: BackupPayload,
         userId: UserId,
-        now: Long,
     ) {
         for (view in payload.agendaViews) {
             agendaViewDao.upsert(
-                view.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = view.createdAt,
-                ),
+                view.toEntity(userId.value),
             )
         }
         for (annotation in payload.attachmentAnnotations) {
             annotationDao.upsert(
-                annotation.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = annotation.createdAt,
-                ),
+                annotation.toEntity(userId.value),
             )
         }
     }
@@ -691,17 +687,13 @@ class BackupImporter(
     private suspend fun applyGroups(
         payload: BackupPayload,
         userId: UserId,
-        now: Long,
     ) {
         for (profile in payload.profiles) {
             profileDao.upsert(profile.toEntity())
         }
         for (tagGroup in payload.tagGroups) {
             tagGroupDao.upsert(
-                tagGroup.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = tagGroup.createdAt,
-                ),
+                tagGroup.toEntity(userId.value),
             )
         }
         for (ptg in payload.projectTagGroups) {
@@ -713,7 +705,6 @@ class BackupImporter(
     private suspend fun applySavedSearches(
         searches: List<SavedSearchDto>,
         userId: UserId,
-        now: Long,
     ) {
         for (search in searches) {
             savedSearchDao.upsert(
@@ -723,7 +714,7 @@ class BackupImporter(
                     name = search.name,
                     queryString = search.queryString,
                     createdAt = search.createdAt,
-                    updatedAt = now,
+                    updatedAt = search.updatedAt,
                 ),
             )
         }
@@ -733,31 +724,21 @@ class BackupImporter(
     private suspend fun applyReminders(
         payload: BackupPayload,
         userId: UserId,
-        now: Long,
     ) {
         for (reminder in payload.taskReminders) {
             reminderDao.upsert(
-                reminder.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = reminder.createdAt,
-                ),
+                reminder.toEntity(userId.value),
             )
         }
         for (reminder in payload.projectReminders) {
             projectReminderDao.upsert(
-                reminder.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = reminder.createdAt,
-                ),
+                reminder.toEntity(userId.value),
             )
         }
     }
 
     /** Checklist items reference the restoring user's tasks, so upsert is safe. */
-    private suspend fun applyChecklistItems(
-        items: List<ChecklistItemDto>,
-        now: Long,
-    ) {
+    private suspend fun applyChecklistItems(items: List<ChecklistItemDto>) {
         for (item in items) {
             checklistDao.upsert(
                 ChecklistItemEntity(
@@ -767,7 +748,7 @@ class BackupImporter(
                     isCompleted = item.isCompleted,
                     sortOrder = item.sortOrder,
                     createdAt = item.createdAt,
-                    updatedAt = now,
+                    updatedAt = item.updatedAt,
                     checkedBy = item.checkedBy,
                     checkedAt = item.checkedAt,
                     rowVersion = item.rowVersion,
@@ -780,14 +761,10 @@ class BackupImporter(
     private suspend fun applyTimeEntries(
         entries: List<TimeEntryDto>,
         userId: UserId,
-        now: Long,
     ) {
         for (entry in entries) {
             timeEntryDao.upsert(
-                entry.toEntity(userId.value).copy(
-                    updatedAt = now,
-                    createdAt = entry.createdAt,
-                ),
+                entry.toEntity(userId.value),
             )
         }
     }
@@ -832,7 +809,6 @@ class BackupImporter(
     private suspend fun applyAttachments(
         attachments: List<AttachmentDto>,
         userId: UserId,
-        now: Long,
         attachmentBytes: Map<String, ByteArray>,
     ): AttachmentOutcome {
         var restoredCount = 0
@@ -864,11 +840,7 @@ class BackupImporter(
                             .saveBytes(att.taskId, att.id, bytes, ext)
                             .getOrThrow()
                     attachmentDao.upsert(
-                        att.toEntity(userId.value).copy(
-                            localPath = localPath,
-                            updatedAt = now,
-                            createdAt = att.createdAt,
-                        ),
+                        att.toEntity(userId.value).copy(localPath = localPath),
                     )
                     restoredCount++
                 } catch (e: CancellationException) {
@@ -884,7 +856,7 @@ class BackupImporter(
                 // its absence, and dropping it would also orphan the annotations written
                 // against it.
                 attachmentDao.upsert(
-                    att.toEntity(userId.value).copy(localPath = null, updatedAt = now),
+                    att.toEntity(userId.value).copy(localPath = null),
                 )
                 missingIds.add(att.id)
             }

@@ -20,6 +20,41 @@ object SeedLinkKeys {
     const val PROJECT = "project"
 
     /**
+     * The tags a seeded task is filed under, by name.
+     *
+     * The name, not the id: the link cannot know the id the app gave the tag,
+     * exactly as `inProject=` cannot. A name that is not there yet is created
+     * — a tag is a word the profile learns, not a row the profile must have.
+     */
+    const val TAG = "tag"
+
+    /**
+     * The steps of the seeded task's checklist, by title.
+     *
+     * A checklist is a list, and a list in a query string is a list of titles
+     * separated by `;` — a comma would have been a title of its own.
+     */
+    const val CHECKLIST = "checklist"
+
+    /**
+     * The file attached to the seeded task, by name.
+     *
+     * The name is the file's name and its content is a known text: a fixture
+     * whose bytes cannot be written down cannot be checked after a restore.
+     */
+    const val ATTACHMENT = "attachment"
+
+    /**
+     * The note written against the seeded task's attachment.
+     *
+     * An annotation is a note against a *span* of a text file, so it needs the
+     * file the `attachment=` key names. Without that file there is nothing to
+     * write against, and the seed fails rather than leaving a note that
+     * points at nothing.
+     */
+    const val ANNOTATION = "annotation"
+
+    /**
      * The priority of a seeded task: `none`, `low`, `medium`, `high` or `urgent`.
      *
      * A task's priority is one of the properties a screenshot shows, and a seed
@@ -82,6 +117,10 @@ object SeedLinkKeys {
             PROJECT to Kind.Seed,
             PROJECTS to Kind.Seed,
             PROFILE to Kind.Seed,
+            TAG to Kind.Modifier,
+            CHECKLIST to Kind.Modifier,
+            ATTACHMENT to Kind.Modifier,
+            ANNOTATION to Kind.Modifier,
             DESC to Kind.Modifier,
             DUE to Kind.Modifier,
             UPDATED_AT to Kind.Modifier,

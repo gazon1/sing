@@ -173,6 +173,13 @@ them.
   `updated_at`). The conclusion is the same in both — the fix moves the cost of
   the picker from the cycle check to the index sort. The restore itself was not
   changed. It is recorded as a finding.
+
+  > **Superseded on 2026-12-09.** The restore no longer flattens `updated_at`: it
+  > keeps the timestamps the archive carried — see
+  > `docs/decisions/2026-12-09-a-restored-row-keeps-its-source-timestamps.md`.
+  > The two pictures the harness measures therefore carry the same order today,
+  > and the second one is the control. The measurements this record reports were
+  > taken on the flattened restore and describe it.
 - The harness is a program in `shared/src/jvmTest`, not a test class: a
   dataset-dependent test would either skip itself or fail for a reason that has
   nothing to do with the claim, and `scripts/check-test-runs.py` forbids skips.

@@ -16,6 +16,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readText
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -352,22 +353,70 @@ class MaestroFlowTagsTest {
         /** The literal prefix of every id this generator produces. */
         val prefix: String = produce(PROBE).removeSuffix(PROBE)
 
+        /**
+         * Whether the row this generator names is a checklist step's row.
+         *
+         * A step's title is a title of its own: the app builds the id of a
+         * step from the step's title, so the texts that can produce a step's
+         * id are the step's titles — the ones a flow types, and the ones a
+         * seed names with `checklist=`. A task's title is not one of them.
+         */
+        val checklistRow: Boolean = name.startsWith(CHECKLIST_GENERATOR)
+
         private companion object {
             /** A probe the slug rule leaves unchanged, so the prefix is what remains. */
             const val PROBE = "probe"
+
+            /** The name every checklist generator's name starts with. */
+            const val CHECKLIST_GENERATOR = "checklistItem"
         }
     }
+
+    /**
+     * The titles a seed query names.
+     *
+     * @property titles the titles of the rows the seed writes
+     * @property steps the titles of the checklist steps the seed writes
+     */
+    private data class SeedTexts(val titles: List<String>, val steps: List<String>)
 
     /**
      * The texts a flow supplies, split by where they came from.
      *
      * @property typed what the flow types into a field
      * @property seeded what the flow seeds through the debug deep link
+     * @property checklist the titles of the checklist steps the flow seeds
      * @property helpers what the helper files it `runFlow:`s supply
      */
-    private data class FlowTexts(val typed: List<String>, val seeded: List<String>, val helpers: List<String>) {
+    private data class FlowTexts(
+        val typed: List<String>,
+        val seeded: List<String>,
+        val checklist: List<String>,
+        val helpers: List<String>,
+    ) {
         /** Every text the flow can put into the app. */
         val all: List<String> get() = typed + seeded + helpers + appended
+
+        /**
+         * The texts a checklist step's title can be.
+         *
+         * A step's row is built from the step's own title, so the step's
+         * titles are what a step's id can be made of. The task's own titles are
+         * not among them: a task titled "Backup" is not a step titled
+         * "Backup", and an id built from one would address a row that can
+         * never exist.
+         */
+        val stepTitles: List<String> get() = typed + checklist + helpers + appended
+
+        /**
+         * The texts the app can build this generator's id from.
+         *
+         * The pool is the generator's own: a step's id comes from the step's
+         * titles, and every other id comes from the texts the flow put into
+         * the app.
+         */
+        fun candidatesFor(generator: DynamicGenerator): List<String> =
+            (if (generator.checklistRow) stepTitles else all) + generator.appSideInputs
 
         /**
          * The titles a flow builds by *appending* to one already in a field.
@@ -400,7 +449,7 @@ class MaestroFlowTagsTest {
                 for (value in typed) {
                     val isContinuation = value.startsWith(" ") || value.startsWith("\t")
                     if (isContinuation) {
-                        val bases = typedBefore?.let { listOf(it) } ?: (seeded + helpers)
+                        val bases = typedBefore?.let { listOf(it) } ?: (seeded + checklist + helpers)
                         out += bases.map { it + value }
                     } else {
                         typedBefore = value
@@ -449,7 +498,7 @@ class MaestroFlowTagsTest {
                         val generator = if (id.contains('$')) null else generatorFor(id)
                         if (generator != null) {
                             checked++
-                            val candidates = texts.all + generator.appSideInputs
+                            val candidates = texts.candidatesFor(generator)
                             if (candidates.none { generator.produce(it) == id }) {
                                 violations += violation(file, id, generator, texts)
                             }
@@ -481,6 +530,52 @@ class MaestroFlowTagsTest {
             .maxByOrNull { it.prefix.length }
 
     /**
+     * The steps a seed names are titles of their own.
+     *
+     * The app builds the id of a step from the step's title, so the gate has
+     * to know the step's titles to know what the app can produce. The steps of
+     * one seed are separated by `;`, and every one of them is a title: a seed
+     * that named two steps named two titles, and a gate that read one of them
+     * would call the other's id an id the app cannot produce.
+     */
+    @Test
+    fun `the steps a seed names are read as titles of their own`() {
+        val seeded = queryTexts("task=BackupTask&checklist=First;Second&attachment=notes.txt")
+
+        assertEquals(listOf("BackupTask"), seeded.titles)
+        assertEquals(listOf("First", "Second"), seeded.steps)
+    }
+
+    /**
+     * The id of a step the seed did not name is one the app cannot produce.
+     *
+     * The gate keeps saying so: a step's title is not a task's title, and a
+     * gate that let a task's title stand in for a step's would accept an id
+     * that addresses a row which can never exist.
+     */
+    @Test
+    fun `the id of a step the seed did not name is one the app cannot produce`() {
+        val generator = DynamicGenerator("checklistItem") { TestTags.checklistItem("id", it) }
+        val texts =
+            FlowTexts(
+                typed = emptyList(),
+                seeded = listOf("BackupTask"),
+                checklist = listOf("First"),
+                helpers = emptyList(),
+            )
+
+        val candidates = texts.candidatesFor(generator)
+        assertTrue(
+            candidates.any { generator.produce(it) == "checklist_item_first" },
+            "the step the seed named is an id the app can produce",
+        )
+        assertTrue(
+            candidates.none { generator.produce(it) == "checklist_item_unknown" },
+            "the step the seed did not name is not an id the app can produce",
+        )
+    }
+
+    /**
      * The texts a flow can put into the app, with the run id replaced by a
      * placeholder so the two sides of the comparison line up.
      */
@@ -491,6 +586,7 @@ class MaestroFlowTagsTest {
         return FlowTexts(
             typed = own.typed.map { it.replace(RUN_ID, RUN_ID_PLACEHOLDER) },
             seeded = own.seeded.map { it.replace(RUN_ID, RUN_ID_PLACEHOLDER) },
+            checklist = own.checklist.map { it.replace(RUN_ID, RUN_ID_PLACEHOLDER) },
             helpers = helperTexts.map { it.replace(RUN_ID, RUN_ID_PLACEHOLDER) },
         )
     }
@@ -504,12 +600,15 @@ class MaestroFlowTagsTest {
      *   URL-encoded titles;
      * - the `QUERY` env the seed helper takes, which carries the same query.
      */
-    private fun textsIn(text: String): FlowTexts =
-        FlowTexts(
+    private fun textsIn(text: String): FlowTexts {
+        val seeded = seedTextsIn(text)
+        return FlowTexts(
             typed = inputTextsIn(text),
-            seeded = seedTitlesIn(text),
+            seeded = seeded.titles,
+            checklist = seeded.steps,
             helpers = emptyList(),
         )
+    }
 
     /** The literals the file types into the app. */
     private fun inputTextsIn(text: String): List<String> {
@@ -540,30 +639,38 @@ class MaestroFlowTagsTest {
     }
 
     /** The titles the file seeds through the debug deep link. */
-    private fun seedTitlesIn(text: String): List<String> {
+    private fun seedTextsIn(text: String): SeedTexts {
         val titles = mutableListOf<String>()
+        val steps = mutableListOf<String>()
         SEED_LINK.findAll(text).forEach { match ->
             // The link is `todo-debug://seed?<query>`; the query is what names
             // the title, and the scheme in front of it is not part of it.
-            titles += queryTitles(match.groupValues[1].substringAfter('?', ""))
+            val seeded = queryTexts(match.groupValues[1].substringAfter('?', ""))
+            titles += seeded.titles
+            steps += seeded.steps
         }
         SEED_QUERY.findAll(text).forEach { match ->
-            titles += queryTitles(match.groupValues[1])
+            val seeded = queryTexts(match.groupValues[1])
+            titles += seeded.titles
+            steps += seeded.steps
         }
-        return titles
+        return SeedTexts(titles = titles, steps = steps)
     }
 
     /**
      * The titles a seed query names.
      *
-     * The deep link seeds at most one kind of entity, and only these four
-     * parameters carry a title — `due`, `desc` and `cleanup` do not.
+     * The deep link seeds at most one kind of entity, and only these
+     * parameters carry a title — `due`, `desc`, `tag` and `cleanup` do not.
+     * `checklist=` names the steps of the seeded task's checklist, and a step's
+     * title is a title of its own: the app builds the id of a step from the
+     * step's title, so the gate has to know the step's titles too.
      *
      * A task seed with `count=N` writes titles `Base-1` … `Base-N`: the debug
      * seed suffixes every row when it writes more than one. A flow that asserts
      * the first of those rows addresses an id the app really produces.
      */
-    private fun queryTitles(query: String): List<String> {
+    private fun queryTexts(query: String): SeedTexts {
         val pairs = query.split("&")
         val count =
             pairs
@@ -571,14 +678,40 @@ class MaestroFlowTagsTest {
                 ?.substringAfter("=", "")
                 ?.toIntOrNull()
                 ?: 1
-        return pairs.flatMap { pair ->
+        val titles = mutableListOf<String>()
+        val steps = mutableListOf<String>()
+        pairs.forEach { pair ->
             val key = pair.substringBefore("=").trim()
-            if (key !in SEED_TITLE_KEYS) return@flatMap emptyList()
             val raw = pair.substringAfter("=", "")
-            if (raw.isEmpty()) return@flatMap emptyList()
-            val title = decode(raw)
-            if (key == "task" && count > 1) (1..count).map { "$title-$it" } else listOf(title)
+            if (raw.isEmpty()) return@forEach
+            when (key) {
+                "task" -> {
+                    val title = decode(raw)
+                    titles += if (count > 1) (1..count).map { "$title-$it" } else listOf(title)
+                }
+
+                "note", "project", "profile" -> {
+                    titles += decode(raw)
+                }
+
+                // The steps are separated by `;` — a comma is a title of its
+                // own — and the app reads the value the way this reads it: the
+                // whole value is decoded first, and the parts are trimmed
+                // afterwards.
+                "checklist" -> {
+                    steps +=
+                        decode(raw)
+                            .split(';')
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                }
+
+                else -> {
+                    Unit
+                }
+            }
         }
+        return SeedTexts(titles = titles, steps = steps)
     }
 
     /**
@@ -665,15 +798,18 @@ class MaestroFlowTagsTest {
     ): String {
         val typed = texts.typed.take(REPORTED_TEXTS).joinToString(", ") { "\"$it\"" }
         val seeded = texts.seeded.take(REPORTED_TEXTS).joinToString(", ") { "\"$it\"" }
+        val steps = texts.checklist.take(REPORTED_TEXTS).joinToString(", ") { "\"$it\"" }
         val helperTexts = texts.helpers.take(REPORTED_TEXTS).joinToString(", ") { "\"$it\"" }
         val produced =
-            (texts.all + generator.appSideInputs)
+            texts
+                .candidatesFor(generator)
                 .take(REPORTED_TEXTS)
                 .joinToString(", ") { generator.produce(it) }
         return "${workspaceRoot.relativize(file)}\n" +
             "        id:                $id\n" +
             "        texts it typed:    $typed\n" +
             "        texts it seeded:   $seeded\n" +
+            "        steps it seeded:   $steps\n" +
             "        texts its helpers: $helperTexts\n" +
             "        the app produces:  $produced\n" +
             "        generator:         TestTags.${generator.name}(text)"
@@ -712,9 +848,6 @@ class MaestroFlowTagsTest {
 
         /** A `%` that starts a valid percent-escape. */
         val PERCENT_ESCAPE = Regex("""%[0-9A-Fa-f]{2}""")
-
-        /** The query parameters that name a title rather than a date or a flag. */
-        val SEED_TITLE_KEYS = setOf("task", "note", "project", "profile")
 
         /** The run id the runner stamps into the flows, as it appears in the YAML. */
         const val RUN_ID = "\${RUN_ID}"

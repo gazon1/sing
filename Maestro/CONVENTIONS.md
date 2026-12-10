@@ -112,6 +112,7 @@ their logic.
 | `reveal-attachments-section.yaml` | Scrolls an already-open attachments section's rows into view, so a flow can assert on a tile rather than on the header |
 | `open-more-parameter.yaml` | Opens the task detail's `+ Ещё` sheet and picks one property from it (`PROPERTY`: `attachments`, `logbook`, `relatedtasks`, `timetracking`, `workflowstate`) — the way to reach a section that is not on the screen |
 | `backup-create-via-saf.yaml` | Backup flows creating an archive through the system save dialog |
+| `backup-restore-via-saf.yaml` | Backup flows restoring an archive through the system file picker; `FILE_NAME` is a regex that names the archive row |
 
 ### Waiting for what you seeded
 

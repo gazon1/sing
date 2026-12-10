@@ -1107,6 +1107,16 @@ open class FakeTaskRepository(
      * say which.
      */
     var addTagsOverride: Result<Unit>? = null
+
+    /**
+     * Runs after the links were written and before the write returns.
+     *
+     * The hook is where a test stands for the write that committed and then
+     * lost its result: the links are there, and the failure the caller would
+     * have got never arrived. Null by default, so an existing test changes
+     * nothing.
+     */
+    var afterAddTags: (suspend (TaskId, Collection<TagId>) -> Unit)? = null
     var setDependenciesOverride: Result<Unit>? = null
 
     /**
@@ -1551,6 +1561,7 @@ open class FakeTaskRepository(
             writeBoundary.write {
                 tagWrites.applyTagSet(taskId, actor) { current -> current + tagIds }
             }
+            afterAddTags?.invoke(taskId, tagIds)
         }
     }
 
@@ -1888,6 +1899,15 @@ class FakeAttachmentAnnotationRepository(
      */
     var failNextWrite: Throwable? = null
 
+    /**
+     * Runs after the row was written and before the write returns.
+     *
+     * The hook is where a test stands for the write that committed and then
+     * lost its result: the row is there, and the failure the caller would have
+     * got never arrived. Null by default, so an existing test changes nothing.
+     */
+    var afterCreate: (suspend (AttachmentAnnotation) -> Unit)? = null
+
     /** Calls recorded in order, so a test can assert what reached the repository. */
     val calls = mutableListOf<String>()
 
@@ -1914,6 +1934,7 @@ class FakeAttachmentAnnotationRepository(
                 updatedAt = now,
             )
         rows.value = rows.value + annotation
+        afterCreate?.invoke(annotation)
         return Result.success(annotation)
     }
 
@@ -2655,6 +2676,17 @@ class FakeTagsRepository(
     var deleteOverride: Result<Unit>? = null
     var restoreOverride: Result<Unit>? = null
 
+    /**
+     * Runs after the row was written and before the write returns.
+     *
+     * The hook is where a test stands for the write that committed and then
+     * lost its result: the row is there, and the id the caller would have got
+     * never arrived. That is the moment a write is cut short *after* the
+     * database has committed — the moment the id has to be known already.
+     * Null by default, so an existing test changes nothing.
+     */
+    var afterCreate: (suspend (com.singularity.todo.feature.tags.Tag) -> Unit)? = null
+
     // ─── GenericUserScopedRepository ──────────────────────────────────────────
 
     /**
@@ -2713,7 +2745,23 @@ class FakeTagsRepository(
     ): Result<com.singularity.todo.feature.tags.Tag> {
         createOverride?.let { return it }
         return runCatchingCancellable {
+            // Production resolves a tag by the name with the case and the
+            // spaces forgotten, and hands back the tag it found instead of
+            // making a second one. A fake that always made a new row would
+            // hide the very thing a caller has to be checked against: a
+            // repository that hands back the account's row.
+            val uid = currentUser.scopedUserId.value
+            val existing =
+                store.state.value.values.firstOrNull {
+                    it.userId == uid &&
+                        it.deletedAt == null &&
+                        it.name.trim().lowercase() == item.name.trim().lowercase()
+                }
+            if (existing != null) {
+                return@runCatchingCancellable existing
+            }
             store.upsert(item)
+            afterCreate?.invoke(item)
             item
         }
     }
@@ -2797,6 +2845,15 @@ open class FakeAttachmentRepository(
     var saveFileAttachmentOverride: Result<com.singularity.todo.core.attachments.Attachment>? = null
     var addUrlAttachmentOverride: Result<com.singularity.todo.core.attachments.Attachment>? = null
 
+    /**
+     * Runs after the row was written and before the write returns.
+     *
+     * The hook is where a test stands for the write that committed and then
+     * lost its result: the row is there, and the failure the caller would have
+     * got never arrived. Null by default, so an existing test changes nothing.
+     */
+    var afterCreate: (suspend (com.singularity.todo.core.attachments.Attachment) -> Unit)? = null
+
     // ─── Generic CRUD (ambient user) ─────────────────────────────────────────
 
     override fun observeAll(): Flow<List<com.singularity.todo.core.attachments.Attachment>> =
@@ -2828,6 +2885,7 @@ open class FakeAttachmentRepository(
         return runCatchingCancellable {
             val owned = attachment.copy(userId = currentUser.scopedUserId.value)
             store.upsert(owned)
+            afterCreate?.invoke(owned)
             owned
         }
     }

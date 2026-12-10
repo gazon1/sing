@@ -18,5 +18,26 @@
 # The floor counts waits, not files: two text waits in one flow count twice,
 # because each is a wait nobody prices.
 #
+# Raised 2026-12-09 from 27 to 29: the system file picker names a file by its
+# text and by nothing else - there is no element id for a row of the picker -
+# so the two malformed archives of the backup negative flow (a file that is
+# not an archive, and an archive whose payload schema is newer than this
+# app reads) are two waits this catalogue cannot price. The alternative was to
+# leave the negative case untested on the device.
+#
+# Raised 2026-12-09 from 29 to 35: the seeded-content round trip waits for six
+# things the app names by their text and by nothing else, and four surfaces
+# account for all six waits: the chip of a tag in the task's tags section (two
+# waits - the chip is scrolled to, and then asserted on), the tile of a file
+# in the attachments section (two waits - the same way round), the text of the
+# file in the viewer, and the text of the annotation in the notes sheet. The
+# last two are text by nature: the point of the flow is that the bytes of the
+# file and the note written against them are the ones that came back, so a
+# wait on an id would only say that a row with that id is there. The first two
+# could have been given ids, and that would have been two waits of the six
+# priced instead of none; the floor had to move for the other two anyway,
+# and a flow that waits for two of its four surfaces by id and two by text is
+# harder to read than one that says the same thing about all four.
+#
 # Rewrite with: scripts/check-ui-wait-budgets.py --update-floor
-27
+35

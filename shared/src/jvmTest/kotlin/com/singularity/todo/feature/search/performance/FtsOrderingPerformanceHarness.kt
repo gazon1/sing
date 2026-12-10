@@ -25,7 +25,6 @@ import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.Locale
 import kotlin.math.ceil
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -171,8 +170,9 @@ import kotlin.time.TimeSource
  * is measured in three pictures, and the pictures differ in one thing only — the
  * `updated_at` values:
  *
- * - as restored — every task carries the same `updated_at`: the state the
- *   restore path produces.
+ * - as restored — the `updated_at` the archive carried: the state the restore
+ *   path produces, since a restore keeps the source's timestamps (see
+ *   `docs/decisions/2026-12-09-a-restored-row-keeps-its-source-timestamps.md`).
  * - dataset order — `updated_at = created_at`, the values of a working
  *   database, which grow along the rowid order of the table.
  * - newest first — `updated_at = -created_at`, the mirror of the dataset order:
@@ -230,7 +230,7 @@ private data class FtsPerfConfig(val archive: String, val iterations: Int, val w
 }
 
 private enum class RecencyMode(val label: String) {
-    AsRestored("as restored (equal updated_at — restore state)"),
+    AsRestored("as restored (the archive's own updated_at — restore state)"),
     DatasetOrder("dataset order (updated_at = created_at — working state)"),
     NewestFirst("newest first (updated_at = -created_at — sort-order probe)"),
 }
@@ -1037,7 +1037,6 @@ private suspend fun restore(
             chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachments").absolutePath),
             codec = JvmBackupCodec(),
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = RoomUnitOfWork(db),

@@ -1,0 +1,221 @@
+# Backup: a seeded profile survives a create-backup / wipe / restore round trip.
+#
+# Covers: seed a task, a note, a project, a bulk of tasks in that project and a
+# dependency edge -> Create backup -> wipe the profile -> Restore -> the task,
+# the note, the project, the bulk and the dependency edge are all back.
+#
+# The round trip is proved by the *counts* and not only by the rows: the
+# project card says how many tasks it holds, and the flow asserts the number it
+# seeded - four - so a restore that lost a task or brought back two of them
+# fails the flow instead of passing it. A row that is there is a row that came
+# back; the count is how many of them came back.
+#
+# A field value is asserted too: the description the seed wrote is on the task
+# after the restore. A row that came back with an empty body is a row that came
+# back, and it is not the row the seed wrote.
+#
+# The wipe is the app's own `reset=content` link — the same thing a person
+# gets when the app's data is gone — and the restore goes through the real
+# system picker, so the archive travels as a `content://` URI and is read by
+# the production `FileSource`, not by a test double.
+#
+# The dependency edge is asserted through the BLOCKED bucket of Statistics: the
+# blocked task is in that bucket only while the edge is there, so the section
+# is the edge.
+#
+# прогнан на устройстве: да (2026-12-09) — Medium_Phone (эмулятор, API 36),
+# сборка d0fe47627e; maestro 2.10.0, три прогона подряд.
+#
+# The build that ran is the debug APK whose versionName carries
+# +gd0fe47627eec — the branch head at the moment it was built. The tree that
+# was built carried this flow's seed-content change; the change itself is
+# committed on this branch, and the qualification record names the build the
+# three runs used.
+appId: com.singularity.todo
+name: backup-seeded-profile-round-trip
+tags:
+  - backup
+---
+- runFlow: ../../helpers/launch-clean.yaml
+
+# ── Seed the profile ──────────────────────────────────────────────────────
+# The project comes first: a task that names a project that is not there fails
+# the seed on purpose, and the task would not be written at all.
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "project=BackupProfileProject"
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupProfileTask&inProject=BackupProfileProject&desc=BackupProfileDescription"
+# Three more tasks in the same project: the project card counts the tasks it
+# holds, so the count the flow asserts on is a count of more than one row. A
+# count of one would pass a restore that doubled the single row.
+#
+# They are dated, so they are not on the Inbox the flow asserts its rows on -
+# a bulk of undated rows would push the row the flow waits for down the list,
+# and the wait would be about the list rather than about the write.
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupProfileBulk&inProject=BackupProfileProject&count=3&due=tomorrow"
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupProfileBlocked&blockedBy=BackupProfileTask"
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "note=BackupProfileNote"
+
+# The seeded tasks are undated, so they are in the Inbox — which is not the
+# screen the seed leaves the app on. The waits are the flow's.
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupprofiletask
+    timeout: 8000
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupprofileblocked
+    timeout: 8000
+
+# ── Back the profile up ───────────────────────────────────────────────────
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_create_button
+    timeout: 8000
+- runFlow: ../../helpers/backup-create-via-saf.yaml
+
+# ── Wipe the profile ──────────────────────────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "reset=content"
+# The wipe writes no entity, so the helper waits for the shell alone and the
+# flow waits for the rows it expects to be gone.
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    notVisible:
+      id: task_item_backupprofiletask
+    timeout: 8000
+
+# ── Restore it ────────────────────────────────────────────────────────────
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_restore_button
+    timeout: 8000
+- runFlow:
+    file: ../../helpers/backup-restore-via-saf.yaml
+    env:
+      FILE_NAME: "singularity_backup_[0-9]+.*"
+
+# ── The content is back ───────────────────────────────────────────────────
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupprofiletask
+    timeout: 8000
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupprofileblocked
+    timeout: 8000
+
+# The description the seed wrote: a field value, not a row. The task is opened
+# because the description is only on the task's own screen.
+- runFlow:
+    file: ../../helpers/open-task.yaml
+    env:
+      TASK_ID: task_item_backupprofiletask
+- assertVisible:
+    text: "BackupProfileDescription"
+- back
+
+# The note is not on the agenda, so the flow navigates to it and waits there.
+- runFlow: ../../helpers/open-app-menu.yaml
+- scrollUntilVisible:
+    element:
+      id: menu_notes
+    direction: DOWN
+    timeout: 5000
+- tapOn:
+    id: menu_notes
+- extendedWaitUntil:
+    visible:
+      id: note_item_by_title_backupprofilenote
+    timeout: 8000
+
+# The project is not on the agenda either: the menu's "All projects" entry
+# opens the list.
+#
+# The entry is the last row of the menu sheet, and the sheet ends where the
+# system bar begins: the row's own box reaches the bottom of the screen, and
+# the middle of it is under the system bar. A tap on the middle of the row
+# goes to the system bar and the menu stays open — so the tap is aimed at the
+# top of the row, which is the app's own content.
+- runFlow: ../../helpers/open-app-menu.yaml
+- scrollUntilVisible:
+    element:
+      id: menu_all_projects
+    direction: DOWN
+    timeout: 5000
+- tapOn:
+    id: menu_all_projects
+    point: "50%,15%"
+- extendedWaitUntil:
+    visible:
+      id: project_card_backupprofileproject
+    timeout: 8000
+# The count: the project holds the seeded task and the three of the bulk - four.
+# The card says "0/4": four tasks, none of them done. A restore that lost one
+# of them says "0/3" and fails here.
+- assertVisible:
+    text: "0/4"
+
+# The edge: the blocked task is in the BLOCKED bucket only while the edge is
+# there. The section renders only when it holds a task, so the section is the
+# arrival signal for the edge.
+- runFlow: ../../helpers/open-app-menu.yaml
+- scrollUntilVisible:
+    element:
+      id: menu_statistics
+    direction: DOWN
+    timeout: 5000
+- tapOn:
+    id: menu_statistics
+- extendedWaitUntil:
+    visible:
+      id: statistics_tab_tasks
+    timeout: 10000
+- tapOn:
+    id: statistics_tab_health
+- extendedWaitUntil:
+    visible:
+      id: health_bucket_blocked
+    timeout: 8000
+- tapOn:
+    id: health_bucket_blocked
+- extendedWaitUntil:
+    visible:
+      id: agenda_section_blocked
+    timeout: 8000
+
+# ── Leave the device as the flow found it ─────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "cleanup=BackupProfile"

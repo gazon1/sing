@@ -28,7 +28,7 @@ Kotlin Multiplatform task manager with AI assistance. Targets Android and JVM De
 | **Agenda** | Calendar view, daily/weekly schedule |
 | **AI Assistant** | 44 Koog-powered tools: refine, decompose, cluster, generate descriptions, weekly planning |
 | **Sync** | Supabase backend, HLC conflict resolution, offline-first |
-| **Backup** | JSON export/import, per-profile |
+| **Backup** | ZIP archive (manifest + JSON payload + attachment files), per-profile, with a [recovery runbook](docs/how-to/backup-recovery-runbook.md) |
 | **MCP Server** | AI agent control via stdio (44 read/write/list tools) |
 | **Multi-profile** | Isolated data per profile (Personal, AI Agent, etc.) |
 
@@ -157,6 +157,44 @@ See `ARCHITECTURE.md` for the full design doc (package maps, expect/actual table
 
 ---
 
+## Backup and recovery
+
+**Backup is a ZIP file**, not a JSON blob. The archive has a container version
+(currently 1 — the ZIP layout) and a payload schema version (currently 9 — the shape
+of the content: which fields a task carries, how enums are spelled, whether the
+payload can record a removal). It is *not* the Room schema version (currently 56):
+the Room version describes the app's tables on disk, the payload version describes
+the archive file, and they move independently.
+
+Inside the archive:
+
+| Entry | What it is |
+|---|---|
+| `manifest.json` | Container/payload versions, app version, creation time, per-entity counts, SHA-256 checksum of the payload |
+| `payload.json` | Your account's content as JSON |
+| `attachments/` | The bytes of your attachments |
+
+The archive carries your **account's content** — tasks, notes, projects, tags,
+reminders, saved views, attachments and chat history, among others. Pending AI
+suggestions and staged calendar imports are not carried, and settings are exported
+separately. The exact per-table inventory (what travels, what does not, and why) is
+in [`docs/architecture/backup.md`](docs/architecture/backup.md).
+
+**Android's Auto Backup and device-to-device transfer do not carry the database.**
+The rules in `androidApp/src/main/res/xml/backup_rules.xml` and
+`data_extraction_rules.xml` include preferences, attachments and settings — the
+`database` domain is not in them at all. The app's own export is the only thing
+that carries your tasks, notes and projects.
+
+**Sync is not a backup.** Sync replicates to the project's Supabase backend; it is
+not a file you own and not the thing you restore from when you move a device.
+
+Before any bulk migration or upgrade, make an archive, copy it off the device,
+verify it, and restore it into a separate profile or test install. The procedure is
+[`docs/how-to/backup-recovery-runbook.md`](docs/how-to/backup-recovery-runbook.md).
+
+---
+
 ## Documentation
 
 | File | What |
@@ -166,6 +204,8 @@ See `ARCHITECTURE.md` for the full design doc (package maps, expect/actual table
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Behaviour expected of participants |
 | `AGENTS.md` | Agent cheatsheet: project structure, DI patterns, test strategy, CLI |
 | `ARCHITECTURE.md` | Full design doc (520+ lines) |
+| [`docs/how-to/backup-recovery-runbook.md`](docs/how-to/backup-recovery-runbook.md) | Personal recovery procedure: create → copy off-device → verify → restore → compare |
+| [`docs/architecture/backup.md`](docs/architecture/backup.md) | What the backup archive holds, table by table |
 | `docs/decisions/DIGEST.md` | Auto-generated index of 490+ ADRs |
 | `docs/doc-maintenance.md` | Documentation policy and ADR template |
 | `docs/decisions/*.md` | Individual architecture decision records |
@@ -179,7 +219,7 @@ Run `just docs-audit` to check doc freshness, normalize ADRs, and regenerate DIG
 | Concern | Solution |
 |---|---|
 | DI | Koin 4.x pure DSL (NOT annotations) |
-| Database | Room with auto-migrations (schema v42, `SCHEMA_VERSION` in `AppDatabase.kt`) |
+| Database | Room with auto-migrations (schema v56, `SCHEMA_VERSION` in `core-database/.../AppDatabase.kt`) |
 | Async | Kotlin Coroutines + Flow |
 | Logging | Kermit (multiplatform) |
 | Date/Time | kotlinx-datetime |

@@ -325,7 +325,6 @@ class BackupKeepExistingTest {
             chatMessageDao = db.chatMessageDao(),
             attachmentStorage = attachmentStorage,
             codec = JvmBackupCodec(),
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = settings,
             unitOfWork = RoomUnitOfWork(db),

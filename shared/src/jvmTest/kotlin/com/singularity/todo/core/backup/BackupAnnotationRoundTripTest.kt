@@ -123,7 +123,6 @@ class BackupAnnotationRoundTripTest {
             chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachment-files").absolutePath),
             codec = codec,
-            clock = clock,
             createFileSource = fileSourceFactory,
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = RoomUnitOfWork(db),

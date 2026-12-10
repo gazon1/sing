@@ -50,6 +50,11 @@ Maestro/flows/auth/11-cold-install-login.yaml
 Maestro/flows/auth/12-unreadable-store-recovers.yaml
 Maestro/flows/backup/01-round-trip.yaml
 Maestro/flows/backup/02-cloud-password.yaml
+Maestro/flows/backup/03-seeded-profile-round-trip.yaml
+Maestro/flows/backup/04-restore-cancel.yaml
+Maestro/flows/backup/05-restore-survives-process-death.yaml
+Maestro/flows/backup/06-invalid-archive.yaml
+Maestro/flows/backup/07-seeded-content-round-trip.yaml
 Maestro/flows/calendar/01-month-view.yaml
 Maestro/flows/calendar/02-view-mode.yaml
 Maestro/flows/calendar/03-tap-day.yaml

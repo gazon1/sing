@@ -4,12 +4,20 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import com.singularity.todo.core.attachments.AttachmentRepository
+import com.singularity.todo.core.attachments.AttachmentStorage
+import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationRepository
 import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.SecureSessionManager
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
 import com.singularity.todo.core.seed.NoteSeed
 import com.singularity.todo.core.seed.ProjectSeed
+import com.singularity.todo.core.seed.SeedAnnotationSpec
+import com.singularity.todo.core.seed.SeedAttachmentSpec
+import com.singularity.todo.core.seed.SeedContentRules
+import com.singularity.todo.core.seed.SeedContentSpec
+import com.singularity.todo.core.seed.SeedContentWriter
 import com.singularity.todo.core.seed.SeedCount
 import com.singularity.todo.core.seed.SeedFailure
 import com.singularity.todo.core.seed.SeedLinkKeys
@@ -20,6 +28,7 @@ import com.singularity.todo.core.seed.SeedTaskWriter
 import com.singularity.todo.core.seed.SeedWriter
 import com.singularity.todo.core.seed.TaskSeed
 import com.singularity.todo.core.wipe.ContentResetter
+import com.singularity.todo.feature.checklist.domain.port.ChecklistRepository
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -27,6 +36,7 @@ import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
@@ -107,6 +117,21 @@ import kotlin.time.Instant
  *   named `<title>`. A dependency on an incomplete task is what makes a task
  *   *blocked*. The dependency is named by title because a deep link cannot know
  *   an id it has not created itself — seed the dependency first.
+ * - `tag=<name>[,<name>…]` — files the seeded task under a tag. A tag the
+ *   profile does not have yet is created: a tag is a word the profile learns,
+ *   and a fixture that could only file a task under a tag somebody else had
+ *   made first could not be written down.
+ * - `checklist=<title>[;<title>…]` — adds steps to the seeded task's
+ *   checklist. The steps are separated by `;`: a comma is a title of its own.
+ * - `attachment=<file name>` — attaches a text file to the seeded task. The
+ *   bytes are written down, so a restore can be checked against them: the
+ *   file's first line is its name and its second line is a fixed sentence.
+ *   The name is a file's name and not a path.
+ * - `annotation=<note>` — writes a note against the seeded task's attachment,
+ *   anchored at the file's first line. The attachment has to be there: a note
+ *   without a file is a note that points at nothing, so the seed fails — and
+ *   it fails before anything is written, so the profile never holds half a
+ *   fixture.
  * - `cleanup=<prefix>[,<prefix>…]` — deletes instead of seeding: removes every
  *   task, note and project in the active profile whose title/name starts with
  *   any of the given prefixes. Comma-separated so one link can sweep several
@@ -176,6 +201,20 @@ import kotlin.time.Instant
 class DebugSeedActivity :
     Activity(),
     KoinComponent {
+    private companion object {
+        /** The second line of every seeded attachment — the sentence the flow asserts on. */
+        const val ATTACHMENT_SENTENCE = "Seeded attachment content."
+
+        /** The keys that hang content on the seeded task rather than naming a row. */
+        val contentKeys =
+            listOf(
+                SeedLinkKeys.TAG,
+                SeedLinkKeys.CHECKLIST,
+                SeedLinkKeys.ATTACHMENT,
+                SeedLinkKeys.ANNOTATION,
+            )
+    }
+
     /**
      * Counts the links that arrived and says which one owns the screen.
      */
@@ -474,6 +513,7 @@ class DebugSeedActivity :
         projectsRepo: ProjectsRepository,
         currentUser: ProfileAwareCurrentUser,
         seedTasks: SeedTaskWriter,
+        content: SeedContentWriter,
     ) {
         val writer =
             SeedWriter(
@@ -485,7 +525,7 @@ class DebugSeedActivity :
             )
         when {
             params.containsKey(SeedLinkKeys.TASK) -> {
-                seedTask(params, writer)
+                seedTask(params, writer, content)
             }
 
             params.containsKey(SeedLinkKeys.NOTE) -> {
@@ -552,6 +592,7 @@ class DebugSeedActivity :
     private suspend fun seedTask(
         params: Map<String, String>,
         writer: SeedWriter,
+        content: SeedContentWriter,
     ) {
         val baseTitle = params[SeedLinkKeys.TASK]!!
         val count =
@@ -563,6 +604,20 @@ class DebugSeedActivity :
                     )
                     return
                 }
+        // The content keys are checked before the first write.
+        //
+        // A link whose content cannot be written as asked - a note against a
+        // file that is not there - used to fail halfway: the task and the tag
+        // were already on the device, and the seed said it had failed. The
+        // profile then held half a fixture, and the next run of the same flow
+        // found rows it did not write.
+        //
+        // A bulk seed ignores the content keys - they belong to one task, and
+        // which one the link meant is not something the link can say - so the
+        // rules are checked where the content is written.
+        if (count == 1) {
+            SeedContentRules.validate(params)
+        }
         // A task stamped "now" is never stagnant: the health window is 21 days
         // without movement, and a flow cannot reach that bucket by seeding a
         // fresh task. `updatedAt=-22d` puts both timestamps in the past, which
@@ -603,13 +658,89 @@ class DebugSeedActivity :
                     "No task titled '$dependencyTitle' to depend on; seeding without a dependency",
                 )
             }
+            writeContent(params, result.id, content)
         } else {
             // One insert per row: replacing each row in turn reads the whole task
             // table twice per row, which is O(n²) for a thousand-row fixture.
             writer.createTasks((0 until count).map { spec(it) })
             android.util.Log.i("DebugSeedActivity", "seeded $count tasks with base title '$baseTitle'")
+            // The content keys hang on *the* seeded task, and a bulk fixture has
+            // many of them: which one the link meant is not something the link
+            // can say. The keys are ignored rather than guessed at.
+            if (contentKeys.any { params.containsKey(it) }) {
+                android.util.Log.w(
+                    "DebugSeedActivity",
+                    "The content keys ${contentKeys.filter { params.containsKey(it) }} were ignored: " +
+                        "they belong to one task, and this link seeded $count of them",
+                )
+            }
         }
     }
+
+    /**
+     * The content the link asks for around the seeded task: the tags it is
+     * filed under, the steps of its checklist, the file attached to it and the
+     * note written against that file.
+     *
+     * The content is written as a whole, by one call: the note is anchored at
+     * a span of the file, so the file has to be there first, and a failure in
+     * the last of the four writes takes back the first three — a profile that
+     * holds a tag, a step and a file without the note is half a fixture.
+     *
+     * The rules the keys hold against each other are checked before the first
+     * write (see [SeedContentRules]), so a link that names a note and no file
+     * fails before anything is written at all.
+     */
+    private suspend fun writeContent(
+        params: Map<String, String>,
+        taskId: TaskId,
+        content: SeedContentWriter,
+    ) {
+        val fileName = params[SeedLinkKeys.ATTACHMENT]
+        content.writeContent(
+            taskId,
+            SeedContentSpec(
+                tags =
+                    params[SeedLinkKeys.TAG]
+                        ?.split(',')
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?: emptyList(),
+                checklist =
+                    params[SeedLinkKeys.CHECKLIST]
+                        ?.split(';')
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?: emptyList(),
+                attachment =
+                    fileName?.let { name ->
+                        SeedAttachmentSpec(fileName = name, content = attachmentContent(name))
+                    },
+                annotation =
+                    params[SeedLinkKeys.ANNOTATION]?.let { note ->
+                        // The note is anchored at the file's first line, which is
+                        // the file's name: the bytes the seed writes are the name
+                        // and the sentence under it.
+                        val name =
+                            fileName
+                                ?: throw IllegalArgumentException(
+                                    "an annotation needs the file it is written against; name it with " +
+                                        "'${SeedLinkKeys.ATTACHMENT}=<file name>'",
+                                )
+                        SeedAnnotationSpec(quote = name, note = note)
+                    },
+            ),
+        )
+    }
+
+    /**
+     * The bytes of the seeded attachment.
+     *
+     * The file's first line is its own name and its second line is a fixed
+     * sentence: a fixture whose bytes cannot be written down cannot be checked
+     * after a restore, and these bytes are what the restore has to bring back.
+     */
+    private fun attachmentContent(fileName: String): String = "$fileName\n$ATTACHMENT_SENTENCE\n"
 
     private suspend fun seed(params: Map<String, String>) {
         val taskRepo: TaskRepository by inject()
@@ -618,6 +749,11 @@ class DebugSeedActivity :
         val profileRepo: ProfileRepository by inject()
         val currentUser: ProfileAwareCurrentUser by inject()
         val seedTasks: SeedTaskWriter by inject()
+        val tagsRepo: TagsRepository by inject()
+        val checklistRepo: ChecklistRepository by inject()
+        val attachmentsRepo: AttachmentRepository by inject()
+        val attachmentStorage: AttachmentStorage by inject()
+        val annotationsRepo: AttachmentAnnotationRepository by inject()
 
         // Ensure default profile exists so repositories are functional.
         profileRepo.ensureDefaults()
@@ -674,6 +810,16 @@ class DebugSeedActivity :
             projectsRepo = projectsRepo,
             currentUser = currentUser,
             seedTasks = seedTasks,
+            content =
+                SeedContentWriter(
+                    tasks = taskRepo,
+                    tags = tagsRepo,
+                    checklist = checklistRepo,
+                    attachments = attachmentsRepo,
+                    storage = attachmentStorage,
+                    annotations = annotationsRepo,
+                    currentUser = currentUser,
+                ),
         )
     }
 
@@ -824,80 +970,80 @@ class DebugSeedActivity :
         }
         android.util.Log.i("DebugSeedActivity", "cleanup($prefixes) removed $removed entities")
     }
+}
 
-    /**
-     * Resolves a date expression to [LocalDate].
-     *
-     * Supported:
-     * - `today`     — current date in the device time zone
-     * - `tomorrow`  — next calendar day
-     * - `-1d`, `+1d` — relative days from today (negative = past)
-     * - `YYYY-MM-DD` — exact ISO date
-     */
-    private fun resolveDate(expr: String): LocalDate {
-        val today =
-            Clock.System
-                .now()
-                .toLocalDateTime(TimeZone.currentSystemDefault())
-                .date
+/**
+ * Resolves a date expression to [LocalDate].
+ *
+ * Supported:
+ * - `today`     — current date in the device time zone
+ * - `tomorrow`  — next calendar day
+ * - `-1d`, `+1d` — relative days from today (negative = past)
+ * - `YYYY-MM-DD` — exact ISO date
+ */
+private fun resolveDate(expr: String): LocalDate {
+    val today =
+        Clock.System
+            .now()
+            .toLocalDateTime(TimeZone.currentSystemDefault())
+            .date
 
-        return when (expr.lowercase()) {
-            "today" -> {
-                today
-            }
+    return when (expr.lowercase()) {
+        "today" -> {
+            today
+        }
 
-            "tomorrow" -> {
-                LocalDate.fromEpochDays(today.toEpochDays() + 1)
-            }
+        "tomorrow" -> {
+            LocalDate.fromEpochDays(today.toEpochDays() + 1)
+        }
 
-            else -> {
-                val relMatch = Regex("^([+-]?)(\\d+)d$").matchEntire(expr.lowercase())
-                if (relMatch != null) {
-                    val sign = if (relMatch.groupValues[1] == "-") -1L else 1L
-                    val days = relMatch.groupValues[2].toLong() * sign
-                    LocalDate.fromEpochDays(today.toEpochDays() + days)
-                } else {
-                    // Assume YYYY-MM-DD
-                    LocalDate.parse(expr)
-                }
+        else -> {
+            val relMatch = Regex("^([+-]?)(\\d+)d$").matchEntire(expr.lowercase())
+            if (relMatch != null) {
+                val sign = if (relMatch.groupValues[1] == "-") -1L else 1L
+                val days = relMatch.groupValues[2].toLong() * sign
+                LocalDate.fromEpochDays(today.toEpochDays() + days)
+            } else {
+                // Assume YYYY-MM-DD
+                LocalDate.parse(expr)
             }
         }
     }
+}
 
-    /**
-     * Resolves an instant expression to a point in time.
-     *
-     * Supported:
-     * - `now`     — the current instant
-     * - `-22d`    — that many days in the past (the sign is what matters; the
-     *   past is the only direction that matters for the stagnation bucket)
-     * - `<ISO-8601>` — exact instant, e.g. `2026-09-01T00:00:00Z`
-     *
-     * The past is what a stale task needs: the health window is 21 days
-     * without movement, so a task stamped "now" is never stagnant, no matter
-     * how the flow sets its due date.
-     */
-    private fun resolveInstant(expr: String): Instant {
-        val now = Clock.System.now()
-        return when (expr.lowercase()) {
-            "now" -> {
-                now
-            }
+/**
+ * Resolves an instant expression to a point in time.
+ *
+ * Supported:
+ * - `now`     — the current instant
+ * - `-22d`    — that many days in the past (the sign is what matters; the
+ *   past is the only direction that matters for the stagnation bucket)
+ * - `<ISO-8601>` — exact instant, e.g. `2026-09-01T00:00:00Z`
+ *
+ * The past is what a stale task needs: the health window is 21 days
+ * without movement, so a task stamped "now" is never stagnant, no matter
+ * how the flow sets its due date.
+ */
+private fun resolveInstant(expr: String): Instant {
+    val now = Clock.System.now()
+    return when (expr.lowercase()) {
+        "now" -> {
+            now
+        }
 
-            else -> {
-                val relMatch = Regex("^([+-]?)(\\d+)d$").matchEntire(expr.lowercase())
-                if (relMatch != null) {
-                    // Same shape as [resolveDate]: the sign is the direction, and
-                    // the offset is *added* to now. Subtracting a negative offset
-                    // stamps the task in the future — and a task in the future is
-                    // not stagnant, which is the opposite of what the flow asked
-                    // for, and looks exactly like a seed that did nothing.
-                    val sign = if (relMatch.groupValues[1] == "-") -1L else 1L
-                    val days = relMatch.groupValues[2].toLong() * sign
-                    now + days.days
-                } else {
-                    Instant.parse(expr)
-                }
+        else -> {
+            val relMatch = Regex("^([+-]?)(\\d+)d$").matchEntire(expr.lowercase())
+            if (relMatch != null) {
+                // Same shape as [resolveDate]: the sign is the direction, and
+                // the offset is *added* to now. Subtracting a negative offset
+                // stamps the task in the future — and a task in the future is
+                // not stagnant, which is the opposite of what the flow asked
+                // for, and looks exactly like a seed that did nothing.
+                val sign = if (relMatch.groupValues[1] == "-") -1L else 1L
+                val days = relMatch.groupValues[2].toLong() * sign
+                now + days.days
+            } else {
+                Instant.parse(expr)
             }
         }
     }
