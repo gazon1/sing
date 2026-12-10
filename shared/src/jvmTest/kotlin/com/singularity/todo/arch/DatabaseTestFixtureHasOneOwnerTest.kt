@@ -42,6 +42,14 @@ import kotlin.test.assertTrue
  * rule is about where a decision is written down, and a decision that is
  * written down in a test file is the thing being looked for.
  *
+ * ## What the rule cannot see
+ *
+ * The rule reads calls, not values. A reference that is handed to a function as
+ * an argument, and an opening that happens in another file the rule does not
+ * follow, are calls it cannot see: it holds the tree it reads, not the whole
+ * program. Every shape it does claim to catch, it catches by the call — and
+ * the controls below are what say so.
+ *
  * ## Why the rule follows the seam
  *
  * The rule is about the **seam** a file opens a database through, not about one
