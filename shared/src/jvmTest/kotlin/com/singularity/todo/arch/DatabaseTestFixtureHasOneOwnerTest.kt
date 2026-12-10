@@ -50,6 +50,12 @@ import kotlin.test.assertTrue
  * program. Every shape it does claim to catch, it catches by the call — and
  * the controls below are what say so.
  *
+ * The temporary-directory rule is coarser than that: it holds a temporary
+ * directory and a database together by the file that holds them, not by the
+ * code that connects them. A file that creates a directory for something else
+ * and opens a database of its own is reported too — the rule cannot tell the
+ * two apart, and says so here rather than in a fix it cannot make.
+ *
  * ## Why the rule follows the seam
  *
  * The rule is about the **seam** a file opens a database through, not about one
@@ -323,12 +329,13 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val aliased =
             """
             import kotlin.io.createTempDirectory as tempDir
+            import com.singularity.todo.core.database.AppDatabaseFactory
 
-            fun directory() = tempDir("database")
+            fun open(path: String) = tempDir("database").let { AppDatabaseFactory.build(path) }
             """.trimIndent()
 
         assertTrue(
-            managesTemporaryDirectory(aliased),
+            managesADatabaseDirectory(aliased),
             "a temporary directory created under an alias is not seen — the rule cannot fail there",
         )
     }
@@ -438,6 +445,10 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * Both halves are needed: a temporary directory is none of the fixture's
      * business on its own, and a database that lives in memory is none of it
      * either. The fixture owns the directory that holds a database.
+     *
+     * The two halves are held together by the file, not by the code: the rule
+     * reports a file that manages a temporary directory and refers to a database,
+     * and it cannot tell whether the one is the directory of the other.
      */
     private fun managesADatabaseDirectory(source: String): Boolean =
         managesTemporaryDirectory(source) && databaseReference.containsMatchIn(source)
@@ -450,7 +461,10 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * too — the same rule the opening matcher follows for the seams it guards.
      */
     private fun managesTemporaryDirectory(source: String): Boolean {
-        if (temporaryDirectoryWork.containsMatchIn(source)) return true
+        // The imports are not the work: an import of the function says nothing
+        // about whether the file calls it, so the code is what is read.
+        val code = source.replace(importStatement, "")
+        if (temporaryDirectoryWork.containsMatchIn(code)) return true
 
         val aliases =
             importsOf(source)
@@ -458,7 +472,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 .map { it.localName }
 
         return aliases.any { alias ->
-            Regex("""\b${Regex.escape(alias)}\s*\(""").containsMatchIn(source)
+            Regex("""\b${Regex.escape(alias)}\s*\(""").containsMatchIn(code)
         }
     }
 
