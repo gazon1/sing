@@ -397,6 +397,26 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
+    fun `the temporary-directory rule reads code, not text`() {
+        // A name in a string is text: a message that mentions the function opens
+        // no directory, the same way a seam named in a string opens no database.
+        val text =
+            """
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun open(path: String) {
+                val message = "createTempDirectory("
+                return AppDatabaseFactory.build(path)
+            }
+            """.trimIndent()
+
+        assertFalse(
+            FixtureRule.managesADatabaseDirectory(text),
+            "a name inside a string opens no directory — the rule reports a file that manages nothing",
+        )
+    }
+
+    @Test
     fun `the matcher sees a temporary directory under an alias`() {
         // A file that binds the function under an alias calls it by the alias:
         // the name the rule knows is not in the file, so the rule has to follow
@@ -624,8 +644,13 @@ private object FixtureRule {
      * reports a file that manages a temporary directory and refers to a database,
      * and it cannot tell whether the one is the directory of the other.
      */
-    fun managesADatabaseDirectory(source: String): Boolean =
-        managesTemporaryDirectory(source) && databaseReference.containsMatchIn(source)
+    fun managesADatabaseDirectory(source: String): Boolean {
+        // A name in a string is text, not code: `createTempDirectory(` inside a
+        // message opens no directory. The same rule the opening matcher follows
+        // for the seams it guards.
+        val code = KotlinText.stripCode(source)
+        return managesTemporaryDirectory(code) && databaseReference.containsMatchIn(code)
+    }
 
     /**
      * Whether the source manages a temporary directory, under any spelling.
