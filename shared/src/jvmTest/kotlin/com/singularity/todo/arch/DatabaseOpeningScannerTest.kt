@@ -288,6 +288,12 @@ class DatabaseOpeningScannerTest {
 
                 fun open() = run(::createSqlDriver)
                 """.trimIndent(),
+            "a reference handed to a call in parentheses" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = run(((::createSqlDriver)))
+                """.trimIndent(),
             "a reference under a name somebody uses" to
                 """
                 import com.singularity.todo.core.database.contract.createSqlDriver

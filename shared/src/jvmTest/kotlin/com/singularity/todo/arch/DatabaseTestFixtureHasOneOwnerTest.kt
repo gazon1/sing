@@ -208,6 +208,47 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
+    fun `the rule does not report a file whose database is only a name`() {
+        // The other half of the directory rule: a file that manages a directory of
+        // its own and binds no seam owns its directory alone, and the rule says so.
+        val notOffenders =
+            listOf(
+                "a seam that only a comment names" to
+                    """
+                    import java.nio.file.Files
+
+                    /**
+                     * The test opens a database with createSqlDriver().
+                     */
+                    fun ownDirectory() {
+                        val directory = Files.createTempDirectory("database-test-")
+                        directory.toFile().deleteRecursively()
+                    }
+                    """.trimIndent(),
+                "a database type that is a fake of its own" to
+                    """
+                    import java.nio.file.Files
+
+                    class FakeAppDatabase
+
+                    fun ownDirectory() {
+                        val directory = Files.createTempDirectory("database-test-")
+                        directory.toFile().deleteRecursively()
+                        FakeAppDatabase()
+                    }
+                    """.trimIndent(),
+            )
+
+        notOffenders.forEach { (what, source) ->
+            assertTrue(
+                directoryOffendersIn(listOf(directoryOffender(source))).isEmpty(),
+                "the rule reports a file that manages a directory of its own, and whose " +
+                    "database is only $what — the gate forbids a shape it cannot judge",
+            )
+        }
+    }
+
+    @Test
     fun `the rule reports a file that opens a database outside the fixture`() {
         // The rule's own pipeline, on a file that is not the fixture: the exemption
         // and the offender detection are the ones the gate runs. Without this, a

@@ -272,11 +272,13 @@ internal object DatabaseOpeningScanner {
          *
          * The argument has to be the reference itself. A reference that sits in the
          * body of a lambda somebody is handed does not leave the file - the lambda
-         * is the argument, and the reference is a statement in it.
+         * is the argument, and the reference is a statement in it. Parentheses are
+         * no barrier: the argument is the reference however many of them stand
+         * around it.
          */
         private fun isArgumentOf(reference: KtCallableReferenceExpression): Boolean {
-            val parent =
-                (reference.parent as? KtParenthesizedExpression)?.parent ?: reference.parent
+            var parent: PsiElement? = reference.parent
+            while (parent is KtParenthesizedExpression) parent = parent.parent
             return parent is KtValueArgument
         }
 
