@@ -99,15 +99,16 @@ class Migration47To48Test {
                                 "FROM tags WHERE user_id = 'u1' AND deleted_at IS NULL",
                         ) { s ->
                             assertTrue(s.step(), "the survivor must be there")
-                            val row = listOf(
-                                s.getText(0),
-                                s.getText(1),
-                                s.getText(2),
-                                s.getText(3),
-                                s.getLong(4),
-                                s.getLong(5),
-                                s.getLong(6),
-                            )
+                            val row =
+                                listOf(
+                                    s.getText(0),
+                                    s.getText(1),
+                                    s.getText(2),
+                                    s.getText(3),
+                                    s.getLong(4),
+                                    s.getLong(5),
+                                    s.getLong(6),
+                                )
                             assertTrue(!s.step(), "exactly one row may survive")
                             row
                         }

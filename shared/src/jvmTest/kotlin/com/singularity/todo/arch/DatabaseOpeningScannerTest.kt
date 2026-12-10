@@ -1,0 +1,511 @@
+package com.singularity.todo.arch
+
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * The scanner sees what the rule forbids, and only that.
+ *
+ * The rule itself lives in [DatabaseTestFixtureHasOneOwnerTest]; this file pins what
+ * the scanner behind it resolves. A scanner that knew one spelling of a seam would be
+ * bypassed by the next one, and a scanner that reported a shape it cannot judge would
+ * forbid legitimate code — so every spelling has a control here, and so has every
+ * shape that opens nothing.
+ */
+@Tag("fast")
+class DatabaseOpeningScannerTest {
+    @Test
+    fun `the scanner sees an opening under every spelling of a function seam`() {
+        // The positive control for the scanner itself: a scanner that knew one
+        // spelling would be bypassed by the next one.
+        assertSeesAnOpening(
+            "the driver seam" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = createSqlDriver()
+                """.trimIndent(),
+            "the driver seam under an alias" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver as driver
+
+                fun open() = driver()
+                """.trimIndent(),
+            "the driver seam fully qualified" to
+                """
+                fun open() = com.singularity.todo.core.database.contract.createSqlDriver()
+                """.trimIndent(),
+            "the driver seam through a star import" to
+                """
+                import com.singularity.todo.core.database.contract.*
+
+                fun open() = createSqlDriver()
+                """.trimIndent(),
+            "the driver seam in the file's own package" to
+                """
+                package com.singularity.todo.core.database.contract
+
+                fun open() = createSqlDriver()
+                """.trimIndent(),
+            "the in-memory seam" to
+                """
+                import com.singularity.todo.core.database.buildInMemoryAppDatabase
+
+                fun open(driver: SQLiteDriver) = buildInMemoryAppDatabase(driver)
+                """.trimIndent(),
+            "the in-memory seam under an alias" to
+                """
+                import com.singularity.todo.core.database.buildInMemoryAppDatabase as inMemory
+
+                fun open(driver: SQLiteDriver) = inMemory(driver)
+                """.trimIndent(),
+            "the in-memory seam fully qualified" to
+                """
+                fun open(driver: SQLiteDriver) = com.singularity.todo.core.database.buildInMemoryAppDatabase(driver)
+                """.trimIndent(),
+            "the in-memory seam through a star import" to
+                """
+                import com.singularity.todo.core.database.*
+
+                fun open(driver: SQLiteDriver) = buildInMemoryAppDatabase(driver)
+                """.trimIndent(),
+            "the seam called above a local of the same name" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    createSqlDriver()
+                    val createSqlDriver = { FakeDriver() }
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening under every spelling of an object seam`() {
+        assertSeesAnOpening(
+            "the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) = AppDatabaseFactory.build(driver, path)
+                """.trimIndent(),
+            "the factory in its own package" to
+                """
+                package com.singularity.todo.core.database
+
+                fun open(driver: SQLiteDriver, path: String) = AppDatabaseFactory.build(driver, path)
+                """.trimIndent(),
+            "the factory under an alias" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                fun open(driver: SQLiteDriver, path: String) = Factory.build(driver, path)
+                """.trimIndent(),
+            "Room's builder" to
+                """
+                import androidx.room3.Room
+
+                fun open(context: Context) = Room.databaseBuilder<AppDatabase>(context, "tasks.db").build()
+                """.trimIndent(),
+            "Room's builder under an alias" to
+                """
+                import androidx.room3.Room as DatabaseRoom
+
+                fun open(context: Context) = DatabaseRoom.databaseBuilder<AppDatabase>(context, "tasks.db").build()
+                """.trimIndent(),
+            "Room's in-memory builder" to
+                """
+                import androidx.room3.Room
+
+                fun open(context: Context) = Room.inMemoryDatabaseBuilder<AppDatabase>(context).build()
+                """.trimIndent(),
+            "Room's builder fully qualified" to
+                """
+                fun open(context: Context) = androidx.room3.Room.databaseBuilder<AppDatabase>(context, "tasks.db").build()
+                """.trimIndent(),
+            "Room's in-memory builder fully qualified" to
+                """
+                fun open(context: Context) = androidx.room3.Room.inMemoryDatabaseBuilder<AppDatabase>(context).build()
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening through an imported member`() {
+        assertSeesAnOpening(
+            "the factory's member imported on its own" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                fun open(driver: SQLiteDriver, path: String) = openDatabase(driver, path)
+                """.trimIndent(),
+            "the factory's member imported on its own, under its own name" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build
+
+                fun open(driver: SQLiteDriver, path: String) = build(driver, path)
+                """.trimIndent(),
+            "the factory's members through a star import" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.*
+
+                fun open(driver: SQLiteDriver, path: String) = build(driver, path)
+                """.trimIndent(),
+            "the factory through a star import of its package" to
+                """
+                import com.singularity.todo.core.database.*
+
+                fun open(driver: SQLiteDriver, path: String) = AppDatabaseFactory.build(driver, path)
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening through a local in parentheses`() {
+        assertSeesAnOpening(
+            "the factory in a local in parentheses" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = (AppDatabaseFactory)
+                    return factory.build(driver, path)
+                }
+                """.trimIndent(),
+            "the factory in a local behind a local in parentheses" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(driver: SQLiteDriver, path: String) {
+                    val factory = (AppDatabaseFactory)
+                    val alias = (factory)
+                    return alias.build(driver, path)
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam beside a helper of the same name in a nested class`() {
+        assertSeesAnOpening(
+            "the seam beside a nested helper of the same name" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                class Helper {
+                    fun createSqlDriver(): FakeDriver = FakeDriver()
+                }
+
+                fun open() = createSqlDriver()
+                """.trimIndent(),
+            "the seam beside a helper of the same name in a nested class of a class" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                class Outer {
+                    class Helper {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                    }
+
+                    fun open() = createSqlDriver()
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam inside a nested class that cannot see the outer helper`() {
+        // A nested class does not capture the instance of the class it is nested
+        // in, so the helper of the outer class does not shadow the seam there.
+        assertSeesAnOpening(
+            "the seam inside a nested class of a class with a helper of the same name" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                class Outer {
+                    fun createSqlDriver(): FakeDriver = FakeDriver()
+
+                    class Nested {
+                        fun open() = createSqlDriver()
+                    }
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening through an extension receiver`() {
+        assertSeesAnOpening(
+            "the factory through an extension receiver" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun AppDatabaseFactory.openForTest(driver: SQLiteDriver, path: String) = this.build(driver, path)
+                """.trimIndent(),
+            "the factory through an implicit extension receiver" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun AppDatabaseFactory.openForTest(driver: SQLiteDriver, path: String) = build(driver, path)
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam after a helper declared inside a lambda`() {
+        // The helper shadows the seam inside the lambda it is declared in, and only
+        // there: the call outside the lambda is still the seam.
+        assertSeesAnOpening(
+            "the seam after a helper declared inside a lambda" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    run {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    }
+                    createSqlDriver()
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam beside a helper declared in another method`() {
+        // The helper is local to the method that declares it: the other method of
+        // the same class still calls the seam.
+        assertSeesAnOpening(
+            "the seam beside a helper declared in another method" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                class Helper {
+                    fun withHelper() {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    }
+
+                    fun open() = createSqlDriver()
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening in a reference that is handed away`() {
+        // Whether the receiver of `run(...)` calls the reference is not visible in
+        // this file, so a reference that leaves the file is an opening.
+        assertSeesAnOpening(
+            "a reference handed to a call" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = run(::createSqlDriver)
+                """.trimIndent(),
+            "a reference handed to a call in parentheses" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = run(((::createSqlDriver)))
+                """.trimIndent(),
+            "a reference that is the receiver of a call" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = (::createSqlDriver).invoke()
+                """.trimIndent(),
+            "a reference under a name somebody uses" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    return opener()
+                }
+                """.trimIndent(),
+            "a reference a function returns" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = ::createSqlDriver
+                """.trimIndent(),
+            "a reference a function returns in a block" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(): FakeDriver {
+                    return ::createSqlDriver
+                }
+                """.trimIndent(),
+            "a reference to a member of the extension receiver" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun AppDatabaseFactory.openLater() = this::build
+                """.trimIndent(),
+            "a reference to a member of an imported object" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open() = AppDatabaseFactory::build
+                """.trimIndent(),
+            "a reference to an imported member" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build
+
+                fun open() = ::build
+                """.trimIndent(),
+            "a reference to a member of a fully qualified object" to
+                """
+                fun open() = com.singularity.todo.core.database.AppDatabaseFactory::build
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees a reference to a member of Room`() {
+        // Room's builders are seams, so a reference to one of them opens just as a
+        // call of it does.
+        assertSeesAnOpening(
+            "a reference to a member of Room" to
+                """
+                import androidx.room3.Room
+
+                fun open(context: Context) = Room::databaseBuilder
+                """.trimIndent(),
+            "a reference to a member of Room under an alias" to
+                """
+                import androidx.room3.Room as DatabaseRoom
+
+                fun open(context: Context) = DatabaseRoom::inMemoryDatabaseBuilder
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam after a block that holds a helper of the same name`() {
+        // A declaration inside an ordinary block is scoped to that block: the call
+        // of the seam after the block reaches the seam, and the helper does not
+        // shadow it there.
+        assertSeesAnOpening(
+            "the seam after an if block that holds a helper" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(condition: Boolean) {
+                    if (condition) {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    }
+                    createSqlDriver()
+                }
+                """.trimIndent(),
+            "the seam after a when branch that holds a helper" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(value: Int) {
+                    when (value) {
+                        1 -> {
+                            fun createSqlDriver(): FakeDriver = FakeDriver()
+                            createSqlDriver()
+                        }
+
+                        else -> Unit
+                    }
+                    createSqlDriver()
+                }
+                """.trimIndent(),
+            "the seam after a try block that holds a helper" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    try {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    } catch (failure: Exception) {
+                        Unit
+                    }
+                    createSqlDriver()
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening under an alias somebody uses`() {
+        // A name under which the reference sits is an alias: the reference opens
+        // only when that alias opens in turn. The value of a block is handed to
+        // whoever calls the function or the lambda that holds it, so an alias that
+        // is that value opens in turn.
+        assertSeesAnOpening(
+            "a reference under an alias that somebody calls" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val alias = opener
+                    return alias()
+                }
+                """.trimIndent(),
+            "an alias used as the receiver of a call" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    opener.let { it() }
+                }
+                """.trimIndent(),
+            "a reference under an alias that somebody hands on" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val alias = opener
+                    return run(alias)
+                }
+                """.trimIndent(),
+            "a reference under an alias that is the value of a lambda" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    run {
+                        opener
+                    }
+                }
+                """.trimIndent(),
+            "a reference that a lambda hands back" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val escaped = run { opener }
+                    escaped()
+                }
+                """.trimIndent(),
+        )
+    }
+
+    /**
+     * Every spelling of the seam opens a database; a spelling the scanner misses
+     * is a way around the rule.
+     */
+    private fun assertSeesAnOpening(vararg spellings: Pair<String, String>) {
+        spellings.forEach { (what, source) ->
+            assertTrue(
+                DatabaseOpeningScanner.openingsIn(source).isNotEmpty(),
+                "$what opens a database and the scanner does not see it — the rule cannot fail there",
+            )
+        }
+    }
+}
