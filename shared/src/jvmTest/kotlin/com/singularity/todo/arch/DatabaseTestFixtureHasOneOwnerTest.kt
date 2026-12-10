@@ -718,7 +718,7 @@ private object FixtureRule {
         val heldAndCalled =
             reference.findAll(body).any { match ->
                 val local = match.groupValues[1]
-                callsName(Regex.escape(local), body) || usesTheLocal(local, body)
+                callsName(Regex.escape(local), body) || invokesInsideLambda(Regex.escape(local), body)
             }
         val invokedWhereItStands =
             callsMatching(body, Regex("""\b${Regex.escape(receiver)}\s*::\s*(?:$names)\b\s*(?:\.\s*invoke\s*)?\("""))
@@ -811,18 +811,47 @@ private object FixtureRule {
     }
 
     /**
-     * Whether the body uses the local at all.
+     * Whether the body invokes the local inside a lambda it hands it to.
      *
-     * A local that is mentioned once more than it is declared is handed to
-     * something: `opener.let { it(path) }` calls the reference, but the call
-     * sits behind a lambda the matcher cannot see. The file hands a database
-     * opener over, and the gate cannot tell what happens to it - so it reports
-     * the file for a human to look.
+     * `opener.let { it(path) }` calls the reference, but the call sits behind the
+     * parameter of the lambda. A reference that is only passed on —
+     * `inspect(opener)` — is handed over, not called, and opens nothing: the rule
+     * asks for an invocation, not for a second mention.
      */
-    private fun usesTheLocal(
-        name: String,
+    private fun invokesInsideLambda(
+        escaped: String,
         body: String,
-    ): Boolean = Regex("""\b${Regex.escape(name)}\b""").findAll(body).count() > 1
+    ): Boolean =
+        Regex("""\b$escaped\s*\.\s*(?:let|also|apply)\s*\{""")
+            .findAll(body)
+            .any { match ->
+                val block = blockOf(body, match.range.last)
+                val parameter = Regex("""\s*(\w+)\s*->""").find(block)?.groupValues?.get(1) ?: "it"
+                Regex("""\b${Regex.escape(parameter)}\s*(?:\(|\?*\.\s*invoke\s*\()""").containsMatchIn(block)
+            }
+
+    /** The text of the block that starts at the given brace. */
+    private fun blockOf(
+        body: String,
+        at: Int,
+    ): String {
+        var depth = 0
+        var index = at
+        while (index < body.length) {
+            when (body[index]) {
+                '{' -> {
+                    depth++
+                }
+
+                '}' -> {
+                    depth--
+                    if (depth == 0) return body.substring(at + 1, index)
+                }
+            }
+            index++
+        }
+        return body.substring(at + 1)
+    }
 
     /**
      * Whether the body calls what a reference to the given name points at.
@@ -839,7 +868,7 @@ private object FixtureRule {
         val heldAndCalled =
             reference.findAll(body).any { match ->
                 val local = match.groupValues[1]
-                callsName(Regex.escape(local), body) || usesTheLocal(local, body)
+                callsName(Regex.escape(local), body) || invokesInsideLambda(Regex.escape(local), body)
             }
         val invokedWhereItStands =
             callsMatching(body, Regex("""(?:\w+\s*)?::\s*$escaped\b\s*(?:\.\s*invoke\s*)?\("""))
@@ -954,7 +983,7 @@ private object FixtureRule {
             val invoked =
                 reference.findAll(text).any { match ->
                     val local = match.groupValues[1]
-                    callsName(Regex.escape(local), text) || usesTheLocal(local, text)
+                    callsName(Regex.escape(local), text) || invokesInsideLambda(Regex.escape(local), text)
                 }
             // A reference that is invoked where it stands is called all the same:
             // `AppDatabaseFactory::build.invoke(path)` opens the database.
@@ -1085,6 +1114,28 @@ private object SeamControls {
                 private fun buildInMemoryAppDatabase(): Unit = Unit
 
                 fun testSomething() = buildInMemoryAppDatabase()
+                """.trimIndent(),
+            "a reference to a builder of Room that is only handed over" to
+                """
+                import androidx.room3.Room
+
+                fun inspect(opener: Any) = Unit
+
+                fun test() {
+                    val opener = Room::databaseBuilder
+                    inspect(opener)
+                }
+                """.trimIndent(),
+            "a reference to a seam that is only handed over" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun inspect(opener: Any) = Unit
+
+                fun test() {
+                    val opener = ::createSqlDriver
+                    inspect(opener)
+                }
                 """.trimIndent(),
             "a helper of the same name as the builder of Room" to
                 """
