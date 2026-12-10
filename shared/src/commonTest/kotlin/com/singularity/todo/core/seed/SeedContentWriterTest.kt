@@ -16,6 +16,7 @@ import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.MapFileSystem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -428,8 +429,16 @@ class SeedContentWriterTest {
             assertEquals(1, tasks.getTagIds(taskId).first().size)
         }
 
+    /**
+     * A note is identified by its text and by the span it points at.
+     *
+     * The production model keeps two notes of the same text at two different
+     * anchors, and the seed's note is anchored at the file's first line — so
+     * the note the account wrote at another anchor does not stand in for the
+     * note the seed asks for, and the seed writes its own.
+     */
     @Test
-    fun `a note with the same text at another anchor is not written a second time`() =
+    fun `a note with the same text at another anchor does not stop the note the seed writes`() =
         runTest {
             val taskId = writer.writeTask(TaskSeed(title = "BackupTask", stamp = stamp)).id
             val id = content.writeTextAttachment(taskId, "notes.txt", "first line\nsecond line\n")
@@ -444,11 +453,50 @@ class SeedContentWriterTest {
 
             val notes = annotations.watchForAttachment(id).first()
             assertEquals(
-                1,
+                2,
                 notes.size,
-                "a note is identified by its file and its text, so the seed does not write a second one",
+                "a note is identified by its text and its anchor, so the note the seed writes is a note of its own",
             )
-            assertEquals(11, notes.single().range.start, "the note the account wrote is the note that is there")
+            val seedNote = notes.single { it.range.quote == "first line" }
+            assertEquals("a note about it", seedNote.note, "the note the seed wrote says what it was asked to say")
+            assertEquals(0, seedNote.range.start, "the note the seed wrote is anchored at the file's first line")
+            assertEquals(
+                11,
+                notes.single { it.range.quote == "second line" }.range.start,
+                "the note the account wrote is left alone",
+            )
+        }
+
+    /**
+     * The take-back of the note the seed made leaves the note the account
+     * wrote alone.
+     *
+     * The two notes say the same thing and point at different places, so the
+     * take-back finds the one the seed wrote by the anchor as well as by the
+     * text — a take-back that went by the text alone would take the account's
+     * note away with the seed's.
+     */
+    @Test
+    fun `a note the seed made is taken back, and the note the account wrote is left alone`() =
+        runTest {
+            val taskId = writer.writeTask(TaskSeed(title = "BackupTask", stamp = stamp)).id
+            val id = content.writeTextAttachment(taskId, "notes.txt", "first line\nsecond line\n")
+            // The note the account wrote: the same text, at another anchor.
+            annotations
+                .create(
+                    TextRange(attachmentId = id, start = 11, end = 21, quote = "second line"),
+                    "a note about it",
+                ).getOrThrow()
+            // The write of the seed's own note is cut short after the row was committed.
+            annotations.afterCreate = { throw CancellationException("the seed was cut short") }
+
+            assertFailsWith<CancellationException> {
+                content.writeAnnotation(id, quote = "first line", note = "a note about it")
+            }
+
+            val notes = annotations.watchForAttachment(id).first()
+            assertEquals(1, notes.size, "the note the seed made is taken back")
+            assertEquals(11, notes.single().range.start, "the note the account wrote is left alone")
         }
 
     @Test

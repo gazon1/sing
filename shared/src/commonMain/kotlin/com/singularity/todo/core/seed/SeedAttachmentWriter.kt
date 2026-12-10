@@ -6,6 +6,7 @@ import com.singularity.todo.core.attachments.AttachmentId
 import com.singularity.todo.core.attachments.AttachmentRepository
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.AttachmentType
+import com.singularity.todo.core.attachments.annotation.AttachmentAnnotation
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationId
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationRepository
 import com.singularity.todo.core.attachments.annotation.TextRange
@@ -225,12 +226,13 @@ internal class SeedAttachmentWriter(
      *
      * ## What makes a note the same note
      *
-     * For the seed, a note is identified by its attachment and its text. The
-     * production model allows two notes with the same text at two different
-     * anchors, and the seed does not make that case: its anchor is the file's
-     * first line, and the same seed run twice asks for the same note at the
-     * same place. Writing it once is what makes the second run of a fixture a
-     * fixture and not a second copy of one.
+     * A note is identified by what it says *and* where it points at: the same
+     * text at another anchor is another note, and the production model says
+     * so. The seed's anchor is the file's first line, so the note the seed
+     * writes and the note the account wrote are the same note only when both
+     * the text and the anchor agree — and the same seed run twice asks for
+     * the same note at the same place, so it is written once and not a second
+     * time.
      *
      * @return the note this call wrote, or null when the file already carried
      *   it - a note the account wrote is the account's, and it is not taken
@@ -243,7 +245,6 @@ internal class SeedAttachmentWriter(
         note: String,
     ): AttachmentAnnotationId? {
         require(quote.isNotEmpty()) { "an annotation needs a quote to point at" }
-        if (annotations.watchForAttachment(attachmentId).first().any { it.note == note }) return null
         val range =
             TextRange(
                 attachmentId = attachmentId,
@@ -251,6 +252,12 @@ internal class SeedAttachmentWriter(
                 end = quote.length,
                 quote = quote,
             )
+        // The note the file already carries is the note of the same text at
+        // the same anchor: the same text at another anchor is another note,
+        // and the seed's own note is then still missing.
+        if (annotations.watchForAttachment(attachmentId).first().any { isTheNoteTheSeedWrote(it, range, note) }) {
+            return null
+        }
         // The note is written under the same guard as the rest of the content:
         // a write that is cut short after the row was committed leaves a note
         // behind, and only the write that named the note knows which one it is.
@@ -303,15 +310,30 @@ internal class SeedAttachmentWriter(
                 annotations
                     .watchForAttachment(attachmentId)
                     .first()
-                    .firstOrNull {
-                        it.note == note &&
-                            it.range.start == range.start &&
-                            it.range.end == range.end &&
-                            it.range.quote == range.quote
-                    } ?: return@withContext
+                    .firstOrNull { isTheNoteTheSeedWrote(it, range, note) } ?: return@withContext
             annotations.delete(written.id).onFailure { failure -> error?.addSuppressed(failure) }
         }
     }
+
+    /**
+     * Whether the note is the one this call writes.
+     *
+     * A note is identified by its text and by the span of the file it points
+     * at: the same text at another anchor is another note, and the production
+     * model keeps both. So the seed's note and the note the account wrote are
+     * the same note only when both the text and the anchor agree — which is
+     * the one rule the check for an existing note and the take-back of a note
+     * this call wrote both go by.
+     */
+    private fun isTheNoteTheSeedWrote(
+        candidate: AttachmentAnnotation,
+        range: TextRange,
+        note: String,
+    ): Boolean =
+        candidate.note == note &&
+            candidate.range.start == range.start &&
+            candidate.range.end == range.end &&
+            candidate.range.quote == range.quote
 
     /**
      * Puts the row of the attachment back the way the account had it.
