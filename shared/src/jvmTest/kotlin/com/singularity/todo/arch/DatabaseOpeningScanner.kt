@@ -584,8 +584,8 @@ internal object DatabaseOpeningScanner {
          * The **declaration** comes first: a local of that name shadows the import
          * of the same name, so an initializer that names the local names the local -
          * and the local is what the property holds. A name that no declaration
-         * shadows is the import it is bound to, or the name of the file's own
-         * package.
+         * shadows is the import it is bound to, the name of the file's own package,
+         * or a name a **star import** brings in.
          */
         private fun ownerOfName(
             reference: KtNameReferenceExpression,
@@ -602,6 +602,11 @@ internal object DatabaseOpeningScanner {
             }
             return bindings[name]?.takeIf { bound -> memberSeams.any { ownerOf(it) == bound } }
                 ?: "$packageName.$name".takeIf { own -> memberSeams.any { ownerOf(it) == own } }
+                ?: starImports
+                    .asSequence()
+                    .mapNotNull { star ->
+                        "$star.$name".takeIf { own -> memberSeams.any { ownerOf(it) == own } }
+                    }.firstOrNull()
         }
 
         /**
