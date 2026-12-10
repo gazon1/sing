@@ -3,12 +3,17 @@ package com.singularity.todo.arch
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtValueArgument
 
 /**
  * The database openings of a Kotlin source file.
@@ -37,21 +42,28 @@ import org.jetbrains.kotlin.psi.KtProperty
  * A local that holds an opening object is followed too: a val that holds
  * AppDatabaseFactory and then a call of build on it is an opening.
  *
+ * A **receiver** opens as well. A call on an extension receiver of the opening type
+ * - `this.build(...)` inside `fun AppDatabaseFactory.openForTest(...)` - is a call of
+ * the seam, and so is the call that uses that receiver implicitly, without naming
+ * it: `build(...)` in the same function.
+ *
+ * A **reference** that is handed away opens as well. The scanner cannot see whether
+ * the receiver of `run(::createSqlDriver)` calls it, so a reference that leaves the
+ * file - as an argument, or under a name somebody uses - is an opening. A reference
+ * nobody uses is not.
+ *
  * ## What shadows a seam
  *
  * A declaration of the same name shadows the seam **where it stands**, not
  * everywhere in the file. A function declared at the top level of the file
  * shadows the import for the whole file; a member of a class shadows it inside
- * that class; a local function shadows it inside the function it is declared in.
- * A helper of the same name in a nested class does not shadow the seam in an
- * unrelated scope, and the seam there is still an opening.
+ * that class; a local function shadows it inside the function it is declared in -
+ * and inside that function only, not outside a lambda it is declared in.
  *
  * ## What it does not count
  *
- * A reference that nobody calls. A callable reference to the seam, handed to
- * another function, or an import that is never used, opens nothing *here* - whether
- * the receiver of the reference calls it is not visible in this file. The rule
- * says so rather than guessing.
+ * An import that is never used, and a reference that is bound to a name nobody
+ * uses. Neither opens anything *here* - and the rule says so rather than guessing.
  */
 internal object DatabaseOpeningScanner {
     /** The top-level functions that open a database wherever they are called. */
@@ -81,14 +93,27 @@ internal object DatabaseOpeningScanner {
     ): List<String> {
         val file = KotlinPsi.file(fileName, source)
         val facts = Facts(file)
-        return PsiTreeUtil
-            .collectElementsOfType(file, KtCallExpression::class.java)
-            .mapNotNull { facts.openingIn(it) }
-            .distinct()
+        val calls =
+            PsiTreeUtil
+                .collectElementsOfType(file, KtCallExpression::class.java)
+                .mapNotNull { facts.openingIn(it) }
+        return (calls + facts.escapedReferences()).distinct()
+    }
+
+    /** The receiver a call hangs on. */
+    private sealed interface Receiver {
+        /** The call names no receiver. */
+        data object None : Receiver
+
+        /** The call hangs on `this` - the extension receiver, or the class it stands in. */
+        data object This : Receiver
+
+        /** The call hangs on a name. */
+        data class Named(val name: String) : Receiver
     }
 
     /** What this one file binds its names to. */
-    private class Facts(file: KtFile) {
+    private class Facts(private val file: KtFile) {
         /** The package of the file - a name it does not import is a name of it. */
         private val packageName = file.packageFqName.asString()
 
@@ -98,10 +123,10 @@ internal object DatabaseOpeningScanner {
         /** What a star import brings in: a package, or the members of an object. */
         private val starImports = mutableListOf<String>()
 
-        /** The functions this file declares, each with the scope it stands in. */
+        /** The functions this file declares, each with the scopes it stands in. */
         private val declaredFunctions = declaredFunctions(file)
 
-        /** The properties this file declares, each with the scope it stands in. */
+        /** The properties this file declares, each with the scopes it stands in. */
         private val declaredProperties = declaredProperties(file)
 
         init {
@@ -119,13 +144,75 @@ internal object DatabaseOpeningScanner {
         /** The opening this call makes, or null when it opens nothing. */
         fun openingIn(call: KtCallExpression): String? {
             val callee = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
-            val receiver = receiverNameOf(call)
-            return if (receiver == null) {
-                unqualifiedOpening(call, callee)
-            } else {
-                qualifiedOpening(call, receiver, callee)
+            return when (val receiver = receiverOf(call)) {
+                Receiver.None -> unqualifiedOpening(call, callee) ?: implicitReceiverOpening(call, callee)
+                Receiver.This -> thisOwner(call)?.let { owner -> memberOpening(owner, callee) }
+                is Receiver.Named -> qualifiedOpening(call, receiver.name, callee)
             }
         }
+
+        /** The seams a reference hands away to somebody else. */
+        fun escapedReferences(): List<String> =
+            PsiTreeUtil
+                .collectElementsOfType(file, KtCallableReferenceExpression::class.java)
+                .mapNotNull { reference ->
+                    val seam = seamOf(reference) ?: return@mapNotNull null
+                    if (escapes(reference)) seam else null
+                }
+
+        /** The seam a reference names, or null when it names none. */
+        private fun seamOf(reference: KtCallableReferenceExpression): String? {
+            val member = reference.callableReference.getReferencedName()
+            val receiver = reference.receiverExpression ?: return seamOfName(reference, member)
+            return seamOfMember(reference, receiver, member)
+        }
+
+        /** The seam a name in a reference names, or null when it names none. */
+        private fun seamOfName(
+            reference: KtCallableReferenceExpression,
+            name: String,
+        ): String? {
+            if (isShadowed(reference, name)) return null
+            val bound = bindings[name]
+            if (bound != null) return if (bound in functionSeams || bound in memberSeams) bound else null
+            val own = "$packageName.$name"
+            if (own in functionSeams) return own
+            return starImports
+                .asSequence()
+                .mapNotNull { star ->
+                    functionSeams.firstOrNull { ownerOf(it) == star && memberOf(it) == name }
+                        ?: memberSeams.firstOrNull { ownerOf(it) == star && memberOf(it) == name }
+                }.firstOrNull()
+        }
+
+        /** The seam a qualified reference names, or null when it names none. */
+        private fun seamOfMember(
+            reference: KtCallableReferenceExpression,
+            receiver: KtExpression,
+            member: String,
+        ): String? {
+            val owner = ownerOf(receiver.text.trim(), reference) ?: return null
+            return memberOpening(owner, member)
+        }
+
+        /**
+         * Whether a reference leaves the file: as an argument, as the receiver of a
+         * call, or under a name somebody uses.
+         */
+        private fun escapes(reference: KtCallableReferenceExpression): Boolean {
+            val parent = reference.parent
+            if (parent is KtValueArgument) return true
+            if (parent is KtDotQualifiedExpression && parent.receiverExpression === reference) return true
+            val name = (parent as? KtProperty)?.name
+            return name != null && usedNames().contains(name)
+        }
+
+        /** Every name the file uses. */
+        private fun usedNames(): Set<String> =
+            PsiTreeUtil
+                .collectElementsOfType(file, KtNameReferenceExpression::class.java)
+                .mapNotNull { it.getReferencedName() }
+                .toSet()
 
         /** A call of a name on its own: the seam it opens, if it opens one. */
         private fun unqualifiedOpening(
@@ -145,6 +232,19 @@ internal object DatabaseOpeningScanner {
                 }.firstOrNull()
         }
 
+        /**
+         * A call that names no receiver, inside a function whose **extension receiver**
+         * is an opening object: the receiver is used implicitly, and the call opens.
+         */
+        private fun implicitReceiverOpening(
+            call: KtCallExpression,
+            callee: String,
+        ): String? {
+            if (isShadowed(call, callee)) return null
+            val owner = extensionOwnerAt(call) ?: return null
+            return memberOpening(owner, callee)
+        }
+
         /** A call through a receiver: the seam it opens, if it opens one. */
         private fun qualifiedOpening(
             call: KtCallExpression,
@@ -157,35 +257,40 @@ internal object DatabaseOpeningScanner {
                 return if (full in functionSeams || full in memberSeams) full else null
             }
             val owner = ownerOf(receiver, call) ?: return null
-            return memberSeams.firstOrNull { ownerOf(it) == owner && memberOf(it) == callee }
+            return memberOpening(owner, callee)
         }
+
+        /** The member of an opening object a call names, if it is one. */
+        private fun memberOpening(
+            owner: String,
+            callee: String,
+        ): String? = memberSeams.firstOrNull { ownerOf(it) == owner && memberOf(it) == callee }
 
         /** The object a receiver stands for, or null when it stands for nothing known. */
         private fun ownerOf(
             receiver: String,
-            call: KtCallExpression,
+            element: PsiElement,
         ): String? {
-            bindings[receiver]?.let { bound ->
-                if (memberSeams.any { ownerOf(it) == bound }) return bound
-            }
-            val own = "$packageName.$receiver"
-            if (memberSeams.any { ownerOf(it) == own }) return own
-            starImports.forEach { star ->
-                val candidate = "$star.$receiver"
-                if (memberSeams.any { ownerOf(it) == candidate }) return candidate
-            }
-            return holderOf(receiver, call)
+            val candidates =
+                listOfNotNull(
+                    receiver.takeIf { '.' in it },
+                    bindings[receiver],
+                    "$packageName.$receiver",
+                ) + starImports.map { "$it.$receiver" }
+            val owner = candidates.firstOrNull { candidate -> memberSeams.any { ownerOf(it) == candidate } }
+            return owner ?: holderOf(receiver, element)
         }
 
         /** The object a local holds, or null when it holds none this rule knows. */
         private fun holderOf(
             name: String,
-            call: KtCallExpression,
+            element: PsiElement,
         ): String? {
-            val scopes = scopesAt(call)
-            declaredProperties.forEach { (property, home, host) ->
+            val scopes = scopesAt(element)
+            declaredProperties.forEach { declaration ->
+                val property = declaration.declaration
                 if (property.name != name) return@forEach
-                if (!isVisible(home, host, scopes)) return@forEach
+                if (!isVisible(declaration, scopes)) return@forEach
                 ownerHeldBy(property)?.let { return it }
             }
             return null
@@ -213,12 +318,12 @@ internal object DatabaseOpeningScanner {
 
         /** Whether a declaration of the same name shadows the seam where the call stands. */
         private fun isShadowed(
-            call: KtCallExpression,
+            element: PsiElement,
             name: String,
         ): Boolean {
-            val scopes = scopesAt(call)
-            return declaredFunctions.any { (declared, home, host) ->
-                declared.name == name && isVisible(home, host, scopes)
+            val scopes = scopesAt(element)
+            return declaredFunctions.any { declaration ->
+                declaration.declaration.name == name && isVisible(declaration, scopes)
             }
         }
 
@@ -226,78 +331,130 @@ internal object DatabaseOpeningScanner {
          * Whether a declaration is visible where the call stands.
          *
          * A declaration at the top level of the file is visible everywhere in it; a
-         * declaration inside a class or inside a function is visible only where that
-         * class or function encloses the call.
+         * declaration inside a class is visible inside that class; a declaration inside
+         * a function is visible inside that function - and inside the lambdas of it,
+         * but not outside them.
          */
         private fun isVisible(
-            home: KtClassOrObject?,
-            host: KtNamedFunction?,
-            scopes: List<Any>,
+            declaration: Declaration<*>,
+            scopes: Scopes,
         ): Boolean =
             when {
-                home == null && host == null -> true
-                home != null -> scopes.any { it === home }
-                else -> scopes.any { it === host }
+                declaration.blocks.isNotEmpty() -> scopes.blocks.endsWith(declaration.blocks)
+                declaration.classes.isNotEmpty() -> scopes.classes.any { it === declaration.classes.first() }
+                else -> true
             }
 
-        /** The classes and the functions that enclose the call, innermost first. */
-        private fun scopesAt(call: KtCallExpression): List<Any> {
-            val scopes = mutableListOf<Any>()
-            var parent = call.parent
+        /** The classes and the blocks that enclose the element, innermost first. */
+        private fun scopesAt(element: PsiElement): Scopes {
+            val classes = mutableListOf<KtClassOrObject>()
+            val blocks = mutableListOf<PsiElement>()
+            var parent = element.parent
             while (parent != null && parent !is KtFile) {
-                if (parent is KtClassOrObject || parent is KtNamedFunction) scopes += parent
+                when (parent) {
+                    is KtClassOrObject -> classes += parent
+                    is KtNamedFunction, is KtLambdaExpression -> blocks += parent
+                }
                 parent = parent.parent
             }
-            return scopes
+            return Scopes(classes, blocks)
         }
 
-        /** The name the receiver a call hangs on has, or null when it hangs on none. */
-        private fun receiverNameOf(call: KtCallExpression): String? {
-            val qualified = call.parent as? KtDotQualifiedExpression ?: return null
-            if (qualified.selectorExpression !== call) return null
+        /** The receiver a call hangs on. */
+        private fun receiverOf(call: KtCallExpression): Receiver {
+            val qualified = call.parent as? KtDotQualifiedExpression ?: return Receiver.None
+            if (qualified.selectorExpression !== call) return Receiver.None
             return when (val receiver = qualified.receiverExpression) {
-                is KtNameReferenceExpression -> receiver.getReferencedName()
-                is KtDotQualifiedExpression -> receiver.text.trim()
-                else -> null
+                is KtNameReferenceExpression -> Receiver.Named(receiver.getReferencedName())
+                is KtDotQualifiedExpression -> Receiver.Named(receiver.text.trim())
+                is KtThisExpression -> Receiver.This
+                else -> Receiver.None
             }
+        }
+
+        /**
+         * The opening object an extension receiver names, or null when it names none.
+         *
+         * The receiver of the function the call stands in is the `this` of that
+         * function - and the implicit receiver of the calls inside it.
+         */
+        private fun extensionOwnerAt(call: PsiElement): String? {
+            var parent = call.parent
+            while (parent != null && parent !is KtFile) {
+                if (parent is KtNamedFunction) {
+                    val receiver = parent.receiverTypeReference
+                    if (receiver != null) return ownerOfType(receiver.text)
+                }
+                parent = parent.parent
+            }
+            return null
+        }
+
+        /** The opening object a `this` stands for, or null when it stands for none. */
+        private fun thisOwner(call: PsiElement): String? {
+            extensionOwnerAt(call)?.let { return it }
+            var parent = call.parent
+            while (parent != null && parent !is KtFile) {
+                if (parent is KtClassOrObject) {
+                    val name = parent.name ?: return null
+                    val own = "$packageName.$name"
+                    return if (memberSeams.any { ownerOf(it) == own }) own else null
+                }
+                parent = parent.parent
+            }
+            return null
+        }
+
+        /** The opening object a type names, or null when it names none. */
+        private fun ownerOfType(type: String): String? {
+            val named = type.substringBefore('?').trim()
+            val name = named.substringAfterLast('.')
+            val candidates =
+                listOfNotNull(
+                    named.takeIf { '.' in it },
+                    bindings[name],
+                    "$packageName.$name",
+                ) + starImports.map { "$it.$name" }
+            return candidates.firstOrNull { candidate -> memberSeams.any { ownerOf(it) == candidate } }
         }
     }
 
-    /** A declaration, the class it stands in, and the function it stands in. */
-    private typealias Declaration<T> = Triple<T, KtClassOrObject?, KtNamedFunction?>
+    /** The classes and the blocks that enclose a declaration, innermost first. */
+    private class Declaration<T>(val declaration: T, val classes: List<KtClassOrObject>, val blocks: List<PsiElement>)
 
-    /** The functions of the file, each with the class and the function it stands in. */
+    /** The classes and the blocks that enclose a call, innermost first. */
+    private class Scopes(val classes: List<KtClassOrObject>, val blocks: List<PsiElement>)
+
+    /** The functions of the file, each with the scopes it stands in. */
     private fun declaredFunctions(file: KtFile): List<Declaration<KtNamedFunction>> =
         PsiTreeUtil
             .collectElementsOfType(file, KtNamedFunction::class.java)
-            .map { function -> Triple(function, classAround(function), functionAround(function)) }
+            .map { function -> declarationOf(function) }
 
-    /** The properties of the file, each with the class and the function it stands in. */
+    /** The properties of the file, each with the scopes it stands in. */
     private fun declaredProperties(file: KtFile): List<Declaration<KtProperty>> =
         PsiTreeUtil
             .collectElementsOfType(file, KtProperty::class.java)
-            .map { property -> Triple(property, classAround(property), functionAround(property)) }
+            .map { property -> declarationOf(property) }
 
-    /** The class a declaration stands in, or null when it stands in none. */
-    private fun classAround(declaration: PsiElement): KtClassOrObject? {
-        var parent = declaration.parent
-        while (parent != null) {
-            if (parent is KtClassOrObject) return parent
+    /** The scopes a declaration stands in. */
+    private fun <T : PsiElement> declarationOf(element: T): Declaration<T> {
+        val classes = mutableListOf<KtClassOrObject>()
+        val blocks = mutableListOf<PsiElement>()
+        var parent = element.parent
+        while (parent != null && parent !is KtFile) {
+            when (parent) {
+                is KtClassOrObject -> classes += parent
+                is KtNamedFunction, is KtLambdaExpression -> blocks += parent
+            }
             parent = parent.parent
         }
-        return null
+        return Declaration(element, classes, blocks)
     }
 
-    /** The function a declaration stands in, or null when it stands in none. */
-    private fun functionAround(declaration: PsiElement): KtNamedFunction? {
-        var parent = declaration.parent
-        while (parent != null) {
-            if (parent is KtNamedFunction) return parent
-            if (parent is KtClassOrObject) return null
-            parent = parent.parent
-        }
-        return null
-    }
+    /** Whether the list ends with exactly these scopes. */
+    private fun List<PsiElement>.endsWith(scopes: List<PsiElement>): Boolean =
+        size >= scopes.size && scopes.indices.all { index -> this[size - scopes.size + index] === scopes[index] }
 
     /** The object a member of it belongs to: everything before the member's name. */
     private fun ownerOf(qualified: String): String = qualified.substringBeforeLast('.')

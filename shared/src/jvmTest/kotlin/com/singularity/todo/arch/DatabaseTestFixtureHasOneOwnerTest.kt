@@ -36,9 +36,17 @@ import kotlin.test.assertTrue
  * through its own package, so a helper of the same name is not mistaken for the seam;
  * an object imported under another name is still that object, a member of an opening
  * object imported on its own is still that member, and a local that holds the object
- * is still the object. A declaration of the same name shadows the seam only where it
- * stands — in the class it is a member of, in the function it is a local of — so a
- * helper in a nested class does not hide the seam in an unrelated scope.
+ * is still the object. A receiver opens too: a call on an extension receiver of the
+ * opening type opens, and so does the call that uses that receiver implicitly.
+ * A declaration of the same name shadows the seam only where it stands — in the class
+ * it is a member of, in the function it is a local of — so a helper in a nested class
+ * does not hide the seam in an unrelated scope, and a helper declared inside a lambda
+ * does not hide it outside that lambda.
+ *
+ * A **reference** that is handed away counts as an opening: the scanner cannot see
+ * whether the receiver of `run(::createSqlDriver)` calls it, so a reference that
+ * leaves the file — as an argument, or under a name somebody uses — opens. A
+ * reference nobody uses opens nothing.
  *
  * A check that cannot fail reports success having checked nothing, so the fixture
  * itself does everything the rule forbids, and the controls below pin what the
@@ -46,11 +54,9 @@ import kotlin.test.assertTrue
  *
  * ## What the rule cannot see
  *
- * A reference that nobody calls: `::createSqlDriver` handed to another function, or
- * an import that is never used, opens nothing *here* — whether the receiver of the
- * reference calls it is not visible in this file. The rule does not guess, and it
- * does not forbid the code: a gate that reports a file for a shape it cannot judge is
- * a gate nobody keeps.
+ * An import that is never used, and a reference bound to a name nobody uses, open
+ * nothing *here*. The rule does not forbid those shapes: a gate that reports a file
+ * for a shape it cannot judge is a gate nobody keeps.
  *
  * The rule says nothing either about a temporary directory that holds no database,
  * or about a database opened through a seam this scanner does not know. The fixture
@@ -106,12 +112,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
     @Test
     fun `no test file opens a database outside the fixture`() {
-        val offenders =
-            exemptableSources()
-                .map { source ->
-                    source to DatabaseOpeningScanner.openingsIn(source.source, source.file.name)
-                }.filter { (_, openings) -> openings.isNotEmpty() }
-                .map { (source, openings) -> "${source.file.name} opens $openings" }
+        val offenders = offendersIn(testSources)
 
         assertTrue(
             offenders.isEmpty(),
@@ -119,6 +120,29 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 "DatabaseTestFixture — the fixture decides whether the database is in " +
                 "memory or on disk, owns the temporary directory and closes what it " +
                 "opened: $offenders",
+        )
+    }
+
+    @Test
+    fun `the rule reports a file that opens a database outside the fixture`() {
+        // The rule's own pipeline, on a file that is not the fixture: the exemption
+        // and the offender detection are the ones the gate runs. Without this, a
+        // pipeline that looked at nothing would pass the rule above.
+        val offender =
+            TestFile(
+                file = File("OtherDatabaseTest.kt"),
+                location = "$jvmTestSet/core/database/OtherDatabaseTest.kt",
+                source =
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() = createSqlDriver()
+                    """.trimIndent(),
+            )
+
+        assertTrue(
+            offendersIn(listOf(offender)).isNotEmpty(),
+            "the rule does not report a file that opens a database itself — the gate cannot fail",
         )
     }
 
@@ -169,6 +193,22 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
                 fun open(driver: SQLiteDriver) = buildInMemoryAppDatabase(driver)
                 """.trimIndent(),
+            "the in-memory seam under an alias" to
+                """
+                import com.singularity.todo.core.database.buildInMemoryAppDatabase as inMemory
+
+                fun open(driver: SQLiteDriver) = inMemory(driver)
+                """.trimIndent(),
+            "the in-memory seam fully qualified" to
+                """
+                fun open(driver: SQLiteDriver) = com.singularity.todo.core.database.buildInMemoryAppDatabase(driver)
+                """.trimIndent(),
+            "the in-memory seam through a star import" to
+                """
+                import com.singularity.todo.core.database.*
+
+                fun open(driver: SQLiteDriver) = buildInMemoryAppDatabase(driver)
+                """.trimIndent(),
         )
     }
 
@@ -214,6 +254,10 @@ class DatabaseTestFixtureHasOneOwnerTest {
             "Room's builder fully qualified" to
                 """
                 fun open(context: Context) = androidx.room3.Room.databaseBuilder<AppDatabase>(context, "tasks.db").build()
+                """.trimIndent(),
+            "Room's in-memory builder fully qualified" to
+                """
+                fun open(context: Context) = androidx.room3.Room.inMemoryDatabaseBuilder<AppDatabase>(context).build()
                 """.trimIndent(),
         )
     }
@@ -269,6 +313,88 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 }
 
                 fun open() = createSqlDriver()
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening through an extension receiver`() {
+        assertSeesAnOpening(
+            "the factory through an extension receiver" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun AppDatabaseFactory.openForTest(driver: SQLiteDriver, path: String) = this.build(driver, path)
+                """.trimIndent(),
+            "the factory through an implicit extension receiver" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun AppDatabaseFactory.openForTest(driver: SQLiteDriver, path: String) = build(driver, path)
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam after a helper declared inside a lambda`() {
+        // The helper shadows the seam inside the lambda it is declared in, and only
+        // there: the call outside the lambda is still the seam.
+        assertSeesAnOpening(
+            "the seam after a helper declared inside a lambda" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    run {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    }
+                    createSqlDriver()
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees the seam beside a helper declared in another method`() {
+        // The helper is local to the method that declares it: the other method of
+        // the same class still calls the seam.
+        assertSeesAnOpening(
+            "the seam beside a helper declared in another method" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                class Helper {
+                    fun withHelper() {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+                        createSqlDriver()
+                    }
+
+                    fun open() = createSqlDriver()
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening in a reference that is handed away`() {
+        // Whether the receiver of `run(...)` calls the reference is not visible in
+        // this file, so a reference that leaves the file is an opening.
+        assertSeesAnOpening(
+            "a reference handed to a call" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() = run(::createSqlDriver)
+                """.trimIndent(),
+            "a reference under a name somebody uses" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    return opener()
+                }
                 """.trimIndent(),
         )
     }
@@ -346,6 +472,17 @@ class DatabaseTestFixtureHasOneOwnerTest {
                         return Unit
                     }
                     """.trimIndent(),
+                "a helper declared inside a lambda, called inside it" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        run {
+                            fun createSqlDriver(): FakeDriver = FakeDriver()
+                            createSqlDriver()
+                        }
+                    }
+                    """.trimIndent(),
             )
 
         notOpenings.forEach { (what, source) ->
@@ -388,7 +525,13 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 }
         }
 
-    private fun exemptableSources(): List<TestFile> = testSources.filterNot { it.isTheOwner() || it.isTheGuard() }
+    /** The files that open a database themselves, and are neither the owner nor the guard. */
+    private fun offendersIn(sources: List<TestFile>): List<String> =
+        sources
+            .filterNot { it.isTheOwner() || it.isTheGuard() }
+            .map { source -> source to DatabaseOpeningScanner.openingsIn(source.source, source.file.name) }
+            .filter { (_, openings) -> openings.isNotEmpty() }
+            .map { (source, openings) -> "${source.file.name} opens $openings" }
 
     /** The one file that owns the test database. */
     private fun TestFile.isTheOwner(): Boolean = isExempt(location, ownerPath)
