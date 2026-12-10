@@ -2,6 +2,7 @@ package com.singularity.todo.arch
 
 import org.junit.jupiter.api.Tag
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -287,6 +288,40 @@ class DatabaseTestFixtureHasOneOwnerTest {
         )
     }
 
+    @Test
+    fun `the scan reads both source sets and finds a planted offender`() {
+        // The scan is the other half of the rule. A root that points nowhere leaves
+        // the gate green over an empty tree, and a scan that stops reading files
+        // leaves it green over the whole tree — so the scan itself needs a control.
+        val bySet = testSources.map { it.location.substringBefore('/') }.toSet()
+
+        assertTrue(bySet.contains(jvmTestSet), "the scan read no $jvmTestSet file — its root moved")
+        assertTrue(bySet.contains(commonTestSet), "the scan read no $commonTestSet file — its root moved")
+
+        val planted = Files.createTempDirectory("arch-gate-scan").toFile()
+        try {
+            val offender = File(planted, "com/singularity/todo/arch/Offender.kt")
+            offender.parentFile.mkdirs()
+            offender.writeText(
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(path: String) = AppDatabaseFactory.build(path)
+                """.trimIndent(),
+            )
+
+            val scanned = scanSourceSets(listOf(jvmTestSet to planted))
+
+            assertTrue(scanned.isNotEmpty(), "the scan walked a root with a file in it and found nothing")
+            assertTrue(
+                scanned.any { opensADatabase(it.source) },
+                "the scan found the planted file but does not read it as an opening",
+            )
+        } finally {
+            planted.deleteRecursively()
+        }
+    }
+
     /** The claim every positive control makes: this spelling opens a database. */
     private fun assertOpens(
         what: String,
@@ -318,17 +353,29 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
     /** Every Kotlin file of this module's JVM test run: `jvmTest` and `commonTest`. */
     private val testSources: List<TestFile> by lazy {
-        listOf(jvmTestSet to SourceScan.jvmTestSourcesRoot(), commonTestSet to SourceScan.commonTestSourcesRoot())
-            .flatMap { (sourceSet, root) ->
-                root
-                    .walkTopDown()
-                    .filter { it.isFile && it.name.endsWith(".kt") }
-                    .toList()
-                    .map { file ->
-                        TestFile(file, "$sourceSet/${file.pathInPackage()}", KotlinText.stripComments(file.readText()))
-                    }
-            }
+        scanSourceSets(
+            listOf(jvmTestSet to SourceScan.jvmTestSourcesRoot(), commonTestSet to SourceScan.commonTestSourcesRoot()),
+        )
     }
+
+    /**
+     * Every Kotlin file under the given roots, one entry per file.
+     *
+     * The roots come in pairs: the source set the file belongs to, and the directory
+     * that holds it. The source set is part of the location, because the exemption
+     * is pinned to it — a copy of the fixture under `commonTest` is a second owner,
+     * not the one.
+     */
+    private fun scanSourceSets(roots: List<Pair<String, File>>): List<TestFile> =
+        roots.flatMap { (sourceSet, root) ->
+            root
+                .walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".kt") }
+                .toList()
+                .map { file ->
+                    TestFile(file, "$sourceSet/${file.pathInPackage()}", KotlinText.stripComments(file.readText()))
+                }
+        }
 
     private fun exemptableSources(): List<TestFile> = testSources.filterNot { it.isTheOwner() || it.isTheGuard() }
 
