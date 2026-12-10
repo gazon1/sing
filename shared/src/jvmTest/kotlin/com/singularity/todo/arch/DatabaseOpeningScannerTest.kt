@@ -133,7 +133,7 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
-    fun `the scanner sees an opening through an imported member and through a holder`() {
+    fun `the scanner sees an opening through an imported member`() {
         assertSeesAnOpening(
             "the factory's member imported on its own" to
                 """
@@ -159,6 +159,12 @@ class DatabaseOpeningScannerTest {
 
                 fun open(driver: SQLiteDriver, path: String) = AppDatabaseFactory.build(driver, path)
                 """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `the scanner sees an opening through a holder`() {
+        assertSeesAnOpening(
             "the factory as a parameter" to
                 """
                 import com.singularity.todo.core.database.AppDatabaseFactory

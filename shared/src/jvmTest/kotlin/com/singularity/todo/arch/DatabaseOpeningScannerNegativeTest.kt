@@ -247,6 +247,17 @@ class DatabaseOpeningScannerNegativeTest {
                         AppDatabaseFactory::build
                     }
                     """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
+    @Test
+    fun `the scanner reports nothing that an alias of a shadowing local opens`() {
+        // The alias of a local that shadows an import is a local too: it holds the
+        // local, not the imported object, so it opens nothing.
+        val notOpenings =
+            listOf(
                 "an alias of a local that shadows an aliased import" to
                     """
                     import com.singularity.todo.core.database.AppDatabaseFactory as Factory
@@ -277,6 +288,17 @@ class DatabaseOpeningScannerNegativeTest {
                         }
                     }
                     """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
+    @Test
+    fun `the scanner reports nothing that a parameter shadows an import`() {
+        // A parameter shadows an import in the body of the function it belongs to,
+        // like a local does.
+        val notOpenings =
+            listOf(
                 "a parameter that shadows an aliased object import" to
                     """
                     import com.singularity.todo.core.database.AppDatabaseFactory as Factory
@@ -323,6 +345,17 @@ class DatabaseOpeningScannerNegativeTest {
                         createSqlDriver()
                     }
                     """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
+    @Test
+    fun `the scanner reports nothing that a local in parentheses opens`() {
+        // Parentheses are no barrier to a receiver: the receiver is the local, and
+        // the local holds a fake.
+        val notOpenings =
+            listOf(
                 "a local in parentheses that holds a fake" to
                     """
                     import com.singularity.todo.core.database.AppDatabaseFactory
