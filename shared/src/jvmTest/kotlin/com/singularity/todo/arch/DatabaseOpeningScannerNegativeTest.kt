@@ -189,6 +189,70 @@ class DatabaseOpeningScannerNegativeTest {
     }
 
     @Test
+    fun `the scanner reports nothing that a local shadows the import of an object`() {
+        // A local of the name of an import shadows that import where it stands: the
+        // receiver of the call is the local, so the call is a call on the local - and
+        // it opens nothing unless the local holds the opening object.
+        val notOpenings =
+            listOf(
+                "a local that shadows an aliased object import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        val Factory = Fake()
+                        Factory.build()
+                    }
+                    """.trimIndent(),
+                "a local that shadows an ordinary object import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        val AppDatabaseFactory = Fake()
+                        AppDatabaseFactory.build()
+                    }
+                    """.trimIndent(),
+                "a local that shadows an object of a star import" to
+                    """
+                    import com.singularity.todo.core.database.*
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    fun open() {
+                        val AppDatabaseFactory = Fake()
+                        AppDatabaseFactory.build()
+                    }
+                    """.trimIndent(),
+                "a qualified reference whose receiver a local shadows" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory
+
+                    class Fake {
+                        fun build(): Unit = Unit
+                    }
+
+                    fun open() {
+                        val AppDatabaseFactory = Fake()
+                        AppDatabaseFactory::build
+                    }
+                    """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
+    @Test
     fun `the scanner reports nothing that an alias chain nobody calls opens`() {
         // A name under which a reference sits is an alias: the reference opens only
         // when that alias opens in turn, so a chain nobody calls opens nothing. A

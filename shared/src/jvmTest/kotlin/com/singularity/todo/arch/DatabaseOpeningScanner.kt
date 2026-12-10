@@ -79,7 +79,9 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * property of the same name shadows it in the same way. A member of a class
  * shadows the seam inside that class and inside the inner classes that capture
  * its instance — a plain nested class does not capture it, so the member does not
- * shadow the seam there. A name a property is bound
+ * shadow the seam there. A property of that name shadows the **import** of the
+ * same name as well: a call whose receiver is the local is a call on the local,
+ * and it opens only when the local holds the opening object. A name a property is bound
  * to is a use of that property only where the name resolves to it: a nearer
  * declaration of the same name is another name, and the property stays unused.
 
@@ -492,21 +494,36 @@ internal object DatabaseOpeningScanner {
             receiver: String,
             element: PsiElement,
         ): String? {
+            val local = localOf(receiver, element)
+            if (local != null) {
+                // A local of that name shadows the import of the same name where
+                // it stands: the receiver is the local, so the call is a call on
+                // the local - and it opens only if the local holds the object.
+                return ownerHeldBy(local, mutableSetOf())
+            }
             val candidates =
                 listOfNotNull(
                     receiver.takeIf { '.' in it },
                     bindings[receiver],
                     "$packageName.$receiver",
                 ) + starImports.map { "$it.$receiver" }
-            val owner = candidates.firstOrNull { candidate -> memberSeams.any { ownerOf(it) == candidate } }
-            return owner ?: holderOf(receiver, element)
+            return candidates.firstOrNull { candidate -> memberSeams.any { ownerOf(it) == candidate } }
         }
 
-        /** The object a local holds, or null when it holds none this rule knows. */
-        private fun holderOf(
+        /**
+         * The nearest local of that name that is visible where the element stands.
+         *
+         * A local is visible from its own text onwards, so a call above the
+         * declaration of the local still names the import.
+         */
+        private fun localOf(
             name: String,
             element: PsiElement,
-        ): String? = ownerHeldBy(name, scopesAt(element), mutableSetOf())
+        ): Declaration<KtProperty>? =
+            declaredProperties
+                .filter { declaration ->
+                    declaration.declaration.name == name && visibleAt(declaration, element)
+                }.maxByOrNull { declaration -> depthOf(declaration.declaration) }
 
         /**
          * The object a local of that name holds, or null when it holds none.
