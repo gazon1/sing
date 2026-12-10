@@ -84,6 +84,13 @@ internal class SeedAttachmentWriter(
         fileName: String,
         content: String,
     ): SeedAttachmentWrite {
+        // The name is checked before anything is written: the seed writes
+        // text, and a name the app reads as an image or as a document would
+        // leave a file whose bytes are not what its type says — a fixture
+        // that cannot be opened, and a restore that checks the bytes of a
+        // picture against the bytes of a sentence.
+        SeedContentRules.validateFileName(fileName)
+
         // -- preparation --
         // The file the task already has under this name is written again rather
         // than a second one beside it: the fixture's bytes are the bytes the
@@ -488,8 +495,8 @@ internal class SeedAttachmentWriter(
         /** The extension of a file name that carries none. */
         const val DEFAULT_EXTENSION = "txt"
 
-        /** The MIME type the app falls back to for a name it does not know. */
-        const val OCTET_STREAM = "application/octet-stream"
+        /** The MIME type of a file the seed wrote and the app has no type for. */
+        const val TEXT_PLAIN = "text/plain"
 
         /**
          * The extension the file is stored under.
@@ -509,16 +516,20 @@ internal class SeedAttachmentWriter(
                 ?: (MimeTypes.extensionOf(fileName) ?: DEFAULT_EXTENSION)
 
         /**
-         * The MIME type of [fileName] - the one the seeded fixture needs.
+         * The MIME type of [fileName] - the type of what the seed writes.
          *
-         * The registry is the app's own ([MimeTypes]): a name the app knows is
-         * typed the way the app types it, and a name it does not know is a
-         * text file here - the seed writes text, and nothing else.
+         * The seed writes text, so the row says text: the registry is the
+         * app's own ([MimeTypes]), and a name it knows is typed the way the
+         * app types it - as long as that type is a text type. A name the app
+         * does not know is a text file here, and a name it knows as an image
+         * or as a document is refused before the file is written: a text
+         * under such a name is a file the app cannot open.
          */
-        fun mimeTypeOf(fileName: String): String =
-            MimeTypes
-                .fromExtension(MimeTypes.extensionOf(fileName) ?: DEFAULT_EXTENSION)
-                .let { if (it == OCTET_STREAM) "text/plain" else it }
+        fun mimeTypeOf(fileName: String): String {
+            val extension = MimeTypes.extensionOf(fileName) ?: DEFAULT_EXTENSION
+            val mime = MimeTypes.fromExtension(extension)
+            return if (mime.startsWith("text/")) mime else TEXT_PLAIN
+        }
     }
 }
 

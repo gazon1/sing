@@ -265,6 +265,48 @@ class SeedContentWriterTest {
         }
 
     @Test
+    fun `the MIME type of a seeded text file is text`() =
+        runTest {
+            val taskId = writer.writeTask(TaskSeed(title = "BackupTask", stamp = stamp)).id
+
+            val id = content.writeTextAttachment(taskId, "notes.txt", "first line\n")
+
+            assertEquals("text/plain", attachments.get(id)?.mimeType)
+        }
+
+    @Test
+    fun `a name the app does not know is a text file`() =
+        runTest {
+            val taskId = writer.writeTask(TaskSeed(title = "BackupTask", stamp = stamp)).id
+
+            val id = content.writeTextAttachment(taskId, "notes.md", "first line\n")
+
+            assertEquals("text/plain", attachments.get(id)?.mimeType)
+        }
+
+    /**
+     * The seed writes text, so a name the app reads as an image or as a
+     * document is refused — before the file and before the row.
+     *
+     * A text file under such a name is a fixture the app cannot open: the
+     * row says the file is a picture, and the picture is a sentence.
+     */
+    @Test
+    fun `a name the app reads as an image or as a document is refused before anything is written`() =
+        runTest {
+            val taskId = writer.writeTask(TaskSeed(title = "BackupTask", stamp = stamp)).id
+
+            listOf("picture.png", "document.pdf").forEach { name ->
+                assertFailsWith<IllegalArgumentException>("'$name' is refused") {
+                    content.writeTextAttachment(taskId, name, "first line\n")
+                }
+            }
+
+            assertEquals(emptyList(), attachments.watchByTask(taskId).first(), "no row was written")
+            assertEquals(emptyList(), writtenFiles.keys.toList(), "no file was written")
+        }
+
+    @Test
     fun `a failed overwrite puts the bytes the account had back`() =
         runTest {
             val taskId = writer.writeTask(TaskSeed(title = "BackupTask", stamp = stamp)).id

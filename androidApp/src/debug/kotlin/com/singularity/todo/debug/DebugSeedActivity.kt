@@ -126,7 +126,10 @@ import kotlin.time.Instant
  * - `attachment=<file name>` — attaches a text file to the seeded task. The
  *   bytes are written down, so a restore can be checked against them: the
  *   file's first line is its name and its second line is a fixed sentence.
- *   The name is a file's name and not a path.
+ *   The name is a file's name and not a path, and it is a name the app reads
+ *   as text: the seed writes text, so a name of a picture or of a document
+ *   is refused before anything is written — the fixture would be a file the
+ *   app cannot open.
  * - `annotation=<note>` — writes a note against the seeded task's attachment,
  *   anchored at the file's first line. The attachment has to be there: a note
  *   without a file is a note that points at nothing, so the seed fails — and

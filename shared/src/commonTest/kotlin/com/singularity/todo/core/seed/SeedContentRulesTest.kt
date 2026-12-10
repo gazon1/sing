@@ -86,4 +86,22 @@ class SeedContentRulesTest {
             )
         }
     }
+
+    /**
+     * The seed writes text, so a name the app reads as an image or as a
+     * document is refused before the first write.
+     */
+    @Test
+    fun `a file name the app reads as an image or as a document is refused`() {
+        listOf("picture.png", "document.pdf").forEach { name ->
+            assertFailsWith<IllegalArgumentException>("'$name' is refused") {
+                SeedContentRules.validate(
+                    mapOf(
+                        SeedLinkKeys.TASK to "TestTask",
+                        SeedLinkKeys.ATTACHMENT to name,
+                    ),
+                )
+            }
+        }
+    }
 }

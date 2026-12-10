@@ -1,6 +1,8 @@
 package com.singularity.todo.core.seed
 
 import com.singularity.todo.core.attachments.annotation.MAX_ANNOTATION_QUOTE_CHARS
+import com.singularity.todo.core.files.FileCategory
+import com.singularity.todo.core.files.MimeTypes
 
 /**
  * The rules the content keys of a seed link have to hold before anything is written.
@@ -95,5 +97,31 @@ object SeedContentRules {
         ) {
             "an attachment is named by its file name, not by a path: '$fileName'"
         }
+        require(isTextFileName(fileName)) {
+            "a seeded file holds text: '$fileName' names a format the app reads as something else"
+        }
+    }
+
+    /**
+     * Whether a file of this name can hold the text the seed writes.
+     *
+     * The seed writes text and nothing else: the bytes of a seeded file are
+     * a name and a sentence. So the name has to be one the app reads as text
+     * — a file named after a picture or after a document would carry a text
+     * under a type that says otherwise, and the app would hand it to a
+     * viewer that cannot show it.
+     *
+     * The app's own table decides what a name means ([MimeTypes]): a name it
+     * knows is judged by the kind it knows it for, and a name it does not know
+     * is a text file here — the seed writes text, and a name the app has no
+     * opinion about cannot promise anything else.
+     */
+    fun isTextFileName(fileName: String): Boolean {
+        val extension = MimeTypes.extensionOf(fileName) ?: return true
+        val knownToTheApp =
+            extension in MimeTypes.supportedExtensions ||
+                MimeTypes.classifyExtension(extension) != FileCategory.External
+        if (!knownToTheApp) return true
+        return MimeTypes.classifyExtension(extension) == FileCategory.Text
     }
 }
