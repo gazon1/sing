@@ -63,8 +63,11 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * sits inside a lambda somebody else is handed does not leave the file either. A name
  * under which the reference sits is an alias: the reference leaves the file only when
  * that alias leaves it in turn, so a chain of aliases nobody uses holds nothing that
- * ever leaves — and a name that is only read and dropped lets nothing leave either,
- * in a block of a function and in a block of a lambda alike.
+ * ever leaves — and a name that is only read and dropped lets nothing leave either:
+ * a name that stands on its own in a block is read and dropped, in a block of a
+ * function and in a block of a lambda alike - unless it is the value of that block,
+ * for the value of a block is handed to whoever calls the function or the lambda
+ * that holds it.
  *
  * ## What shadows a seam
  *
@@ -263,10 +266,12 @@ internal object DatabaseOpeningScanner {
 
         /**
          * Whether a reference leaves the file: as an argument, as the receiver of a
-         * call, as the value a function returns, or under a name somebody uses.
+         * call, as the value a function returns, as the value of a block, or under a
+         * name somebody uses.
          */
         private fun escapes(reference: KtCallableReferenceExpression): Boolean {
             if (isArgumentOf(reference)) return true
+            if (isValueOfABlock(reference)) return true
             var element: PsiElement = reference
             var parent = reference.parent
             while (parent != null && parent !is KtFile) {
@@ -352,13 +357,38 @@ internal object DatabaseOpeningScanner {
             return propertyIsUsed(alias, seen + declaration.declaration)
         }
 
-        /** Whether the name stands on its own in a block, and its result is dropped. */
+        /**
+         * Whether the name stands on its own in a block, and its result is dropped.
+         *
+         * A name that stands on its own in a block is read and dropped - unless it
+         * is the value of that block. The value of a block is handed to whoever
+         * calls the function or the lambda that holds it, so a name that is that
+         * value is not dropped: it leaves the block.
+         */
         private fun isDiscarded(reference: KtNameReferenceExpression): Boolean {
             var parent: PsiElement? = reference.parent
             while (parent is KtParenthesizedExpression) {
                 parent = parent.parent
             }
-            return parent is KtBlockExpression
+            if (parent !is KtBlockExpression) return false
+            return !isValueOfABlock(reference)
+        }
+
+        /**
+         * Whether the element is the value of the block it stands in.
+         *
+         * The value of a block is its last statement: the result of the function
+         * or of the lambda that holds the block. Whoever calls that function or
+         * that lambda receives the value, so a name that is the value of a block
+         * leaves the file - it is read, but not dropped.
+         */
+        private fun isValueOfABlock(element: PsiElement): Boolean {
+            var statement: PsiElement = element
+            while (statement.parent is KtParenthesizedExpression) {
+                statement = statement.parent
+            }
+            val block = statement.parent as? KtBlockExpression ?: return false
+            return block.statements.lastOrNull() === statement
         }
 
         /** The property whose initializer is exactly this name, if there is one. */

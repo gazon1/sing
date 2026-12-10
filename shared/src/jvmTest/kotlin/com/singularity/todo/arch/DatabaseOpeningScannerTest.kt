@@ -418,7 +418,9 @@ class DatabaseOpeningScannerTest {
     @Test
     fun `the scanner sees an opening under an alias somebody uses`() {
         // A name under which the reference sits is an alias: the reference opens
-        // only when that alias opens in turn.
+        // only when that alias opens in turn. The value of a block is handed to
+        // whoever calls the function or the lambda that holds it, so an alias that
+        // is that value opens in turn.
         assertSeesAnOpening(
             "a reference under an alias that somebody calls" to
                 """
@@ -438,6 +440,37 @@ class DatabaseOpeningScannerTest {
                     val opener = ::createSqlDriver
                     val alias = opener
                     return run(alias)
+                }
+                """.trimIndent(),
+            "a reference under an alias that is the value of a function" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val alias = opener
+                    alias
+                }
+                """.trimIndent(),
+            "a reference under an alias that is the value of a lambda" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    run {
+                        opener
+                    }
+                }
+                """.trimIndent(),
+            "a reference that a lambda hands back" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val escaped = run { opener }
+                    escaped()
                 }
                 """.trimIndent(),
         )

@@ -126,10 +126,75 @@ class DatabaseOpeningScannerNegativeTest {
     }
 
     @Test
+    fun `the scanner reports nothing that an outer helper in scope opens`() {
+        // A member of a class shadows the seam where it stands. A plain nested
+        // class does not capture the instance of the class it is nested in, so the
+        // member does not shadow the seam there - but an inner class and a local
+        // class of a member function do capture it, and there the member is the
+        // name the call reaches.
+        val notOpenings =
+            listOf(
+                "a helper of an inner class, called where it stands" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    class Outer {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+
+                        inner class Inner {
+                            fun open() = createSqlDriver()
+                        }
+                    }
+                    """.trimIndent(),
+                "a helper of an outer class, called by a qualified name" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    class Outer {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+
+                        inner class Inner {
+                            fun open() = this@Outer.createSqlDriver()
+                        }
+                    }
+                    """.trimIndent(),
+                "a helper of an outer class, called by a local class of its member" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    class Outer {
+                        fun createSqlDriver(): FakeDriver = FakeDriver()
+
+                        fun open() {
+                            class Local {
+                                fun open() = createSqlDriver()
+                            }
+                        }
+                    }
+                    """.trimIndent(),
+                "a reference that stands alone in a lambda" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        run {
+                            ::createSqlDriver
+                            Unit
+                        }
+                    }
+                    """.trimIndent(),
+            )
+
+        assertSeesNoOpening(notOpenings)
+    }
+
+    @Test
     fun `the scanner reports nothing that an alias chain nobody calls opens`() {
         // A name under which a reference sits is an alias: the reference opens only
         // when that alias opens in turn, so a chain nobody calls opens nothing. A
-        // name that is only read and dropped lets nothing leave either.
+        // name that is only read and dropped lets nothing leave either - unless it
+        // is the value of the block it stands in: that value is handed to whoever
+        // calls the function or the lambda that holds it.
         assertSeesNoOpening(
             listOf(
                 "a reference under an alias chain nobody calls" to
@@ -139,24 +204,16 @@ class DatabaseOpeningScannerNegativeTest {
                     val opener = ::createSqlDriver
                     val alias = opener
                     """.trimIndent(),
-                "a reference under an alias that is only read and dropped" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() {
-                        val opener = ::createSqlDriver
-                        val alias = opener
-                        alias
-                    }
-                    """.trimIndent(),
                 "a reference under an alias that is read and dropped in a lambda" to
                     """
                     import com.singularity.todo.core.database.contract.createSqlDriver
 
                     fun open() {
                         val opener = ::createSqlDriver
-                        run {
-                            opener
+                        consume {
+                            val alias = opener
+                            alias
+                            Unit
                         }
                     }
                     """.trimIndent(),
