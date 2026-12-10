@@ -332,6 +332,28 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
+    fun `the temporary-directory rule wants a call, not a reference`() {
+        // The same rule the opening matcher follows: a reference to the function
+        // that nobody invokes creates no directory, and a file that holds one is
+        // not a file that manages a temporary directory.
+        val uncalled =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            val directoryFactory = ::createTempDirectory
+
+            fun open(path: String) = AppDatabaseFactory.build(path)
+            """.trimIndent()
+
+        assertFalse(
+            managesADatabaseDirectory(uncalled),
+            "a reference to the directory function that nobody calls creates no directory — " +
+                "the rule reports a file that manages nothing",
+        )
+    }
+
+    @Test
     fun `the matcher sees a temporary directory under an alias`() {
         // A file that binds the function under an alias calls it by the alias:
         // the name the rule knows is not in the file, so the rule has to follow
@@ -441,9 +463,9 @@ class DatabaseTestFixtureHasOneOwnerTest {
 
     private fun exemptableSources(): List<TestFile> = testSources.filterNot { it.isTheOwner() || it.isTheGuard() }
 
-    /** What manages a temporary directory. */
+    /** What manages a temporary directory: a call of one of these names. */
     private val temporaryDirectoryWork =
-        Regex("""\b(createTempDirectory|createTempFile|deleteRecursively)\b""")
+        Regex("""\b(createTempDirectory|createTempFile|deleteRecursively)\s*\(""")
 
     /** The members whose call manages a temporary directory. */
     private val temporaryDirectoryFunctions =
@@ -466,15 +488,19 @@ class DatabaseTestFixtureHasOneOwnerTest {
     /**
      * Whether the source manages a temporary directory, under any spelling.
      *
-     * The names themselves are what [temporaryDirectoryWork] matches. A file that
-     * binds one of them under an alias calls it by the alias, so the alias is matched
-     * too — the same rule the opening matcher follows for the seams it guards.
+     * A call is what [temporaryDirectoryWork] matches — a reference that nobody
+     * invokes creates no directory, the same way an uncalled seam opens no
+     * database. A file that binds one of the names under an alias calls it by the
+     * alias, so the alias is matched too — the same rule the opening matcher
+     * follows for the seams it guards.
      */
     private fun managesTemporaryDirectory(source: String): Boolean {
         // The imports are not the work: an import of the function says nothing
         // about whether the file calls it, so the code is what is read.
         val code = source.replace(importStatement, "")
-        if (temporaryDirectoryWork.containsMatchIn(code)) return true
+        // A call, not a mention: a reference to the function that nobody invokes
+        // creates no directory, the same way an uncalled seam opens no database.
+        if (callsMatching(code, temporaryDirectoryWork)) return true
 
         val aliases =
             importsOf(source)
