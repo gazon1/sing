@@ -648,7 +648,10 @@ class DatabaseTestFixtureHasOneOwnerTest {
         val reference =
             Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*${Regex.escape(receiver)}\s*::\s*(?:$names)\b""")
         val heldAndCalled =
-            reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+            reference.findAll(body).any { match ->
+                val local = match.groupValues[1]
+                callsName(Regex.escape(local), body) || usesTheLocal(local, body)
+            }
         val invokedWhereItStands =
             callsMatching(body, Regex("""\b${Regex.escape(receiver)}\s*::\s*(?:$names)\b\s*(?:\.\s*invoke\s*)?\("""))
         return heldAndCalled || invokedWhereItStands
@@ -740,6 +743,20 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     /**
+     * Whether the body uses the local at all.
+     *
+     * A local that is mentioned once more than it is declared is handed to
+     * something: `opener.let { it(path) }` calls the reference, but the call
+     * sits behind a lambda the matcher cannot see. The file hands a database
+     * opener over, and the gate cannot tell what happens to it - so it reports
+     * the file for a human to look.
+     */
+    private fun usesTheLocal(
+        name: String,
+        body: String,
+    ): Boolean = Regex("""\b${Regex.escape(name)}\b""").findAll(body).count() > 1
+
+    /**
      * Whether the body calls what a reference to the given name points at.
      *
      * The reference may sit in a local and be called there, or be invoked where
@@ -751,7 +768,11 @@ class DatabaseTestFixtureHasOneOwnerTest {
         body: String,
     ): Boolean {
         val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*)?::\s*$escaped\b""")
-        val heldAndCalled = reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+        val heldAndCalled =
+            reference.findAll(body).any { match ->
+                val local = match.groupValues[1]
+                callsName(Regex.escape(local), body) || usesTheLocal(local, body)
+            }
         val invokedWhereItStands =
             callsMatching(body, Regex("""(?:\w+\s*)?::\s*$escaped\b\s*(?:\.\s*invoke\s*)?\("""))
         return heldAndCalled || invokedWhereItStands
@@ -764,6 +785,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
      * `invoke» — both are a call. The safe call `?.invoke(» is a call too:
      * the reference is nullable, and the file opens the database when it is there.
      */
+
     private fun callsName(
         escaped: String,
         body: String,
@@ -861,7 +883,11 @@ class DatabaseTestFixtureHasOneOwnerTest {
         for (holder in holders) {
             val escaped = Regex.escape(holder)
             val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*$escaped\s*::\s*\w+""")
-            val invoked = reference.findAll(text).any { match -> callsName(Regex.escape(match.groupValues[1]), text) }
+            val invoked =
+                reference.findAll(text).any { match ->
+                    val local = match.groupValues[1]
+                    callsName(Regex.escape(local), text) || usesTheLocal(local, text)
+                }
             // A reference that is invoked where it stands is called all the same:
             // `AppDatabaseFactory::build.invoke(path)` opens the database.
             val invokedWhereItStands =
@@ -1151,6 +1177,16 @@ private object SeamControls {
 
                 fun open(driver: SQLiteDriver) = opener.invoke()
                 """.trimIndent(),
+            "a callable reference to an imported seam, invoked through a lambda" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                val opener = ::createSqlDriver
+
+                fun open(driver: SQLiteDriver) {
+                    opener.let { it() }
+                }
+                """.trimIndent(),
             "a backtick-escaped call" to
                 """
                 import com.singularity.todo.core.database.AppDatabaseFactory.*
@@ -1211,6 +1247,16 @@ private object SeamControls {
                 val opener = factory::build
 
                 fun open(path: String) = opener(path)
+                """.trimIndent(),
+            "a callable reference invoked through a lambda" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                val opener = AppDatabaseFactory::build
+
+                fun open(path: String) {
+                    opener.let { it(path) }
+                }
                 """.trimIndent(),
         )
     val roomBuilderOpenings =
@@ -1278,6 +1324,16 @@ private object SeamControls {
                 val opener = androidx.room3.Room::databaseBuilder
 
                 fun open(name: String) = opener<AppDatabase>(name)
+                """.trimIndent(),
+            "a callable reference to a builder of Room, invoked through a lambda" to
+                """
+                import androidx.room3.Room
+
+                val opener = Room::databaseBuilder
+
+                fun open(name: String) {
+                    opener.let { it(name) }
+                }
                 """.trimIndent(),
         )
     val migrationReads =
