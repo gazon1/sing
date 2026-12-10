@@ -44,11 +44,15 @@ import kotlin.test.assertTrue
  *
  * ## What the rule cannot see
  *
- * The rule reads calls, not values. A reference that is handed to a function as
- * an argument, and an opening that happens in another file the rule does not
- * follow, are calls it cannot see: it holds the tree it reads, not the whole
- * program. Every shape it does claim to catch, it catches by the call — and
- * the controls below are what say so.
+ * The rule reads calls, not values. A reference counts as a call when the file
+ * invokes it — `opener(path)`, `opener.invoke(path)`, `opener.let { it(path) }` —
+ * and also when the file hands it to a call in the same expression,
+ * `open(::createSqlDriver)`: the consumer receives the opener, and whether it
+ * calls it is not visible here. A reference the file only keeps in a local and
+ * names opens nothing — the file itself never calls it. An opening that happens
+ * in another file the rule does not follow is a call it cannot see: it holds the
+ * tree it reads, not the whole program. Every shape it does claim to catch, it
+ * catches by the call — and the controls below are what say so.
  *
  * The temporary-directory rule is coarser than that: it holds a temporary
  * directory and a database together by the file that holds them, not by the
@@ -385,9 +389,22 @@ class DatabaseTestFixtureHasOneOwnerTest {
             }
             """.trimIndent()
 
+        val handedToACall =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            private fun open(directory: () -> File) = directory()
+
+            fun open2() = open(::createTempDirectory).let {
+                AppDatabaseFactory.build("path")
+            }
+            """.trimIndent()
+
         listOf(
             "a temporary file" to file,
             "a removed directory tree" to removed,
+            "a directory function handed to a call" to handedToACall,
         ).forEach { (what, source) ->
             assertTrue(
                 FixtureRule.managesADatabaseDirectory(source),
@@ -850,7 +867,11 @@ private object FixtureRule {
             }
         val invokedWhereItStands =
             callsMatching(body, Regex("""\b${Regex.escape(receiver)}\s*::\s*(?:$names)\b\s*(?:\.\s*invoke\s*)?\("""))
-        return heldAndCalled || invokedWhereItStands
+        // A reference handed to a call in the same expression - `open(Room::databaseBuilder)` -
+        // is an opening the gate cannot follow: the consumer receives the builder.
+        val handedToACall =
+            callsMatching(body, Regex("""[(,]\s*(?:\w+\s*)?${Regex.escape(receiver)}\s*::\s*(?:$names)\b"""))
+        return heldAndCalled || invokedWhereItStands || handedToACall
     }
 
     /**
@@ -1000,7 +1021,12 @@ private object FixtureRule {
             }
         val invokedWhereItStands =
             callsMatching(body, Regex("""(?:\w+\s*)?::\s*$escaped\b\s*(?:\.\s*invoke\s*)?\("""))
-        return heldAndCalled || invokedWhereItStands
+        // A reference handed to a call in the same expression - `open(::createSqlDriver)` -
+        // is an opening the gate cannot follow: the consumer receives the opener, and
+        // whether it calls it is not visible here.
+        val handedToACall =
+            callsMatching(body, Regex("""[(,]\s*(?:\w+\s*)?::\s*$escaped\b"""))
+        return heldAndCalled || invokedWhereItStands || handedToACall
     }
 
     /**
@@ -1117,8 +1143,11 @@ private object FixtureRule {
             // `AppDatabaseFactory::build.invoke(path)` opens the database.
             val invokedWhereItStands =
                 Regex("""\b$escaped\s*::\s*\w+\s*(?:\.\s*invoke\s*)?\(""").containsMatchIn(text)
-
-            if (!invoked && !invokedWhereItStands) {
+            // A reference handed to a call in the same expression - `open(AppDatabaseFactory::build)` -
+            // is an opening the gate cannot follow: the consumer receives the opener.
+            val handedToACall =
+                Regex("""[(,]\s*(?:\w+\s*)?$escaped\s*::\s*\w+""").containsMatchIn(text)
+            if (!invoked && !invokedWhereItStands && !handedToACall) {
                 text = text.replace(Regex("""\b$escaped\s*::\s*\w+"""), "")
             }
         }
@@ -1437,6 +1466,14 @@ private object SeamControls {
                 fun open(driver: SQLiteDriver) =
                     com.singularity.todo.core.database.contract.createSqlDriver()
                 """.trimIndent(),
+            "a reference to a seam handed to a call" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                private fun open(opener: () -> SQLiteDriver) = opener()
+
+                fun open2() = open(::createSqlDriver)
+                """.trimIndent(),
             "a fully qualified reference to the seam" to
                 """
                 val opener = com.singularity.todo.core.database.contract.createSqlDriver
@@ -1486,6 +1523,14 @@ private object SeamControls {
                 val opener = factory::build
 
                 fun open(path: String) = opener(path)
+                """.trimIndent(),
+            "a reference to a member of the factory handed to a call" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                private fun open(opener: (String) -> AppDatabase) = opener("path")
+
+                fun open2() = open(AppDatabaseFactory::build)
                 """.trimIndent(),
             "a callable reference invoked through a lambda" to
                 """
@@ -1557,6 +1602,14 @@ private object SeamControls {
             "a fully qualified call of a builder of Room" to
                 """
                 fun open(name: String) = androidx.room3.Room.databaseBuilder<AppDatabase>(name)
+                """.trimIndent(),
+            "a reference to a builder of Room handed to a call" to
+                """
+                import androidx.room3.Room
+
+                private fun open(opener: () -> AppDatabase) = opener()
+
+                fun open2() = open(Room::databaseBuilder)
                 """.trimIndent(),
             "a fully qualified reference to a builder of Room" to
                 """
