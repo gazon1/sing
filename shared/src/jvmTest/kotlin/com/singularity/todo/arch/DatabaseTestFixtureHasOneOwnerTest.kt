@@ -472,10 +472,20 @@ class DatabaseTestFixtureHasOneOwnerTest {
                 Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(withoutTheHolder)
             }
 
-        val callsTheSeam = callsMatching(body, openingFunctionCall)
+        val callsTheSeam = callsTheSeam(body)
 
         return bindsAnOpening || namesTheFactory || callsRoomBuilder(body) || callsTheSeam
     }
+
+    /**
+     * Whether the body calls a seam function that opens a database.
+     *
+     * The call may come under the name of the function, or through a local that
+     * holds a callable reference to it — a file in the package that declares the
+     * seam calls it without an import, so the call has to be found without one.
+     */
+    private fun callsTheSeam(body: String): Boolean =
+        callsMatching(body, openingFunctionCall) || openingFunctions.any { name -> callsThe(name, body) }
 
     /**
      * Whether the body opens a database through Room's builders.
@@ -841,6 +851,28 @@ private object SeamControls {
                 import com.singularity.todo.core.database.contract.*
 
                 fun open(driver: SQLiteDriver) = createSqlDriver()
+                """.trimIndent(),
+            "a callable reference to a seam in the package that declares it" to
+                """
+                val opener = ::buildInMemoryAppDatabase
+
+                fun open(driver: SQLiteDriver) = opener()
+                """.trimIndent(),
+            "a callable reference to an imported seam" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                val opener = ::createSqlDriver
+
+                fun open(driver: SQLiteDriver) = opener()
+                """.trimIndent(),
+            "a callable reference to an imported seam, called through invoke" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                val opener = ::createSqlDriver
+
+                fun open(driver: SQLiteDriver) = opener.invoke()
                 """.trimIndent(),
             "a backtick-escaped call" to
                 """
