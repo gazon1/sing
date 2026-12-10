@@ -334,15 +334,64 @@ class DatabaseTestFixtureHasOneOwnerTest {
                     AppDatabaseFactory.build(path)
                 }
             """.trimIndent()
+        val invokedInsideALambda =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            val makeDirectory = ::createTempDirectory
+
+            fun open(path: String) =
+                makeDirectory.let { it("database") }.let {
+                    AppDatabaseFactory.build(path)
+                }
+            """.trimIndent()
 
         listOf(
             "a reference held in a local" to held,
             "an aliased reference" to aliased,
             "a reference invoked where it stands" to invokedWhereItStands,
+            "a reference invoked inside a lambda" to invokedInsideALambda,
         ).forEach { (what, source) ->
             assertTrue(
                 FixtureRule.managesADatabaseDirectory(source),
                 "$what creates a temporary directory that holds a database — the rule cannot fail there",
+            )
+        }
+    }
+
+    @Test
+    fun `the matcher sees a temporary directory under every name of the work`() {
+        // The rule knows three operations, and each of them manages a directory:
+        // the one that holds a file, the one that removes a tree, and the one that
+        // creates a directory. Each shape needs a control of its own - a matcher
+        // that lost one of the names would keep the other controls green.
+        val file =
+            """
+            import kotlin.io.createTempFile
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun open(path: String) = createTempFile("database", ".db").let {
+                AppDatabaseFactory.build(path)
+            }
+            """.trimIndent()
+        val removed =
+            """
+            import kotlin.io.deleteRecursively
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun open(path: String) = deleteRecursively().let {
+                AppDatabaseFactory.build(path)
+            }
+            """.trimIndent()
+
+        listOf(
+            "a temporary file" to file,
+            "a removed directory tree" to removed,
+        ).forEach { (what, source) ->
+            assertTrue(
+                FixtureRule.managesADatabaseDirectory(source),
+                "$what is a temporary directory that holds a database — the rule cannot fail there",
             )
         }
     }
