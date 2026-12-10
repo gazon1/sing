@@ -297,6 +297,57 @@ class DatabaseTestFixtureHasOneOwnerTest {
     }
 
     @Test
+    fun `the matcher sees a temporary directory through a callable reference`() {
+        // The same shape the opening matcher follows: a reference the file calls
+        // creates a directory, wherever it is held.
+        val held =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            val makeDirectory = ::createTempDirectory
+
+            fun open(path: String) =
+                makeDirectory("database").let {
+                    AppDatabaseFactory.build(path)
+                }
+            """.trimIndent()
+        val aliased =
+            """
+            import kotlin.io.createTempDirectory as tempDir
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            val makeDirectory = ::tempDir
+
+            fun open(path: String) =
+                makeDirectory("database").let {
+                    AppDatabaseFactory.build(path)
+                }
+            """.trimIndent()
+        val invokedWhereItStands =
+            """
+            import kotlin.io.createTempDirectory
+            import com.singularity.todo.core.database.AppDatabaseFactory
+
+            fun open(path: String) =
+                ::createTempDirectory.invoke("database").let {
+                    AppDatabaseFactory.build(path)
+                }
+            """.trimIndent()
+
+        listOf(
+            "a reference held in a local" to held,
+            "an aliased reference" to aliased,
+            "a reference invoked where it stands" to invokedWhereItStands,
+        ).forEach { (what, source) ->
+            assertTrue(
+                FixtureRule.managesADatabaseDirectory(source),
+                "$what creates a temporary directory that holds a database — the rule cannot fail there",
+            )
+        }
+    }
+
+    @Test
     fun `the matcher sees a temporary directory under an alias`() {
         // A file that binds the function under an alias calls it by the alias:
         // the name the rule knows is not in the file, so the rule has to follow
@@ -532,9 +583,10 @@ private object FixtureRule {
      *
      * A call is what [temporaryDirectoryWork] matches — a reference that nobody
      * invokes creates no directory, the same way an uncalled seam opens no
-     * database. A file that binds one of the names under an alias calls it by the
-     * alias, so the alias is matched too — the same rule the opening matcher
-     * follows for the seams it guards.
+     * database. A reference the file does invoke is a call, wherever it is held.
+     * A file that binds one of the names under an alias calls it by the alias, so
+     * the alias is matched too — the same rule the opening matcher follows for the
+     * seams it guards.
      */
     private fun managesTemporaryDirectory(source: String): Boolean {
         // The imports are not the work: an import of the function says nothing
@@ -544,14 +596,16 @@ private object FixtureRule {
         // creates no directory, the same way an uncalled seam opens no database.
         if (callsMatching(code, temporaryDirectoryWork)) return true
 
+        // A reference the file calls is a call, wherever it is held: the same
+        // rule the opening matcher follows for the seams it guards.
+        if (temporaryDirectoryFunctions.any { name -> callsTheReference(Regex.escape(name), code) }) return true
+
         val aliases =
             importsOf(source)
                 .filter { it.member in temporaryDirectoryFunctions && it.localName != it.member }
                 .map { it.localName }
 
-        return aliases.any { alias ->
-            Regex("""\b${Regex.escape(alias)}\s*\(""").containsMatchIn(code)
-        }
+        return aliases.any { alias -> callsThe(alias, code) }
     }
 
     /** What makes a temporary directory a database directory, whatever it is named. */
