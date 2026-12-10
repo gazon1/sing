@@ -187,45 +187,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // only a call opens a database - and a reference to a function is not a
         // call. A file that only refers to an opening opens nothing, and a gate
         // that reports it is a gate nobody keeps.
-        val uncalled =
-            mapOf(
-                "an aliased member of the factory" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
-
-                    fun unrelated() = openNothing()
-                    """.trimIndent(),
-                "an imported member of the factory" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.build
-
-                    fun unrelated() = openNothing()
-                    """.trimIndent(),
-                "an imported seam" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun unrelated() = openNothing()
-                    """.trimIndent(),
-                "a reference to an imported seam" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    val opener = ::createSqlDriver
-                    """.trimIndent(),
-                "a reference to a builder of Room" to
-                    """
-                    import androidx.room3.Room
-
-                    val opener = Room::databaseBuilder
-                    """.trimIndent(),
-                "a reference to a member of the factory" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    val opener = AppDatabaseFactory::build
-                    """.trimIndent(),
-            )
+        val uncalled = SeamControls.uncalled
 
         uncalled.forEach { (what, source) ->
             assertTrue(
@@ -277,72 +239,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // The positive control for the matcher itself. A matcher that knew only
         // `AppDatabaseFactory.build(` would be bypassed by an aliased import, by a
         // local name, or by the factory used as a receiver.
-        val openings =
-            mapOf(
-                "the production seam" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun open(path: String) = AppDatabaseFactory.build(path)
-                    """.trimIndent(),
-                "an aliased import" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
-
-                    fun open(path: String) = Factory.build(path)
-                    """.trimIndent(),
-                "an aliased member of the factory" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
-
-                    fun open(path: String) = openDatabase(path)
-                    """.trimIndent(),
-                "an imported member of the factory" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.build
-
-                    fun open(path: String) = build(path)
-                    """.trimIndent(),
-                "an aliased seam that opens a database" to
-                    """
-                    import com.singularity.todo.core.database.buildInMemoryAppDatabase as openDatabase
-
-                    fun open(driver: SQLiteDriver) = openDatabase(driver)
-                    """.trimIndent(),
-                "a factory held in a local name" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun open(path: String): AppDatabase {
-                        val factory = AppDatabaseFactory
-                        return factory.build(path)
-                    }
-                    """.trimIndent(),
-                "a factory used as a receiver" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun open(path: String) = with(AppDatabaseFactory) { build(path) }
-                    """.trimIndent(),
-                "a wildcard import of the factory" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.*
-
-                    fun open(path: String) = build(path)
-                    """.trimIndent(),
-                "a wildcard import of the package" to
-                    """
-                    import com.singularity.todo.core.database.contract.*
-
-                    fun open(driver: SQLiteDriver) = createSqlDriver()
-                    """.trimIndent(),
-                "a backtick-escaped call" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.*
-
-                    fun open(path: String) = `build`(path)
-                    """.trimIndent(),
-            )
+        val openings = SeamControls.seamOpenings
 
         openings.forEach { (what, source) ->
             assertOpens(what, source)
@@ -353,33 +250,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
     fun `the matcher sees the opening through a callable reference`() {
         // The third spelling: a file that binds the seam as a callable reference
         // and then invokes it opens a database - it just says so in two steps.
-        val openings =
-            mapOf(
-                "a callable reference to an imported member" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
-
-                    val opener = ::openDatabase
-
-                    fun open(path: String) = opener(path)
-                    """.trimIndent(),
-                "a callable reference to a wildcard-imported member" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.*
-
-                    val opener = ::build
-
-                    fun open(path: String) = opener(path)
-                    """.trimIndent(),
-                "a callable reference invoked through invoke" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
-
-                    val opener = Factory::build
-
-                    fun open(path: String) = opener.invoke(path)
-                    """.trimIndent(),
-            )
+        val openings = SeamControls.callableReferenceOpenings
 
         openings.forEach { (what, source) ->
             assertOpens(what, source)
@@ -391,49 +262,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // The same positive control for the other seam: Room's builders open a
         // database too, and a matcher that knew only the factory would miss a
         // file that opens one through Room.
-        val openings =
-            mapOf(
-                "Room's builder under an alias" to
-                    """
-                    import androidx.room3.Room as R
-
-                    fun open(name: String) = R.databaseBuilder<AppDatabase>(name)
-                    """.trimIndent(),
-                "an aliased member of Room" to
-                    """
-                    import androidx.room3.Room.databaseBuilder as openDatabase
-
-                    fun open(name: String) = openDatabase<AppDatabase>(name)
-                    """.trimIndent(),
-                "an imported member of Room" to
-                    """
-                    import androidx.room3.Room.databaseBuilder
-
-                    fun open(name: String) = databaseBuilder<AppDatabase>(name)
-                    """.trimIndent(),
-                "an imported in-memory builder of Room" to
-                    """
-                    import androidx.room3.Room.inMemoryDatabaseBuilder
-
-                    fun open() = inMemoryDatabaseBuilder<AppDatabase>()
-                    """.trimIndent(),
-                "a call that follows another declaration" to
-                    """
-                    import com.singularity.todo.core.database.contract.*
-
-                    fun helper(): Unit = Unit
-
-                    fun open(driver: SQLiteDriver) = createSqlDriver()
-                    """.trimIndent(),
-                "a callable reference to a builder of Room" to
-                    """
-                    import androidx.room3.Room
-
-                    val opener = Room::databaseBuilder
-
-                    fun open(name: String) = opener<AppDatabase>(name)
-                    """.trimIndent(),
-            )
+        val openings = SeamControls.roomBuilderOpenings
 
         openings.forEach { (what, source) ->
             assertOpens(what, source)
@@ -456,58 +285,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // The other half of the positive control: a matcher that named the factory
         // without an exception would report the read of the migration list, and a
         // gate that reports a legitimate file is a gate nobody keeps.
-        val reads =
-            mapOf(
-                "a read through an alias" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
-
-                    fun migrations() = Factory.manualMigrations
-                    """.trimIndent(),
-                "a plain read" to
-                    """
-                    fun migrations() = AppDatabaseFactory.manualMigrations
-                    """.trimIndent(),
-                "an imported list" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory.manualMigrations
-
-                    fun migrations() = manualMigrations
-                    """.trimIndent(),
-                "an import that binds nothing" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-                    """.trimIndent(),
-                "a local that holds the factory only to read the list" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun migrations(): List<Migration> {
-                        val factory = AppDatabaseFactory
-                        return factory.manualMigrations
-                    }
-                    """.trimIndent(),
-                "a local that holds the factory and never uses it" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun factory() {
-                        val held = AppDatabaseFactory
-                    }
-                    """.trimIndent(),
-                "a declaration of an opening function" to
-                    """
-                    private fun createSqlDriver(): Unit = Unit
-                    """.trimIndent(),
-                "a declaration of a builder of Room" to
-                    """
-                    fun databaseBuilder(): Unit = Unit
-                    """.trimIndent(),
-                "a declaration of the factory's builder" to
-                    """
-                    fun build(): Unit = Unit
-                    """.trimIndent(),
-            )
+        val reads = SeamControls.migrationReads
 
         reads.forEach { (what, source) ->
             assertTrue(
@@ -855,4 +633,235 @@ class DatabaseTestFixtureHasOneOwnerTest {
         path
             .replace(File.separatorChar, '/')
             .substringAfter("/com/singularity/todo/", missingDelimiterValue = path)
+}
+
+/** The control sources: the seams and the shapes the matcher must tell apart. */
+private object SeamControls {
+    val uncalled =
+        mapOf(
+            "an aliased member of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                fun unrelated() = openNothing()
+                """.trimIndent(),
+            "an imported member of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build
+
+                fun unrelated() = openNothing()
+                """.trimIndent(),
+            "an imported seam" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun unrelated() = openNothing()
+                """.trimIndent(),
+            "a reference to an imported seam" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                val opener = ::createSqlDriver
+                """.trimIndent(),
+            "a reference to a builder of Room" to
+                """
+                import androidx.room3.Room
+
+                val opener = Room::databaseBuilder
+                """.trimIndent(),
+            "a reference to a member of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                val opener = AppDatabaseFactory::build
+                """.trimIndent(),
+        )
+    val seamOpenings =
+        mapOf(
+            "the production seam" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(path: String) = AppDatabaseFactory.build(path)
+                """.trimIndent(),
+            "an aliased import" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                fun open(path: String) = Factory.build(path)
+                """.trimIndent(),
+            "an aliased member of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                fun open(path: String) = openDatabase(path)
+                """.trimIndent(),
+            "an imported member of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build
+
+                fun open(path: String) = build(path)
+                """.trimIndent(),
+            "an aliased seam that opens a database" to
+                """
+                import com.singularity.todo.core.database.buildInMemoryAppDatabase as openDatabase
+
+                fun open(driver: SQLiteDriver) = openDatabase(driver)
+                """.trimIndent(),
+            "a factory held in a local name" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(path: String): AppDatabase {
+                    val factory = AppDatabaseFactory
+                    return factory.build(path)
+                }
+                """.trimIndent(),
+            "a factory used as a receiver" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun open(path: String) = with(AppDatabaseFactory) { build(path) }
+                """.trimIndent(),
+            "a wildcard import of the factory" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.*
+
+                fun open(path: String) = build(path)
+                """.trimIndent(),
+            "a wildcard import of the package" to
+                """
+                import com.singularity.todo.core.database.contract.*
+
+                fun open(driver: SQLiteDriver) = createSqlDriver()
+                """.trimIndent(),
+            "a backtick-escaped call" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.*
+
+                fun open(path: String) = `build`(path)
+                """.trimIndent(),
+        )
+    val callableReferenceOpenings =
+        mapOf(
+            "a callable reference to an imported member" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.build as openDatabase
+
+                val opener = ::openDatabase
+
+                fun open(path: String) = opener(path)
+                """.trimIndent(),
+            "a callable reference to a wildcard-imported member" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.*
+
+                val opener = ::build
+
+                fun open(path: String) = opener(path)
+                """.trimIndent(),
+            "a callable reference invoked through invoke" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                val opener = Factory::build
+
+                fun open(path: String) = opener.invoke(path)
+                """.trimIndent(),
+        )
+    val roomBuilderOpenings =
+        mapOf(
+            "Room's builder under an alias" to
+                """
+                import androidx.room3.Room as R
+
+                fun open(name: String) = R.databaseBuilder<AppDatabase>(name)
+                """.trimIndent(),
+            "an aliased member of Room" to
+                """
+                import androidx.room3.Room.databaseBuilder as openDatabase
+
+                fun open(name: String) = openDatabase<AppDatabase>(name)
+                """.trimIndent(),
+            "an imported member of Room" to
+                """
+                import androidx.room3.Room.databaseBuilder
+
+                fun open(name: String) = databaseBuilder<AppDatabase>(name)
+                """.trimIndent(),
+            "an imported in-memory builder of Room" to
+                """
+                import androidx.room3.Room.inMemoryDatabaseBuilder
+
+                fun open() = inMemoryDatabaseBuilder<AppDatabase>()
+                """.trimIndent(),
+            "a call that follows another declaration" to
+                """
+                import com.singularity.todo.core.database.contract.*
+
+                fun helper(): Unit = Unit
+
+                fun open(driver: SQLiteDriver) = createSqlDriver()
+                """.trimIndent(),
+            "a callable reference to a builder of Room" to
+                """
+                import androidx.room3.Room
+
+                val opener = Room::databaseBuilder
+
+                fun open(name: String) = opener<AppDatabase>(name)
+                """.trimIndent(),
+        )
+    val migrationReads =
+        mapOf(
+            "a read through an alias" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                fun migrations() = Factory.manualMigrations
+                """.trimIndent(),
+            "a plain read" to
+                """
+                fun migrations() = AppDatabaseFactory.manualMigrations
+                """.trimIndent(),
+            "an imported list" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory.manualMigrations
+
+                fun migrations() = manualMigrations
+                """.trimIndent(),
+            "an import that binds nothing" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+                """.trimIndent(),
+            "a local that holds the factory only to read the list" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun migrations(): List<Migration> {
+                    val factory = AppDatabaseFactory
+                    return factory.manualMigrations
+                }
+                """.trimIndent(),
+            "a local that holds the factory and never uses it" to
+                """
+                import com.singularity.todo.core.database.AppDatabaseFactory
+
+                fun factory() {
+                    val held = AppDatabaseFactory
+                }
+                """.trimIndent(),
+            "a declaration of an opening function" to
+                """
+                private fun createSqlDriver(): Unit = Unit
+                """.trimIndent(),
+            "a declaration of a builder of Room" to
+                """
+                fun databaseBuilder(): Unit = Unit
+                """.trimIndent(),
+            "a declaration of the factory's builder" to
+                """
+                fun build(): Unit = Unit
+                """.trimIndent(),
+        )
 }
