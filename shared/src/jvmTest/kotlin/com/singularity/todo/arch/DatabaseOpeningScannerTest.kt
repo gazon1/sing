@@ -379,16 +379,6 @@ class DatabaseOpeningScannerTest {
                 """
                 fun open() = com.singularity.todo.core.database.AppDatabaseFactory::build
                 """.trimIndent(),
-            "a reference under an alias that somebody calls" to
-                """
-                import com.singularity.todo.core.database.contract.createSqlDriver
-
-                fun open() {
-                    val opener = ::createSqlDriver
-                    val alias = opener
-                    return alias()
-                }
-                """.trimIndent(),
         )
     }
 
@@ -527,9 +517,38 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
+    fun `the scanner sees an opening under an alias somebody uses`() {
+        // A name under which the reference sits is an alias: the reference opens
+        // only when that alias opens in turn.
+        assertSeesAnOpening(
+            "a reference under an alias that somebody calls" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val alias = opener
+                    return alias()
+                }
+                """.trimIndent(),
+            "a reference under an alias that somebody hands on" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val alias = opener
+                    return run(alias)
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
     fun `the scanner reports nothing that an alias chain nobody calls opens`() {
         // A name under which a reference sits is an alias: the reference opens only
-        // when that alias opens in turn, so a chain nobody calls opens nothing.
+        // when that alias opens in turn, so a chain nobody calls opens nothing. A
+        // name that is only read and dropped lets nothing leave either.
         assertSeesNoOpening(
             listOf(
                 "a reference under an alias chain nobody calls" to
@@ -538,6 +557,16 @@ class DatabaseOpeningScannerTest {
 
                     val opener = ::createSqlDriver
                     val alias = opener
+                    """.trimIndent(),
+                "a reference under an alias that is only read and dropped" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() {
+                        val opener = ::createSqlDriver
+                        val alias = opener
+                        alias
+                    }
                     """.trimIndent(),
             ),
         )

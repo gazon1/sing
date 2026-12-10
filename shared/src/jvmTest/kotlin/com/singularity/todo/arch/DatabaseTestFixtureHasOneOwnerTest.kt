@@ -52,7 +52,8 @@ import kotlin.test.assertTrue
  * somebody uses — opens. A reference nobody uses opens nothing, and so does a
  * reference that merely sits in the body of a lambda somebody else is handed. A name
  * under which the reference sits is an alias: the reference opens only when that
- * alias opens in turn, so a chain of aliases nobody uses opens nothing either.
+ * alias opens in turn, so a chain of aliases nobody uses opens nothing either, and a
+ * name that is only read and dropped opens nothing.
  *
  * A check that cannot fail reports success having checked nothing, so the fixture
  * itself does everything the rule forbids. What the scanner behind the rule sees,

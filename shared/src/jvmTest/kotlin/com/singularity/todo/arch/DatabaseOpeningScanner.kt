@@ -60,7 +60,7 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * sits inside a lambda somebody else is handed does not leave the file either. A name
  * under which the reference sits is an alias: the reference leaves the file only when
  * that alias leaves it in turn, so a chain of aliases nobody uses holds nothing that
- * ever leaves.
+ * ever leaves — and a name that is only read and dropped lets nothing leave either.
  *
  * ## What shadows a seam
  *
@@ -317,25 +317,42 @@ internal object DatabaseOpeningScanner {
                     reference.getReferencedName() == name &&
                         visibleAt(declaration, reference) &&
                         nearestDeclaration(reference, name) === declaration.declaration &&
-                        isRealUse(reference, declaration, seen)
+                        useEscapes(reference, declaration, seen)
                 }
         }
 
         /**
-         * Whether a use of the property is more than an alias of it.
+         * Whether a use of the property lets the value it holds leave the file.
          *
          * A property whose initializer is nothing but the name is an alias: the
          * value it holds leaves the file only when that alias leaves it in turn. A
          * chain of aliases that nobody uses holds nothing that ever leaves, so the
          * reference it started from does not open anything either.
+         *
+         * A use that reads the name and drops the result - a name that stands on its
+         * own in a block - lets nothing leave either: the value is read and thrown
+         * away. Every other use is read as an escape: a call of it, an argument, a
+         * returned value, a receiver, a name somebody hands on - the scanner cannot
+         * tell them apart, and a gate that reports a shape it cannot judge is a gate
+         * nobody keeps.
          */
-        private fun isRealUse(
+        private fun useEscapes(
             reference: KtNameReferenceExpression,
             declaration: Declaration<KtProperty>,
             seen: Set<PsiElement>,
         ): Boolean {
-            val alias = aliasOf(reference) ?: return true
+            val alias = aliasOf(reference) ?: return !isDiscarded(reference)
             return propertyIsUsed(alias, seen + declaration.declaration)
+        }
+
+        /** Whether the name stands on its own in a block, and its result is dropped. */
+        private fun isDiscarded(reference: KtNameReferenceExpression): Boolean {
+            var parent: PsiElement? = reference.parent
+            while (parent is KtParenthesizedExpression) {
+                parent = parent.parent
+            }
+            val block = parent as? KtBlockExpression ?: return false
+            return block.parent !is KtLambdaExpression
         }
 
         /** The property whose initializer is exactly this name, if there is one. */
