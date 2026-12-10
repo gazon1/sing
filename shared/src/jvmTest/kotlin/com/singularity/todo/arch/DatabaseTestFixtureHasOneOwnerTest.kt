@@ -500,8 +500,7 @@ class DatabaseTestFixtureHasOneOwnerTest {
             if (callsMatching(body, Regex("""\b$escaped\s*(?:<[^<>\n]*>)?\s*\("""))) {
                 return@any true
             }
-            val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*)?::\s*$escaped\b""")
-            reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+            callsTheReference(escaped, body)
         }
 
     /**
@@ -550,8 +549,25 @@ class DatabaseTestFixtureHasOneOwnerTest {
         if (callsName(escaped, body)) {
             return true
         }
+        return callsTheReference(escaped, body)
+    }
+
+    /**
+     * Whether the body calls what a reference to the given name points at.
+     *
+     * The reference may sit in a local and be called there, or be invoked where
+     * it stands — `opener(path)` and `::createSqlDriver.invoke()` are the same
+     * call, and both open the database.
+     */
+    private fun callsTheReference(
+        escaped: String,
+        body: String,
+    ): Boolean {
         val reference = Regex("""\b(?:val|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\s*)?::\s*$escaped\b""")
-        return reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+        val heldAndCalled = reference.findAll(body).any { match -> callsName(Regex.escape(match.groupValues[1]), body) }
+        val invokedWhereItStands =
+            callsMatching(body, Regex("""(?:\w+\s*)?::\s*$escaped\b\s*(?:\.\s*invoke\s*)?\("""))
+        return heldAndCalled || invokedWhereItStands
     }
 
     /**
@@ -881,6 +897,10 @@ private object SeamControls {
 
                 fun open() = opener?.invoke()
                 """.trimIndent(),
+            "a callable reference to a seam, invoked where it stands" to
+                """
+                val driver = ::createSqlDriver.invoke()
+                """.trimIndent(),
             "a callable reference to an imported seam, called through invoke" to
                 """
                 import com.singularity.todo.core.database.contract.createSqlDriver
@@ -973,6 +993,12 @@ private object SeamControls {
                 fun helper(): Unit = Unit
 
                 fun open(driver: SQLiteDriver) = createSqlDriver()
+                """.trimIndent(),
+            "a callable reference to a builder of Room, invoked where it stands" to
+                """
+                import androidx.room3.Room
+
+                val database = Room::databaseBuilder.invoke("name")
                 """.trimIndent(),
             "a nullable reference to a builder of Room" to
                 """
