@@ -5,6 +5,8 @@ import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
@@ -12,6 +14,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -60,7 +63,8 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * sits inside a lambda somebody else is handed does not leave the file either. A name
  * under which the reference sits is an alias: the reference leaves the file only when
  * that alias leaves it in turn, so a chain of aliases nobody uses holds nothing that
- * ever leaves — and a name that is only read and dropped lets nothing leave either.
+ * ever leaves — and a name that is only read and dropped lets nothing leave either,
+ * in a block of a function and in a block of a lambda alike.
  *
  * ## What shadows a seam
  *
@@ -69,7 +73,10 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * shadows the import for the whole file; a member of a class shadows it inside
  * that class; a local function shadows it inside the function it is declared in -
  * and inside that function only, not outside a lambda it is declared in. A
- * property of the same name shadows it in the same way. A name a property is bound
+ * property of the same name shadows it in the same way. A member of a class
+ * shadows the seam inside that class and inside the inner classes that capture
+ * its instance — a plain nested class does not capture it, so the member does not
+ * shadow the seam there. A name a property is bound
  * to is a use of that property only where the name resolves to it: a nearer
  * declaration of the same name is another name, and the property stays unused.
 
@@ -351,8 +358,7 @@ internal object DatabaseOpeningScanner {
             while (parent is KtParenthesizedExpression) {
                 parent = parent.parent
             }
-            val block = parent as? KtBlockExpression ?: return false
-            return block.parent !is KtLambdaExpression
+            return parent is KtBlockExpression
         }
 
         /** The property whose initializer is exactly this name, if there is one. */
@@ -594,9 +600,42 @@ internal object DatabaseOpeningScanner {
         ): Boolean =
             when {
                 declaration.blocks.isNotEmpty() -> scopes.blocks.endsWith(declaration.blocks)
-                declaration.classes.isNotEmpty() -> scopes.classes.any { it === declaration.classes.first() }
+                declaration.classes.isNotEmpty() -> visibleInClasses(declaration.classes.first(), scopes)
                 else -> true
             }
+
+        /**
+         * Whether a member of a class is visible where the element stands.
+         *
+         * A member of a class is visible inside that class, and inside the inner
+         * classes that capture its instance. A plain nested class does **not**
+         * capture the instance of the class it is nested in, so a member of that
+         * class is not visible there: the name means something else there, and the
+         * seam the name shadows is the seam the call reaches.
+         */
+        private fun visibleInClasses(
+            owner: KtClassOrObject,
+            scopes: Scopes,
+        ): Boolean {
+            val index = scopes.classes.indexOfFirst { it === owner }
+            if (index < 0) return false
+            if (index == 0) return true
+            return scopes.classes.take(index).all { capturesInstance(it) }
+        }
+
+        /** Whether a class carries the instance of the class it stands in. */
+        private fun capturesInstance(element: KtClassOrObject): Boolean =
+            when (element) {
+                is KtObjectDeclaration -> false
+                is KtClass -> element.isInner() || !isMemberOfClass(element)
+                else -> true
+            }
+
+        /** Whether the class is a member of another class, and not a local class. */
+        private fun isMemberOfClass(element: KtClassOrObject): Boolean {
+            val body = element.parent as? KtClassBody ?: return false
+            return body.parent is KtClassOrObject
+        }
 
         /** The classes and the blocks that enclose the element, innermost first. */
         private fun scopesAt(element: PsiElement): Scopes {

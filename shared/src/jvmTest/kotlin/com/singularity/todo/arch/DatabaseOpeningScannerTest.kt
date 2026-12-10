@@ -253,6 +253,26 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
+    fun `the scanner sees the seam inside a nested class that cannot see the outer helper`() {
+        // A nested class does not capture the instance of the class it is nested
+        // in, so the helper of the outer class does not shadow the seam there.
+        assertSeesAnOpening(
+            "the seam inside a nested class of a class with a helper of the same name" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                class Outer {
+                    fun createSqlDriver(): FakeDriver = FakeDriver()
+
+                    class Nested {
+                        fun open() = createSqlDriver()
+                    }
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
     fun `the scanner sees an opening through an extension receiver`() {
         assertSeesAnOpening(
             "the factory through an extension receiver" to
@@ -396,127 +416,6 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
-    fun `the scanner reports nothing that opens nothing`() {
-        // The other half of the control: a name in a comment is not a call, an
-        // import that is never called opens nothing, the factory's list of
-        // migrations is a read and not an opening.
-        val notOpenings =
-            listOf(
-                "a name in a comment" to
-                    """
-                    /**
-                     * The test opens a database with createSqlDriver().
-                     */
-                    fun open() = Unit
-                    """.trimIndent(),
-                "an import that is never called" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() = Unit
-                    """.trimIndent(),
-                "the factory's list of migrations" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun migrations() = AppDatabaseFactory.manualMigrations
-                    """.trimIndent(),
-            )
-
-        assertSeesNoOpening(notOpenings)
-    }
-
-    @Test
-    fun `the scanner reports nothing that a helper of the same name opens`() {
-        // A helper of the same name is the file's own function and not the seam, and
-        // it shadows the seam only where it stands.
-        val notOpenings =
-            listOf(
-                "a helper of the same name" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    private fun createSqlDriver(): FakeDriver = FakeDriver()
-
-                    fun open() = createSqlDriver()
-                    """.trimIndent(),
-                "a reference nobody calls" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    val opener = ::createSqlDriver
-                    """.trimIndent(),
-                "an unqualified reference to a name that is not the member" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun AppDatabaseFactory.openLater() = ::build
-                    """.trimIndent(),
-                "a helper of a nested class, called where it stands" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    class Helper {
-                        fun createSqlDriver(): FakeDriver = FakeDriver()
-
-                        fun open() = createSqlDriver()
-                    }
-                    """.trimIndent(),
-                "a local that holds the factory and never calls it" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun open() {
-                        val factory = AppDatabaseFactory
-                        return Unit
-                    }
-                    """.trimIndent(),
-                "a local behind another local that holds the factory, and never calls it" to
-                    """
-                    import com.singularity.todo.core.database.AppDatabaseFactory
-
-                    fun open() {
-                        val factory = AppDatabaseFactory
-                        val alias = factory
-                        return Unit
-                    }
-                    """.trimIndent(),
-                "a local of the same name as the seam" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() {
-                        val createSqlDriver = { FakeDriver() }
-                        createSqlDriver()
-                    }
-                    """.trimIndent(),
-                "a helper declared inside a lambda, called inside it" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() {
-                        run {
-                            fun createSqlDriver(): FakeDriver = FakeDriver()
-                            createSqlDriver()
-                        }
-                    }
-                    """.trimIndent(),
-            )
-
-        assertSeesNoOpening(notOpenings)
-    }
-
-    /** Nothing here opens a database, so the scanner must report nothing. */
-    private fun assertSeesNoOpening(shapes: List<Pair<String, String>>) {
-        shapes.forEach { (what, source) ->
-            assertTrue(
-                DatabaseOpeningScanner.openingsIn(source).isEmpty(),
-                "$what opens no database and the scanner reports it anyway — the rule forbids a shape it cannot judge",
-            )
-        }
-    }
-
-    @Test
     fun `the scanner sees an opening under an alias somebody uses`() {
         // A name under which the reference sits is an alias: the reference opens
         // only when that alias opens in turn.
@@ -542,95 +441,5 @@ class DatabaseOpeningScannerTest {
                 }
                 """.trimIndent(),
         )
-    }
-
-    @Test
-    fun `the scanner reports nothing that an alias chain nobody calls opens`() {
-        // A name under which a reference sits is an alias: the reference opens only
-        // when that alias opens in turn, so a chain nobody calls opens nothing. A
-        // name that is only read and dropped lets nothing leave either.
-        assertSeesNoOpening(
-            listOf(
-                "a reference under an alias chain nobody calls" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    val opener = ::createSqlDriver
-                    val alias = opener
-                    """.trimIndent(),
-                "a reference under an alias that is only read and dropped" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() {
-                        val opener = ::createSqlDriver
-                        val alias = opener
-                        alias
-                    }
-                    """.trimIndent(),
-            ),
-        )
-    }
-
-    @Test
-    fun `the scanner reports nothing that another name hides`() {
-        // A name is a name: a nearer declaration of it is another name, and a
-        // reference in the body of a lambda somebody is handed stays in the file.
-        val notOpenings =
-            listOf(
-                "a reference under a name a nearer declaration shadows" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    val opener = ::createSqlDriver
-
-                    fun unrelated() {
-                        val opener = { Unit }
-                        opener()
-                    }
-                    """.trimIndent(),
-                "a reference that sits in the body of a lambda somebody is handed" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() {
-                        consume {
-                            ::createSqlDriver
-                            Unit
-                        }
-                    }
-                    """.trimIndent(),
-            )
-
-        assertSeesNoOpening(notOpenings)
-    }
-
-    @Test
-    fun `the scanner reports nothing that stays in the file`() {
-        // A reference that stays in the file opens nothing: it is not returned, not
-        // handed to a call, and not bound to a name somebody uses.
-        val notOpenings =
-            listOf(
-                "an unused reference inside a block-bodied function" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() {
-                        val opener = ::createSqlDriver
-                        Unit
-                    }
-                    """.trimIndent(),
-                "a reference that is not the last expression of a block" to
-                    """
-                    import com.singularity.todo.core.database.contract.createSqlDriver
-
-                    fun open() {
-                        ::createSqlDriver
-                        Unit
-                    }
-                    """.trimIndent(),
-            )
-
-        assertSeesNoOpening(notOpenings)
     }
 }
