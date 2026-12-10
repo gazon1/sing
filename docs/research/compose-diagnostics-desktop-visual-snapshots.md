@@ -123,7 +123,8 @@ build/diagnostics/
 - A **retry inside the harness loop** reuses the invocation directory and gets its own `attempt-N/`;
   a second invocation gets a new UUID and a new directory. The attempt number is unique inside the
   invocation, so an existing `attempt-N/` is this attempt's own directory.
-- **The console says where the pictures went**, once per invocation:
+- **The console says where the pictures went** — one line per invocation, and only in a run that
+  asked for snapshots (the rule is in A2):
 
   ```
   [SNAPSHOT] TaskEditorFlowTest -> build/diagnostics/TaskEditorFlowTest/snapshots/8f14e45f-…/
@@ -156,10 +157,25 @@ from another invocation rests on the id alone, and that id is **collision-resist
   per-attempt state (the attempt number and the reserved names) needs no synchronization and no
   lock — a checkpoint is called from the test thread, not from a worker;
 - the owner holds the **per-attempt state** — the attempt number and the reserved names — and the
-  **invocation-level flag** that says this invocation already printed its line (A6). The harness
+  **invocation-level flag** `noticePrinted`, which says that this invocation has already printed its
+  one line (the rule is below; A1 and A6 refer to it). The harness
   **switches the attempt** inside the owner before each iteration of the retry loop; the switch
   touches no filesystem, it only selects the attempt number and resets the per-attempt state, so the
   names reserved in one attempt never leak into the next.
+
+**The one logging rule.** An invocation prints **exactly one** line, and the flag `noticePrinted`
+says whether it has printed it already. There is **one** logging place — the first `snapshot()` call
+of the invocation — and the two gates decide what that line says:
+
+1. the property is **off** — the run never asked for a snapshot, so **nothing** is printed at all;
+2. the property is **on** and CI is **off** — the first `snapshot()` prints the path of the pictures
+   (`[SNAPSHOT] TaskEditorFlowTest -> …`, A1);
+3. the property is **on** and CI is **on** — the first `snapshot()` prints the reason the mode is
+   disabled in CI (A6), and takes no picture;
+4. every **later** `snapshot()` of the same invocation prints **nothing**.
+
+The flag belongs to the invocation, so a second test in the same JVM prints its own line, and the
+feature introduces **no process-global state** (A6).
 
 The owner holds no policy: a directory owner with policy methods (`writeBestEffort`, `writeRequired`,
 `captureOrSkip`) is a diagnostics framework, and this feature is not one. Each writer keeps its own
@@ -383,9 +399,10 @@ something outside the test ends it.
 To keep that price out of the shared infrastructure, the mode is **disabled in a CI environment**:
 the helper looks at the `CI` environment variable — GitHub Actions sets it to `true` on every
 runner, and this repo's CI is GitHub Actions — and turns the checkpoint into a **no-op** there, with
-**one line per invocation** saying why. The notice has no new state of its own: the owner already
-holds a per-invocation flag (A2), and that flag says whether this invocation has already printed its
-line. **No process-global state** is introduced — the ADR `2026-09-30-desktop-compose-ui-flow-tests.md`
+**one line per invocation** saying why — the CI case of the one logging rule (A2). The notice has no
+new state of its own: it uses the invocation-level flag `noticePrinted` that the owner already holds
+(A2), and the rule that prints the path of the pictures when CI is off prints this reason when CI is
+on. **No process-global state** is introduced — the ADR `2026-09-30-desktop-compose-ui-flow-tests.md`
 rejects it for the Desktop flow suite, because a value two tests swap is a value they race on, and a
 logging-only global is not worth an exception to that rule. A switch that leaks into a CI
 configuration — the forwarding list in `desktopApp/build.gradle.kts` hands a Gradle `-D` to the forked
@@ -399,7 +416,8 @@ checkpoint is a complete no-op and it prints nothing — not even the CI notice,
 asked for a snapshot. The **CI** variable is read second, and only a run that asked for a snapshot
 can be suppressed by it: the notice is printed then, once per invocation, and it says that CI
 suppressed the mode. There is no third gate and no order in which a suppressed run would print the
-notice of a gate it never reached.
+notice of a gate it never reached. The two gates decide the **one line** the invocation prints, and
+the rule is the one in A2.
 
 **The CI check is exact, and it is part of the contract.** The mode is disabled when the variable is
 **present** and its value is not the literal `false`: `CI=true` disables the mode, `CI=false` and an
@@ -438,7 +456,7 @@ such a spike shows the cancellation **on the public API**, Sketch A ships withou
 
 | Component | Responsibility |
 |---|---|
-| `SnapshotArtifacts` | the lazy lifecycle of the **snapshot subtree**: create the invocation and the attempt directories idempotently (never deleting anything), and hold the **per-attempt state** — the attempt number and the reserved names — plus the **invocation-level flag** (the CI notice printed). The *decision* that a duplicate name is a test-code error belongs to the checkpoint API — the owner only stores the names |
+| `SnapshotArtifacts` | the lazy lifecycle of the **snapshot subtree**: create the invocation and the attempt directories idempotently (never deleting anything), and hold the **per-attempt state** — the attempt number and the reserved names — plus the **invocation-level flag** `noticePrinted` (the invocation's one line is printed). The *decision* that a duplicate name is a test-code error belongs to the checkpoint API — the owner only stores the names |
 | the frame capture | one internal function that returns the current Compose image — nothing else |
 | the PNG write | one internal function that writes a ready image into a given path — the safe write, nothing else |
 | `FailureBundle` | the failure diagnostics, unchanged: its own directory, its artifacts, the Allure attachments, the freeze-first capture on the failure path. It is not migrated and it does not know about snapshots |
@@ -460,7 +478,7 @@ One table. Every row is a phase of the checkpoint: the **preparation** (the dire
 
 | Situation | Inside the checkpoint | What the test — and JUnit — sees |
 |---|---|---|
-| the switch is off, or the run is in CI | a complete **no-op** — no directory, no capture, no file | the test's own result, unchanged; the CI case prints one line per invocation saying why |
+| the switch is off, or the run is in CI | a complete **no-op** — no directory, no capture, no file | the test's own result, unchanged; the CI case prints the **one line** of the rule in A2 saying why |
 | the name is invalid (empty, a path separator, `.`, `..`) | a **test-code error**: nothing is written | the test **fails** with a clear message |
 | the name is already reserved in this attempt | a **test-code error**, raised before anything is written | the test **fails** with a clear message |
 | an ordinary `Exception` in the preparation, the capture, the conversion or the write | the diagnostic is **skipped** and the failure is reported on the console | the test keeps **its own** result: a passing test stays passing, a failing test keeps its own failure |
@@ -549,7 +567,7 @@ checklist cannot be satisfied by an implementation alone.
 
 | Criterion | Contract | How it is verified |
 |---|---|---|
-| the switch is off by default, off in CI, and a no-op when off | A6 | the property is **off** when it is absent or empty, and only the literal `true` — trimmed — turns it on; the CI variable disables the mode when it is **present** and its value is not `false`. Both rules are one comparison each, so a **finite set of representatives** of them is proved: the **unset property in the forked test JVM** (the property is absent there, and the mode is off), the empty forwarded value, the malformed values, the **unset `CI=`** variable and the `false` one among them. The **order** of the two gates is proved as well: with the property off there is no filesystem operation, no capture and **no CI notice** — the notice belongs to the CI gate. The notice is printed **exactly once per invocation**: a test that takes **several** checkpoints prints it once, and the count is asserted. The property joins the forwarding list in `desktopApp/build.gradle.kts` |
+| the switch is off by default, off in CI, and a no-op when off | A6, A2 | the property is **off** when it is absent or empty, and only the literal `true` — trimmed — turns it on; the CI variable disables the mode when it is **present** and its value is not `false`. Both rules are one comparison each, so a **finite set of representatives** of them is proved: the **unset property in the forked test JVM** (the property is absent there, and the mode is off), the empty forwarded value, the malformed values, the **unset `CI=`** variable and the `false` one among them. The **order** of the two gates is proved as well: with the property off there is no filesystem operation, no capture and **no line at all** — the notice belongs to the CI gate. The **one logging rule of A2** is proved with it: the invocation prints **exactly one line** — the path of the pictures with CI off, the reason the mode is disabled with CI on, nothing with the property off — and a test that takes **several** checkpoints prints it once; the count is asserted. The property joins the forwarding list in `desktopApp/build.gradle.kts` |
 | the path identifies the invocation, not the class | A1 | two harness invocations inside one test run produce two different UUID directories and neither file is lost; the collision case is **not** forced — the id is a random draw with no seam to inject it — and is covered by the publication contract of A5 instead: a second publication into an occupied directory fails, and the occupied target is neither replaced nor deleted |
 | the owner is lazy and never deletes | A2 | a passing run with no checkpoint leaves no snapshot directory; the directories are created with `Files.createDirectories(...)`; nothing is deleted except the temporary file of a failed write; a published snapshot survives a later checkpoint in another attempt and a later invocation of the same test; `./gw clean` removes the tree |
 | a checkpoint in a **passing** test publishes a picture | A1 | a passing desktop test that calls the checkpoint produces a **valid PNG** at the exact path `build/diagnostics/<TestClass>/snapshots/<invocationId>/attempt-<N>/<name>.png` — the file exists and the platform decodes it as an image; a snapshot is taken whether the test passes or fails, so the passing case is proved and not only the failing one |
