@@ -57,7 +57,10 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * the receiver of `run(::createSqlDriver)` calls it, so a reference that leaves the
  * file - as an argument, as the value a function returns, or under a name somebody
  * uses - is an opening. A reference nobody uses is not, and a reference that merely
- * sits inside a lambda somebody else is handed does not leave the file either.
+ * sits inside a lambda somebody else is handed does not leave the file either. A name
+ * under which the reference sits is an alias: the reference leaves the file only when
+ * that alias leaves it in turn, so a chain of aliases nobody uses holds nothing that
+ * ever leaves.
  *
  * ## What shadows a seam
  *
@@ -302,15 +305,50 @@ internal object DatabaseOpeningScanner {
          * A name that appears elsewhere in the file is not a use of this property: a
          * local of another scope, or of another declaration, is another name.
          */
-        private fun propertyIsUsed(declaration: Declaration<KtProperty>): Boolean {
+        private fun propertyIsUsed(
+            declaration: Declaration<KtProperty>,
+            seen: Set<PsiElement> = emptySet(),
+        ): Boolean {
             val name = declaration.declaration.name ?: return false
+            if (declaration.declaration in seen) return false
             return PsiTreeUtil
                 .collectElementsOfType(file, KtNameReferenceExpression::class.java)
                 .any { reference ->
                     reference.getReferencedName() == name &&
                         visibleAt(declaration, reference) &&
-                        nearestDeclaration(reference, name) === declaration.declaration
+                        nearestDeclaration(reference, name) === declaration.declaration &&
+                        isRealUse(reference, declaration, seen)
                 }
+        }
+
+        /**
+         * Whether a use of the property is more than an alias of it.
+         *
+         * A property whose initializer is nothing but the name is an alias: the
+         * value it holds leaves the file only when that alias leaves it in turn. A
+         * chain of aliases that nobody uses holds nothing that ever leaves, so the
+         * reference it started from does not open anything either.
+         */
+        private fun isRealUse(
+            reference: KtNameReferenceExpression,
+            declaration: Declaration<KtProperty>,
+            seen: Set<PsiElement>,
+        ): Boolean {
+            val alias = aliasOf(reference) ?: return true
+            return propertyIsUsed(alias, seen + declaration.declaration)
+        }
+
+        /** The property whose initializer is exactly this name, if there is one. */
+        private fun aliasOf(reference: KtNameReferenceExpression): Declaration<KtProperty>? {
+            var element: PsiElement = reference
+            var parent: PsiElement? = reference.parent
+            while (parent is KtParenthesizedExpression) {
+                element = parent
+                parent = parent.parent
+            }
+            val property = parent as? KtProperty ?: return null
+            if (property.initializer !== element) return null
+            return declarationOf(property)
         }
 
         /**

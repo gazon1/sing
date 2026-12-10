@@ -375,6 +375,20 @@ class DatabaseOpeningScannerTest {
 
                 fun open() = ::build
                 """.trimIndent(),
+            "a reference to a member of a fully qualified object" to
+                """
+                fun open() = com.singularity.todo.core.database.AppDatabaseFactory::build
+                """.trimIndent(),
+            "a reference under an alias that somebody calls" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    val alias = opener
+                    return alias()
+                }
+                """.trimIndent(),
         )
     }
 
@@ -510,6 +524,23 @@ class DatabaseOpeningScannerTest {
                 "$what opens no database and the scanner reports it anyway — the rule forbids a shape it cannot judge",
             )
         }
+    }
+
+    @Test
+    fun `the scanner reports nothing that an alias chain nobody calls opens`() {
+        // A name under which a reference sits is an alias: the reference opens only
+        // when that alias opens in turn, so a chain nobody calls opens nothing.
+        assertSeesNoOpening(
+            listOf(
+                "a reference under an alias chain nobody calls" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    val opener = ::createSqlDriver
+                    val alias = opener
+                    """.trimIndent(),
+            ),
+        )
     }
 
     @Test
