@@ -169,10 +169,19 @@ Four rules about the file and the note:
 - **A row the account had keeps the moment it was made.** The seed replaced the content, and that
   is a change of the content: the row keeps its `createdAt` and gets a new `updatedAt`. A row the
   seed made gets both moments from now.
-- **A note is identified by its file and its text.** The production model allows two notes with the
-  same text at two different anchors, and the seed does not make that case: its anchor is the
-  file's first line, and the same seed run twice asks for the same note at the same place. A note
-  the file already carries with that text is not written a second time.
+- **A note is identified by its text and its anchor.** The production model keeps two notes with the
+  same text at two different anchors, and the seed's anchor is the file's first line — so a note the
+  account wrote at another anchor is a note of its own and does not stand in for the seed's. The
+  seed's note and the note the account wrote are the same note only when the text and the span
+  agree, and the same seed run twice asks for the same note at the same place, so it is written
+  once. The check for a note that is already there and the take-back of a note this run wrote go by
+  that one rule, so a take-back never takes the account's note away with the seed's.
+- **A seeded file is typed as the text it holds.** The seed writes text and nothing else — the bytes
+  of a seeded file are a name and a sentence — so the row says text: a name the app knows is typed
+  the way the app types it, as long as that type is a text type, and a name the app does not know is
+  `text/plain`. A name the app reads as an image or as a document is refused before the first
+  write, together with the other rules the name has to hold: a fixture that cannot be opened as
+  asked writes nothing at all, and the seed says why.
 - **The quote of a note is the text the file holds, and it is checked before the first write.** The
   quote is a *copy* of the text the note points at: the range the note is written against starts
   at the beginning of the file, so the quote has to be the text the file holds there. A quote the
