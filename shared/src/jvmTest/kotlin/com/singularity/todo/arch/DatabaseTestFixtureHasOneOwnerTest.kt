@@ -307,6 +307,36 @@ class DatabaseTestFixtureHasOneOwnerTest {
         )
     }
 
+    @Test
+    fun `the rule reads the common test source set too`() {
+        // The rule promises to read both source sets of the JVM test run. Every
+        // control above would pass if the rule read only one of them, because the
+        // tree holds no common test that opens a database - so the source set is
+        // pinned here, and an offender of that source set is reported as well.
+        val commonTestFiles = testSources.filter { it.location.startsWith("$commonTestSet/") }
+
+        assertTrue(
+            commonTestFiles.isNotEmpty(),
+            "the rule does not read the $commonTestSet source set at all",
+        )
+        val offender =
+            TestFile(
+                file = File("CommonDatabaseTest.kt"),
+                location = "$commonTestSet/core/database/CommonDatabaseTest.kt",
+                source =
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+
+                    fun open() = createSqlDriver()
+                    """.trimIndent(),
+            )
+
+        assertTrue(
+            offendersIn(listOf(offender)).isNotEmpty(),
+            "the rule does not report a file of the $commonTestSet source set that opens a database",
+        )
+    }
+
     /** One file of the test tree: the file, where it sits, and its source. */
     private data class TestFile(val file: File, val location: String, val source: String)
 

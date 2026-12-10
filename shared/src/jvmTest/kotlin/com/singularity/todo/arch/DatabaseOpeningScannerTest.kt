@@ -432,6 +432,15 @@ class DatabaseOpeningScannerTest {
                     return alias()
                 }
                 """.trimIndent(),
+            "an alias used as the receiver of a call" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open() {
+                    val opener = ::createSqlDriver
+                    opener.let { it() }
+                }
+                """.trimIndent(),
             "a reference under an alias that somebody hands on" to
                 """
                 import com.singularity.todo.core.database.contract.createSqlDriver
