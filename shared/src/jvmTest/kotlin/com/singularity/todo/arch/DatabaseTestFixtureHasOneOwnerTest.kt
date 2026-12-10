@@ -162,6 +162,16 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // nothing would pass the rule above.
         val bindings =
             listOf(
+                "an alias of the directory operation" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+                    import java.nio.file.Files.createTempDirectory as makeTempDirectory
+
+                    fun ownDirectory() {
+                        val directory = makeTempDirectory("database-test-")
+                        createSqlDriver()
+                    }
+                    """.trimIndent(),
                 "an import" to
                     """
                     import com.singularity.todo.core.database.contract.createSqlDriver
@@ -235,6 +245,16 @@ class DatabaseTestFixtureHasOneOwnerTest {
         // its own and binds no seam owns its directory alone, and the rule says so.
         val notOffenders =
             listOf(
+                "an alias of an unrelated operation of the same name" to
+                    """
+                    import com.singularity.todo.core.database.contract.createSqlDriver
+                    import com.example.tools.Tools.createTempDirectory as makeTempDirectory
+
+                    fun ownDatabase() {
+                        makeTempDirectory("database-test-")
+                        createSqlDriver()
+                    }
+                    """.trimIndent(),
                 "a seam that only a comment names" to
                     """
                     import java.nio.file.Files
