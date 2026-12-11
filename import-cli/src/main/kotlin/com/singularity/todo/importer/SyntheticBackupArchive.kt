@@ -94,6 +94,7 @@ object SyntheticBackupArchive {
      * and the manifest is the same manifest — the checksum in it covers the same
      * bytes. A dataset and an archive of the same params are the same dataset.
      */
+    @Suppress("TooGenericExceptionCaught", "NoSwallowedCancellation", "ThrowsCount")
     suspend fun writeDirectory(
         params: GenerateParams,
         destinationDir: String,
@@ -119,7 +120,8 @@ object SyntheticBackupArchive {
                 target.toPath(),
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE,
             )
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             temp.toFile().deleteRecursively()
             throw e
         }

@@ -84,7 +84,6 @@ class SyntheticBackupDirectoryFormTest {
     private fun workDir(name: String): File =
         File("build/tmp/dataset-form-$name").apply {
             deleteRecursively()
-            mkdirs()
         }
 
     private companion object {

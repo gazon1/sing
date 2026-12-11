@@ -90,6 +90,8 @@ data class GenerateManifest(
     val actualCounts: ActualCounts,
     val schemaVersion: Int,
     val payloadChecksum: String,
+    /** Schema version of the scenario config this dataset was generated from; null for flat-flag runs. */
+    val configVersion: Int? = null,
 )
 
 @Serializable
@@ -210,6 +212,27 @@ object SyntheticBackupGenerator {
             checklistItems = composition.checklistItems,
         )
     }
+
+    /**
+     * The built-in custom defaults, for callers that pass no profile: only
+     * `seed` and `tasks` are required, the rest keep their `GenerateParams`
+     * defaults.
+     */
+    fun customDefaults(
+        seed: Long,
+        tasks: Int,
+    ): GenerateParams =
+        GenerateParams(
+            seed = seed,
+            tasks = tasks,
+            projects = 0,
+            taskHierarchyDepth = 1,
+            subtaskShare = 0.0,
+            tags = 0,
+            dependencyDensity = 0.0,
+            notes = 0,
+            checklistItems = 0,
+        )
 
     fun generate(params: GenerateParams): GeneratedDataset {
         validate(params)

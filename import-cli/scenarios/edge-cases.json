@@ -1,0 +1,21 @@
+{
+  "configVersion": 1,
+  "seed": 99,
+  "overrides": {
+    "tasks": 12,
+    "projects": 2,
+    "taskHierarchyDepth": 1,
+    "subtaskShare": 0.0,
+    "tags": 0,
+    "dependencyDensity": 0.0,
+    "notes": 0,
+    "checklistItems": 0,
+    "dueDateShare": 1.0,
+    "dueDateWindowStartDays": -5,
+    "dueDateWindowEndDays": -1,
+    "completedShare": 0.5,
+    "nextUpShare": 0.3,
+    "inProgressShare": 0.2,
+    "priorityWeights": [0.0, 0.0, 0.0, 1.0, 4.0]
+  }
+}

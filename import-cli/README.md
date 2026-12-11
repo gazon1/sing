@@ -55,6 +55,7 @@ Parameters:
 | Option | Meaning |
 |---|---|
 | `--output` | Output ZIP path (required) |
+| `--config` | Path to a versioned JSON scenario config (with `--config`, only `--output` and `--format` may be combined with it) |
 | `--seed` | Deterministic seed, default `1` |
 | `--profile` | `1k`, `10k`, `50k`, `100k` |
 | `--tasks` | Task count (required without profile) |
@@ -84,7 +85,7 @@ A scenario that needs a mostly-overdue, mostly-completed dataset asks for it dir
 Output:
 
 - `<output>.zip` — native backup archive.
-- `<output>.manifest.json` (or `<output>.manifest.json` next to non-`.zip` output) — sidecar with seed, generator version, profile/params, actual counts, schema version, payload checksum.
+- `<output>.manifest.json` (or `<output>.manifest.json` next to non-`.zip` output) — sidecar with seed, generator version, profile/params, actual counts, schema version, payload checksum, and (for `--config` runs) the scenario config version.
 
 Constraints:
 
@@ -93,3 +94,53 @@ Constraints:
 - Dependency graph is generated acyclic.
 - Archive budget is enforced; on overflow the command fails with diagnostics and does not bypass/truncate.
 - Attachments are not generated in this stage.
+
+## Scenario configs
+
+`generate --config <path>` runs a checked-in scenario file instead of the flat flags. A scenario is a versioned JSON file; decoding is strict (unknown fields are rejected) and only JSON is supported — no YAML parser, no Python runtime.
+
+A scenario names the seed, an optional named profile, and per-field overrides. The field names mirror `GenerateParams`, so there is no second params vocabulary:
+
+```json
+{
+  "configVersion": 1,
+  "seed": 424242,
+  "profile": "1k",
+  "overrides": {
+    "tasks": 12000,
+    "projects": 80,
+    "tags": 40,
+    "notes": 250,
+    "checklistItems": 1200,
+    "dueDateShare": 0.8,
+    "completedShare": 0.25,
+    "nextUpShare": 0.3,
+    "inProgressShare": 0.2,
+    "priorityWeights": [1, 1, 2, 3, 1]
+  }
+}
+```
+
+Precedence, in one place:
+
+1. A named `profile` contributes its defaults (`SyntheticBackupGenerator.defaultParams`).
+2. The `overrides` replace the fields they name, on top of the profile defaults.
+3. Without a `profile`, the built-in custom defaults apply and `tasks` must be set in the `overrides`.
+
+`configVersion` must be `1` (the version this build reads). The seed is required in a config. With `--config`, only `--output` and `--format` may be combined with it: `--seed`, `--profile` and every per-field flag are rejected, because the config owns seed and every parameter.
+
+Checked-in scenarios (small examples; large performance profiles stay named `1k`, `10k`, `50k`, `100k` and measured separately):
+
+- `minimal.json` — no profile, explicit small params.
+- `demo.json` — the generic `1k` profile with a fixed seed.
+- `edge-cases.json` — depth 1 (no subtasks), all tasks with a due date in a negative window, and shares that split the not-completed tasks.
+
+```bash
+# The same dataset as the flat-flag command below
+./gw :import-cli:run --args='generate --config scenarios/demo.json --output build/demo.zip'
+
+# Equivalent flat command: same seed + resolved params
+./gw :import-cli:run --args='generate --profile 1k --seed 424242 --output build/demo.zip'
+```
+
+The sidecar records the fully resolved params, the seed and the scenario `configVersion` (`null` for flat-flag runs); the generator version semantics are unchanged.
