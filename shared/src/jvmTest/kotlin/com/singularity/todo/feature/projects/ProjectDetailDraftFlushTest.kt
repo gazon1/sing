@@ -47,6 +47,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -79,6 +80,36 @@ private class CountingDraftRepository(private val delegate: FakeProjectsReposito
     ): Result<Unit> {
         updateCalls++
         failWith?.let { return Result.failure(it) }
+        return delegate.updateNameAndDescription(id, name, description, updatedAt)
+    }
+}
+
+/**
+ * A repository whose draft writes wait for a gate the test opens.
+ *
+ * The gate is taken before the write reaches the store, so "the write was asked
+ * for" and "the write landed" are two moments the test controls separately: a
+ * write can be on its way while the draft has already moved on. That is the
+ * moment the flush has to be right about.
+ */
+private class GatedDraftRepository(
+    private val delegate: FakeProjectsRepository,
+    private val gates: List<CompletableDeferred<Unit>>,
+) : ProjectsRepository by delegate {
+    /** The names the writes were asked for, in the order they were asked for. */
+    val asked: MutableList<String> = mutableListOf()
+
+    /** How many writes have already been asked for. */
+    private var askedCount: Int = 0
+
+    override suspend fun updateNameAndDescription(
+        id: ProjectId,
+        name: String,
+        description: String?,
+        updatedAt: Long,
+    ): Result<Unit> {
+        asked += name
+        gates.getOrNull(askedCount++)?.await()
         return delegate.updateNameAndDescription(id, name, description, updatedAt)
     }
 }
@@ -160,11 +191,12 @@ class ProjectDetailDraftFlushTest {
         writerScope: CoroutineScope = scope,
         vmScope: AutoCloseableCoroutineScope = AutoCloseableCoroutineScope(scope.coroutineContext),
         writeCoordinator: ProjectWriteCoordinator = ProjectWriteCoordinator(writerScope),
+        projectRepo: ProjectsRepository = fixture.countingRepo,
     ): ProjectDetailViewModel {
         val vm =
             ProjectDetailViewModel(
                 projectId = PROJECT_ID,
-                projectRepo = fixture.countingRepo,
+                projectRepo = projectRepo,
                 taskRepo = fixture.fakeTaskRepo,
                 tagGroupRepo = FakeTagGroupRepository(fixture.fakeCurrentUser),
                 deleteProject = DeleteProjectUseCase(fixture.fakeProjectsRepo, fixture.fakeTaskRepo),
@@ -454,6 +486,80 @@ class ProjectDetailDraftFlushTest {
 
             assertEquals(1, fixture.countingRepo.updateCalls, "the draft was written twice")
             assertEquals("Renamed Project", fixture.storedName())
+        }
+
+    /**
+     * The flush waits for the write it asked for, not for the record of the last write.
+     *
+     * The record of the last write is a mutable field: while a flush waits for the
+     * write it asked for, a newer write can take that record's place. A flush that
+     * compares the draft with the *record* instead of with the write it waited for
+     * sees the newer write's values and reports a success — while that newer write
+     * is still on its way and the last edit is not in the repository yet.
+     *
+     * The choreography is the one the race needs:
+     *
+     * 1. a flush asks for the draft, and its write waits in the repository,
+     * 2. the person types again, so the draft is no longer what that write carries,
+     * 3. a second flush asks for the same draft, and both wait for the write,
+     * 4. the write lands, and the draft is written again — twice, once per flush,
+     * 5. the first flush is done, and the debounce starts again with it,
+     * 6. the person types a third time, and the debounce writes it while the second
+     *    flush is still waiting for its own write,
+     * 7. the write the second flush waits for lands: the third text is on its way,
+     *    so the flush must not report a success yet.
+     */
+    @Test
+    fun `the flush waits for the write it asked for and not for the record of the last write`() =
+        runTest {
+            val fixture = Fixture(StandardTestDispatcher(testScheduler))
+            fixture.seedProject()
+            val gates = List(4) { CompletableDeferred<Unit>() }
+            val gatedRepo = GatedDraftRepository(fixture.fakeProjectsRepo, gates)
+            val vm = createVm(fixture, backgroundScope, this, projectRepo = gatedRepo)
+            runCurrent()
+
+            // The draft is written, and the write waits in the repository.
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("First"))
+            val firstFlush = async { vm.flushDraft() }
+            runCurrent()
+
+            // The person types again while the write is on its way, and the screen
+            // asks for the draft a second time.
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Second"))
+            val secondFlush = async { vm.flushDraft() }
+            runCurrent()
+
+            // The write of the first text lands: it did not carry the draft as it is now.
+            gates[0].complete(Unit)
+            runCurrent()
+
+            // The write of the second text lands; the first flush is done with it.
+            gates[1].complete(Unit)
+            runCurrent()
+            assertTrue(firstFlush.isCompleted, "the first flush did not finish with the write of the draft")
+            assertTrue(firstFlush.await().isSuccess, "the first flush did not report a successful write")
+
+            // The person types a third time. The debounce writes it while the second
+            // flush is still waiting for its own write.
+            vm.onIntent(ProjectDetailIntent.Domain.UpdateName("Third"))
+            advanceTimeBy(300)
+            runCurrent()
+
+            // The write the second flush waits for lands. The third text is still on
+            // its way, so the flush must not report a success yet.
+            gates[2].complete(Unit)
+            runCurrent()
+            assertFalse(
+                secondFlush.isCompleted,
+                "the flush reported a success while the last edit was still on its way",
+            )
+
+            // The last write lands: now the flush may report the success.
+            gates[3].complete(Unit)
+            runCurrent()
+            assertTrue(secondFlush.await().isSuccess, "the flush did not report a successful write")
+            assertEquals("Third", fixture.storedName(), "the last edit was not saved")
         }
 
     /**
