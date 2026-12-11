@@ -408,7 +408,7 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
 |---|---|---|---|
 | `shared` — `FailureContextExtension` | `coroutines.txt` | `shared/build/diagnostics/<TestClass>/` | `ci-evidence-<run_id>` |
 | `shared` — `TestFailureDetailsWriter` | `failure-details.txt` | `shared/build/diagnostics/<TestClass>/` | `ci-evidence-<run_id>` |
-| `desktopApp` — `FailureBundle` | screenshot, screen tree, steps, nodes, db-state, kermit log, coroutines | `desktopApp/build/diagnostics/<TestClass>/attempt-N/` | `ci-evidence-<run_id>` |
+| `desktopApp` — `FailureBundle` | screenshot, screen tree, steps, nodes, db-state, kermit log, coroutines | `desktopApp/build/diagnostics/<TestClass>/<invocationId>/attempt-N/` | `ci-evidence-<run_id>` |
 | `androidApp` (instrumented) — `FailureBundle` | screenshot, screen tree, steps, environment | `/data/local/tmp/singularity-diagnostics/<TestClass>/attempt-N/`, затем `androidApp/build/diagnostics/` | `android-failure-diagnostics-<run_id>` |
 
 Правила контракта:
@@ -418,9 +418,18 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
    отвечает на «как далеко дошёл тест».
 2. **Имена артефактов едут в сообщение об ошибке.** Бандл добавляет себя в исключение как
    suppressed-exceptions, поэтому отчёт сам называет файлы, и до артефакта доходишь по отчёту.
-3. **Каждая попытка — свой каталог.** `attempt-N/` перезаписывается на старте попытки: два
-   ретрая не смешивают артефакты. На Android файлы лежат плоско (`<Class>-attempt-N-<name>`),
-   потому что umask приложения (0077) делает созданный им подкаталог недоступным оболочке.
+3. **Каждая попытка — свой каталог, и его никто не удаляет.** На десктопе каталог попытки
+   принадлежит **вызову** harness'а: `build/diagnostics/<TestClass>/<invocationId>/attempt-N/`,
+   где `invocationId` — UUID, взятый один раз на вызов. Два метода одного класса не делят
+   каталог, а удаления нет вовсе: путь уникален, чистить нечего, и подготовка каталога
+   (создание) лежит внутри охраняемого сбора — ошибка файловой системы там не заменяет
+   падение, ради которого бандл и собирается. Создание каталога **эксклюзивное**: его
+   делает владелец путей (`DiagnosticsDirs.prepareAttemptDir`) — `Files.createDirectory`
+   либо создаёт каталог, либо падает; создавший оставляет в нём метку владельца
+   (`.attempt-owner`), повторный доступ того же вызова её узнаёт, а чужой каталог
+   отвергается и не трогается. На Android файлы лежат плоско
+   (`<Class>-attempt-N-<name>`), потому что umask приложения (0077) делает созданный им
+   подкаталог недоступным оболочке.
 4. **Два `FailureBundle` — две реализации одного контракта.** Кодом они не делятся:
    `desktopApp/jvmTest` и `androidApp/androidTest` — разные модули и разные source set'ы, и
    общий код означал бы тестовую зависимость, которую тащит ещё и прод-сборка. Набор

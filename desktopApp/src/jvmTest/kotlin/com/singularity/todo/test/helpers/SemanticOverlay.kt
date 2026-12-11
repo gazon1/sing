@@ -78,7 +78,13 @@ fun DesktopComposeUiTest.captureAnnotated(
     )
 
     // Draw the annotated image.
-    runCatching {
+    //
+    // The clock is frozen for the capture and restored afterwards: the value it
+    // found is put back, so a capture never leaves the clock frozen for the code
+    // that follows it. The restore never advances the clock — the frame is
+    // photographed, not played.
+    val wasAutoAdvance = mainClock.autoAdvance
+    try {
         mainClock.autoAdvance = false
         val bitmap = captureToImage()
         val base: BufferedImage = bitmap.toAwtImage()
@@ -107,6 +113,14 @@ fun DesktopComposeUiTest.captureAnnotated(
 
         annotatedGraphics.dispose()
         javax.imageio.ImageIO.write(base, "png", file)
+    } finally {
+        restoreFrameClock(
+            autoAdvance = wasAutoAdvance,
+            restore = { mainClock.autoAdvance = it },
+            report = { error ->
+                println("[captureAnnotated] the frame clock was not restored: $error")
+            },
+        )
     }
 
     return annotated
@@ -265,7 +279,10 @@ private fun writeNodesFile(
                 add("    bounds=(${b.left.toInt()},${b.top.toInt()}) w=${b.width.toInt()} h=${b.height.toInt()}")
             }
         }
-    runCatching { file.writeText(lines.joinToString("\n")) }
+    // The write is not guarded here: the artifact that calls this function is
+    // inside the bundle's guarded collection, and a guard inside the write
+    // would swallow a cancellation and an Error before the collector saw them.
+    file.writeText(lines.joinToString("\n"))
 }
 
 /**
