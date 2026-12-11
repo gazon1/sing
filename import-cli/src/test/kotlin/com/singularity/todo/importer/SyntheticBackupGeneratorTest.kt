@@ -11,6 +11,7 @@ import com.singularity.todo.core.serialization.StableJson
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -568,6 +569,68 @@ class SyntheticBackupGeneratorTest {
         assertEquals(0, payload.savedSearches.size)
         assertEquals(0, payload.timeEntries.size)
     }
+
+    @Test
+    fun `directory output matches generator and zip manifest payload`() =
+        runTest {
+            val params =
+                GenerateParams(
+                    seed = 77L,
+                    profile = null,
+                    tasks = 20,
+                    projects = 3,
+                    taskHierarchyDepth = 2,
+                    subtaskShare = 0.2,
+                    tags = 4,
+                    dependencyDensity = 0.1,
+                    notes = 2,
+                    checklistItems = 5,
+                    agendaViews = 2,
+                    taskReminders = 2,
+                    projectReminders = 1,
+                    tagGroups = 2,
+                    projectTagGroups = 2,
+                    savedSearches = 1,
+                    timeEntries = 2,
+                )
+            val tmpDir = Files.createTempDirectory("synthetic-dir")
+            try {
+                val dirArchive = SyntheticBackupArchive.writeDirectory(params, tmpDir.toString())
+                assertTrue(Files.exists(tmpDir.resolve("manifest.json")))
+                assertTrue(Files.exists(tmpDir.resolve("payload.json")))
+
+                val manifestBytes = Files.readAllBytes(tmpDir.resolve("manifest.json"))
+                val payloadBytes = Files.readAllBytes(tmpDir.resolve("payload.json"))
+                val decodedManifest =
+                    StableJson.decodeFromString(
+                        BackupManifest.serializer(),
+                        manifestBytes.decodeToString(),
+                    )
+                val decodedPayload =
+                    StableJson.decodeFromString(
+                        BackupPayload.serializer(),
+                        payloadBytes.decodeToString(),
+                    )
+                BackupDomain.validateManifest(decodedManifest, payloadBytes).getOrThrow()
+                SyntheticBackupValidator.validate(decodedPayload)
+                assertEquals(dirArchive.dataset.payload, decodedPayload)
+
+                // zip
+                val zipPath = Files.createTempFile("synthetic", ".zip").toString()
+                try {
+                    val zipArchive = SyntheticBackupArchive.write(params, zipPath)
+                    assertContentEquals(zipArchive.manifestBytes, manifestBytes)
+                    assertContentEquals(zipArchive.payloadBytes, payloadBytes)
+                } finally {
+                    Files.deleteIfExists(
+                        java.nio.file.Paths
+                            .get(zipPath),
+                    )
+                }
+            } finally {
+                tmpDir.toFile().deleteRecursively()
+            }
+        }
 
     private companion object {
         /** The generator's fixed base epoch, `2025-01-01T00:00:00Z`, as a date string. */
