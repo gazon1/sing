@@ -3,12 +3,17 @@
 package com.singularity.todo.update
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
@@ -26,6 +31,69 @@ import org.junit.jupiter.api.Test
  */
 @Tag("fast")
 class PlayCoreUpdateClientTest {
+    // ── The check that has not answered ───────────────────────────────────────
+
+    @Test
+    fun `the state read waits for the answer Play has not given yet`() =
+        clientTest {
+            val answer = CompletableDeferred<Unit>()
+            val operations = FakePlayCoreOperations(available = true, pending = answer)
+            val client = PlayCoreUpdateClient(operations)
+
+            val state = async { client.updateState() }
+            runCurrent()
+
+            // The check has not answered, and the client has not made an
+            // answer up. A Task that has not completed is not an answer of
+            // "no update" — reading it as one is what silenced the update
+            // path before, and reading it synchronously is what could throw.
+            assertFalse(state.isCompleted)
+
+            // Play answers: there is an update.
+            answer.complete(Unit)
+            assertTrue(state.await().updateAvailable)
+        }
+
+    @Test
+    fun `the caller is not held while Play thinks`() =
+        clientTest {
+            val answer = CompletableDeferred<Unit>()
+            val operations = FakePlayCoreOperations(pending = answer)
+            val client = PlayCoreUpdateClient(operations)
+
+            val state = async { client.updateState() }
+            runCurrent()
+
+            // The read suspended, so the caller got its thread back. The
+            // check used to be read through `Task.result`, which blocks the
+            // thread it is read on until the Task completes — on the main
+            // thread, on every resume.
+            assertFalse(state.isCompleted)
+
+            answer.complete(Unit)
+            assertFalse(state.await().updateAvailable)
+        }
+
+    @Test
+    fun `a failed check is a failure and not an answer of no update`() =
+        clientTest {
+            val operations = FakePlayCoreOperations(failure = IllegalStateException("the Play Task failed"))
+            val client = PlayCoreUpdateClient(operations)
+
+            var thrown: IllegalStateException? = null
+            try {
+                client.updateState()
+            } catch (e: IllegalStateException) {
+                thrown = e
+            }
+
+            // The failure travels to the caller, which is the only one that
+            // can tell a failed query from an answer of "no update".
+            assertNotNull(thrown)
+        }
+
+    // ── The completion ────────────────────────────────────────────────────────
+
     @Test
     fun `the completion is started once`() =
         clientTest {
@@ -142,7 +210,15 @@ class PlayCoreUpdateClientTest {
  * The client counts what it was asked to do, and answers what the test needs
  * it to answer: a failure, a finished download, or a state.
  */
-private class FakePlayCoreOperations(var downloaded: Boolean = false) : PlayCoreOperations {
+private class FakePlayCoreOperations(
+    var downloaded: Boolean = false,
+    /** Whether Play says there is an update, once it has answered. */
+    private val available: Boolean = false,
+    /** The answer Play has not given yet. The read waits for it. */
+    private val pending: CompletableDeferred<Unit>? = null,
+    /** The failure the read throws, when the Task failed. */
+    private val failure: Throwable? = null,
+) : PlayCoreOperations {
     var stateRequests = 0
         private set
 
@@ -159,8 +235,10 @@ private class FakePlayCoreOperations(var downloaded: Boolean = false) : PlayCore
 
     override suspend fun updateState(): PlayUpdateState {
         stateRequests++
+        pending?.await()
+        failure?.let { throw it }
         return PlayUpdateState(
-            updateAvailable = false,
+            updateAvailable = available,
             flexibleAllowed = true,
             downloadCompleted = downloaded,
         )

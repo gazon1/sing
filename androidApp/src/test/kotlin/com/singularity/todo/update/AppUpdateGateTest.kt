@@ -173,6 +173,32 @@ class AppUpdateGateTest {
             assertEquals(2, play.stateRequests)
         }
 
+    @Test
+    fun `the resume does not wait for the answer Play has not given yet`() =
+        gateTest {
+            val answer = CompletableDeferred<Unit>()
+            val play = FakePlayClient(available = true, pending = answer)
+            val host = FakePlayHost()
+            val gate = gate(play, FakeCooldown(), scope = backgroundScope, sideloadUpdateUrl = null)
+
+            // The Activity's resume asks and carries on. The check is a Task,
+            // and the caller is not held while Play thinks: the check used to
+            // be read through `Task.result`, which blocks the thread it is
+            // read on until the Task completes — on the main thread, on every
+            // resume.
+            gate.tryOfferUpdate(host)
+            runCurrent()
+
+            // The answer has not come, so there is nothing to offer yet.
+            assertEquals(0, host.flowRequests)
+
+            // It comes, and the offer is made then — after the resume, not
+            // during it.
+            answer.complete(Unit)
+            runCurrent()
+            assertEquals(1, host.flowRequests)
+        }
+
     // ── The Activity went away ───────────────────────────────────────────────
 
     @Test
