@@ -2,6 +2,7 @@
 
 package com.singularity.todo.update
 
+import com.google.android.gms.tasks.Tasks
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -172,6 +173,29 @@ class PlayCoreUpdateClientTest {
             operations.answerCompletion()
             retried.await()
 
+            assertEquals(2, operations.completions)
+        }
+
+    @Test
+    fun `a cancelled completion is retried`() =
+        clientTest {
+            val operations = FakePlayCoreOperations()
+            val client = PlayCoreUpdateClient(operations)
+
+            val cancelled = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            // The answer is the one the real adapter gives for a cancelled
+            // Play Task: a failure, so the claim is given back.
+            operations.answerCompletion(Tasks.forCanceled<Void>().completionFailure())
+            cancelled.await()
+
+            val retried = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion()
+            retried.await()
+
+            // The completion did not happen, so the next attempt may try
+            // again — the downloaded update is not stranded.
             assertEquals(2, operations.completions)
         }
 

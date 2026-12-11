@@ -34,14 +34,14 @@
 # Notes. These are hand-written and are deliberately outside the generated block.
 # ---------------------------------------------------------------------------
 #
-# **The androidApp line is 44 tests in 3 classes, and the module had no JVM suite
+# **The androidApp line is 48 tests in 4 classes, and the module had no JVM suite
 # before #3397.** The Play update path brought a JVM unit-test source set with it
 # (`androidApp/src/test`), so there was nothing to record until then. The line is
 # the floor for `:androidApp:test` — the task the CI invocation names — and it is
 # measured from the debug variant's report
 # (`androidApp/build/test-results/testDebugUnitTest`), which is where AGP writes
 # it. All three classes are `@Tag("fast")`, so the fast and the full population run
-# the same 44 tests, and the default local run (the one a floor is supposed to
+# the same 48 tests, and the default local run (the one a floor is supposed to
 # describe) runs them too.
 #
 # **The android host line is measured like the others, on the JVM.** It was not
@@ -184,7 +184,7 @@
 # paths, including that it closes the stream it opened.
 #
 # GENERATED:BEGIN — rewritten by --update-baseline; do not hand-edit
-androidApp:test 44 0
+androidApp:test 48 0
 desktopApp:test 251 0
 shared:archTest 255 0
 shared:jvmTest 4972 0
