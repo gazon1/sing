@@ -165,6 +165,47 @@ class SeedContentWriterTest {
             assertEquals("second line\n", files.readBytes(path).decodeToString())
         }
 
+    /**
+     * A row that does not hold a file is not the file the seed writes over.
+     *
+     * A link to a page can carry the name of a file, and the seed writes a
+     * file under that name. The row of the link is not the row of the file:
+     * the link the account had is left alone, and the file arrives as a row
+     * of its own.
+     */
+    @Test
+    fun `a URL the account had is left alone, and the file arrives as a row of its own`() =
+        runTest {
+            val taskId = writer.writeTask(TaskSeed(title = "BackupTask", stamp = stamp)).id
+            val urlId = AttachmentId.generate()
+            attachments.seed(
+                Attachment(
+                    id = urlId,
+                    taskId = taskId,
+                    userId = currentUser.scopedUserId.value,
+                    type = AttachmentType.Url,
+                    url = "https://example.com/notes.txt",
+                    title = "notes.txt",
+                    createdAt = stamp,
+                    updatedAt = stamp,
+                ),
+            )
+
+            val id = content.writeTextAttachment(taskId, "notes.txt", "the fixture's bytes\n")
+
+            val link = assertNotNull(attachments.get(urlId), "the link the account had is still there")
+            assertEquals(AttachmentType.Url, link.type, "the row is still the link it was")
+            assertEquals("https://example.com/notes.txt", link.url, "the link is the one the account had")
+            assertNotEquals(urlId, id, "the seed wrote a row of its own")
+            val file = assertNotNull(attachments.get(id), "the file the seed wrote is there")
+            assertEquals(AttachmentType.File, file.type, "the row the seed wrote holds a file")
+            assertEquals(
+                2,
+                attachments.watchByTask(taskId).first().size,
+                "the link and the file are two rows",
+            )
+        }
+
     @Test
     fun `a note the file already carries is not written twice`() =
         runTest {

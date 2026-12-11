@@ -93,11 +93,22 @@ internal class SeedAttachmentWriter(
         SeedContentRules.validateFileName(fileName)
 
         // -- preparation --
-        // The file the task already has under this name is written again rather
-        // than a second one beside it: the fixture's bytes are the bytes the
-        // fixture wants, and two files with one name are two rows a flow would
-        // have to count around.
-        val existing = attachments.watchByTask(taskId).first().firstOrNull { it.title == fileName }
+        // The *file* the task already has under this name is written again
+        // rather than a second one beside it: the fixture's bytes are the
+        // bytes the fixture wants, and two files with one name are two rows a
+        // flow would have to count around.
+        //
+        // A row of another kind is not a file the seed replaces, whatever it
+        // is called: a link to a page can carry the name of a file, and the
+        // seed takes the row of that name and writes its file over it — the
+        // link the account had is gone, and it is gone for a name that says
+        // nothing of what the row holds. So the row the seed writes over is a
+        // row that holds a file.
+        val existing =
+            attachments
+                .watchByTask(taskId)
+                .first()
+                .firstOrNull { it.type == AttachmentType.File && it.title == fileName }
         val id = existing?.id ?: AttachmentId.generate()
         val bytes = content.encodeToByteArray()
         // The extension the file is stored under is the extension the file is
