@@ -520,6 +520,30 @@ class AppUpdateGateTest {
             assertEquals(0, cooldown.records)
         }
 
+    @Test
+    fun `a sideload fallback page that did not open does not start the cooldown`() =
+        gateTest {
+            // The shipped build's own path: the configuration names Play,
+            // Play has nothing for this build, and the releases page is the
+            // fallback. When the browser does not open it, no page was shown
+            // — and nothing is owed a cooldown.
+            val play = FakePlayClient(available = false)
+            val directUrl = FakeDirectUrlStore(result = false)
+            val cooldown = FakeCooldown()
+            val gate =
+                gate(
+                    play,
+                    cooldown,
+                    scope = backgroundScope,
+                    directUrl = directUrl,
+                )
+
+            assertFalse(gate.checkAndOfferUpdate(FakePlayHost()))
+
+            assertEquals(RELEASES_URL, directUrl.opened)
+            assertEquals(0, cooldown.records)
+        }
+
     // ── The download finished ─────────────────────────────────────────────────
 
     @Test

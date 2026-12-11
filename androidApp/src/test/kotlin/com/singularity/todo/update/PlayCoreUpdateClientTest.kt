@@ -158,6 +158,25 @@ class PlayCoreUpdateClientTest {
         }
 
     @Test
+    fun `the claim is given back when the completion did not happen`() {
+        val guard = CompletionGuard()
+
+        // The claim is taken by the first attempt, and the second attempt
+        // finds it taken: the install prompt is not put in front of the user
+        // twice.
+        assertTrue(guard.claim())
+        assertFalse(guard.claim())
+
+        // A completion that was cancelled — or that failed — did not happen,
+        // so the claim is given back. Holding it would strand the download
+        // for the life of the process: the user could never install the
+        // update they had already accepted.
+        guard.release()
+        assertTrue(guard.claim())
+        assertTrue(guard.isClaimed)
+    }
+
+    @Test
     fun `a completion the listener could not start is retried`() =
         clientTest {
             val operations = FakePlayCoreOperations()
