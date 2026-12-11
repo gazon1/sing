@@ -8,21 +8,26 @@ import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
+import org.jetbrains.kotlin.psi.KtWhenEntry
+import org.jetbrains.kotlin.psi.KtWhenExpression
 
 /**
  * The database openings of a Kotlin source file.
@@ -53,6 +58,12 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * followed as well - a val that holds another val that holds the object is a val
  * that holds the object.
  *
+ * The **initializer** of a local may be an expression and not only a name. The
+ * shapes that are read are named in the code and are few: a name, a qualified
+ * name, a conditional, a `when`, a block, a lambda, a call of `run` or of `with`,
+ * and a qualified `let` that hands the receiver back. A shape that is not on the
+ * list holds nothing this rule knows - the rule says so rather than guessing.
+ *
  * A **receiver** opens as well. A call on an extension receiver of the opening type
  * - `this.build(...)` inside `fun AppDatabaseFactory.openForTest(...)` - is a call of
  * the seam, and so is the call that uses that receiver implicitly, without naming
@@ -62,7 +73,9 @@ import org.jetbrains.kotlin.psi.KtValueArgument
  * the receiver of `run(::createSqlDriver)` calls it, so a reference that leaves the
  * file - as an argument, as the value a function returns, or under a name somebody
  * uses - is an opening. A reference nobody uses is not, and a reference that merely
- * sits inside a lambda somebody else is handed does not leave the file either. A name
+ * sits inside a lambda somebody else is handed does not leave the file either - unless
+ * it is the **value** of that lambda, of a conditional or of a `when` inside it,
+ * for those hand their value to whoever holds the lambda. A name
  * under which the reference sits is an alias: the reference leaves the file only when
  * that alias leaves it in turn, so a chain of aliases nobody uses holds nothing that
  * ever leaves — and a name that is only read and dropped lets nothing leave either:
@@ -120,6 +133,25 @@ internal object DatabaseOpeningScanner {
 
     /** The calls that create or delete a temporary directory. */
     private val directoryCalls = setOf("createTempDirectory", "createTempFile", "deleteRecursively")
+
+    /**
+     * The operations on a temporary directory, by their qualified names.
+     *
+     * A name the file calls is read by its spelling - `createTempDirectory` is the
+     * operation of that name wherever it comes from. An **alias** of an imported
+     * operation is read by the name it is bound to, so an alias is an operation only
+     * when it is an alias of one of these: a function of another library that happens
+     * to have the same name is not a temporary directory of its own.
+     */
+    private val directorySeams =
+        listOf(
+            "java.nio.file.Files.createTempDirectory",
+            "java.nio.file.Files.createTempFile",
+            "kotlin.io.deleteRecursively",
+            "kotlin.io.path.createTempDirectory",
+            "kotlin.io.path.createTempFile",
+            "kotlin.io.path.deleteRecursively",
+        )
 
     /**
      * The openings of one source text, each named once.
@@ -391,18 +423,46 @@ internal object DatabaseOpeningScanner {
          * lambda receives it, so a name that is that value leaves the file - it is
          * read, but not dropped.
          *
+         * The value of a lambda may be a **conditional** or a `when`: the value of
+         * the expression is the value of the branch that is taken, so a name that
+         * is the value of a branch is the value of the lambda - and it leaves the
+         * file as well. The subject of a `when` is not such a value: it is the
+         * value the branches are chosen by.
+         *
          * A **block-bodied function** returns `Unit`, so its last statement is
          * dropped there as well: only an expression-bodied function and an
          * explicit `return` hand a value to the caller.
          */
         private fun isValueOfABlock(element: PsiElement): Boolean {
-            var statement: PsiElement = element
-            while (statement.parent is KtParenthesizedExpression) {
-                statement = statement.parent
+            val parent = element.parent
+            return when {
+                parent is KtParenthesizedExpression -> isValueOfABlock(parent)
+                parent is KtContainerNodeForControlStructureBody -> isValueOfABlock(parent)
+                parent is KtIfExpression -> isValueOfABlock(parent)
+                parent is KtWhenEntry -> parent.parent?.let { isValueOfABlock(it) } ?: false
+                parent is KtBlockExpression -> isTheValueOfTheBlock(element, parent)
+                else -> false
             }
-            val block = statement.parent as? KtBlockExpression ?: return false
-            if (block.statements.lastOrNull() !== statement) return false
-            return block.parent is KtFunctionLiteral
+        }
+
+        /**
+         * Whether the element is the value of the block it stands in.
+         *
+         * The block has to hand its last statement on: a block that ends in another
+         * statement drops the one before it. The block is the value of the lambda when
+         * it is the body of one, and the value of a branch when it is the body of a
+         * branch - and then the branch is the value of the lambda in its turn.
+         */
+        private fun isTheValueOfTheBlock(
+            element: PsiElement,
+            block: KtBlockExpression,
+        ): Boolean {
+            if (block.statements.lastOrNull() !== element) return false
+            return when (block.parent) {
+                is KtFunctionLiteral -> true
+                is KtIfExpression, is KtWhenEntry, is KtContainerNodeForControlStructureBody -> isValueOfABlock(block)
+                else -> false
+            }
         }
 
         /** The property whose initializer is exactly this name, if there is one. */
@@ -562,20 +622,137 @@ internal object DatabaseOpeningScanner {
             val property = declaration.declaration
             if (!visited.add(property)) return null
             val initializer = initializerOf(property) ?: return null
-            return when (initializer) {
-                is KtNameReferenceExpression -> {
-                    ownerOfName(initializer, visited)
-                }
-
-                is KtDotQualifiedExpression -> {
-                    initializer.text.takeIf { full -> memberSeams.any { ownerOf(it) == full } }
-                }
-
-                else -> {
-                    null
-                }
-            }
+            return ownerOfExpression(initializer, visited)
         }
+
+        /**
+         * The object an expression holds, or null when it holds none this rule knows.
+         *
+         * The set of expressions is **small and named**, on purpose. A rule that
+         * guesses cannot be kept, and the shapes below are the ones a reader can
+         * hold in their head:
+         *
+         * - a name, and a qualified name that names the object itself;
+         * - a conditional and a `when`, whose branches must **all** hold the same
+         *   object - a conditional that holds the object in one branch and
+         *   something else in the other holds nothing this rule knows;
+         * - a block and a lambda, whose **last** expression is their value;
+         * - a call of `run` or `with`, whose lambda hands the value back - the
+         *   two calls whose result is what the lambda returns. A call that hands
+         *   its **receiver** back - `let`, `apply`, `also` - does not, so the
+         *   value of the lambda is not the value of the call;
+         * - a qualified `let` whose lambda hands the receiver back - the object
+         *   itself, named on the left of the dot.
+         *
+         * This is not an analysis of what an expression evaluates to: a shape
+         * that is not on the list holds nothing this rule knows, and the rule
+         * says so rather than guessing.
+         */
+        private fun ownerOfExpression(
+            expression: KtExpression,
+            visited: MutableSet<KtProperty>,
+        ): String? =
+            when (val unwrapped = unwrap(expression)) {
+                is KtNameReferenceExpression -> ownerOfName(unwrapped, visited)
+                is KtDotQualifiedExpression -> ownerOfQualified(unwrapped, visited)
+                is KtIfExpression -> ownerOfBranches(listOfNotNull(unwrapped.then, unwrapped.`else`), visited)
+                is KtWhenExpression -> ownerOfBranches(whenBodies(unwrapped), visited)
+                is KtBlockExpression -> lastExpression(unwrapped)?.let { ownerOfExpression(it, visited) }
+                is KtLambdaExpression -> lastExpression(unwrapped)?.let { ownerOfExpression(it, visited) }
+                is KtCallExpression -> ownerOfCall(unwrapped, visited)
+                else -> null
+            }
+
+        /**
+         * The object every branch of a conditional or of a `when` holds, or null.
+         *
+         * All the branches must hold **the same** object. A branch that holds
+         * something else - or something this rule cannot judge - makes the whole
+         * expression unknown, because the value of the expression is not decided.
+         */
+        private fun ownerOfBranches(
+            branches: List<KtExpression>,
+            visited: MutableSet<KtProperty>,
+        ): String? {
+            if (branches.isEmpty()) return null
+            val owners = branches.map { ownerOfExpression(it, visited) }.toSet()
+            return owners.singleOrNull()
+        }
+
+        /** The bodies of the branches of a `when`, the `else` branch among them. */
+        private fun whenBodies(expression: KtWhenExpression): List<KtExpression> =
+            expression.entries.mapNotNull { it.expression }
+
+        /**
+         * The object a call of `run` or of `with` holds, or null.
+         *
+         * The result of those two calls is what their lambda returns, so the value
+         * of the lambda is the value of the call. A call that returns its **receiver**
+         * instead is not one of them, and its lambda says nothing about the value of
+         * the call.
+         */
+        private fun ownerOfCall(
+            call: KtCallExpression,
+            visited: MutableSet<KtProperty>,
+        ): String? {
+            val callee = call.calleeExpression?.text ?: return null
+            if (callee != "run" && callee != "with") return null
+            val lambda = call.lambdaArguments.singleOrNull()?.getLambdaExpression() ?: return null
+            return lastExpression(lambda)?.let { ownerOfExpression(it, visited) }
+        }
+
+        /**
+         * The object a qualified expression holds, or null.
+         *
+         * A fully qualified name of the object is the object. A qualified `let`
+         * whose lambda hands the receiver back holds the receiver - and the receiver
+         * is the object only when the name on the left of the dot resolves to it.
+         */
+        private fun ownerOfQualified(
+            expression: KtDotQualifiedExpression,
+            visited: MutableSet<KtProperty>,
+        ): String? {
+            val fullyQualified = expression.text.takeIf { full -> memberSeams.any { ownerOf(it) == full } }
+            val receiver = receiverOfALet(expression)
+            val owner = receiver?.let { ownerOfName(it, visited) }
+            return fullyQualified ?: owner
+        }
+
+        /**
+         * The receiver of a qualified `let` whose lambda hands the receiver back.
+         *
+         * A `let` hands the **receiver** to its lambda, so the value of the call is
+         * the receiver - and not the value of the lambda. The receiver is the object
+         * only when the lambda hands it back, which is what `let { it }` does.
+         */
+        private fun receiverOfALet(expression: KtDotQualifiedExpression): KtNameReferenceExpression? {
+            val selector = expression.selectorExpression as? KtCallExpression
+            val isALet = selector?.calleeExpression?.text == "let"
+            val lambda =
+                selector
+                    ?.takeIf { isALet }
+                    ?.lambdaArguments
+                    ?.singleOrNull()
+                    ?.getLambdaExpression()
+            val body = lambda?.let { lastExpression(it) }
+            val handsTheReceiverBack = body is KtNameReferenceExpression && body.getReferencedName() == "it"
+            val receiver = unwrap(expression.receiverExpression) as? KtNameReferenceExpression
+            return if (handsTheReceiverBack) receiver else null
+        }
+
+        /**
+         * The value of a block or of a lambda: its **last** expression.
+         *
+         * A lambda hands its last expression to whoever holds it, and a block is
+         * the body of a function or of a lambda.
+         */
+        private fun lastExpression(expression: KtExpression?): KtExpression? =
+            when (expression) {
+                null -> null
+                is KtLambdaExpression -> lastExpression(expression.bodyExpression)
+                is KtBlockExpression -> expression.statements.lastOrNull()
+                else -> expression
+            }
 
         /**
          * The object a name in an initializer stands for, or null when it stands for
@@ -647,8 +824,23 @@ internal object DatabaseOpeningScanner {
         /** Whether a call manages a temporary directory. */
         fun managesDirectory(call: KtCallExpression): Boolean {
             val callee = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return false
-            if (callee !in directoryCalls) return false
+            if (!isDirectoryOperation(callee)) return false
             return !isShadowed(call, callee)
+        }
+
+        /**
+         * Whether a name is an operation on a temporary directory.
+         *
+         * The name is the one the file calls, and an **alias** of an imported
+         * operation is the operation it aliases: the resolution of the seams is
+         * done through the imports, and the operations on a directory are resolved
+         * the same way - otherwise the directory part of the rule would be weaker
+         * than the opening part of it.
+         */
+        private fun isDirectoryOperation(callee: String): Boolean {
+            val bound = bindings[callee]
+            if (bound != null) return bound in directorySeams
+            return callee in directoryCalls
         }
 
         /**
@@ -833,13 +1025,18 @@ internal object DatabaseOpeningScanner {
      * A parameter of a constructor is left out: it is visible in the class body and
      * nowhere else, and the scanner cannot tell those places apart - so it does not
      * let it shadow anything, and errs towards reporting a call it cannot resolve.
+     * A parameter of a constructor that is a **property** - one declared with `val`
+     * or with `var` - is a different thing: it is a property of the class, it is
+     * visible in the whole class, and it shadows an import of the same name there.
      */
     private fun declaredParameters(file: KtFile): List<Declaration<KtParameter>> =
         PsiTreeUtil
             .collectElementsOfType(file, KtParameter::class.java)
             .filter { parameter ->
                 val owner = parameter.parent?.parent
-                owner is KtNamedFunction || owner is KtFunctionLiteral
+                val isParameterOfAFunction = owner is KtNamedFunction || owner is KtFunctionLiteral
+                val isPropertyOfAClass = owner is KtPrimaryConstructor && parameter.hasValOrVar()
+                isParameterOfAFunction || isPropertyOfAClass
             }.map { parameter -> declarationOf(parameter) }
 
     /** The scopes a declaration stands in. */

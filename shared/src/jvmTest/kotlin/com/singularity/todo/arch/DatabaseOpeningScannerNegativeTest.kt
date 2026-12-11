@@ -299,6 +299,18 @@ class DatabaseOpeningScannerNegativeTest {
         // like a local does.
         val notOpenings =
             listOf(
+                "a constructor property that shadows an aliased object import" to
+                    """
+                    import com.singularity.todo.core.database.AppDatabaseFactory as Factory
+
+                    class Fake {
+                        fun build() = Unit
+                    }
+
+                    class Holder(private val Factory: Fake) {
+                        fun open() = Factory.build()
+                    }
+                    """.trimIndent(),
                 "a parameter that shadows an aliased object import" to
                     """
                     import com.singularity.todo.core.database.AppDatabaseFactory as Factory

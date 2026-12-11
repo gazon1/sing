@@ -366,6 +366,42 @@ class DatabaseOpeningScannerTest {
     }
 
     @Test
+    fun `the scanner sees an opening in a reference that is the value of a lambda`() {
+        // The value of a lambda is handed to whoever holds it, so a reference that
+        // is that value leaves the file - and the value of a lambda may be a
+        // conditional or a `when`.
+        assertSeesAnOpening(
+            "a reference that is the value of a conditional a lambda returns" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(condition: Boolean) {
+                    run {
+                        if (condition) {
+                            ::createSqlDriver
+                        } else {
+                            null
+                        }
+                    }
+                }
+                """.trimIndent(),
+            "a reference that is the value of a when a lambda returns" to
+                """
+                import com.singularity.todo.core.database.contract.createSqlDriver
+
+                fun open(condition: Boolean) {
+                    run {
+                        when (condition) {
+                            true -> ::createSqlDriver
+                            else -> null
+                        }
+                    }
+                }
+                """.trimIndent(),
+        )
+    }
+
+    @Test
     fun `the scanner sees a reference to a member of Room`() {
         // Room's builders are seams, so a reference to one of them opens just as a
         // call of it does.
