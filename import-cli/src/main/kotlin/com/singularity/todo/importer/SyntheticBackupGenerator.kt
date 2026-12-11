@@ -1,15 +1,22 @@
 package com.singularity.todo.importer
 
+import com.singularity.todo.core.backup.AgendaViewDto
 import com.singularity.todo.core.backup.BackupDomain
 import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.BackupPayload
 import com.singularity.todo.core.backup.ChecklistItemDto
 import com.singularity.todo.core.backup.NoteDto
 import com.singularity.todo.core.backup.ProjectDto
+import com.singularity.todo.core.backup.ProjectReminderDto
+import com.singularity.todo.core.backup.ProjectTagGroupDto
+import com.singularity.todo.core.backup.SavedSearchDto
 import com.singularity.todo.core.backup.TagDto
+import com.singularity.todo.core.backup.TagGroupDto
 import com.singularity.todo.core.backup.TaskDependencyDto
 import com.singularity.todo.core.backup.TaskDto
+import com.singularity.todo.core.backup.TaskReminderDto
 import com.singularity.todo.core.backup.TaskTagDto
+import com.singularity.todo.core.backup.TimeEntryDto
 import kotlinx.datetime.LocalTime
 import kotlinx.serialization.Serializable
 import kotlin.math.min
@@ -44,6 +51,13 @@ data class GenerateParams(
     val dependencyDensity: Double,
     val notes: Int,
     val checklistItems: Int,
+    val agendaViews: Int = 0,
+    val taskReminders: Int = 0,
+    val projectReminders: Int = 0,
+    val tagGroups: Int = 0,
+    val projectTagGroups: Int = 0,
+    val savedSearches: Int = 0,
+    val timeEntries: Int = 0,
     /** Share of tasks that carry a due date, `0.0..1.0`. */
     val dueDateShare: Double = 0.75,
     /** First day of the due-date window, inclusive, as an offset in days from the base epoch. */
@@ -85,6 +99,13 @@ data class ActualCounts(
     val checklistItems: Int,
     val taskDependencies: Int,
     val taskTags: Int,
+    val agendaViews: Int = 0,
+    val taskReminders: Int = 0,
+    val projectReminders: Int = 0,
+    val tagGroups: Int = 0,
+    val projectTagGroups: Int = 0,
+    val savedSearches: Int = 0,
+    val timeEntries: Int = 0,
 )
 
 data class GeneratedDataset(val payload: BackupPayload, val manifest: GenerateManifest)
@@ -100,7 +121,7 @@ data class ProfileComposition(
     val checklistItems: Int,
 )
 
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 object SyntheticBackupGenerator {
     private const val BASE_EPOCH_MS = 1_735_689_600_000L // 2025-01-01T00:00:00Z
     private const val DAY_MS = 86_400_000L
@@ -198,6 +219,13 @@ object SyntheticBackupGenerator {
         val dependencies = generateDependencies(tasks, params, random)
         val notes = generateNotes(params, tasks, projects, random)
         val checklistItems = generateChecklistItems(params, tasks, random)
+        val agendaViews = generateAgendaViews(params)
+        val taskReminders = generateTaskReminders(params, tasks, random)
+        val projectReminders = generateProjectReminders(params, projects)
+        val tagGroups = generateTagGroups(params)
+        val projectTagGroups = generateProjectTagGroups(params, projects, tagGroups)
+        val savedSearches = generateSavedSearches(params)
+        val timeEntries = generateTimeEntries(params, tasks)
 
         val payload =
             BackupPayload(
@@ -209,6 +237,13 @@ object SyntheticBackupGenerator {
                 taskTags = taskTags,
                 taskDependencies = dependencies,
                 checklistItems = checklistItems,
+                agendaViews = agendaViews,
+                taskReminders = taskReminders,
+                projectReminders = projectReminders,
+                tagGroups = tagGroups,
+                projectTagGroups = projectTagGroups,
+                savedSearches = savedSearches,
+                timeEntries = timeEntries,
             )
 
         val payloadBytes =
@@ -231,6 +266,13 @@ object SyntheticBackupGenerator {
                         checklistItems = payload.checklistItems.size,
                         taskDependencies = payload.taskDependencies.size,
                         taskTags = payload.taskTags.size,
+                        agendaViews = payload.agendaViews.size,
+                        taskReminders = payload.taskReminders.size,
+                        projectReminders = payload.projectReminders.size,
+                        tagGroups = payload.tagGroups.size,
+                        projectTagGroups = payload.projectTagGroups.size,
+                        savedSearches = payload.savedSearches.size,
+                        timeEntries = payload.timeEntries.size,
                     ),
                 schemaVersion = payload.schemaVersion,
                 payloadChecksum = checksum,
@@ -247,6 +289,24 @@ object SyntheticBackupGenerator {
         require(params.dependencyDensity in 0.0..1.0) { "dependencyDensity must be in 0.0..1.0" }
         require(params.notes >= 0) { "notes must be >= 0" }
         require(params.checklistItems >= 0) { "checklistItems must be >= 0" }
+        require(params.agendaViews >= 0) { "agendaViews must be >= 0" }
+        require(params.taskReminders >= 0) { "taskReminders must be >= 0" }
+        require(params.projectReminders >= 0) { "projectReminders must be >= 0" }
+        require(params.tagGroups >= 0) { "tagGroups must be >= 0" }
+        require(params.projectTagGroups >= 0) { "projectTagGroups must be >= 0" }
+        require(params.savedSearches >= 0) { "savedSearches must be >= 0" }
+        require(params.timeEntries >= 0) { "timeEntries must be >= 0" }
+        if (params.projectTagGroups > 0) {
+            require(params.projects > 0 && params.tagGroups > 0) {
+                "projectTagGroups requires projects and tagGroups"
+            }
+            require(params.projectTagGroups <= params.projects * params.tagGroups) {
+                "projectTagGroups exceeds available project/tagGroup pairs"
+            }
+        }
+        if (params.taskReminders > 0) require(params.tasks > 0) { "taskReminders requires tasks" }
+        if (params.projectReminders > 0) require(params.projects > 0) { "projectReminders requires projects" }
+        if (params.timeEntries > 0) require(params.tasks > 0) { "timeEntries requires tasks" }
         require(params.dueDateShare in 0.0..1.0) { "dueDateShare must be in 0.0..1.0" }
         require(params.dueDateWindowStartDays < params.dueDateWindowEndDays) {
             "dueDateWindowStartDays must be below dueDateWindowEndDays"
@@ -617,6 +677,131 @@ object SyntheticBackupGenerator {
         }
     }
 
+    private fun generateAgendaViews(params: GenerateParams): List<AgendaViewDto> {
+        if (params.agendaViews <= 0) return emptyList()
+        return List(params.agendaViews) { index ->
+            val createdAt = BASE_EPOCH_MS + index * 100_000L
+            AgendaViewDto(
+                id = deterministicId("agendaview", index, params.seed),
+                name = "Agenda View ${index + 1}",
+                sectionsJson = """{"title":"Agenda View ${index + 1}","sections":[],"layout":"ListFlat"}""",
+                createdAt = createdAt,
+                updatedAt = createdAt + 500L,
+            )
+        }
+    }
+
+    private fun generateTaskReminders(
+        params: GenerateParams,
+        tasks: List<TaskDto>,
+        random: Random,
+    ): List<TaskReminderDto> {
+        if (params.taskReminders <= 0 || tasks.isEmpty()) return emptyList()
+        return List(params.taskReminders) { index ->
+            val task = tasks[index % tasks.size]
+            val createdAt = BASE_EPOCH_MS + index * 40_000L
+            TaskReminderDto(
+                id = deterministicId("taskreminder", index, params.seed),
+                taskId = task.id,
+                type = if (random.nextDouble() < 0.5) "gentle" else "annoying",
+                offsetMinutes = listOf(0, 15, 30, 60)[random.nextInt(4)],
+                fireAt = createdAt + 3_600_000L,
+                recurringPattern = null,
+                viewId = null,
+                lastFiredAt = null,
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+            )
+        }
+    }
+
+    private fun generateProjectReminders(
+        params: GenerateParams,
+        projects: List<ProjectDto>,
+    ): List<ProjectReminderDto> {
+        if (params.projectReminders <= 0 || projects.isEmpty()) return emptyList()
+        return List(params.projectReminders) { index ->
+            val project = projects[index % projects.size]
+            val createdAt = BASE_EPOCH_MS + index * 45_000L
+            ProjectReminderDto(
+                id = deterministicId("projectreminder", index, params.seed),
+                projectId = project.id,
+                fireAt = createdAt + 3_600_000L,
+                lastFiredAt = null,
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+            )
+        }
+    }
+
+    private fun generateTagGroups(params: GenerateParams): List<TagGroupDto> {
+        if (params.tagGroups <= 0) return emptyList()
+        return List(params.tagGroups) { index ->
+            val createdAt = BASE_EPOCH_MS + index * 70_000L
+            TagGroupDto(
+                id = deterministicId("taggroup", index, params.seed),
+                name = "Tag Group ${index + 1}",
+                color = deterministicColor(index + 20_000, params.seed),
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+                deletedAt = null,
+            )
+        }
+    }
+
+    private fun generateProjectTagGroups(
+        params: GenerateParams,
+        projects: List<ProjectDto>,
+        tagGroups: List<TagGroupDto>,
+    ): List<ProjectTagGroupDto> {
+        if (params.projectTagGroups <= 0 || projects.isEmpty() || tagGroups.isEmpty()) return emptyList()
+        val out = ArrayList<ProjectTagGroupDto>(params.projectTagGroups)
+        outer@ for (project in projects) {
+            for (group in tagGroups) {
+                if (out.size >= params.projectTagGroups) break@outer
+                out.add(ProjectTagGroupDto(projectId = project.id, tagGroupId = group.id))
+            }
+        }
+        return out
+    }
+
+    private fun generateSavedSearches(params: GenerateParams): List<SavedSearchDto> {
+        if (params.savedSearches <= 0) return emptyList()
+        return List(params.savedSearches) { index ->
+            val createdAt = BASE_EPOCH_MS + index * 80_000L
+            SavedSearchDto(
+                id = deterministicId("savedsearch", index, params.seed),
+                name = "Saved Search ${index + 1}",
+                queryString = "status:open",
+                createdAt = createdAt,
+                updatedAt = createdAt + 100L,
+            )
+        }
+    }
+
+    private fun generateTimeEntries(
+        params: GenerateParams,
+        tasks: List<TaskDto>,
+    ): List<TimeEntryDto> {
+        if (params.timeEntries <= 0 || tasks.isEmpty()) return emptyList()
+        return List(params.timeEntries) { index ->
+            val task = tasks[index % tasks.size]
+            val startedAt = BASE_EPOCH_MS + index * 50_000L
+            TimeEntryDto(
+                id = deterministicId("timeentry", index, params.seed),
+                taskId = task.id,
+                startedAt = startedAt,
+                endedAt = startedAt + 3_600_000L,
+                kind = "Work",
+                source = "Manual",
+                note = null,
+                createdAt = startedAt,
+                updatedAt = startedAt + 100L,
+                deletedAt = null,
+            )
+        }
+    }
+
     private fun deterministicId(
         kind: String,
         index: Int,
@@ -666,4 +851,4 @@ object SyntheticBackupGenerator {
     private fun wordCount(s: String): Int = s.split(Regex("\\s+")).count { it.isNotBlank() }
 }
 
-internal const val GENERATOR_VERSION = 1
+internal const val GENERATOR_VERSION = 2

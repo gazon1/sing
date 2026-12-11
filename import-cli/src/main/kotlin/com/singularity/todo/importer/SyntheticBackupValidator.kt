@@ -20,6 +20,24 @@ object SyntheticBackupValidator {
         val checklistIds = payload.checklistItems.mapTo(HashSet(payload.checklistItems.size * 2)) { it.id }
         require(checklistIds.size == payload.checklistItems.size) { "duplicate checklist item ids" }
 
+        val agendaViewIds = payload.agendaViews.mapTo(HashSet(payload.agendaViews.size * 2)) { it.id }
+        require(agendaViewIds.size == payload.agendaViews.size) { "duplicate agenda view ids" }
+
+        val taskReminderIds = payload.taskReminders.mapTo(HashSet(payload.taskReminders.size * 2)) { it.id }
+        require(taskReminderIds.size == payload.taskReminders.size) { "duplicate task reminder ids" }
+
+        val projectReminderIds = payload.projectReminders.mapTo(HashSet(payload.projectReminders.size * 2)) { it.id }
+        require(projectReminderIds.size == payload.projectReminders.size) { "duplicate project reminder ids" }
+
+        val tagGroupIds = payload.tagGroups.mapTo(HashSet(payload.tagGroups.size * 2)) { it.id }
+        require(tagGroupIds.size == payload.tagGroups.size) { "duplicate tag group ids" }
+
+        val savedSearchIds = payload.savedSearches.mapTo(HashSet(payload.savedSearches.size * 2)) { it.id }
+        require(savedSearchIds.size == payload.savedSearches.size) { "duplicate saved search ids" }
+
+        val timeEntryIds = payload.timeEntries.mapTo(HashSet(payload.timeEntries.size * 2)) { it.id }
+        require(timeEntryIds.size == payload.timeEntries.size) { "duplicate time entry ids" }
+
         payload.projects.forEach { project ->
             val parent = project.parentId ?: return@forEach
             require(parent in projectIds) { "project ${project.id} references missing parent $parent" }
@@ -56,6 +74,28 @@ object SyntheticBackupValidator {
 
         payload.checklistItems.forEach { item ->
             require(item.taskId in taskIds) { "checklist item ${item.id} references missing task ${item.taskId}" }
+        }
+
+        payload.taskReminders.forEach { r ->
+            require(r.taskId in taskIds) { "task reminder ${r.id} references missing task ${r.taskId}" }
+        }
+
+        payload.projectReminders.forEach { r ->
+            require(r.projectId in projectIds) { "project reminder ${r.id} references missing project ${r.projectId}" }
+        }
+
+        payload.projectTagGroups.forEach { link ->
+            require(link.projectId in projectIds) { "projectTagGroup references missing project ${link.projectId}" }
+            require(link.tagGroupId in tagGroupIds) { "projectTagGroup references missing tagGroup ${link.tagGroupId}" }
+        }
+        // unique pairs
+        val ptgPairs = HashSet<Pair<String, String>>(payload.projectTagGroups.size * 2)
+        payload.projectTagGroups.forEach { link ->
+            require(ptgPairs.add(link.projectId to link.tagGroupId)) { "duplicate projectTagGroup pair" }
+        }
+
+        payload.timeEntries.forEach { e ->
+            require(e.taskId in taskIds) { "time entry ${e.id} references missing task ${e.taskId}" }
         }
     }
 
