@@ -98,9 +98,37 @@ object ScenarioConfigLoader {
      */
     fun resolve(config: ScenarioConfig): GenerateParams {
         val profile = resolveProfile(config)
-        val base = baseParams(config, profile)
-        val params = applyOverrides(base, config.overrides)
-        return params.copy(profile = profile?.cliName)
+        return resolve(config.seed, profile, config.overrides)
+    }
+
+    /**
+     * Resolves flat (or any) overrides into final [GenerateParams] using the same
+     * implementation as scenario configs: profile/custom defaults first, then the
+     * explicit overrides.
+     *
+     * This is the single parameter-resolution boundary shared by JSON scenario
+     * files and flat CLI flags:
+     * `ScenarioConfig / parsed flat flags -> ScenarioOverrides -> ResolvedParams`.
+     */
+    fun resolve(
+        seed: Long,
+        profile: GenerateProfile?,
+        overrides: ScenarioOverrides?,
+    ): GenerateParams {
+        val base =
+            if (profile != null) {
+                SyntheticBackupGenerator.defaultParams(profile, seed)
+            } else {
+                val o = overrides ?: ScenarioOverrides()
+                val tasks =
+                    o.tasks
+                        ?: throw IllegalArgumentException(
+                            "Scenario without a profile must set 'tasks' in overrides",
+                        )
+                SyntheticBackupGenerator.customDefaults(seed, tasks)
+            }
+        val params = applyOverrides(base, overrides)
+        return params.copy(profile = profile?.cliName ?: base.profile, seed = seed)
     }
 
     private fun readText(
@@ -144,20 +172,6 @@ object ScenarioConfigLoader {
                     it.cliName
                 }})",
             )
-    }
-
-    private fun baseParams(
-        config: ScenarioConfig,
-        profile: GenerateProfile?,
-    ): GenerateParams {
-        if (profile != null) {
-            return SyntheticBackupGenerator.defaultParams(profile, config.seed)
-        }
-        val overrides = config.overrides ?: emptyOverrides()
-        val tasks =
-            overrides.tasks
-                ?: throw IllegalArgumentException("Scenario config without a profile must set 'tasks' in overrides")
-        return SyntheticBackupGenerator.customDefaults(config.seed, tasks)
     }
 
     @Suppress("CyclomaticComplexMethod")

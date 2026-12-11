@@ -267,45 +267,37 @@ class GenerateCommand : CliktCommand(name = "generate") {
             profileName?.let { requested ->
                 GenerateProfile.fromCliName(requested) ?: error(unsupportedProfileMessage(requested))
             }
-        val base =
-            profile?.let { SyntheticBackupGenerator.defaultParams(it, seed ?: DEFAULT_SEED) } ?: customBaseParams()
-        return overlayExplicitParams(base).copy(profile = profile?.cliName ?: base.profile)
+        val seedValue = seed ?: DEFAULT_SEED
+        if (profile == null && tasks == null) {
+            error("--tasks is required when --profile is not set")
+        }
+        val overrides =
+            ScenarioOverrides(
+                tasks = tasks,
+                projects = projects,
+                taskHierarchyDepth = taskHierarchyDepth,
+                subtaskShare = subtaskShare,
+                tags = tags,
+                dependencyDensity = dependencyDensity,
+                notes = notes,
+                checklistItems = checklistItems,
+                agendaViews = agendaViews,
+                taskReminders = taskReminders,
+                projectReminders = projectReminders,
+                tagGroups = tagGroups,
+                projectTagGroups = projectTagGroups,
+                savedSearches = savedSearches,
+                timeEntries = timeEntries,
+                dueDateShare = dueDateShare,
+                dueDateWindowStartDays = dueDateWindowStartDays,
+                dueDateWindowEndDays = dueDateWindowEndDays,
+                completedShare = completedShare,
+                nextUpShare = nextUpShare,
+                inProgressShare = inProgressShare,
+                priorityWeights = priorityWeights?.let(::parsePriorityWeights),
+            )
+        return ScenarioConfigLoader.resolve(seedValue, profile, overrides)
     }
-
-    /**
-     * Overlays the flags the caller actually passed onto [base].
-     *
-     * The overlay is a separate function from the profile lookup so neither carries
-     * the whole set of nullable options in one branch — the profile is resolved once,
-     * and every other parameter is one "flag or default" pair.
-     */
-    @Suppress("CyclomaticComplexMethod")
-    private fun overlayExplicitParams(base: GenerateParams): GenerateParams =
-        base.copy(
-            seed = seed ?: base.seed,
-            tasks = tasks ?: base.tasks,
-            projects = projects ?: base.projects,
-            taskHierarchyDepth = taskHierarchyDepth ?: base.taskHierarchyDepth,
-            subtaskShare = subtaskShare ?: base.subtaskShare,
-            tags = tags ?: base.tags,
-            dependencyDensity = dependencyDensity ?: base.dependencyDensity,
-            notes = notes ?: base.notes,
-            checklistItems = checklistItems ?: base.checklistItems,
-            agendaViews = agendaViews ?: base.agendaViews,
-            taskReminders = taskReminders ?: base.taskReminders,
-            projectReminders = projectReminders ?: base.projectReminders,
-            tagGroups = tagGroups ?: base.tagGroups,
-            projectTagGroups = projectTagGroups ?: base.projectTagGroups,
-            savedSearches = savedSearches ?: base.savedSearches,
-            timeEntries = timeEntries ?: base.timeEntries,
-            dueDateShare = dueDateShare ?: base.dueDateShare,
-            dueDateWindowStartDays = dueDateWindowStartDays ?: base.dueDateWindowStartDays,
-            dueDateWindowEndDays = dueDateWindowEndDays ?: base.dueDateWindowEndDays,
-            completedShare = completedShare ?: base.completedShare,
-            nextUpShare = nextUpShare ?: base.nextUpShare,
-            inProgressShare = inProgressShare ?: base.inProgressShare,
-            priorityWeights = priorityWeights?.let(::parsePriorityWeights) ?: base.priorityWeights,
-        )
 
     /** The weights arrive as free text, so a typo has to fail with the flag named. */
     private fun parsePriorityWeights(raw: String): List<Double> {
@@ -380,11 +372,6 @@ class GenerateCommand : CliktCommand(name = "generate") {
         return "Unknown profile '$requested'. Supported: $supported"
     }
 
-    private fun customBaseParams(): GenerateParams {
-        val tasks = tasks ?: error("--tasks is required when --profile is not set")
-        return SyntheticBackupGenerator.customDefaults(seed = seed ?: DEFAULT_SEED, tasks = tasks)
-    }
-
     private fun writeSidecar(
         generated: GeneratedDataset,
         manifest: BackupManifest,
@@ -393,26 +380,8 @@ class GenerateCommand : CliktCommand(name = "generate") {
     ): String {
         System.err.print("\r[2/3] Writing sidecar...")
         System.err.flush()
-        val payload = generated.payload
         val sidecar =
             generated.manifest.copy(
-                actualCounts =
-                    generated.manifest.actualCounts.copy(
-                        tasks = payload.tasks.size,
-                        projects = payload.projects.size,
-                        tags = payload.tags.size,
-                        notes = payload.notes.size,
-                        checklistItems = payload.checklistItems.size,
-                        taskDependencies = payload.taskDependencies.size,
-                        taskTags = payload.taskTags.size,
-                        agendaViews = payload.agendaViews.size,
-                        taskReminders = payload.taskReminders.size,
-                        projectReminders = payload.projectReminders.size,
-                        tagGroups = payload.tagGroups.size,
-                        projectTagGroups = payload.projectTagGroups.size,
-                        savedSearches = payload.savedSearches.size,
-                        timeEntries = payload.timeEntries.size,
-                    ),
                 schemaVersion = manifest.schemaVersion,
                 payloadChecksum = manifest.payloadChecksum,
                 configVersion = configVersion,
