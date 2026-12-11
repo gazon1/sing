@@ -17,6 +17,8 @@ import com.singularity.todo.core.backup.TaskDto
 import com.singularity.todo.core.backup.TaskReminderDto
 import com.singularity.todo.core.backup.TaskTagDto
 import com.singularity.todo.core.backup.TimeEntryDto
+import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
+import com.singularity.todo.feature.agenda.domain.model.toSectionsJson
 import kotlinx.datetime.LocalTime
 import kotlinx.serialization.Serializable
 import kotlin.math.min
@@ -213,16 +215,16 @@ object SyntheticBackupGenerator {
         validate(params)
         val random = Random(params.seed)
         val projects = generateProjects(params, random)
-        val tags = generateTags(params)
+        val tagGroups = generateTagGroups(params)
+        val tags = generateTags(params, tagGroups, random)
         val tasks = generateTasks(params, projects, random)
         val taskTags = generateTaskTags(tasks, tags, random)
         val dependencies = generateDependencies(tasks, params, random)
         val notes = generateNotes(params, tasks, projects, random)
         val checklistItems = generateChecklistItems(params, tasks, random)
         val agendaViews = generateAgendaViews(params)
-        val taskReminders = generateTaskReminders(params, tasks, random)
+        val taskReminders = generateTaskReminders(params, tasks, agendaViews, random)
         val projectReminders = generateProjectReminders(params, projects)
-        val tagGroups = generateTagGroups(params)
         val projectTagGroups = generateProjectTagGroups(params, projects, tagGroups)
         val savedSearches = generateSavedSearches(params)
         val timeEntries = generateTimeEntries(params, tasks)
@@ -405,15 +407,26 @@ object SyntheticBackupGenerator {
         return adjusted
     }
 
-    private fun generateTags(params: GenerateParams): List<TagDto> =
+    private fun generateTags(
+        params: GenerateParams,
+        tagGroups: List<TagGroupDto>,
+        random: Random,
+    ): List<TagDto> =
         List(params.tags) { index ->
             val createdAt = BASE_EPOCH_MS + index * 500L
+            val groupId =
+                if (tagGroups.isNotEmpty() && random.nextDouble() < 0.6) {
+                    tagGroups[random.nextInt(tagGroups.size)].id
+                } else {
+                    null
+                }
             TagDto(
                 id = deterministicId("tag", index, params.seed),
                 name = "tag-${index + 1}",
                 color = deterministicColor(index + 10_000, params.seed),
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,
+                groupId = groupId,
                 sortOrder = index,
             )
         }
@@ -681,10 +694,16 @@ object SyntheticBackupGenerator {
         if (params.agendaViews <= 0) return emptyList()
         return List(params.agendaViews) { index ->
             val createdAt = BASE_EPOCH_MS + index * 100_000L
+            val definition =
+                when (index % 3) {
+                    0 -> AgendaPresets.Today
+                    1 -> AgendaPresets.Inbox
+                    else -> AgendaPresets.Upcoming
+                }
             AgendaViewDto(
                 id = deterministicId("agendaview", index, params.seed),
                 name = "Agenda View ${index + 1}",
-                sectionsJson = """{"title":"Agenda View ${index + 1}","sections":[],"layout":"ListFlat"}""",
+                sectionsJson = definition.toSectionsJson(),
                 createdAt = createdAt,
                 updatedAt = createdAt + 500L,
             )
@@ -694,12 +713,19 @@ object SyntheticBackupGenerator {
     private fun generateTaskReminders(
         params: GenerateParams,
         tasks: List<TaskDto>,
+        agendaViews: List<AgendaViewDto>,
         random: Random,
     ): List<TaskReminderDto> {
         if (params.taskReminders <= 0 || tasks.isEmpty()) return emptyList()
         return List(params.taskReminders) { index ->
             val task = tasks[index % tasks.size]
             val createdAt = BASE_EPOCH_MS + index * 40_000L
+            val viewId =
+                if (agendaViews.isNotEmpty() && random.nextDouble() < 0.4) {
+                    agendaViews[random.nextInt(agendaViews.size)].id
+                } else {
+                    null
+                }
             TaskReminderDto(
                 id = deterministicId("taskreminder", index, params.seed),
                 taskId = task.id,
@@ -707,7 +733,7 @@ object SyntheticBackupGenerator {
                 offsetMinutes = listOf(0, 15, 30, 60)[random.nextInt(4)],
                 fireAt = createdAt + 3_600_000L,
                 recurringPattern = null,
-                viewId = null,
+                viewId = viewId,
                 lastFiredAt = null,
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,

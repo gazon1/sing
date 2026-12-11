@@ -409,7 +409,11 @@ class GenerateCommand : CliktCommand(name = "generate") {
         println(
             "Counts: tasks=${payload.tasks.size} projects=${payload.projects.size} tags=${payload.tags.size} " +
                 "notes=${payload.notes.size} checklistItems=${payload.checklistItems.size} " +
-                "taskDependencies=${payload.taskDependencies.size} taskTags=${payload.taskTags.size}",
+                "taskDependencies=${payload.taskDependencies.size} taskTags=${payload.taskTags.size} " +
+                "agendaViews=${payload.agendaViews.size} taskReminders=${payload.taskReminders.size} " +
+                "projectReminders=${payload.projectReminders.size} tagGroups=${payload.tagGroups.size} " +
+                "projectTagGroups=${payload.projectTagGroups.size} savedSearches=${payload.savedSearches.size} " +
+                "timeEntries=${payload.timeEntries.size}",
         )
         println(
             "Manifest: schemaVersion=${manifest.schemaVersion} formatVersion=${manifest.formatVersion} payloadChecksum=${manifest.payloadChecksum}",

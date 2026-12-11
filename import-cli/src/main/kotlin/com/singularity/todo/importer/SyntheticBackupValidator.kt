@@ -2,8 +2,11 @@ package com.singularity.todo.importer
 
 import com.singularity.todo.core.backup.ArchiveBudget
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.serialization.StableJson
+import com.singularity.todo.feature.agenda.domain.model.AgendaDefinition
 
 object SyntheticBackupValidator {
+    @Suppress("CyclomaticComplexMethod")
     fun validate(payload: BackupPayload) {
         val taskIds = payload.tasks.mapTo(HashSet(payload.tasks.size * 2)) { it.id }
         require(taskIds.size == payload.tasks.size) { "duplicate task ids" }
@@ -23,6 +26,10 @@ object SyntheticBackupValidator {
         val agendaViewIds = payload.agendaViews.mapTo(HashSet(payload.agendaViews.size * 2)) { it.id }
         require(agendaViewIds.size == payload.agendaViews.size) { "duplicate agenda view ids" }
 
+        payload.agendaViews.forEach { view ->
+            StableJson.decodeFromString(AgendaDefinition.serializer(), view.sectionsJson)
+        }
+
         val taskReminderIds = payload.taskReminders.mapTo(HashSet(payload.taskReminders.size * 2)) { it.id }
         require(taskReminderIds.size == payload.taskReminders.size) { "duplicate task reminder ids" }
 
@@ -31,6 +38,10 @@ object SyntheticBackupValidator {
 
         val tagGroupIds = payload.tagGroups.mapTo(HashSet(payload.tagGroups.size * 2)) { it.id }
         require(tagGroupIds.size == payload.tagGroups.size) { "duplicate tag group ids" }
+
+        payload.tags.forEach { tag ->
+            tag.groupId?.let { require(it in tagGroupIds) { "tag ${tag.id} references missing group $it" } }
+        }
 
         val savedSearchIds = payload.savedSearches.mapTo(HashSet(payload.savedSearches.size * 2)) { it.id }
         require(savedSearchIds.size == payload.savedSearches.size) { "duplicate saved search ids" }
@@ -78,6 +89,7 @@ object SyntheticBackupValidator {
 
         payload.taskReminders.forEach { r ->
             require(r.taskId in taskIds) { "task reminder ${r.id} references missing task ${r.taskId}" }
+            r.viewId?.let { require(it in agendaViewIds) { "task reminder ${r.id} references missing view $it" } }
         }
 
         payload.projectReminders.forEach { r ->
