@@ -103,6 +103,11 @@ class WriteTransactionProbe {
      *
      * The thread that began the execution is asked for its stack: a writer that
      * waits for the write lock is inside the native step of the bundled driver.
+     *
+     * Contention observation seam for issue #3389: no supported Room/SQLite driver API
+     * exposes "blocked inside sqlite3_step", so the private bundled-driver frame name is
+     * isolated here. A driver upgrade that renames it fails in this single helper rather
+     * than spreading stack-trace parsing across the tests.
      */
     fun waitingInNativeStep(): Boolean {
         val thread = enteredThread.get() ?: return false

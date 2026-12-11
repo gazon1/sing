@@ -295,15 +295,7 @@ class SyncWriteIsAtomicTest {
 
     private data class Vocabulary(val receiver: String, val helpers: Set<String>)
 
-    private fun repositoryFiles(): List<File> {
-        val root =
-            System.getProperty("commonMain.root")
-                ?: error("commonMain.root system property is not set — see the jvmTest task config")
-        return File(root, "com/singularity/todo/feature")
-            .walkTopDown()
-            .filter { it.isFile && it.name.endsWith("RepositoryImpl.kt") }
-            .toList()
-    }
+    private fun repositoryFiles(): List<File> = SourceScan.syncedWriteCandidates()
 
     private fun sitesIn(file: File): List<Site> = walkOn(file.readText())
 

@@ -94,7 +94,7 @@ class EnqueueSiteIsScannedTest {
             escapedSites(
                 listOf(
                     SourceFile(
-                        "feature/widget/data/WidgetStore.kt",
+                        "core/widget/data/WidgetStore.kt",
                         """
                         class WidgetStore(
                             private val syncRepository: SyncRepository,
@@ -109,7 +109,7 @@ class EnqueueSiteIsScannedTest {
                 ),
             )
         assertEquals(
-            listOf("feature/widget/data/WidgetStore.kt:6"),
+            listOf("core/widget/data/WidgetStore.kt:6"),
             escaped.map { "${it.path}:${it.line}" },
             "a file under feature/ that writes a row and enqueues is not scanned by any rule",
         )
@@ -215,7 +215,7 @@ class EnqueueSiteIsScannedTest {
             escapedSites(
                 listOf(
                     SourceFile(
-                        "feature/widget/data/WidgetStore.kt",
+                        "core/widget/data/WidgetStore.kt",
                         """
                         class WidgetStore(private val syncRepository: SyncRepository) {
                             suspend fun rename() {
@@ -228,7 +228,7 @@ class EnqueueSiteIsScannedTest {
                 ),
             )
         assertEquals(
-            listOf("feature/widget/data/WidgetStore.kt:4"),
+            listOf("core/widget/data/WidgetStore.kt:4"),
             escaped.map { "${it.path}:${it.line}" },
             "a call after a URL string was lost to the comment stripper",
         )
@@ -280,7 +280,6 @@ class EnqueueSiteIsScannedTest {
         source: String,
     ): Boolean =
         path.startsWith(FEATURE_ROOT) &&
-            path.endsWith(REPOSITORY_IMPL_SUFFIX) &&
             DECLARES_PORT.containsMatchIn(source)
 
     /**
@@ -317,7 +316,6 @@ class EnqueueSiteIsScannedTest {
 
     private companion object {
         const val FEATURE_ROOT = "feature/"
-        const val REPOSITORY_IMPL_SUFFIX = "RepositoryImpl.kt"
 
         /** A repository enqueueing its own write. The receiver is what makes it one. */
         val PORT_ENQUEUE = Regex("""syncRepository\s*\.\s*enqueue\s*\(""")

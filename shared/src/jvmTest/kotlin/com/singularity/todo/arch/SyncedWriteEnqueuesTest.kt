@@ -212,7 +212,7 @@ class SyncedWriteEnqueuesTest {
 
     // ── source helpers (SourceScan.eliminated to eliminate) ──────────────────────
 
-    private fun repoImplFiles() = SourceScan.productionFiles().filter { it.name.endsWith("RepositoryImpl.kt") }
+    private fun repoImplFiles() = SourceScan.syncedWriteCandidates()
 
     private fun applyHandlerNames(): Set<String> {
         val root = SourceScan.commonMainRoot()

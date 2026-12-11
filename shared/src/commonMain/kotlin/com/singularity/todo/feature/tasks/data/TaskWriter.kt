@@ -40,31 +40,15 @@ import kotlin.time.Clock
  * writes together means the transaction, the guard and the patch are written once,
  * and the repository stays about the port rather than about the persistence.
  *
- * ## Why the name ends in `RepositoryImpl`
+ * ## Why the scanner can see it
  *
- * The name is not decoration. The rules that keep a row and the patch that describes
- * it together — `SyncedWriteEnqueuesTest`, `SyncWriteIsAtomicTest` and
- * `EnqueueSiteIsScannedTest` — read the `feature` data files whose name ends in
- * the `RepositoryImpl` suffix, and
- * `EnqueueSiteIsScannedTest` fails a file that writes rows and enqueues patches
- * without being one of them: *a file the rules cannot see is a file the rules cannot
- * fail*. A writer that enqueues its own patches therefore has to live in a file the
- * rules scan, and the name is what puts it there. It implements no port: the port's
- * implementation is [TaskRepositoryImpl], and this is the write side it forwards to.
- *
- * ## The debt this name carries
- *
- * The suffix is here because a static check looks for it, and that is an
- * architecture bent to fit its own test: the name of a production class is decided
- * by the shape of a scanner rather than by what the class is. A class named for
- * its role — a writer, not a repository — is the honest name, and the scanner
- * should be taught to find the writer explicitly instead of the name being taught
- * to end in the suffix the scanner looks for.
- *
- * The rename is not made here, because it would touch the files the rules scan and
- * the rules themselves in the same change, and the two belong to different changes:
- * the rules first, the name after. Until then the name is wrong on purpose, and
- * this paragraph is what says so.
+ * The rules that keep a row and the patch that describes it together —
+ * `SyncedWriteEnqueuesTest`, `SyncWriteIsAtomicTest` and `EnqueueSiteIsScannedTest`
+ * — scan the `feature` data files that declare a `SyncRepository` property, plus
+ * this writer by name. A writer that enqueues its own patches therefore lives in
+ * a file the rules scan: *a file the rules cannot see is a file the rules cannot
+ * fail*. It implements no port: the port's implementation is [TaskRepositoryImpl],
+ * and this is the write side it forwards to.
  *
  * ## The transaction belongs here
  *
@@ -75,7 +59,7 @@ import kotlin.time.Clock
  *
  * @see com.singularity.todo.feature.tasks.domain.port.TaskRepository
  */
-internal class TaskWriterRepositoryImpl(
+internal class TaskWriter(
     private val taskDao: TaskDao,
     private val currentUser: ProfileAwareCurrentUser,
     private val syncRepository: SyncRepository,
