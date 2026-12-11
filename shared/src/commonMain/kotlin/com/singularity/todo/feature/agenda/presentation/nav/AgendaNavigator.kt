@@ -101,25 +101,6 @@ open class AgendaNavigator(
         backStack.add(AgendaStartRoute.SavedAgendaList)
     }
 
-    /** Push the smart lists screen onto the stack. */
-    open fun openSmartLists() {
-        backStack.add(AgendaStartRoute.SmartLists)
-    }
-
-    /**
-     * Open one of the smart lists.
-     *
-     * The list is opened as a top-level [AppDestination.AgendaGraph] rather than as
-     * a push onto this graph's stack: the built-in views are the agenda's own
-     * destinations, and a push here would leave the tab bar naming the tab the
-     * user came from while the agenda shows something else. The tab switch and the
-     * drill-down are the same request — the navigation policy resolves a tab to a
-     * tab switch and a drill-down to a push, and both keep the way back.
-     */
-    open fun openSmartList(route: AgendaStartRoute) {
-        onExitGraph(AppDestination.AgendaGraph(route))
-    }
-
     /** Push the saved agenda results screen (task list for a saved view) onto the stack. */
     open fun openSavedAgendaResults(viewId: SavedAgendaViewId) {
         backStack.add(AgendaStartRoute.SavedAgendaResults(viewId))

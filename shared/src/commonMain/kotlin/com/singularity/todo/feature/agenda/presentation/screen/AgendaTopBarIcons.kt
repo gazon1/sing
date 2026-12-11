@@ -2,7 +2,6 @@ package com.singularity.todo.feature.agenda.presentation.screen
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -44,14 +43,4 @@ internal object AgendaTopBarIcons {
 
     /** "Save current agenda" — add this agenda to the saved views. */
     val saveCurrent: ImageVector = Icons.Filled.BookmarkAdd
-
-    /**
-     * "Smart lists" — the built-in views the app offers.
-     *
-     * A grid, where the saved views are a list: the two screens hold the same
-     * kind of thing — views of the tasks — and the difference is whose they are.
-     * The saved views are the ones the user made, so they are a list; the smart
-     * lists are the app's own, so they are a board of them.
-     */
-    val smartLists: ImageVector = Icons.Filled.GridView
 }
