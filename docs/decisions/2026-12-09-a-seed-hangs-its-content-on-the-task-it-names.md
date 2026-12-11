@@ -166,6 +166,11 @@ Four rules about the file and the note:
   grows on every seed and nothing ever removes. The row lands pointing at the file the seed wrote,
   and the file the row pointed at is litter, so it goes. A write that does not land takes the row
   back, and the file stays — it is the row's file again.
+- **A row that does not hold a file is not the file the seed writes over.** A link to a page can
+  carry the name of a file, and the seed writes a file under that name. The row the seed replaces
+  is the row that holds a file, so a row of another kind is left alone and the file arrives as a
+  row of its own: otherwise the seed takes the row of the link and writes its file over it, and the
+  link the account had is gone for a name that says nothing of what the row holds.
 - **A row the account had keeps the moment it was made.** The seed replaced the content, and that
   is a change of the content: the row keeps its `createdAt` and gets a new `updatedAt`. A row the
   seed made gets both moments from now.
