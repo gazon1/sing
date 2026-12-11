@@ -41,7 +41,7 @@ jobs:
       # installs it, so the job asks mise for the tool instead of downloading
       # a jar by hand.
       - name: Set up the formatter toolchain
-        uses: jdx/mise-action@v2
+        uses: jdx/mise-action@v5
         with:
           install_args: ktlint
 
