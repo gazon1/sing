@@ -425,13 +425,15 @@ class PrPathRunsTheWholeSuite(unittest.TestCase):
             ":desktopApp:test",
             ":mcp-server:test",
             ":detekt-rules:test",
+            ":androidApp:test",
         ):
             self.assertIn(task, suite_run)
 
-        # `:androidApp:test` is NOT named, and that is the point: the module has
-        # no JVM unit-test source set, so the task is NO-SOURCE and runs zero
-        # tests. A named task that runs nothing reads like a suite that exists.
-        self.assertNotIn(":androidApp:test", suite_run)
+        # `:androidApp:test` IS named: the module has a JVM unit-test source
+        # set (`src/test/`), the suite runs without a device, and a suite that
+        # is not named in the invocation is a suite whose breakage nobody sees.
+        # The task used to be NO-SOURCE and stayed out of the invocation — a
+        # named task that runs nothing reads like a suite that exists.
 
         # The ADR modules run in their own invocation and the ADR job owns
         # them: naming them here would put a module in two jobs' worth of

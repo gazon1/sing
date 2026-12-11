@@ -253,8 +253,10 @@ class ProfilesGateTest(unittest.TestCase):
         )
 
     def test_a_task_without_a_source_set_is_not_expected(self) -> None:
-        # `:androidApp:test` is NO-SOURCE: the module has no `src/test`, so the
-        # task cannot draw testcases and no profile has to declare it.
+        # `:androidApp:test` is NO-SOURCE in THIS tree: the fake module has no
+        # `src/test`, so the task cannot draw testcases and no profile has to
+        # declare it. (The real `:androidApp` has a `src/test` now, and its
+        # task IS declared — the rule is about the module, not the name.)
         workflow = WORKFLOW.replace(
             ":shared:jvmTest :desktopApp:test", ":shared:jvmTest :desktopApp:test :androidApp:test"
         )

@@ -99,6 +99,10 @@ class TestTagCoverageTest {
             // back, and the requirement is back, and they have to agree.
             "desktopApp/src/jvmTest",
             "mcp-server/src/test",
+            // The update gate's JVM suite: a `useJUnitPlatform` block with the
+            // same tag filter, so the rules about tags and about the JUnit
+            // engine hold here too.
+            "androidApp/src/test",
         )
 
     @Test
