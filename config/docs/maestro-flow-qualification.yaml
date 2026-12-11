@@ -707,15 +707,15 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/pomodoro/02-start-focus-task.yaml:
-    fingerprint: sha256:24c9b36b6e8ca3187097392f224f871edf0508d3de07b6cb60bc4cda4c853db1
-    qualified_at: '2026-11-24'
+    fingerprint: sha256:984ebdf24452cbe66d334a8d82aaed52e202a492618caafae942f172a458b168
+    qualified_at: '2026-12-11'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5566
-    commit: 52fe5b1d6660
-    apk_commit_sha: 52fe5b1d6660
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -727,9 +727,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -741,9 +741,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -755,21 +755,21 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/pomodoro/05-stop-resets.yaml:
-    fingerprint: sha256:1320801e43e08ab96351c159e987edff53d727870a75932725d6dd4412294c4e
-    qualified_at: '2026-11-24'
+    fingerprint: sha256:65440a0b4b413bd97b080ecce7c6bb0537af5665bbd2f8ff40c745f6640de48e
+    qualified_at: '2026-12-11'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5566
-    commit: 52fe5b1d6660
-    apk_commit_sha: 52fe5b1d6660
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -781,9 +781,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -795,9 +795,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -809,9 +809,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/search/10-task-card-actions.yaml:
@@ -1139,15 +1139,15 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/10-swipe-delete-undo.yaml:
-    fingerprint: sha256:804942c891bad8da2af9d40449c9dabdfcd4ad4e1f8120467d29cbb57ea20c30
-    qualified_at: '2026-11-24'
+    fingerprint: sha256:6226bb4e2374a2fe2cc3b02cbc3110e1747eb3f748609ac5777a13c79fa74ef4
+    qualified_at: '2026-12-11'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5566
-    commit: 52fe5b1d6660
-    apk_commit_sha: 52fe5b1d6660
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -1159,9 +1159,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -1173,9 +1173,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -1187,9 +1187,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/22-planning-someday.yaml:
@@ -2327,15 +2327,15 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/pomodoro/03-pause-resume.yaml:
-    fingerprint: sha256:ae2a78ab89524c59cbac54dd70a633c412cdef1e6adcf72e074c67857adcade5
-    qualified_at: '2026-11-24'
+    fingerprint: sha256:b7f5344dfcf339dc6d3c8f9b42b3d7177219fc5e5c365b1f0f5ee6b386d4505b
+    qualified_at: '2026-12-11'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5566
-    commit: 38f87de9b959
-    apk_commit_sha: 38f87de9b959
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -2347,9 +2347,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 38f87de9b959
-      apk_commit_sha: 38f87de9b959
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -2361,9 +2361,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 38f87de9b959
-      apk_commit_sha: 38f87de9b959
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -2375,9 +2375,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 38f87de9b959
-      apk_commit_sha: 38f87de9b959
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/search/02-cyrillic.yaml:
@@ -3353,57 +3353,57 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/pomodoro/04-skip-to-break.yaml:
-    fingerprint: sha256:3adf7d29bdd719094d0c3c45121e46aa3852350d39bcdd5a0a5b0170d1ac758a
-    qualified_at: '2026-11-26'
+    fingerprint: sha256:bd758a901e2b0753f5a14cc6c244b309fa0c03371cd4eaa1dc39909d467683a3
+    qualified_at: '2026-12-11'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5590
-    commit: 3c637206d564
-    apk_commit_sha: 3c637206d564
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r17/Maestro/flows/pomodoro/04-skip-to-break/attempt-1
-      junit: build/diagnostics/qualify-r17/Maestro/flows/pomodoro/04-skip-to-break/attempt-1/04-skip-to-break.xml
+      results_dir: build/maestro-qualification/Maestro/flows/pomodoro/04-skip-to-break/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/pomodoro/04-skip-to-break/attempt-1/04-skip-to-break.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r17/Maestro/flows/pomodoro/04-skip-to-break/attempt-2
-      junit: build/diagnostics/qualify-r17/Maestro/flows/pomodoro/04-skip-to-break/attempt-2/04-skip-to-break.xml
+      results_dir: build/maestro-qualification/Maestro/flows/pomodoro/04-skip-to-break/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/pomodoro/04-skip-to-break/attempt-2/04-skip-to-break.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r17/Maestro/flows/pomodoro/04-skip-to-break/attempt-3
-      junit: build/diagnostics/qualify-r17/Maestro/flows/pomodoro/04-skip-to-break/attempt-3/04-skip-to-break.xml
+      results_dir: build/maestro-qualification/Maestro/flows/pomodoro/04-skip-to-break/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/pomodoro/04-skip-to-break/attempt-3/04-skip-to-break.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/search/05-filter-pinned.yaml:
@@ -4054,494 +4054,1012 @@ qualifications:
       apk_commit_sha: a1c1bf7a8d87
       maestro_version: 2.10.0
       return_code: 0
+  Maestro/flows/calendar_sync/01-provider-toggle.yaml:
+    fingerprint: sha256:ec43d935be810730c009fad816dca9d80b25db02e42925a907ef2c498eea48ed
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar_sync/01-provider-toggle/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/calendar_sync/01-provider-toggle/attempt-1/01-provider-toggle.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar_sync/01-provider-toggle/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/calendar_sync/01-provider-toggle/attempt-2/01-provider-toggle.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar_sync/01-provider-toggle/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/calendar_sync/01-provider-toggle/attempt-3/01-provider-toggle.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/nav/bottom-nav-tabs.yaml:
+    fingerprint: sha256:aa90cb1a82c6cf16b53bbfb200afd8e15a2ef4a0b30a1009546cb64f75889d47
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/nav/bottom-nav-tabs/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/nav/bottom-nav-tabs/attempt-1/bottom-nav-tabs.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/nav/bottom-nav-tabs/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/nav/bottom-nav-tabs/attempt-2/bottom-nav-tabs.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/nav/bottom-nav-tabs/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/nav/bottom-nav-tabs/attempt-3/bottom-nav-tabs.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/projects/04-pick-emoji.yaml:
+    fingerprint: sha256:3541ed707a8694e5df02f60554128ce1f453f31c1aa7d0a59061c5525f12c7a2
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/projects/04-pick-emoji/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/projects/04-pick-emoji/attempt-1/04-pick-emoji.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/projects/04-pick-emoji/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/projects/04-pick-emoji/attempt-2/04-pick-emoji.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/projects/04-pick-emoji/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/projects/04-pick-emoji/attempt-3/04-pick-emoji.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/projects/05-custom-emoji.yaml:
+    fingerprint: sha256:52a67c667f626858ae4b290abca119e247e3634eb2e6f679489c3bb79f3a944e
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/projects/05-custom-emoji/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/projects/05-custom-emoji/attempt-1/05-custom-emoji.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/projects/05-custom-emoji/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/projects/05-custom-emoji/attempt-2/05-custom-emoji.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/projects/05-custom-emoji/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/projects/05-custom-emoji/attempt-3/05-custom-emoji.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/tasks/14-prefill-from-today.yaml:
+    fingerprint: sha256:cd0e9824d7d5c12d1aa4a9e1f6c99c62d76f16966cb200db4aa316de3b28a2aa
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/14-prefill-from-today/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/tasks/14-prefill-from-today/attempt-1/14-prefill-from-today.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/14-prefill-from-today/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/tasks/14-prefill-from-today/attempt-2/14-prefill-from-today.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/14-prefill-from-today/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/tasks/14-prefill-from-today/attempt-3/14-prefill-from-today.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/backup/02-cloud-password.yaml:
+    fingerprint: sha256:597ed204e0d0dcdc1e25a6443540dfedcc7529d15706900c400adddb4d4e9c53
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/02-cloud-password/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/backup/02-cloud-password/attempt-1/02-cloud-password.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/02-cloud-password/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/backup/02-cloud-password/attempt-2/02-cloud-password.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/02-cloud-password/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/backup/02-cloud-password/attempt-3/02-cloud-password.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/pomodoro/01-open-tab.yaml:
+    fingerprint: sha256:39c1190e51123effd8dd9ff0aa426e2eb573c101a6475d3b0b36756b68d6403d
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: f6a41edeb8f0
+    apk_commit_sha: f6a41edeb8f0
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/pomodoro/01-open-tab/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/pomodoro/01-open-tab/attempt-1/01-open-tab.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/pomodoro/01-open-tab/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/pomodoro/01-open-tab/attempt-2/01-open-tab.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/pomodoro/01-open-tab/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/pomodoro/01-open-tab/attempt-3/01-open-tab.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: f6a41edeb8f0
+      apk_commit_sha: f6a41edeb8f0
+      maestro_version: 2.10.0
+      return_code: 0
 exceptions:
   Maestro/flows/agenda/01-smart-lists.yaml:
-    fingerprint: sha256:fc296af72e34f264d0d272c9720131283ce61e487c0fa2427f99b23ecc2ccd4b
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:f86438bca30f4361c0a19a5f665525deb41fe9e5a4770fea4a16d6e9f08698ab
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/agenda/07-large-overdue.yaml:
-    fingerprint: sha256:af31926d9b2f83d938a550f1243ec3f18f659c15fb83d4d06dd139dd0b62d268
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:a1a5549799246416af63821d0155139c1c7b716a58913921de63dd5b2998b141
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/archive/01-restore.yaml:
-    fingerprint: sha256:21bf6a54fbab4827b099ad29a083112806f93d8a33e1e9b0b2acaf0a5db46d15
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:749e3a2346241fbdb93118142d5b7b9593d5be3c223372d44fe4f731bdfdad04
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/archive/02-bulk-archive-confirm.yaml:
-    fingerprint: sha256:5f3db15fa412540a0f83b49e911753c8b797a7d942ebb58179b8eaedc47f181b
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:4ddfe295b8cc764336a1e6ced3468ef7e1f4e2e07965c7b808a7a106b674baa8
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/auth/01-first-run-anonymous.yaml:
-    fingerprint: sha256:ae47d5d1dfc016654ba27bb747b3e3dedda6de681d757f833ae8b52159ddee24
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:11418d749855411150510de784d72ad1e02d5ae82d52f212d716400505a28d10
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/auth/04-signin-with-seeded-data.yaml:
-    fingerprint: sha256:af41fb8bd1067b5d75a559760febe01f9e6385272d30b975d22d063228ad0aae
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:41feb1ecd3c2f6a4bc0e7ac22c8eb3be6eeb4abe0aa7aca321b99eeceefea50b
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/auth/05-session-invalidation.yaml:
-    fingerprint: sha256:a9d1bd36430fc86cd724a72a2122cea373acd863a9385258445544b5b1e6f76f
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:478957321ae2b4d4fbcc8444b09bbccdf2cd04219b8b2d1a446fd1e453b81c03
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/auth/07-account-attach.yaml:
-    fingerprint: sha256:98bbc78dbc6d8df7229100b6dff72142356f75d5131cb042c6b2dd1054f4d593
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:a27aac9704ece080d93b09b6e2c098c90ef869a7479b42385fbc903d4c598c42
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/auth/10-attach-account-validation-error.yaml:
-    fingerprint: sha256:3698a1229582a9ccd369aff22043fd05543fa1d29556be3cc79385737aaa45af
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:827a21f937e4d13df784ee1b1530e29fbb61ae29e2613897e9876b8b7bab7908
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/lifecycle/01-kill-restart-persist.yaml:
-    fingerprint: sha256:64613d0218c5d6a2e73bc01b5d1c2b07865273b524e164f018e513376f00e319
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:738ffb60231c05942a13a811b0bdb5f0068f9f4322ccc962248c75e9ca02389c
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/menu/01-projects-roots.yaml:
-    fingerprint: sha256:7b200dca4be264846148d4684fec91efefbe7623ecdbe65adf25cadabcc8bf51
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:bfc30181924fe6fc2466a224e89a97dfc1f24e84c4a42d73d689adfa18d94a3f
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/menu/03-open-project.yaml:
-    fingerprint: sha256:451452984f136dc67bfc1bf4e5652b823fd0344ed6e898d62c9cbebcd7fe0a80
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:faada5045ad69b59a17708ada97fffb1b50054b8f58e7badfcf964270d48f18e
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/menu/04-all-projects.yaml:
-    fingerprint: sha256:318404c27387960d8ccf706b02138c495cf332a46eae963644b1b8c68e042a8c
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:d7c69015de98053bcff0fdfed4af420b896d90e77bd48adf680296ab287cf61f
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/menu/05-tree-contents.yaml:
-    fingerprint: sha256:d0d4a8ba36567448fd85654ccb7ff191f3bf994e9736260a7cbc6bc863ec14fd
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:28e23268f45fb74e2cd0d585d3714ee358be56b9a4b0a9b518efa33c0d6861cd
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/menu/06-tree-live.yaml:
-    fingerprint: sha256:d8667cd8333f3d1ef7b1336eeb1eb58faeda0d2c49c1237e19b5eea75d439f6c
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:958034febd24a30a0c54403cb27b81d3299a1a5927467188cda207ab71d30427
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/menu/09-attach-account-entry.yaml:
-    fingerprint: sha256:1469d32b3390ee7c4fab31d7b549b8cdd8077750a41dcf5ef38715c94b17781b
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:8d6551c058ebe4b805cc40439886db29252ac1704976341140a032133167778e
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/menu/10-large-projects.yaml:
-    fingerprint: sha256:471df466ec72ec1bfa8b230456f91c7240ee642b92de6e32cc10c87020225ecf
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:46aeaf8fc81794eea6a5db994361031e940d2455260c45d3dede1738d0bf958d
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/nav/deep-link-task.yaml:
-    fingerprint: sha256:25cce9ab76253a50d7d9b9aa43063c27ca015e7ff8484ca798ac632da36c8e80
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:9ae2f09f698034e59ffc32e6a1d2c06f86f2b91bd707dc2c30c8dcafa5c8ed5e
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/notes/03-internal-link-navigation.yaml:
-    fingerprint: sha256:593cd2d178a420c512e2a83d5f1a1f1ecaf2015a71f7425d58d0418febcbeb4f
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
-  Maestro/flows/pomodoro/02-start-focus-task.yaml:
-    fingerprint: sha256:deeceb95cac53facc291560859a7eda14e0088c259c8fba199f420bc776d1d02
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
-  Maestro/flows/pomodoro/03-pause-resume.yaml:
-    fingerprint: sha256:78fcb31a42c92cbf6ed2d6be50a2340f5131e25aff7e06068213b72f289214b9
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
-  Maestro/flows/pomodoro/05-stop-resets.yaml:
-    fingerprint: sha256:afcdbd140af3b87264acb2b41dff08d495bc7cc5427492a64b1b4cc8fdbd1fec
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:4d84a443c5656c6b3789008558c24c60d4cf11f9d6f5f3b331b51abde83cc033
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/profile/02-isolation.yaml:
-    fingerprint: sha256:b57ddd212d49f5684c7ee1dac0b356d55745f7c34b7421f954fe6bdefa00d10b
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:0d3e698a1bbbe0c3e657aa3ab55afa6b7763bdbd706289a02a045341df7d1ad1
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/search/02-cyrillic.yaml:
-    fingerprint: sha256:1f1f24ba4068d33645872f6e06b073ffe085d28ad315a5f3cb46abe772b9fba4
-    reason: 'Fingerprint changed by #2555/#2556 (the seed helper''s contract header
-      now states the five cases, and this flow''s seed invocations now name the seeded
-      task''s row in WAIT_FOR): the change ADDS a landing-screen wait — the helper
-      now waits for the seeded row on the Today screen the seed leaves the app on
-      — and removes nothing: every wait the flow had stays in the flow, including
-      the Search-screen waits for the result rows, which the helper cannot reach (it
-      does not navigate). Requalification on device is required before treating this
-      as runtime-qualified; this exception is a reviewed admission for the added wait,
-      not a device qualification.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:99df3c180016c2c867e890f3e45fd81492572335fc5d15d9f43ee0bb36c19d67
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/search/04-filter-description.yaml:
-    fingerprint: sha256:e2c2d3469f9eaef2e4582320c8072ae6b40ce56c5c79d16b3fe30310a2db3e1d
-    reason: 'Fingerprint changed by #2555/#2556 (the seed helper''s contract header
-      now states the five cases, and this flow''s seed invocations now name the seeded
-      task''s row in WAIT_FOR): the change ADDS a landing-screen wait — the helper
-      now waits for the seeded row on the Today screen the seed leaves the app on
-      — and removes nothing: every wait the flow had stays in the flow, including
-      the Search-screen waits for the result rows, which the helper cannot reach (it
-      does not navigate). Requalification on device is required before treating this
-      as runtime-qualified; this exception is a reviewed admission for the added wait,
-      not a device qualification.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:6831521f69ac63c6520a92ff5578c4c82d3446d1b582b40e232d7bb58e998a31
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/search/07-saved-search.yaml:
-    fingerprint: sha256:c569f6b9b2b28265133f4be334523431129eddd13f8c2caa3370f70be6d76222
-    reason: 'Fingerprint changed by #2555/#2556 (the seed helper''s contract header
-      now states the five cases, and this flow''s seed invocations now name the seeded
-      task''s row in WAIT_FOR): the change ADDS a landing-screen wait — the helper
-      now waits for the seeded row on the Today screen the seed leaves the app on
-      — and removes nothing: every wait the flow had stays in the flow, including
-      the Search-screen waits for the result rows, which the helper cannot reach (it
-      does not navigate). Requalification on device is required before treating this
-      as runtime-qualified; this exception is a reviewed admission for the added wait,
-      not a device qualification.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:99d27e70e8261f481ed193dcaa81b30694e29e5578ec077d5c01cf421c5f2a85
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/search/10-task-card-actions.yaml:
-    fingerprint: sha256:c9b428311440dc72db8dd10cdee0d2c871f2c6613c8461e1103859cd97526785
-    reason: 'Fingerprint changed by #2555/#2556 (the seed helper''s contract header
-      now states the five cases, and this flow''s seed invocations now name the seeded
-      task''s row in WAIT_FOR): the change ADDS a landing-screen wait — the helper
-      now waits for the seeded row on the Today screen the seed leaves the app on
-      — and removes nothing: every wait the flow had stays in the flow, including
-      the Search-screen waits for the result rows, which the helper cannot reach (it
-      does not navigate). Requalification on device is required before treating this
-      as runtime-qualified; this exception is a reviewed admission for the added wait,
-      not a device qualification.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:a1b4a617761de3e292c7647356e765f314760f2ca488535de7131f9427c1d0b9
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/search/13-suggestion-dismissal.yaml:
-    fingerprint: sha256:be4ac677a2633049ed466b46093b309cbd708a575c9e78ad727be5c7cfa65533
-    reason: 'Fingerprint changed by #2555/#2556 (the seed helper''s contract header
-      now states the five cases, and this flow''s seed invocations now name the seeded
-      task''s row in WAIT_FOR): the change ADDS a landing-screen wait — the helper
-      now waits for the seeded row on the Today screen the seed leaves the app on
-      — and removes nothing: every wait the flow had stays in the flow, including
-      the Search-screen waits for the result rows, which the helper cannot reach (it
-      does not navigate). Requalification on device is required before treating this
-      as runtime-qualified; this exception is a reviewed admission for the added wait,
-      not a device qualification.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:179db352243cfebc838efc07e0f8529079285f77928b60e394eb7fbe9e88467e
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/smoke/03-health-drilldown.yaml:
-    fingerprint: sha256:77850d6aa92c401f73db643241b25bd98017abcf234d8e970794e5811a82968e
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:6168d04ee9c0a5cebd6b66c9e7e1e7b358b15a02f69cf40c02d34eb9c2c991f6
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/smoke/06-session-anonymous.yaml:
-    fingerprint: sha256:410fa0df4a93beea5ea31354283fa56577425032b27d077726dd1c742f414855
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:d1a8d13cf155aeb572a3c0ef3cb080a57e63f5eafe0eb9ae748d05f14e98f488
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/smoke/07-seed-helper-contract.yaml:
-    fingerprint: sha256:d22a571e000645b88f9c9627c41b70634f85f127348675585afceb5d360ab318
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:68565edb53ca1a663c5564d8d4ed9860fedd5c1fc404f0824b5c6bf97e8f2730
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/sync/01-offline-create-survives-reconnect.yaml:
-    fingerprint: sha256:0e03b2c9cc063a2e5736316447677482d82f3d756b97a524a34d88d6f1b28751
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:e4b5471b6c16589198ce74074a18f73ee6e021caf556268756dab2478116842c
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/system/search-finds-task.yaml:
-    fingerprint: sha256:5f06c18363553dddaf4093e283c0cc84878a1ffbdf772fb3ef533de74603c3ca
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:e6889e68a5e41e1c82555fffd133d1c12e165a8230c21f8295815d9e045ac6aa
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/system/seed-unknown-key.yaml:
-    fingerprint: sha256:5aa9ba8f3861e0c3025aafa247965f01e3d0485504f267ddd09dda804ef7b47b
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:99339b86703ff87b31024fe1eb11d415493d1d586cdfc58e4016c80e6c5418c3
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/01-set-priority.yaml:
-    fingerprint: sha256:843a15fabab5e481c3f300f8baef646c5facfa5ada164cefabbabf7fe767beb5
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:f82b5a0a5c08e4b75b2372831b03fe626bdecfc890b27410fe6c290f3e1a9178
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/02-set-due-date.yaml:
-    fingerprint: sha256:4abd92b4cef25724d206365ca7a27a57b5f27fef1075bf7cd56c798d86efcb43
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:dd7a06b451a6f969013cd1e0c0323107ac2acdbe6551aaa9a9dbb2c8ec8c4aca
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/03-due-date-cancel.yaml:
-    fingerprint: sha256:a2871d505f7d7fac5b740519c6887276739feb7a91120edacff6919cc25fcaed
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:7f4e0b39b3b8b8614c48ad5f1667e1dd1d93c7fdcf1504e5fa6d7e0d69e3e8f0
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/04-delete.yaml:
-    fingerprint: sha256:229a89ca000bbb9b72675d5a3378ccb57abc4d20ce71615a6f8cfbb5dd340d07
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:3a2d130307437562ec1be550dac86083964b28853a765edc61ca3104a09f8563
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/05-archive-via-menu.yaml:
-    fingerprint: sha256:cb0ba9e7f83c7e9c30efd7f766f33e699668d7908650a668536edee4d8143f51
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:1cff9632fb379ab5da0d84ec46baf530c41cb96db40d9a0a26ee27e4d2b2ee95
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/07-cyrillic-title.yaml:
-    fingerprint: sha256:f6d4066428ceb677ef3a10de8796345768c8dcadffcb1e0461240cb580f0d433
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:cb3af3d4db88f6e1f9d3a26a0b276342061219dd001cd10e6ecd136f3e7ed107
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/08-date-buckets.yaml:
-    fingerprint: sha256:ce48631be34408fb8f5b1c442c982bab5205a0d0598b8675176498273e599450
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
-  Maestro/flows/tasks/10-swipe-delete-undo.yaml:
-    fingerprint: sha256:ba4d66c57341558075afdf43798ce47146b3b4371ee869daddc8de62b6ba5884
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:c81cf4abd94da513bb7d21bffd9149e398ea92caaad97b279bbaa25404e297bf
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/16-return-to-source-tab.yaml:
-    fingerprint: sha256:02f210eb1fd090058b27d1bd604bcec152293f369ae81e90e73daa79150c84e1
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:7e9d65eca356aa2f267baa14a07946bb4e7a19eb71d8335ff6024da6487883a9
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/18-time-tracking-start-stop.yaml:
-    fingerprint: sha256:e34341ff3c9daea47dc4f4908b09eda3c80ec8db6fd27f2d01c1fe25a9b3f59f
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:d2377f8f441757d043cb53c810e1a7d5c031dabf83cc263b0ffcc37870ae1f9e
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/20-planning-deadline.yaml:
-    fingerprint: sha256:447107983839c0e9c87d1e8c437a8183e84ab109ef7c808fb8129081cbd13850
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:8071b96e16d7235881c7312b69eeba31658dbcb9ce3757003b2fbb8bfa55a3b4
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/22-planning-someday.yaml:
-    fingerprint: sha256:75951ff1e7e3dca75adadb9fa1cfe972829cc05b3efcd401ae16324fbe881473
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:45252d42d8d451e9741e26d50080a3c934a4f1a5543d35c45fbe389fff84c3f9
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/logbook/TASK-LOG-02.yaml:
-    fingerprint: sha256:818e25892062d670dfa95392b93f148ce6c455599c8d0fa7175b22725ab3b70b
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:7bad825b7c3eae3b56241b98c911a7617e38cacc23ca1a6485de1eea320f3837
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/open-task-detail.yaml:
-    fingerprint: sha256:40a604ec7af6314f61771195c9e9342f5c54ec2ae5948b85b51bdc6765391998
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:2b5a9f81a472fad3409f63da7f38a4aa78adf84d5008f7341a2db69c721f352c
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/subtasks/TASK-SUB-01.yaml:
-    fingerprint: sha256:f29d3e4bf981a51e4aa4cdf5b4d57591373154382718bc8cb435ade6cf4e5205
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:c39e3db4c78214de28b35aab9c9d85c9e9ce98c35a96945f52bf52bddba71670
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/toggle-task-complete.yaml:
-    fingerprint: sha256:b43b1e44803b0ac66266e1ca087f4bd9612b79d24d76a98843622004e30509e7
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases): this flow''s file is unchanged — its fingerprint moved
-      because the helper it runs is a transitive dependency of the fingerprint and
-      that helper''s contract header gained comments — so the flow''s behaviour is
-      unchanged: no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
+    fingerprint: sha256:64331545b6bbfae03b2ea85a23a8c9823e217c60c62ae3fdd51ab06b858e6bbe
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/attachments/01-add-url.yaml:
+    fingerprint: sha256:9df27851448c907401c65fef9b42da134170756ce15bdafffa1d9987a93ebcb8
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/attachments/02-delete.yaml:
+    fingerprint: sha256:a9d68464c4dcb9d0c7322dc12e842b28b507c06868a5b0b8e099b7245a045be1
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/attachments/03-empty-url-rejected.yaml:
+    fingerprint: sha256:94102c0ef57757a794865cc4d5124250259771ce6df540e2535c47322b630a68
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/attachments/04-persistence.yaml:
+    fingerprint: sha256:da9b1b945a8b9c0aa4a077416fad6bda70e656e4337ec5a68af6d2e65086be83
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/attachments/05-renders-correctly.yaml:
+    fingerprint: sha256:fe367a23a8107698cb331ecf489ae31ae192da1522c0e285850bb560fa5cb585
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/backup/01-round-trip.yaml:
+    fingerprint: sha256:fef27402ccee8c951e1f5434b03941e1f1ea3047546affd3b7318ef9d230866b
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/backup/03-seeded-profile-round-trip.yaml:
+    fingerprint: sha256:9b4fec87586cfb30847f5c9c277c66dd4c0c42dd5440c6fcc30cd3f01fdc91cf
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/backup/04-restore-cancel.yaml:
+    fingerprint: sha256:3e620371584b79f9d5d78bf3f65940cef248ca98220f3c8c3a6e4b8a2956f86d
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/backup/05-restore-survives-process-death.yaml:
+    fingerprint: sha256:122ef9999b1112f7c68a44b3b287e68a103ec0fb79a2499278f308e12dd81670
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/backup/07-seeded-content-round-trip.yaml:
+    fingerprint: sha256:73c72c8361e5b262220cdfee61f40ffdd354577cab021cb009a9dfc857163884
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/lifecycle/03-rotate-in-editor.yaml:
+    fingerprint: sha256:39b80b524da630296c6a8c5804b0e9feef43cec6fed8c3565fb3f081adb96e56
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/search/05-filter-pinned.yaml:
+    fingerprint: sha256:114889e3f09b33341c95a45c2bb07b4d859d1eabb61557ba4fe1dfcb88d289a6
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/search/12-no-results-recovery.yaml:
+    fingerprint: sha256:3956fb99f08687c142e046003dc3f9b198a2157d27243b3c53e11af08850595d
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/tasks/06-delete-undo.yaml:
+    fingerprint: sha256:2eabe19856bc07fbac1f4baa77066503f34d3e69b302aa5bee0c236098fa5b3b
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/tasks/09-rename-empty.yaml:
+    fingerprint: sha256:3e948189100e10adf7b4c3988acddff902f373292bea35cb4ec81c992b8b9dba
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/tasks/21-planning-reminder.yaml:
+    fingerprint: sha256:b2ad912f999960b9be48cf775fc0ba4e6d442d99eb6d215f4da063d18a464414
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
+  Maestro/flows/tasks/logbook/TASK-LOG-01.yaml:
+    fingerprint: sha256:c78f30f52b74d77ba2f1ef27edd86eb0d42843d3aa3c5b17ecc29b06e1aa82f3
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435

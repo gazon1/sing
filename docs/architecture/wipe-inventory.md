@@ -206,3 +206,21 @@ substitutes for the other.
 | The implementation | `core/wipe/ProfileContentResetter.kt` |
 | The list of tables | `core/wipe/ProfileWipePlan.kt` |
 | The entry point | `androidApp/src/debug/kotlin/com/singularity/todo/debug/DebugSeedActivity.kt` — `reset=content` |
+
+## The other reset target
+
+`reset=` names *what* is deleted, and there are two names. `content` is the one
+this inventory is about: the rows of the active profile. `backupKey` is the
+device key the archives are sealed under — a secret in the platform keystore,
+not a row in the database, so no table in the inventory can name it and the
+content reset does not reach it.
+
+They are separate targets because their lifetimes differ. The rows belong to
+the profile, and a reset empties them between two flows. The device key is
+asked for **once per device** — the password wraps it, and from then on the
+device seals its own archives — so a flow that has to drive the password dialog
+again needs it forgotten first, and nothing else does.
+
+`reset=backupKey` is that switch: the counterpart of `reset=content` for the
+one secret the content reset cannot reach. The archives the device already
+wrote cannot be opened afterwards — the key was their only copy.

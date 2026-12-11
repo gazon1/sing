@@ -6,11 +6,13 @@ against a real device or emulator.
 > **The seed contract can delete data.** A `todo-debug://seed` link with
 > `reset=content` wipes every row of the active profile's content — tasks,
 > notes, projects, tags, reminders, attachments, saved views — and
-> `cleanup=<prefix>` deletes the rows whose title starts with that prefix. Both
-> are documented in [`helpers/seed.yaml`](helpers/seed.yaml). Run them only
-> against a device whose data you are willing to lose: the demo dataset resets
-> a profile of its own, but a hand-written `reset=content` reaches whichever
-> profile is active when it runs.
+> `reset=backupKey` forgets the device key the archives are sealed under (the
+> archives it opened cannot be opened again), and `cleanup=<prefix>` deletes
+> the rows whose title starts with that prefix. All of them are documented in
+> [`helpers/seed.yaml`](helpers/seed.yaml). Run them only against a device
+> whose data you are willing to lose: the demo dataset resets a profile of its
+> own, but a hand-written `reset=content` reaches whichever profile is active
+> when it runs.
 
 ## Running
 
@@ -102,7 +104,6 @@ shipped runner; `-no-metrics`, `-crash-report-mode disabled` and
 it. The trigger is specific to Maestro's driver interaction and is upstream;
 the mitigation experiments and their results are recorded in
 `docs/decisions/2026-09-29-emulator-crash-recovery-runner.md`.
-
 
 ## Qualification (blocking scopes)
 
