@@ -4,7 +4,11 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteException
 import androidx.sqlite.SQLiteStatement
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -103,11 +107,47 @@ class WriteTransactionProbe {
      *
      * The thread that began the execution is asked for its stack: a writer that
      * waits for the write lock is inside the native step of the bundled driver.
+     *
+     * Contention observation seam for issue #3389: no supported Room/SQLite driver API
+     * exposes "blocked inside sqlite3_step", so the private bundled-driver frame name is
+     * isolated here. A driver upgrade that renames it fails in this single helper rather
+     * than spreading stack-trace parsing across the tests.
      */
     fun waitingInNativeStep(): Boolean {
         val thread = enteredThread.get() ?: return false
         return thread.stackTrace.any { it.className == NATIVE_STEP && it.methodName == "nativeStep" }
     }
+
+    /** Diagnostic snapshot for a failed contention observation. */
+    fun contentionDiagnostic(): String {
+        val thread = enteredThread.get()
+        if (thread == null) return "no write-transaction execution was registered"
+        return buildString {
+            appendLine("registered executions: entered")
+            appendLine("finished executions: ${finished.get()}")
+            appendLine("failed executions: ${failed.get()}")
+            appendLine("observed thread: ${thread.name}")
+            appendLine("expected frame: $NATIVE_STEP.nativeStep")
+            appendLine("actual stack trace:")
+            thread.stackTrace.forEach { appendLine("  at $it") }
+        }
+    }
+
+    /**
+     * Waits for the observed writer to enter the bundled driver's native step.
+     *
+     * Returns `true` when the frame is observed and `false` when the window
+     * expires without seeing it. A `false` result is not by itself a failure of
+     * the driver: the caller decides how to report it, using
+     * [contentionDiagnostic].
+     */
+    suspend fun awaitNativeStep(window: kotlin.time.Duration, poll: kotlin.time.Duration): Boolean =
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(window) {
+                while (!waitingInNativeStep()) delay(poll)
+                true
+            } ?: false
+        }
 
     private companion object {
         /** The native step of the bundled driver — the call that blocks for the lock. */

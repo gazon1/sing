@@ -20,6 +20,12 @@ import kotlin.coroutines.coroutineContext
  *
  * @param store the rows the write reads and writes.
  * @param hook the hook that runs inside every write, while the lock is held.
+ *
+ * Simplification audit (issue #3387): the ownership check (job equality / direct-child
+ * membership) and the snapshot/rollback mechanics are already separated in the `write`
+ * body, and the fail-closed rule for unattributable ownership (NonCancellable, detached
+ * root jobs) is required by the write-boundary tests. No safe simplification that keeps
+ * those guarantees was found, so the implementation is left unchanged.
  */
 internal class FakeWriteBoundary(private val store: InMemoryStore<Task>, private val hook: suspend () -> Unit) {
     /**

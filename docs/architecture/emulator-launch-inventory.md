@@ -229,7 +229,7 @@ Every row was read in this checkout on 2026-11-26. "Kind" is one of:
 
 ### 4.1 The canonical launch site
 
-`scripts/src/emulator/_startup.py:241-253` builds the only argv in the repository:
+`scripts/src/emulator/_startup.py:258-270` builds the only argv in the repository:
 
 ```python
 emulator_args = [
@@ -255,8 +255,8 @@ emulator -avd "$AVD" -no-snapshot -no-boot-anim -camera-back none -camera-front 
 It is executed through `_emu.popen` → `scripts/src/emulator/_device.py:93-103`
 (`subprocess.Popen(args, stdout=fd, stderr=STDOUT, start_new_session=True)`), with stdout
 and stderr going to `$EMULATOR_LOG` (default `/tmp/singularity-emulator.log`, previous run
-rotated to `*.prev`, `scripts/src/emulator/_startup.py:228-231`). Up to three start attempts
-are made, retried when the log contains `Failed to get` (`:255-256`, `:276-281`).
+rotated to `*.prev`, `scripts/src/emulator/_startup.py:245-248`). Up to three start attempts
+are made, retried when the log contains `Failed to get` (`:272-273`, `:293-298`).
 
 `EMULATOR_EXTRA_FLAGS` is appended **after** the hard-coded flags, so it can add `-gpu`,
 `-no-window`, `-prop …` — or override them.
@@ -265,11 +265,11 @@ are made, retried when the log contains `Failed to get` (`:255-256`, `:276-281`)
 
 | # | Path | Command / argv | Where | Caller | Must route through the launcher? |
 |---|---|---|---|---|---|
-| 1 | `start_avd()` | the argv in §4.1 | `scripts/src/emulator/_startup.py:185-299` | `acquire_device()` `:386` | yes — this **is** the launcher |
-| 2 | `acquire_device()` | orchestrates #1 under the startup lock | `scripts/src/emulator/_startup.py:357-403` | `ensure_device()` `:406-414`; the Maestro CLI and runner | yes |
+| 1 | `start_avd()` | the argv in §4.1 | `scripts/src/emulator/_startup.py:202-316` | `acquire_device()` `:403` | yes — this **is** the launcher |
+| 2 | `acquire_device()` | orchestrates #1 under the startup lock | `scripts/src/emulator/_startup.py:388-434` | `ensure_device()` `:437-445`; the Maestro CLI and runner | yes |
 | 3 | `ensure-emulator` CLI | `ensure-emulator` → `emulator._cli:main` | `scripts/src/emulator/_cli.py:104-172`; console script at `scripts/src/pyproject.toml:29` | `python3 -m emulator`, `./rm emulator`, CI, skills | yes |
 | 4 | e2e runner's device shim | `subprocess.run([sys.executable, "-m", "emulator"], env={SERIAL, PYTHONPATH=scripts/src})` | `scripts/run-maestro-e2e.py:84-112`, called at `:496` | `.github/workflows/e2e.yml` (shard job) | yes — it already is a launcher call |
-| 5 | instrumentation runner's device shim | `subprocess.run([sys.executable, "-m", "emulator"], …)` | `scripts/run-android-ui-tests.py:203-238`, called at `:369` and re-acquired at `:445` | `.github/workflows/android-device-tests.yml` | yes |
+| 5 | instrumentation runner's device shim | `subprocess.run([sys.executable, "-m", "emulator"], …)` | `scripts/run-android-ui-tests.py:212-247`, called at `:378` and re-acquired at `:464` | `.github/workflows/android-device-tests.yml` | yes |
 | 6 | `./rm emulator` | `./rm emulator` → `ensure-emulator` | `rm:66-79` | CI `store-screenshots.yml`, the emulator-launch skill | yes |
 
 ### 4.3 Paths that reach the launcher indirectly
@@ -380,7 +380,7 @@ emulator -avd Medium_Phone -no-snapshot-load -no-boot-anim \
   -camera-back none -camera-front none -no-audio > /tmp/emu.log 2>&1 &
 ```
 
-The code uses `-no-snapshot` (`scripts/src/emulator/_startup.py:243`), not
+The code uses `-no-snapshot` (`scripts/src/emulator/_startup.py:260`), not
 `-no-snapshot-load`. The recipe also omits `EMULATOR_EXTRA_FLAGS` and the `-port` pinning,
 and it hand-rolls a log path. The skill's own header says "what ensure-emulator executes —
 do not retype it", and then it retypes it, wrongly. A guard that is enforced by the
@@ -398,7 +398,7 @@ shape of the guard, not about an existing path.
 ### 6.2 `EMULATOR_EXTRA_FLAGS` is an argument-injection channel
 
 `scripts/src/emulator/_types.py:41-43` splits the env var with `shlex` and appends the
-result to the argv after the hard-coded flags (`_startup.py:248`). An agent that can set
+result to the argv after the hard-coded flags (`_startup.py:265`). An agent that can set
 the environment can therefore add `-gpu host`, `-no-window`, `-prop …`, or anything else
 the emulator binary accepts. Whatever the guard validates about the argv, it has to
 validate this channel too — or drop the channel entirely.
@@ -422,9 +422,9 @@ it is a launch path that this repository does not control.
 
 | Mechanism | Where | What it does | Does it prevent a launch? |
 |---|---|---|---|
-| Physical-pin hard stop | `scripts/src/emulator/_startup.py:67-73`, used at `:370-375` | a `SERIAL` that is not `emulator-…` names a physical device; the launcher refuses to boot an AVD for it | **yes** — the only mechanism in the repository that stops a boot |
-| `startup_lock` | `scripts/src/emulator/_startup.py:78-103` | an exclusive `flock` on `$TMPDIR/ensure-emulator.lock`, 60 s timeout; held across the re-check and the start | no — it serialises restarts |
-| `_avd_is_running` / `_kill_avd` / `clear_stale_emulator` | `:108-158` | scans `/proc/*/cmdline` for `qemu-system` + `-avd` + the AVD name; kills a stale qemu and removes `*.lock` from the AVD directory | no — it is recovery |
+| Physical-pin hard stop | `scripts/src/emulator/_startup.py:84-90`, used at `:399-404` | a `SERIAL` that is not `emulator-…` names a physical device; the launcher refuses to boot an AVD for it | **yes** — the only mechanism in the repository that stops a boot |
+| `startup_lock` | `scripts/src/emulator/_startup.py:95-120` | an exclusive `flock` on `$TMPDIR/ensure-emulator.lock`, 60 s timeout; held across the re-check and the start | no — it serialises restarts |
+| `_avd_is_running` / `_kill_avd` / `clear_stale_emulator` | `:125-175` | scans `/proc/*/cmdline` for `qemu-system` + `-avd` + the AVD name; kills a stale qemu and removes `*.lock` from the AVD directory | no — it is recovery |
 | `DeviceLock` | `scripts/src/emulator/maestro/_lock.py` | one Maestro run per device serial, PID-owned, stale-lock takeover | no — it prevents concurrent runs on one device |
 | `Policy` + `config/maestro/bridge-policy.yaml` | `scripts/src/emulator/maestro/_policy.py`, enforced at `_bridge.py:100` | a fail-closed allowlist of `adb shell` command shapes for the bridge | no — it limits what may run *on* a device |
 | `scripts/check-workflow-env-context.py` | registered in `scripts/ci/static-gates.sh:709` | every `${{ env.NAME }}` in a workflow must name something the file defines | no — it prevents the "emulator binary not found" class of failure |

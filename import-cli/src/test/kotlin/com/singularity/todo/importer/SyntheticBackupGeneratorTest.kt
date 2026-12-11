@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+@Suppress("LargeClass")
 class SyntheticBackupGeneratorTest {
     @Test
     fun `same seed and params produce same logical data ids and relationships`() {
@@ -657,6 +658,55 @@ class SyntheticBackupGeneratorTest {
             val parent = byId[child.parentTaskId!!]!!
             assertEquals(parent.projectId, child.projectId)
         }
+    }
+
+    @Test
+    fun `note markdown html and counts stay consistent`() {
+        val params =
+            GenerateParams(
+                seed = 77L,
+                profile = null,
+                tasks = 20,
+                projects = 3,
+                taskHierarchyDepth = 2,
+                subtaskShare = 0.2,
+                tags = 4,
+                dependencyDensity = 0.1,
+                notes = 5,
+                checklistItems = 5,
+            )
+        val payload = SyntheticBackupGenerator.generate(params).payload
+        payload.notes.forEach { note ->
+            assertEquals(LegacyText.toHtml(note.bodyMarkdown!!), note.bodyHtml)
+            assertEquals(note.bodyMarkdown!!.split(Regex("\\s+")).count { it.isNotBlank() }, note.wordCount)
+            assertEquals(note.bodyMarkdown!!.length, note.charCount)
+        }
+    }
+
+    @Test
+    fun `generation is independent of default locale`() {
+        val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 42L)
+        val baseline = SyntheticBackupGenerator.generate(params).payload
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            val localized = SyntheticBackupGenerator.generate(params).payload
+            assertEquals(baseline, localized)
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun `different seeds change decorative text while keeping valid payloads`() {
+        val a = SyntheticBackupGenerator.generate(SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 1L)).payload
+        val b = SyntheticBackupGenerator.generate(SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 2L)).payload
+        SyntheticBackupValidator.validate(a)
+        SyntheticBackupValidator.validate(b)
+        assertTrue(a != b)
+        assertTrue(a.tasks.map { it.title } != b.tasks.map { it.title })
+        assertEquals(1000, a.tasks.size)
+        assertEquals(1000, b.tasks.size)
     }
 
     private companion object {

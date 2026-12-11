@@ -95,6 +95,17 @@ object SeedLinkKeys {
     const val RESET = "reset"
     const val CLEANUP = "cleanup"
 
+    /**
+     * How long the seed waits before it writes anything, in milliseconds.
+     *
+     * A link that names a hold is a link that is *running* for a while: the
+     * next link that arrives finds the seed still in progress and waits in
+     * the queue behind it. It is the way to put two links in the queue
+     * together on purpose — the order the queue keeps is only observable
+     * when there is something to wait for.
+     */
+    const val WAIT = "wait"
+
     /** What the key does to the profile. */
     enum class Kind {
         /** Creates or updates one entity. */
@@ -134,6 +145,7 @@ object SeedLinkKeys {
             SESSION to Kind.Session,
             RESET to Kind.Delete,
             CLEANUP to Kind.Delete,
+            WAIT to Kind.Modifier,
         )
 
     val all: Set<String> = kinds.keys

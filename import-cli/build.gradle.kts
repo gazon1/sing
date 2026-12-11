@@ -27,6 +27,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.clikt)
     implementation(libs.jgrapht.core)
+    implementation(libs.datafaker)
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.jupiter)
@@ -49,4 +50,5 @@ dependencies {
 tasks.withType<Test>().configureEach {
     failOnNoDiscoveredTests = true
     useJUnitPlatform()
+    systemProperty("synthetic.test.classpath", sourceSets.test.get().runtimeClasspath.asPath)
 }

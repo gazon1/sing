@@ -178,6 +178,7 @@ kotlinxIo = "0.9.3"
 
 # The importer CLI's argument parser. A JVM library, used only by :import-cli.
 clikt = "5.1.0"
+datafaker = "3.0.0"
 
 # JGraphT — graph structures/algorithms for the synthetic backup generator/validator
 # (:import-cli only). Pinned to the latest released Maven Central version (1.5.3);
@@ -403,6 +404,7 @@ ktor-io-jvm = { module = "io.ktor:ktor-io-jvm", version.ref = "ktor" }
 # The importer CLI's argument parser. A JVM library, used only by :import-cli.
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 jgrapht-core = { module = "org.jgrapht:jgrapht-core", version.ref = "jgrapht" }
+datafaker = { module = "net.datafaker:datafaker", version.ref = "datafaker" }
 
 # Lint / Quality tools
 detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }

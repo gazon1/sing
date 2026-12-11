@@ -43,6 +43,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.stubs.TestAuthStubs
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -53,6 +54,9 @@ import org.koin.core.component.inject
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
+
+/** The longest hold a link may ask for, in milliseconds. */
+private const val MAX_HOLD_MS = 60_000L
 
 /**
  * Debug-only activity that seeds tasks, notes, and projects via deep-link without UI.
@@ -169,6 +173,13 @@ import kotlin.time.Instant
  *   `Session.SignedIn`, which is why the attach-account affordance — rendered
  *   only for `Session.Anonymous` — used to be unreachable in every UI test: a
  *   flow waited for an element that could not be on the screen.
+ * - `wait=<milliseconds>` — holds the seed before it writes anything, so that
+ *   the link stays in the queue for a while. The seeds run one at a time, and
+ *   a link that arrives while a seed is running waits behind it: the order the
+ *   queue keeps is only observable when the first link lasts long enough for
+ *   the second to arrive while it is still running. A seed that writes two
+ *   hundred rows is over in a tenth of a second, so the hold is how a test
+ *   asks for the shape it wants to measure.
  *
  * Examples:
  * ```
@@ -755,6 +766,10 @@ class DebugSeedActivity :
     private fun attachmentContent(fileName: String): String = "$fileName\n$ATTACHMENT_SENTENCE\n"
 
     private suspend fun seed(params: Map<String, String>) {
+        // The hold comes first: a link that asks to wait is *running* for a
+        // while, and everything it asks for is written after the wait.
+        holdBeforeWriting(params)
+
         val taskRepo: TaskRepository by inject()
         val notesRepo: NotesRepository by inject()
         val projectsRepo: ProjectsRepository by inject()
@@ -1113,4 +1128,32 @@ private fun resolvePriority(expr: String?): TaskPriority {
         ?: throw IllegalArgumentException(
             "Unknown priority '$expr'; expected one of ${TaskPriority.entries.joinToString { it.name }}",
         )
+}
+
+/**
+ * The wait a link asked for before the seed writes anything.
+ *
+ * The seeds run one at a time, and a link that is running holds the queue:
+ * the next link that arrives waits behind it. That is what makes the order
+ * of two links observable — but only when the first of them lasts long
+ * enough for the second to arrive while it is still running, and a seed
+ * that writes two hundred rows is over in a tenth of a second. The hold is
+ * how a test asks for the shape it wants to measure: the link stays in the
+ * queue, and the link that arrives while it waits is seeded after it.
+ *
+ * A hold that is not a number, or one that is longer than the queue may
+ * wait, is ignored: the link is seeded straight away, which is what a link
+ * without a hold does.
+ *
+ * It lives beside the activity rather than inside it: the activity is a
+ * grab-bag of handlers already, and one more function on it tips the class
+ * over the bar detekt keeps it under.
+ */
+private suspend fun holdBeforeWriting(params: Map<String, String>) {
+    val millis =
+        params[SeedLinkKeys.WAIT]
+            ?.toLongOrNull()
+            ?.takeIf { it in 0..MAX_HOLD_MS }
+            ?: return
+    delay(millis)
 }

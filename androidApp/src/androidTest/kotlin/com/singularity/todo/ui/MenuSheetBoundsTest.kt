@@ -8,7 +8,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import com.singularity.todo.MainActivity
@@ -128,25 +127,28 @@ class MenuSheetBoundsTest : InstrumentedTestBase() {
         )
     }
 
+    /**
+     * Every entry of the menu has to be reachable by scrolling the sheet.
+     *
+     * The sheet opens at the top of its content, and the entries are looked
+     * for from there: the ones that are below the fold are found by scrolling
+     * the content towards its end. The scroll is the one the shared helper
+     * performs — a gesture inside the content of the sheet, never one that
+     * starts at the edge of the screen: the platform answers a gesture there
+     * before the sheet does, and the notification shade and the launcher are
+     * what it answers with (measured on the device, run 48683044620).
+     *
+     * The sheet is not scrolled back to the top afterwards: the entries that
+     * were seen stay seen, and a scroll back to the top is a drag the sheet
+     * takes for itself — it slides the sheet away and dismisses it.
+     */
     private fun assertMenuContentReachable() {
         val required = requiredMenuTags()
-        scrollToTop()
         val found = linkedSetOf<String>()
         collectVisibleMenuTags(required, found)
         repeat(MENU_SCROLL_PASSES) {
             if (required.all { it in found }) return
-            runCatching {
-                device.findObject(By.res(TestTags.MENU_SHEET))?.scroll(Direction.DOWN, MENU_SCROLL_PERCENT)
-            }
-            collectVisibleMenuTags(required, found)
-        }
-        scrollToTop()
-        collectVisibleMenuTags(required, found)
-        repeat(MENU_SCROLL_PASSES) {
-            if (required.all { it in found }) return
-            runCatching {
-                device.findObject(By.res(TestTags.MENU_SHEET))?.scroll(Direction.DOWN, MENU_SCROLL_PERCENT)
-            }
+            device.scrollMenuSheetContent(towardsTheEnd = true)
             collectVisibleMenuTags(required, found)
         }
         val missing = required.filterNot { it in found }
@@ -196,14 +198,6 @@ class MenuSheetBoundsTest : InstrumentedTestBase() {
             val obj = device.findObject(By.res(tag)) ?: return false
             !obj.visibleBounds.isEmpty
         }.getOrDefault(false)
-
-    private fun scrollToTop() {
-        repeat(MENU_SCROLL_PASSES) {
-            runCatching {
-                device.findObject(By.res(TestTags.MENU_SHEET))?.scroll(Direction.UP, MENU_SCROLL_PERCENT)
-            }
-        }
-    }
 
     private fun withWidthDp(
         targetWidthDp: Int,
@@ -335,7 +329,6 @@ class MenuSheetBoundsTest : InstrumentedTestBase() {
         private const val RAIL_CLEARANCE_TOLERANCE_DP = 8
         private const val WIDTH_TOLERANCE_DP = 40
         private const val MENU_SCROLL_PASSES = 10
-        private const val MENU_SCROLL_PERCENT = 0.6f
         private const val CONFIG_SETTLE_MS = 1500L
         private const val MIN_DENSITY_DPI = 120
         private const val MAX_DENSITY_DPI = 640
