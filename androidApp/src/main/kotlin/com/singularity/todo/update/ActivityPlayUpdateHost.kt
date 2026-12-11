@@ -4,6 +4,7 @@ import android.app.Activity
 import android.util.Log
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.model.ActivityResult
 import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.google.android.play.core.ktx.requestAppUpdateInfo
@@ -47,16 +48,17 @@ class ActivityPlayUpdateHost(activity: Activity, private val manager: AppUpdateM
 
             val options = AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build()
             // The Task completes when the Play dialog is dismissed:
-            // RESULT_OK when the user accepted the update, RESULT_CANCELED
-            // when they refused it, and RESULT_FIRST_USER when the user is the
-            // first user to install the app and the flow had no dialog to
-            // show.
+            // Activity.RESULT_OK when the user accepted the update,
+            // Activity.RESULT_CANCELED when they refused it, and
+            // ActivityResult.RESULT_IN_APP_UPDATE_FAILED when Play could not
+            // ask for the confirmation at all and the flow failed.
             //
             // A refusal is an offer that was made: the dialog was in front of
             // the user. A failure is not — nothing was shown.
             when (manager.startUpdateFlow(info, activity, options).await()) {
                 Activity.RESULT_OK -> PlayUpdateFlowResult.Accepted
                 Activity.RESULT_CANCELED -> PlayUpdateFlowResult.Declined
+                ActivityResult.RESULT_IN_APP_UPDATE_FAILED -> PlayUpdateFlowResult.Failed
                 else -> PlayUpdateFlowResult.Failed
             }
         } catch (e: CancellationException) {
