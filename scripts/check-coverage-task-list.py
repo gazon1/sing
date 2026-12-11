@@ -52,13 +52,14 @@ not describe. That is the difference between a module the report says
 nothing about and a module the report scores at 0%.
 
 And the module's OWN test task is not always visible in a scan of the build
-scripts: a module can have a test source set with files in it and still not
-declare a JVM `Test` task out loud — and the module whose classes are in the
-denominator goes unmeasured while every gate stays green. `:androidApp` was
-such a module until #3397 gave it a `src/test` source set and a `Test` task;
-before that, the scan of the build scripts never saw it. A module HAS tests
-when it has a test source set with files in it, and that is what this gate
-asks — the build script is the second signal, not the first.
+scripts: the Android plugin creates the JVM test tasks itself, so a module can
+have a test source set with files in it and still never name a `Test` task out
+loud — and the module whose classes are in the denominator goes unmeasured
+while every gate stays green. `:androidApp` was such a module until #3397 gave
+it a `src/test` source set and a `tasks.withType<Test>()` configuration; the
+task it configures is the one the plugin created. A module HAS tests when it
+has a test source set with files in it, and that is what this gate asks — the
+build script is the second signal, not the first.
 
 What this does not do
 ---------------------
@@ -118,9 +119,11 @@ _TEST_DECLARATION = re.compile(r"tasks\.withType<Test>\(\)|tasks\.named<Test>\(|
 #: `skipProjects(":a", ":b")` in the settings script.
 _SKIP_PROJECTS = re.compile(r"skipProjects\(([^)]*)\)")
 
-#: The source sets whose files are tests. `:androidApp` configures no JVM
-#: `Test` task and has a suite all the same — the source set is what says
-#: so, and the build-script scan below would never see it.
+#: The source sets whose files are tests. `:androidApp` has a `src/test`
+#: source set and configures `tasks.withType<Test>()` — the task it configures
+#: is the one the Android plugin created — so the build-script scan sees it
+#: today. The source set stays the first signal: a module can have a suite and
+#: never name a `Test` task in its build script.
 _TEST_SOURCE_SETS = (
     "test",
     "jvmTest",
