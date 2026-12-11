@@ -199,6 +199,17 @@ about are behind ports that a test can fake.
   The claim is cleared when the download is gone, which means the update was
   installed: the next download is a different one, and it may be completed on
   its own terms.
+
+  **A cancelled Play Task is a completion that did not happen.** Play reports
+  the cancellation in the Task itself and answers `null` for the Task's
+  exception — the same answer a succeeded Task gives. An answer that reads
+  only the exception would read a cancelled completion as a completion that
+  happened, and the claim would never be given back: the update the user had
+  already downloaded could not be installed for the life of the process. The
+  three answers are read apart — succeeded, failed, cancelled — and the
+  cancellation is reported as the failure it is. It is not the cancellation of
+  a coroutine: the Play operation is over, and the answer is that it did not
+  happen.
 - **The Play Core operations the client needs are behind a narrow port.**
   `PlayCoreOperations` is the three things the app asks Play for — the update
   state, the completion of a download, and the callback that says the
@@ -219,7 +230,11 @@ about are behind ports that a test can fake.
   started, and whether a failed one — or one Play refused to start — is
   tried again — is behind the operations port, and it is executed. The
   DI-graph test resolves the
-  real client, so the wiring is checked; the mapping inside it is not.
+  real client, so the wiring is checked; the mapping of Play Core's
+  `AppUpdateInfo` inside it is not — that mapping needs Play Core's types.
+  The mapping of Play's Task onto the failure the client acts on is covered:
+  it is a function over the Task's own three answers, and Play's own Task
+  factories build them.
   The module's `useJUnitPlatform` block applies the same tag filter as every
   other module, so `fast` and `slow` mean the same thing here.
 - The update module's DI graph is resolved by a test, because the compiler
@@ -309,6 +324,13 @@ user who is already looking at one — and holding it there would strand a
 download whose completion failed after the waiter left. So the answer, not
 the waiter, decides.
 
+A cancelled Play Task is read apart for the same reason. Play's Task carries
+the cancellation in the Task and answers `null` for its exception, so the
+exception alone cannot tell a cancelled completion from a succeeded one — and
+the two mean opposite things: one is the end of the offer, the other is an
+offer that did not happen. Reading them apart is what keeps the promise that a
+completion that did not happen can be tried again.
+
 The JVM source set is what makes any of this checkable. The alternative —
 instrumented tests on a device — would not have covered the pending-Task case
 at all, because the defect is a timing defect.
@@ -367,6 +389,11 @@ it first — which is why the graph has a test of its own.
   for that fact: it says what the build does when Play has nothing to offer,
   and the two answers can differ — a Play-installed build can carry a
   fallback URL all the same.
+- The failure the completion carries is read from Play's Task by one small
+  function, `Task.completionFailure()`, and the three Play answers are read
+  apart: succeeded, failed, cancelled. A cancelled Task is a failure — the
+  completion did not happen, and the claim is given back — and it is not a
+  cancelled coroutine: the Play operation is over.
 - `PlayCoreOperations` is a new, internal port between the update client and
   Play Core. The client speaks in terms of `PlayUpdateState` and of the three
   operations it needs, and the Play Core types stay in the implementation.
@@ -412,5 +439,6 @@ it first — which is why the graph has a test of its own.
 - `androidApp/src/main/kotlin/com/singularity/todo/update/PlayCoreOperations.kt`
 - `androidApp/src/test/kotlin/com/singularity/todo/update/AppUpdateGateTest.kt`
 - `androidApp/src/test/kotlin/com/singularity/todo/update/PlayCoreUpdateClientTest.kt`
+- `androidApp/src/test/kotlin/com/singularity/todo/update/PlayCoreOperationsTest.kt`
 - `androidApp/src/test/kotlin/com/singularity/todo/update/UpdateDiGraphTest.kt`
 - `androidApp/src/main/kotlin/com/singularity/todo/update/UpdateDiModule.kt`
