@@ -21,9 +21,14 @@ import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.agenda.domain.model.toSectionsJson
 import kotlinx.datetime.LocalTime
 import kotlinx.serialization.Serializable
+import org.jgrapht.generate.GnmRandomGraphGenerator
+import org.jgrapht.graph.DefaultEdge
+import org.jgrapht.graph.SimpleGraph
+import org.jgrapht.util.SupplierUtil
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlin.random.asJavaRandom
 
 /** Named scale profiles. Actual support is gated by archive budget + import verification. */
 enum class GenerateProfile(val taskCount: Int) {
@@ -242,7 +247,6 @@ object SyntheticBackupGenerator {
         val tags = generateTags(params, tagGroups, random)
         val tasks = generateTasks(params, projects, random)
         val taskTags = generateTaskTags(tasks, tags, random)
-        val dependencies = generateDependencies(tasks, params, random)
         val notes = generateNotes(params, tasks, projects, random)
         val checklistItems = generateChecklistItems(params, tasks, random)
         val agendaViews = generateAgendaViews(params)
@@ -251,6 +255,10 @@ object SyntheticBackupGenerator {
         val projectTagGroups = generateProjectTagGroups(params, projects, tagGroups)
         val savedSearches = generateSavedSearches(params)
         val timeEntries = generateTimeEntries(params, tasks)
+        // Dependencies are generated with an independent deterministic RNG (derived from seed)
+        // so this algorithm change does not shift the main Random stream consumed by the other
+        // generators above. The dependency edge set itself changes in v3 (documented below).
+        val dependencies = generateDependencies(tasks, params)
 
         val payload =
             BackupPayload(
@@ -391,43 +399,36 @@ object SyntheticBackupGenerator {
     ): List<ProjectDto> {
         if (projects.isEmpty()) return projects
         val byId = projects.associateBy { it.id }.toMutableMap()
-        val depthMemo = mutableMapOf<String, Int>()
 
-        fun depth(id: String): Int =
-            depthMemo.getOrPut(id) {
-                val parent = byId[id]?.parentId ?: return@getOrPut 1
-                val parentDepth = if (parent in byId) depth(parent) else 0
-                parentDepth + 1
-            }
-        // break depth violations by clearing parent; also break any accidental cycles
-        val visiting = mutableSetOf<String>()
-        val safe = mutableSetOf<String>()
-
-        fun ensureAcyclic(id: String) {
-            if (id in safe) return
-            if (!visiting.add(id)) {
-                byId[id] = byId.getValue(id).copy(parentId = null)
-                safe.add(id)
-                return
-            }
-            val parent = byId[id]?.parentId
-            if (parent != null && parent in byId) ensureAcyclic(parent)
-            visiting.remove(id)
-            safe.add(id)
+        // Break any accidental cycles using the library cycle detector.
+        // Project generation already produces parent-earlier-index edges (acyclic by construction),
+        // but this keeps the sanitizer correct for defensive/ future changes.
+        while (true) {
+            val graph = SyntheticBackupGraphs.hierarchyGraph(byId.keys) { id -> byId[id]?.parentId }
+            val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph) ?: break
+            val project = byId.getValue(cycleVertex)
+            byId[cycleVertex] = project.copy(parentId = null)
         }
-        projects.forEach { ensureAcyclic(it.id) }
-        // enforce depth
-        val adjusted =
-            projects.map { p ->
-                var cur = p
-                while (cur.parentId != null && depth(cur.id) > maxDepth) {
-                    cur = cur.copy(parentId = null)
-                    byId[cur.id] = cur
-                    depthMemo.clear()
+
+        // Enforce depth deterministically by walking from roots downward with a BFS over the
+        // parent->children view. When a node exceeds maxDepth, detach it (make it a root).
+        // The pass is repeated until stable because detaching a node can make its subtree valid.
+        var changed = true
+        while (changed) {
+            changed = false
+            val graph = SyntheticBackupGraphs.hierarchyGraph(byId.keys) { id -> byId[id]?.parentId }
+            val depths = SyntheticBackupGraphs.depthsByParentChildBfs(graph)
+            for (project in projects) {
+                val current = byId.getValue(project.id)
+                val depth = depths[current.id] ?: 1
+                if (current.parentId != null && depth > maxDepth) {
+                    byId[current.id] = current.copy(parentId = null)
+                    changed = true
                 }
-                cur
             }
-        return adjusted
+        }
+
+        return projects.map { byId.getValue(it.id) }
     }
 
     private fun generateTags(
@@ -642,27 +643,51 @@ object SyntheticBackupGenerator {
     private fun generateDependencies(
         tasks: List<TaskDto>,
         params: GenerateParams,
-        random: Random,
     ): List<TaskDependencyDto> {
         if (tasks.size < 2 || params.dependencyDensity <= 0.0) return emptyList()
-        val maxEdges = tasks.size * 3 // keep sane; density is relative
-        val targetEdges = (tasks.size * params.dependencyDensity).roundToInt().coerceIn(0, maxEdges)
-        if (targetEdges == 0) return emptyList()
+        val nodeCount = tasks.size
+        val possibleEdges = nodeCount.toLong() * (nodeCount - 1L) / 2L
+        val requestedEdges = (nodeCount.toDouble() * params.dependencyDensity).roundToInt().coerceAtLeast(0)
+        if (requestedEdges == 0) return emptyList()
+        require(requestedEdges.toLong() <= possibleEdges) {
+            "dependencyDensity requests $requestedEdges edges but only $possibleEdges unique DAG edges are possible for $nodeCount tasks"
+        }
 
-        // DAG by construction: edge from later index to earlier index.
-        val edges = LinkedHashSet<Pair<String, String>>(targetEdges * 2)
+        // DAG by construction: pick unique undirected pairs with JGraphT's GnmRandomGraphGenerator,
+        // then orient each pair as (laterIndex -> earlierIndex). The vertex rank is the task list
+        // index, which is stable and already deterministic.
+        //
+        // Determinism: use an independent RNG derived from the seed (not the main Random stream)
+        // so changing the dependency algorithm does not shift unrelated random consumption for
+        // notes/checklist items/reminders/etc. The dependency output itself is versioned (v3).
+        val jgraphtRandom = java.util.Random(Random(params.seed xor DEPENDENCY_RANDOM_SALT).nextLong())
+        val graph =
+            SimpleGraph<Int, DefaultEdge>(
+                SupplierUtil.createIntegerSupplier(),
+                SupplierUtil.DEFAULT_EDGE_SUPPLIER,
+                false,
+            )
+        GnmRandomGraphGenerator<Int, DefaultEdge>(nodeCount, requestedEdges, jgraphtRandom, false, false)
+            .generateGraph(graph)
+
         val ids = tasks.map { it.id }
-        var attempts = 0
-        val maxAttempts = targetEdges * 30 + 100
-        while (edges.size < targetEdges && attempts < maxAttempts) {
-            attempts++
-            val fromIdx = random.nextInt(1, ids.size)
-            val toIdx = random.nextInt(0, fromIdx)
-            edges.add(ids[fromIdx] to ids[toIdx])
+        val result = ArrayList<TaskDependencyDto>(requestedEdges)
+        for (edge in graph.edgeSet()) {
+            val source = graph.getEdgeSource(edge)
+            val target = graph.getEdgeTarget(edge)
+            val fromIndex = maxOf(source, target)
+            val toIndex = minOf(source, target)
+            result.add(TaskDependencyDto(taskId = ids[fromIndex], dependsOnTaskId = ids[toIndex], verb = "BLOCKS"))
         }
-        return edges.map { (taskId, dependsOnId) ->
-            TaskDependencyDto(taskId = taskId, dependsOnTaskId = dependsOnId, verb = "BLOCKS")
+        // Stable output order: by (fromIndex, toIndex) derived from ids list positions.
+        // JGraphT edge set iteration order is tied to the graph's edge store; sort explicitly.
+        val indexById = ids.withIndex().associate { (i, id) -> id to i }
+        result.sortWith(compareBy({ indexById.getValue(it.taskId) }, { indexById.getValue(it.dependsOnTaskId) }))
+
+        require(result.size == requestedEdges) {
+            "dependency generation produced ${result.size} edges but requested $requestedEdges"
         }
+        return result
     }
 
     private fun generateNotes(
@@ -906,4 +931,20 @@ object SyntheticBackupGenerator {
     private fun wordCount(s: String): Int = s.split(Regex("\\s+")).count { it.isNotBlank() }
 }
 
-internal const val GENERATOR_VERSION = 2
+/**
+ * Bumped to 3 when dependency generation switched from a hand-written retry loop to
+ * JGraphT GnmRandomGraphGenerator + deterministic orientation. For the same seed/params the
+ * dependency edge set may differ from v2, while the rest of the payload shape/semantics is
+ * unchanged (acyclic, unique, non-self, within density contract).
+ */
+private const val DEPENDENCY_RANDOM_SALT = 0x3D3D_5EED_1A2B_3C4DL
+
+/**
+ * Bumped to 3 when dependency generation switched from a hand-written retry loop to
+ * JGraphT GnmRandomGraphGenerator + deterministic orientation. For the same seed/params the
+ * dependency edge set may differ from v2, while the rest of the payload shape/semantics is
+ * unchanged (acyclic, unique, non-self, within density contract). Dependency randomness is
+ * isolated from the main generation Random stream so unrelated fields keep their previous
+ * random consumption.
+ */
+internal const val GENERATOR_VERSION = 3
