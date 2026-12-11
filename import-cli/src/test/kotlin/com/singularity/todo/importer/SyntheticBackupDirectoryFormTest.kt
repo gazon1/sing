@@ -7,6 +7,8 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * The dataset directory: the same dataset, without the archive around it.
@@ -78,6 +80,23 @@ class SyntheticBackupDirectoryFormTest {
                 payload.length() > ArchiveBudget.MAX_TOTAL_BYTES,
                 "the dataset must be over the budget, or it proves nothing: ${payload.length()} bytes",
             )
+        }
+
+    @Test
+    fun `an existing destination is not overwritten`() =
+        runTest {
+            val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = MEASUREMENT_SEED)
+            val directory = destinationDir("existing-destination")
+            directory.mkdirs()
+            val sentinel = File(directory, "sentinel.txt")
+            sentinel.writeText("keep me")
+
+            assertFailsWith<IllegalArgumentException> {
+                SyntheticBackupArchive.writeDirectory(params, directory.absolutePath)
+            }
+
+            assertTrue(sentinel.exists())
+            assertEquals("keep me", sentinel.readText())
         }
 
     /** A directory of this test's own, so a run leaves nothing behind. */

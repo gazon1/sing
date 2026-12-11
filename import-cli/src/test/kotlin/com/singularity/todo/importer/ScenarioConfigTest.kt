@@ -1,5 +1,7 @@
 package com.singularity.todo.importer
 
+import com.singularity.todo.core.backup.BackupDomain
+
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
@@ -209,14 +211,17 @@ class ScenarioConfigTest {
     fun `the same scenario config produces the same dataset`() {
         val config = ScenarioConfigLoader.load(scenarioPath("minimal.json"))
         val params = ScenarioConfigLoader.resolve(config)
-        val a = SyntheticBackupGenerator.generate(params)
+        val a = SyntheticBackupPreparator().prepare(SyntheticBackupGenerator.generate(params))
         val b =
-            SyntheticBackupGenerator.generate(
-                ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(scenarioPath("minimal.json"))),
+            SyntheticBackupPreparator().prepare(
+                SyntheticBackupGenerator.generate(
+                    ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(scenarioPath("minimal.json"))),
+                ),
             )
 
-        assertEquals(a.payload, b.payload)
-        assertEquals(a.manifest.payloadChecksum, b.manifest.payloadChecksum)
+        assertEquals(a.dataset.payload, b.dataset.payload)
+        assertEquals(a.payloadChecksum, b.payloadChecksum)
+        assertEquals(BackupDomain.sha256Hex(a.payloadBytes), a.payloadChecksum)
     }
 
     private fun assertMessageContains(

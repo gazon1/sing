@@ -26,7 +26,10 @@ class SyntheticBackupGeneratorTest {
 
         assertEquals(a.payload, b.payload, "payload must be deterministic for same seed/params")
         assertEquals(a.manifest.actualCounts, b.manifest.actualCounts)
-        assertEquals(a.manifest.payloadChecksum, b.manifest.payloadChecksum)
+        val pa = SyntheticBackupPreparator().prepare(a)
+        val pb = SyntheticBackupPreparator().prepare(b)
+        assertEquals(pa.payloadChecksum, pb.payloadChecksum)
+        assertEquals(BackupDomain.sha256Hex(pa.payloadBytes), pa.payloadChecksum)
     }
 
     @Test

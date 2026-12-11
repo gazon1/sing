@@ -116,6 +116,11 @@ data class ActualCounts(
     val timeEntries: Int = 0,
 )
 
+/**
+ * The logical result of generation. Its [manifest] is generation metadata only:
+ * [GenerateManifest.payloadChecksum] is finalized by [SyntheticBackupPreparation],
+ * so consumers that need the published checksum must use [PreparedDataset].
+ */
 data class GeneratedDataset(val payload: BackupPayload, val manifest: GenerateManifest)
 
 /** Everything a named profile fixes besides its task count. */
@@ -285,12 +290,6 @@ object SyntheticBackupGenerator {
                 timeEntries = timeEntries,
             )
 
-        val payloadBytes =
-            com.singularity.todo.core.serialization.StableJson
-                .encodeToString(BackupPayload.serializer(), payload)
-                .encodeToByteArray()
-        val checksum = BackupDomain.sha256Hex(payloadBytes)
-
         val manifest =
             GenerateManifest(
                 seed = params.seed,
@@ -314,7 +313,7 @@ object SyntheticBackupGenerator {
                         timeEntries = payload.timeEntries.size,
                     ),
                 schemaVersion = payload.schemaVersion,
-                payloadChecksum = checksum,
+                payloadChecksum = "",
             )
         return GeneratedDataset(payload, manifest)
     }
