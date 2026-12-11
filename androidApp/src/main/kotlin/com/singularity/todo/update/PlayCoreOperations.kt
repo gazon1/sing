@@ -1,10 +1,12 @@
 package com.singularity.todo.update
 
+import com.google.android.gms.tasks.Task
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.google.android.play.core.ktx.requestAppUpdateInfo
+import kotlinx.coroutines.CancellationException
 
 /**
  * The Play Core operations the update client needs.
@@ -62,16 +64,7 @@ internal class PlayCoreOperationsImpl(private val manager: AppUpdateManager) : P
 
     override fun startCompletion(onResult: (Throwable?) -> Unit) {
         manager.completeUpdate().addOnCompleteListener { task ->
-            // A Task that did not succeed may carry no exception of its own
-            // — a cancelled one does not — and a completion without a
-            // failure would read as a completion that happened.
-            val failure =
-                if (task.isSuccessful) {
-                    null
-                } else {
-                    task.exception ?: IllegalStateException("Play did not complete the downloaded update")
-                }
-            onResult(failure)
+            onResult(task.completionFailure())
         }
     }
 
@@ -81,3 +74,24 @@ internal class PlayCoreOperationsImpl(private val manager: AppUpdateManager) : P
         }
     }
 }
+
+/**
+ * The failure the answer of a Play Task carries, or null when it succeeded.
+ *
+ * A cancelled Task is a state of its own: Play reports it in the Task, and
+ * `getException()` answers null for it — the same answer a succeeded Task
+ * gives. Reading only the exception would read a cancelled completion as a
+ * completion that happened, and the claim on the downloaded update would
+ * never be given back: the update the user had already downloaded could not
+ * be installed for the life of the process.
+ *
+ * The cancellation of a Play Task is not the cancellation of a coroutine:
+ * it is the answer that the completion did not happen, and it is reported as
+ * one — as a failure the caller can retry from.
+ */
+internal fun Task<Void>.completionFailure(): Throwable? =
+    when {
+        isSuccessful -> null
+        isCanceled -> CancellationException("Play cancelled the completion of the downloaded update")
+        else -> exception ?: IllegalStateException("Play did not complete the downloaded update")
+    }
