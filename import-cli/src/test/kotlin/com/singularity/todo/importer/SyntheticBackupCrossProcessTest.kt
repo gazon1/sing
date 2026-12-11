@@ -18,14 +18,20 @@ class SyntheticBackupCrossProcessTest {
         val javaBin = "$javaHome/bin/java"
         val classpath = System.getProperty("synthetic.test.classpath", System.getProperty("java.class.path"))
         val process =
-            ProcessBuilder(javaBin, "-cp", classpath, "com.singularity.todo.importer.SyntheticBackupCrossProcessMainKt", seed)
-                .redirectErrorStream(true)
+            ProcessBuilder(
+                javaBin,
+                "-cp",
+                classpath,
+                "com.singularity.todo.importer.SyntheticBackupCrossProcessMainKt",
+                seed,
+            ).redirectErrorStream(true)
                 .start()
         val output = StringBuilder()
         val reader = process.inputStream.bufferedReader()
-        val thread = Thread {
-            reader.forEachLine { line -> output.appendLine(line) }
-        }
+        val thread =
+            Thread {
+                reader.forEachLine { line -> output.appendLine(line) }
+            }
         thread.start()
         val finished = process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
         if (!finished) {

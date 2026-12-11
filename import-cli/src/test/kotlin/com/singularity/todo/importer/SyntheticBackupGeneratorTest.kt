@@ -699,8 +699,16 @@ class SyntheticBackupGeneratorTest {
 
     @Test
     fun `different seeds change decorative text while keeping valid payloads`() {
-        val a = SyntheticBackupGenerator.generate(SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 1L)).payload
-        val b = SyntheticBackupGenerator.generate(SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 2L)).payload
+        val a =
+            SyntheticBackupGenerator
+                .generate(
+                    SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 1L),
+                ).payload
+        val b =
+            SyntheticBackupGenerator
+                .generate(
+                    SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 2L),
+                ).payload
         SyntheticBackupValidator.validate(a)
         SyntheticBackupValidator.validate(b)
         assertTrue(a != b)
