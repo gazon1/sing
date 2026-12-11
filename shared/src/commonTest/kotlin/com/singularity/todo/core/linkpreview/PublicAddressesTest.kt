@@ -104,6 +104,10 @@ class PublicAddressesTest {
                 // 2001:2:0:ffff:…; ORCHIDv2 2001:20::/28 is globally reachable (only the
                 // deprecated 2001:10::/28 is refused).
                 Arguments.of("3fff:1000::1"),
+                // The first address after the IETF Protocol Assignments parent
+                // 2001::/23, which ends at 2001:1ff:ffff:…: 2001:200:: is ordinary
+                // global unicast and pins the boundary from the allowed side.
+                Arguments.of("2001:200::"),
                 Arguments.of("2001:200::1"),
                 Arguments.of("2001:20::1"),
                 Arguments.of("2001:30::1"),
