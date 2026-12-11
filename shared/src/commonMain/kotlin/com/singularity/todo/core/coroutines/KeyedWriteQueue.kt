@@ -24,11 +24,21 @@ import kotlinx.coroutines.launch
  * Writes of the same entity must not race each other; writes of different entities must not
  * wait for each other.
  *
+ * ## Why a stale write cannot finish after a newer one
+ *
+ * The place in the queue is taken when the write is asked for, and the write waits for
+ * the write before it. So the writes of a target finish in the order they were asked
+ * for: a write that was asked for later cannot finish before the one asked for
+ * earlier, and a write that carries older values cannot land after a newer one.
+ *
  * ## Cancellation
  *
  * A write that dies before it runs, fails, or is cancelled does not hold the queue. It keeps
  * its place until the write before it finishes, so a newer write cannot overtake a still-running
  * older one.
+ *
+ * The target leaves the queue when its last write is done: the queue holds no place for
+ * a target whose writes have all ended.
  *
  * ## Every write belongs to the queue's own scope
  *
