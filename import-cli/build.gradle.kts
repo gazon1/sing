@@ -26,6 +26,7 @@ dependencies {
     implementation(libs.kotlinx.datetime)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.clikt)
+    implementation(libs.jgrapht.core)
     implementation(libs.datafaker)
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.kotlin.test.junit5)

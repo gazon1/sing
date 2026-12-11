@@ -69,12 +69,16 @@ object SyntheticBackupValidator {
             require(ref.tagId in tagIds) { "taskTag references missing tag ${ref.tagId}" }
         }
 
+        val depPairs = HashSet<Pair<String, String>>(payload.taskDependencies.size * 2)
         payload.taskDependencies.forEach { dep ->
             require(dep.taskId in taskIds) { "dependency references missing task ${dep.taskId}" }
             require(
                 dep.dependsOnTaskId in taskIds,
             ) { "dependency references missing dependsOnTaskId ${dep.dependsOnTaskId}" }
             require(dep.taskId != dep.dependsOnTaskId) { "dependency self-loop on ${dep.taskId}" }
+            require(depPairs.add(dep.taskId to dep.dependsOnTaskId)) {
+                "duplicate task dependency pair ${dep.taskId} -> ${dep.dependsOnTaskId}"
+            }
         }
         ensureNoDependencyCycles(payload)
 
@@ -139,60 +143,20 @@ object SyntheticBackupValidator {
     }
 
     private fun ensureNoProjectCycles(payload: BackupPayload) {
-        val parentById = payload.projects.associate { it.id to it.parentId }
-        val visiting = HashSet<String>()
-        val visited = HashSet<String>()
-
-        fun dfs(id: String) {
-            if (!visiting.add(id)) error("project hierarchy cycle detected at $id")
-            if (id in visited) {
-                visiting.remove(id)
-                return
-            }
-            parentById[id]?.let { parent -> if (parent in parentById) dfs(parent) }
-            visiting.remove(id)
-            visited.add(id)
-        }
-        payload.projects.forEach { dfs(it.id) }
+        val graph = SyntheticBackupGraphs.projectHierarchyGraph(payload)
+        val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph)
+        if (cycleVertex != null) error("project hierarchy cycle detected at $cycleVertex")
     }
 
     private fun ensureNoTaskCycles(payload: BackupPayload) {
-        val parentById = payload.tasks.associate { it.id to it.parentTaskId }
-        val visiting = HashSet<String>()
-        val visited = HashSet<String>()
-
-        fun dfs(id: String) {
-            if (!visiting.add(id)) error("task hierarchy cycle detected at $id")
-            if (id in visited) {
-                visiting.remove(id)
-                return
-            }
-            parentById[id]?.let { parent -> if (parent in parentById) dfs(parent) }
-            visiting.remove(id)
-            visited.add(id)
-        }
-        payload.tasks.forEach { dfs(it.id) }
+        val graph = SyntheticBackupGraphs.taskHierarchyGraph(payload)
+        val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph)
+        if (cycleVertex != null) error("task hierarchy cycle detected at $cycleVertex")
     }
 
     private fun ensureNoDependencyCycles(payload: BackupPayload) {
-        val taskIds = payload.tasks.mapTo(HashSet(payload.tasks.size * 2)) { it.id }
-        val outgoing = HashMap<String, MutableList<String>>(payload.taskDependencies.size * 2)
-        payload.taskDependencies.forEach { dep ->
-            outgoing.getOrPut(dep.taskId) { mutableListOf() }.add(dep.dependsOnTaskId)
-        }
-        val visiting = HashSet<String>()
-        val visited = HashSet<String>()
-
-        fun dfs(id: String) {
-            if (!visiting.add(id)) error("task dependency cycle detected at $id")
-            if (id in visited) {
-                visiting.remove(id)
-                return
-            }
-            outgoing[id]?.forEach { next -> if (next in taskIds) dfs(next) }
-            visiting.remove(id)
-            visited.add(id)
-        }
-        outgoing.keys.forEach { dfs(it) }
+        val graph = SyntheticBackupGraphs.taskDependencyGraph(payload)
+        val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph)
+        if (cycleVertex != null) error("task dependency cycle detected at $cycleVertex")
     }
 }
