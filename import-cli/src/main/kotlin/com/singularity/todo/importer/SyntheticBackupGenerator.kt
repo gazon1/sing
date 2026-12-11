@@ -237,19 +237,23 @@ object SyntheticBackupGenerator {
     fun generate(params: GenerateParams): GeneratedDataset {
         validate(params)
         val random = Random(params.seed)
-        val projects = generateProjects(params, random)
-        val tagGroups = generateTagGroups(params)
-        val tags = generateTags(params, tagGroups, random)
-        val tasks = generateTasks(params, projects, random)
+        // A separate, explicitly seeded random stream for decorative text. It never
+        // feeds the kotlin.random.Random stream above, so provider call order cannot
+        // perturb IDs, references, dates, status, priority or other domain fields.
+        val textProvider = SyntheticBackupDataProvider(params.seed xor 0x5EED_F00D_1234_5678L)
+        val projects = generateProjects(params, random, textProvider)
+        val tagGroups = generateTagGroups(params, textProvider)
+        val tags = generateTags(params, tagGroups, random, textProvider)
+        val tasks = generateTasks(params, projects, random, textProvider)
         val taskTags = generateTaskTags(tasks, tags, random)
         val dependencies = generateDependencies(tasks, params, random)
-        val notes = generateNotes(params, tasks, projects, random)
-        val checklistItems = generateChecklistItems(params, tasks, random)
-        val agendaViews = generateAgendaViews(params)
+        val notes = generateNotes(params, tasks, projects, random, textProvider)
+        val checklistItems = generateChecklistItems(params, tasks, random, textProvider)
+        val agendaViews = generateAgendaViews(params, textProvider)
         val taskReminders = generateTaskReminders(params, tasks, agendaViews, random)
         val projectReminders = generateProjectReminders(params, projects)
         val projectTagGroups = generateProjectTagGroups(params, projects, tagGroups)
-        val savedSearches = generateSavedSearches(params)
+        val savedSearches = generateSavedSearches(params, textProvider)
         val timeEntries = generateTimeEntries(params, tasks)
 
         val payload =
@@ -360,6 +364,7 @@ object SyntheticBackupGenerator {
     private fun generateProjects(
         params: GenerateParams,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<ProjectDto> =
         List(params.projects) { index ->
             val id = deterministicId("project", index, params.seed)
@@ -375,9 +380,9 @@ object SyntheticBackupGenerator {
             val createdAt = BASE_EPOCH_MS + index * 1_000L
             ProjectDto(
                 id = id,
-                name = "Project ${index + 1}",
+                name = textProvider.projectName(),
                 color = deterministicColor(index, params.seed),
-                description = "Synthetic project ${index + 1}",
+                description = textProvider.projectDescription(),
                 createdAt = createdAt,
                 updatedAt = createdAt + 500L,
                 parentId = parentId,
@@ -434,6 +439,7 @@ object SyntheticBackupGenerator {
         params: GenerateParams,
         tagGroups: List<TagGroupDto>,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<TagDto> =
         List(params.tags) { index ->
             val createdAt = BASE_EPOCH_MS + index * 500L
@@ -445,7 +451,7 @@ object SyntheticBackupGenerator {
                 }
             TagDto(
                 id = deterministicId("tag", index, params.seed),
-                name = "tag-${index + 1}",
+                name = textProvider.tagName(),
                 color = deterministicColor(index + 10_000, params.seed),
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,
@@ -458,6 +464,7 @@ object SyntheticBackupGenerator {
         params: GenerateParams,
         projects: List<ProjectDto>,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<TaskDto> {
         val subtaskCount = min(params.tasks - 1, (params.tasks * params.subtaskShare).roundToInt()).coerceAtLeast(0)
         val topLevelCount = params.tasks - subtaskCount
@@ -471,6 +478,7 @@ object SyntheticBackupGenerator {
                     params = params,
                     projects = projects,
                     random = random,
+                    textProvider = textProvider,
                 ),
             )
         }
@@ -500,6 +508,7 @@ object SyntheticBackupGenerator {
                     random = random,
                     forceProjectId = parent.projectId,
                     forceProjectSpecified = true,
+                    textProvider = textProvider,
                 )
             tasks.add(child)
             val childDepth = parentDepth + 1
@@ -523,6 +532,7 @@ object SyntheticBackupGenerator {
         random: Random,
         forceProjectId: String? = null,
         forceProjectSpecified: Boolean = false,
+        textProvider: SyntheticBackupDataProvider,
     ): TaskDto {
         val id = deterministicId("task", index, params.seed)
         val createdAt = BASE_EPOCH_MS + index * 60_000L
@@ -556,8 +566,8 @@ object SyntheticBackupGenerator {
             }
         return TaskDto(
             id = id,
-            title = "Task ${index + 1}",
-            description = "Synthetic task ${index + 1} for perf dataset",
+            title = textProvider.taskTitle(),
+            description = textProvider.taskDescription(),
             priority = priority,
             kind = "task",
             projectId = projectId,
@@ -670,6 +680,7 @@ object SyntheticBackupGenerator {
         tasks: List<TaskDto>,
         projects: List<ProjectDto>,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<NoteDto> {
         if (params.notes <= 0) return emptyList()
         return List(params.notes) { index ->
@@ -682,12 +693,12 @@ object SyntheticBackupGenerator {
                 } else {
                     null
                 }
-            val body = "Synthetic note ${index + 1}\nSeed dataset note body."
+            val body = textProvider.noteBody()
             NoteDto(
                 id = deterministicId("note", index, params.seed),
-                title = "Note ${index + 1}",
+                title = textProvider.noteTitle(),
                 bodyMarkdown = body,
-                bodyHtml = "<p>Synthetic note ${index + 1}</p><p>Seed dataset note body.</p>",
+                bodyHtml = LegacyText.toHtml(body),
                 taskId = taskId,
                 projectId = projectId,
                 wordCount = wordCount(body),
@@ -702,6 +713,7 @@ object SyntheticBackupGenerator {
         params: GenerateParams,
         tasks: List<TaskDto>,
         random: Random,
+        textProvider: SyntheticBackupDataProvider,
     ): List<ChecklistItemDto> {
         if (params.checklistItems <= 0 || tasks.isEmpty()) return emptyList()
         return List(params.checklistItems) { index ->
@@ -710,7 +722,7 @@ object SyntheticBackupGenerator {
             ChecklistItemDto(
                 id = deterministicId("check", index, params.seed),
                 taskId = task.id,
-                title = "Checklist item ${index + 1}",
+                title = textProvider.checklistTitle(),
                 isCompleted = random.nextDouble() < 0.35,
                 sortOrder = index / tasks.size,
                 createdAt = createdAt,
@@ -719,7 +731,7 @@ object SyntheticBackupGenerator {
         }
     }
 
-    private fun generateAgendaViews(params: GenerateParams): List<AgendaViewDto> {
+    private fun generateAgendaViews(params: GenerateParams, textProvider: SyntheticBackupDataProvider): List<AgendaViewDto> {
         if (params.agendaViews <= 0) return emptyList()
         return List(params.agendaViews) { index ->
             val createdAt = BASE_EPOCH_MS + index * 100_000L
@@ -731,7 +743,7 @@ object SyntheticBackupGenerator {
                 }
             AgendaViewDto(
                 id = deterministicId("agendaview", index, params.seed),
-                name = "Agenda View ${index + 1}",
+                name = textProvider.agendaViewName(),
                 sectionsJson = definition.toSectionsJson(),
                 createdAt = createdAt,
                 updatedAt = createdAt + 500L,
@@ -789,13 +801,13 @@ object SyntheticBackupGenerator {
         }
     }
 
-    private fun generateTagGroups(params: GenerateParams): List<TagGroupDto> {
+    private fun generateTagGroups(params: GenerateParams, textProvider: SyntheticBackupDataProvider): List<TagGroupDto> {
         if (params.tagGroups <= 0) return emptyList()
         return List(params.tagGroups) { index ->
             val createdAt = BASE_EPOCH_MS + index * 70_000L
             TagGroupDto(
                 id = deterministicId("taggroup", index, params.seed),
-                name = "Tag Group ${index + 1}",
+                name = textProvider.tagGroupName(),
                 color = deterministicColor(index + 20_000, params.seed),
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,
@@ -820,13 +832,13 @@ object SyntheticBackupGenerator {
         return out
     }
 
-    private fun generateSavedSearches(params: GenerateParams): List<SavedSearchDto> {
+    private fun generateSavedSearches(params: GenerateParams, textProvider: SyntheticBackupDataProvider): List<SavedSearchDto> {
         if (params.savedSearches <= 0) return emptyList()
         return List(params.savedSearches) { index ->
             val createdAt = BASE_EPOCH_MS + index * 80_000L
             SavedSearchDto(
                 id = deterministicId("savedsearch", index, params.seed),
-                name = "Saved Search ${index + 1}",
+                name = textProvider.savedSearchName(),
                 queryString = "state:active",
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,
@@ -906,4 +918,4 @@ object SyntheticBackupGenerator {
     private fun wordCount(s: String): Int = s.split(Regex("\\s+")).count { it.isNotBlank() }
 }
 
-internal const val GENERATOR_VERSION = 2
+internal const val GENERATOR_VERSION = 3
