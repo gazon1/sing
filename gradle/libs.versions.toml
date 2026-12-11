@@ -157,7 +157,7 @@ junit-jupiter-params = "5.12.2"
 junit-platform = "1.12.2"
 junit-vintage-engine = "5.12.2"
 robolectric = "4.18"
-kotest-assertions = "5.9.1"
+kotest-assertions = "6.2.7"
 konsist = "0.18.1"
 
 # Allure test reporting
