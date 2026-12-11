@@ -66,6 +66,33 @@ class ScenarioConfigTest {
     }
 
     @Test
+    fun `a profile with the seven new override fields applies each one`(
+        @TempDir tempDir: Path,
+    ) {
+        val path =
+            writeTemp(
+                tempDir,
+                "new-overrides.json",
+                """{"configVersion": 1, "seed": 42, "profile": "1k", "overrides": {"agendaViews": 10, "taskReminders": 20, "projectReminders": 30, "tagGroups": 40, "projectTagGroups": 50, "savedSearches": 60, "timeEntries": 70}}""",
+            )
+        val params = ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(path))
+
+        assertEquals(10, params.agendaViews)
+        assertEquals(20, params.taskReminders)
+        assertEquals(30, params.projectReminders)
+        assertEquals(40, params.tagGroups)
+        assertEquals(50, params.projectTagGroups)
+        assertEquals(60, params.savedSearches)
+        assertEquals(70, params.timeEntries)
+
+        val expected =
+            SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 42L)
+        assertEquals(expected.tasks, params.tasks)
+        assertEquals(expected.projects, params.projects)
+        assertEquals(expected.tags, params.tags)
+    }
+
+    @Test
     fun `a profile with overrides keeps the profile defaults for the other fields`(
         @TempDir tempDir: Path,
     ) {
