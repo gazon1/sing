@@ -74,6 +74,8 @@ data class GenerateManifest(
     val actualCounts: ActualCounts,
     val schemaVersion: Int,
     val payloadChecksum: String,
+    /** Schema version of the scenario config this dataset was generated from; null for flat-flag runs. */
+    val configVersion: Int? = null,
 )
 
 @Serializable

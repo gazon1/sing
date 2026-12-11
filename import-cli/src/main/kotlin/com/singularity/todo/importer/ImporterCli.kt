@@ -153,7 +153,13 @@ class GenerateCommand : CliktCommand(name = "generate") {
                 "app does not read and that the archive budget does not bound, for datasets too large " +
                 "to fit an archive.",
     ).default("zip")
-    val seed by option("--seed", help = "Deterministic generation seed").long().default(1L)
+    val config by option(
+        "--config",
+        help =
+            "Path to a versioned JSON scenario config. With --config, only --output and " +
+                "--format may be combined with it: the config owns seed and every parameter.",
+    )
+    val seed by option("--seed", help = "Deterministic generation seed").long()
     val profileName by option(
         "--profile",
         help = "Named profile: 1k, 10k, 50k, 100k (sets defaults; explicit params override)",
@@ -200,7 +206,11 @@ class GenerateCommand : CliktCommand(name = "generate") {
     )
 
     override fun run() {
-        val params = resolveParams()
+        if (config != null) {
+            rejectParamsFlagsWhenConfig()
+        }
+        val (params, configVersion) = resolveRequestedParams()
+        SyntheticBackupGenerator.validate(params)
         val asDirectory = resolveFormat()
         val form = if (asDirectory) "dataset directory" else "archive"
         System.err.print("\r[1/3] Generating the dataset and writing the $form...")
@@ -217,7 +227,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
                 }
             }
         val generated = archive.dataset
-        val sidecarPath = writeSidecar(generated, archive.manifest, asDirectory)
+        val sidecarPath = writeSidecar(generated, archive.manifest, asDirectory, configVersion)
         if (asDirectory) verifyDataset() else verifyArchive()
 
         printSummary(
@@ -250,7 +260,8 @@ class GenerateCommand : CliktCommand(name = "generate") {
             profileName?.let { requested ->
                 GenerateProfile.fromCliName(requested) ?: error(unsupportedProfileMessage(requested))
             }
-        val base = profile?.let { SyntheticBackupGenerator.defaultParams(it, seed) } ?: customBaseParams()
+        val base =
+            profile?.let { SyntheticBackupGenerator.defaultParams(it, seed ?: DEFAULT_SEED) } ?: customBaseParams()
         return overlayExplicitParams(base).copy(profile = profile?.cliName ?: base.profile)
     }
 
@@ -263,7 +274,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
      */
     private fun overlayExplicitParams(base: GenerateParams): GenerateParams =
         base.copy(
-            seed = seed,
+            seed = seed ?: base.seed,
             tasks = tasks ?: base.tasks,
             projects = projects ?: base.projects,
             taskHierarchyDepth = taskHierarchyDepth ?: base.taskHierarchyDepth,
@@ -296,6 +307,51 @@ class GenerateCommand : CliktCommand(name = "generate") {
         return weights
     }
 
+    /**
+     * With `--config`, only the output form flags may be combined with it: the
+     * config owns seed and every parameter, so a per-field flag next to it is
+     * a contradiction, not a silent override.
+     */
+    private fun rejectParamsFlagsWhenConfig() {
+        val set = mutableListOf<String>()
+        if (seed != null) set += "--seed"
+        if (profileName != null) set += "--profile"
+        if (tasks != null) set += "--tasks"
+        if (projects != null) set += "--projects"
+        if (taskHierarchyDepth != null) set += "--task-hierarchy-depth"
+        if (subtaskShare != null) set += "--subtask-share"
+        if (tags != null) set += "--tags"
+        if (dependencyDensity != null) set += "--dependency-density"
+        if (notes != null) set += "--notes"
+        if (checklistItems != null) set += "--checklist-items"
+        if (dueDateShare != null) set += "--due-date-share"
+        if (dueDateWindowStartDays != null) set += "--due-date-window-start-days"
+        if (dueDateWindowEndDays != null) set += "--due-date-window-end-days"
+        if (completedShare != null) set += "--completed-share"
+        if (nextUpShare != null) set += "--next-up-share"
+        if (inProgressShare != null) set += "--in-progress-share"
+        if (priorityWeights != null) set += "--priority-weights"
+        if (set.isNotEmpty()) {
+            error("--config owns the params: cannot combine --config with " + set.joinToString(" "))
+        }
+    }
+
+    /**
+     * Resolves the requested params: from the scenario config when `--config`
+     * is given, otherwise from the flat flags.
+     *
+     * @return the resolved params and the scenario config version (null for
+     * flat-flag runs).
+     */
+    private fun resolveRequestedParams(): Pair<GenerateParams, Int?> {
+        val configPath = config
+        if (configPath == null) {
+            return resolveParams() to null
+        }
+        val scenario = ScenarioConfigLoader.load(configPath)
+        return ScenarioConfigLoader.resolve(scenario) to scenario.configVersion
+    }
+
     private fun unsupportedProfileMessage(requested: String): String {
         val supported = GenerateProfile.entries.joinToString(", ") { it.cliName }
         return "Unknown profile '$requested'. Supported: $supported"
@@ -303,7 +359,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
 
     private fun customBaseParams(): GenerateParams =
         GenerateParams(
-            seed = seed,
+            seed = seed ?: DEFAULT_SEED,
             profile = null,
             tasks = tasks ?: error("--tasks is required when --profile is not set"),
             projects = projects ?: 0,
@@ -325,6 +381,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
         generated: GeneratedDataset,
         manifest: BackupManifest,
         asDirectory: Boolean,
+        configVersion: Int?,
     ): String {
         System.err.print("\r[2/3] Writing sidecar...")
         System.err.flush()
@@ -343,6 +400,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
                     ),
                 schemaVersion = manifest.schemaVersion,
                 payloadChecksum = manifest.payloadChecksum,
+                configVersion = configVersion,
             )
         val sidecarPath = if (asDirectory) File(output, SIDECAR_NAME).path else sidecarPathFor(output)
         File(sidecarPath).writeText(StableJson.encodeToString(GenerateManifest.serializer(), sidecar))
@@ -441,5 +499,8 @@ class GenerateCommand : CliktCommand(name = "generate") {
 
         /** The generator's own record of what it made, next to the dataset. */
         const val SIDECAR_NAME = "dataset.json"
+
+        /** Seed used when --seed is not passed: the flat-flag default. */
+        const val DEFAULT_SEED = 1L
     }
 }
