@@ -153,6 +153,13 @@ class ScenarioConfigCliTest {
                 "--next-up-share" to "0.2",
                 "--in-progress-share" to "0.1",
                 "--priority-weights" to "1,1,1,1,1",
+                "--agenda-views" to "1",
+                "--task-reminders" to "1",
+                "--project-reminders" to "1",
+                "--tag-groups" to "1",
+                "--project-tag-groups" to "1",
+                "--saved-searches" to "1",
+                "--time-entries" to "1",
             )
 
         const val SIDECAR_NAME = "dataset.json"

@@ -53,6 +53,13 @@ data class ScenarioOverrides(
     val nextUpShare: Double? = null,
     val inProgressShare: Double? = null,
     val priorityWeights: List<Double>? = null,
+    val agendaViews: Int? = null,
+    val taskReminders: Int? = null,
+    val projectReminders: Int? = null,
+    val tagGroups: Int? = null,
+    val projectTagGroups: Int? = null,
+    val savedSearches: Int? = null,
+    val timeEntries: Int? = null,
 )
 
 /**
@@ -153,6 +160,7 @@ object ScenarioConfigLoader {
         return SyntheticBackupGenerator.customDefaults(config.seed, tasks)
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun applyOverrides(
         base: GenerateParams,
         overrides: ScenarioOverrides?,
@@ -174,6 +182,13 @@ object ScenarioConfigLoader {
             nextUpShare = o.nextUpShare ?: base.nextUpShare,
             inProgressShare = o.inProgressShare ?: base.inProgressShare,
             priorityWeights = o.priorityWeights ?: base.priorityWeights,
+            agendaViews = o.agendaViews ?: base.agendaViews,
+            taskReminders = o.taskReminders ?: base.taskReminders,
+            projectReminders = o.projectReminders ?: base.projectReminders,
+            tagGroups = o.tagGroups ?: base.tagGroups,
+            projectTagGroups = o.projectTagGroups ?: base.projectTagGroups,
+            savedSearches = o.savedSearches ?: base.savedSearches,
+            timeEntries = o.timeEntries ?: base.timeEntries,
         )
     }
 
