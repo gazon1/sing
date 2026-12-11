@@ -41,6 +41,13 @@ A flexible update downloads in the background while the app runs. Nothing in
 the code asked Play to complete that download, so an update that had finished
 downloading waited for the next cold start, if it was ever noticed at all.
 
+The Activity that hosts the update dialog was read before the check of the
+update and was still held when the check answered. The check suspends, and an
+Activity that is held across a suspension cannot be destroyed: the weak
+reference the host keeps bought nothing for the window that mattered, and a
+rotation in the middle of the check ended with the flow offered on an Activity
+that was already gone.
+
 None of this was covered by a test: the whole path sat in `androidApp`, which
 had no JVM unit-test source set, and its logic was mixed with the Activity and
 the Play Core types that cannot be constructed outside Play Core.
@@ -55,6 +62,8 @@ the Play Core types that cannot be constructed outside Play Core.
   started is nothing at all.
 - Complete a downloaded update before anything else asks the store anything:
   it is the end of an offer the user already accepted, not a new one.
+- Take the Activity that hosts the offer *after* Play has answered, and offer
+  the flow only to one that is still alive.
 - Put the decision in a JVM test source set, so the gate's logic is checkable
   without a device and without Play Core's types.
 
@@ -219,12 +228,34 @@ about are behind ports that a test can fake.
   prompt is offered is checkable without a device. The mapping from
   `AppUpdateInfo` onto the three booleans stays in `PlayCoreOperationsImpl`,
   where Play Core's types live.
+- **The Activity that hosts the flow is taken after Play has answered.**
+  The check of the update suspends. The Activity that was read before the
+  suspension was still held when Play answered — and an Activity that is held
+  across a suspension is an Activity that cannot be destroyed: a rotation in
+  the middle of the check ended with the flow offered on an Activity that was
+  already gone. The Activity is therefore read from the weak reference
+  *after* the answer, and its `isFinishing` and `isDestroyed` are read again
+  there: a dead Activity is not offered the flow, and the offer is not a
+  failure that the user saw — nothing was shown.
+
+  The Play operations the host needs are behind a port of their own,
+  `PlayUpdateFlowOperations`: the check, and the start of the flow. The
+  Activity is an argument of the second and of nothing else, so the shape of
+  the port makes it impossible to hold a strong reference to an Activity
+  across the check — the defect cannot be written back into the host without
+  changing the port. `PlayUpdateFlowOperationsImpl` keeps the update the
+  check found, so that the flow offers the very update that was checked:
+  asking Play a second time could answer with a different update — or with
+  none.
 - `androidApp` gains a JVM unit-test source set. The gate's decision —
   priority, cooldown, retry after a failed check, the lifetime of the Activity
   that hosts the offer, as the gate sees it — is logic, and it is exercised on
-  the JVM with fakes. What the JVM suite does **not** cover is the Activity
-  itself: `ActivityPlayUpdateHost`'s weak reference and its `isFinishing` /
-  `isDestroyed` checks need an Activity, and `PlayCoreOperationsImpl`'s
+  the JVM with fakes. The Activity's own lifetime is covered too: the host
+  reads `isFinishing` and `isDestroyed`, and a fake of the framework's
+  Activity answers them, so the rule that a dead Activity is not offered the
+  flow is executed — an Activity that dies while the check is in flight ends
+  the offer as a failure and never starts the flow. What the JVM suite does
+  **not** cover is Play Core's own types: `PlayCoreOperationsImpl`'s
   mapping of Play Core's `AppUpdateInfo` onto the three booleans needs
   Play Core's types. The client's own decision — whether the completion is
   started, and whether a failed one — or one Play refused to start — is
@@ -335,6 +366,16 @@ The JVM source set is what makes any of this checkable. The alternative —
 instrumented tests on a device — would not have covered the pending-Task case
 at all, because the defect is a timing defect.
 
+Taking the Activity after the answer is the same kind of care, applied to the
+Activity instead of the Task. The weak reference was already there, and it
+was already the right idea: a check that is in flight must not keep a
+destroyed Activity alive. But the reference was read *before* the check, and
+the check suspends — so the weak reference bought nothing for the window that
+mattered. The reference is now read after the answer, where the Activity can
+still be gone, and the port that asks Play about the update does not take an
+Activity at all, so the mistake cannot be written back into the host: the
+Activity is an argument of the start of the flow, and of nothing else.
+
 The qualified scope and the port bindings are not decoration. Koin resolves by
 exact type, so a `single<CoroutineScope>` in the app's module *replaces* the
 platform module's background scope rather than coexisting with it, and the
@@ -400,6 +441,12 @@ it first — which is why the graph has a test of its own.
   The JVM suite drives the client through it, so the rule that starts the
   install prompt once — and starts it again after a completion that failed or
   that Play refused to start — is checked without a device.
+- `PlayUpdateFlowOperations` is a second, internal port, between the Activity
+  host and Play Core. It carries the check and the start of the flow, and the
+  Activity is an argument of the second only. The host reads the Activity
+  from its weak reference after the check has answered and refuses a
+  finishing or destroyed one, so a rotation in the middle of a check does not
+  end with the flow offered on an Activity that is already gone.
 - An offer is made at most once per session. A user who is asked on every
   foreground is asked again after closing the dialog, which the cooldown was
   supposed to prevent; now the priority that skips the cooldown does not
@@ -437,8 +484,11 @@ it first — which is why the graph has a test of its own.
 - `androidApp/src/main/kotlin/com/singularity/todo/update/`
 - `androidApp/src/main/kotlin/com/singularity/todo/update/InstallSourcePort.kt`
 - `androidApp/src/main/kotlin/com/singularity/todo/update/PlayCoreOperations.kt`
+- `androidApp/src/main/kotlin/com/singularity/todo/update/PlayUpdateFlowOperations.kt`
+- `androidApp/src/main/kotlin/com/singularity/todo/update/ActivityPlayUpdateHost.kt`
 - `androidApp/src/test/kotlin/com/singularity/todo/update/AppUpdateGateTest.kt`
 - `androidApp/src/test/kotlin/com/singularity/todo/update/PlayCoreUpdateClientTest.kt`
 - `androidApp/src/test/kotlin/com/singularity/todo/update/PlayCoreOperationsTest.kt`
+- `androidApp/src/test/kotlin/com/singularity/todo/update/ActivityPlayUpdateHostTest.kt`
 - `androidApp/src/test/kotlin/com/singularity/todo/update/UpdateDiGraphTest.kt`
 - `androidApp/src/main/kotlin/com/singularity/todo/update/UpdateDiModule.kt`
