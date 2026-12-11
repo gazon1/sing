@@ -5,6 +5,7 @@ package com.singularity.todo.update
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.config.RemoteConfigSnapshot
 import com.singularity.todo.core.config.UpdateStoreType
+import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -197,6 +198,82 @@ class AppUpdateGateTest {
             answer.complete(Unit)
             runCurrent()
             assertEquals(1, host.flowRequests)
+        }
+
+    // ── The failure nobody would see ─────────────────────────────────────────
+
+    @Test
+    fun `a failed check reaches crash reporting in the build that ships`() =
+        gateTest {
+            // The shipped build: it carries the sideload fallback URL, so the
+            // log line is a debug one — and a failure that only ever reaches
+            // a debug line is a failure nobody fixes. The report does not
+            // depend on the channel the build happens to use.
+            val play = FakePlayClient(failure = IllegalStateException("the Play Task failed"))
+            val reporter = RecordingCrashReportingPort()
+            val gate =
+                gate(
+                    play,
+                    FakeCooldown(),
+                    scope = backgroundScope,
+                    crashReporter = reporter,
+                )
+
+            gate.tryOfferUpdate(FakePlayHost())
+            runCurrent()
+
+            assertEquals(1, reporter.reports.size)
+            assertEquals(AppUpdateGate.PLAY_CHECK_FAILED_ISSUE_KEY, reporter.reports.first().second)
+            // The original throwable travels whole: the stack trace is what
+            // makes the report worth reading.
+            assertTrue(reporter.reports.first().first is IllegalStateException)
+        }
+
+    @Test
+    fun `a failed check is reported once per process`() =
+        gateTest {
+            // The check is retried on every resume, and the sideload build's
+            // check fails on every one of them. One report per process is
+            // what makes the failure visible without turning every resume
+            // into an event.
+            val play = FakePlayClient(failure = IllegalStateException("the Play Task failed"))
+            val reporter = RecordingCrashReportingPort()
+            val gate =
+                gate(
+                    play,
+                    FakeCooldown(),
+                    scope = backgroundScope,
+                    crashReporter = reporter,
+                )
+
+            gate.tryOfferUpdate(FakePlayHost())
+            runCurrent()
+            gate.tryOfferUpdate(FakePlayHost())
+            runCurrent()
+
+            assertEquals(2, play.stateRequests)
+            assertEquals(1, reporter.reports.size)
+        }
+
+    @Test
+    fun `a failed check on a Play build is reported too`() =
+        gateTest {
+            val play = FakePlayClient(failure = IllegalStateException("the Play Task failed"))
+            val reporter = RecordingCrashReportingPort()
+            val gate =
+                gate(
+                    play,
+                    FakeCooldown(),
+                    scope = backgroundScope,
+                    sideloadUpdateUrl = null,
+                    crashReporter = reporter,
+                )
+
+            gate.tryOfferUpdate(FakePlayHost())
+            runCurrent()
+
+            assertEquals(1, reporter.reports.size)
+            assertEquals(AppUpdateGate.PLAY_CHECK_FAILED_ISSUE_KEY, reporter.reports.first().second)
         }
 
     // ── The Activity went away ───────────────────────────────────────────────
@@ -598,6 +675,7 @@ class AppUpdateGateTest {
         directUrl: FakeDirectUrlStore = FakeDirectUrlStore(),
         store: FakeStore = FakeStore(),
         installSource: FakeInstallSource = FakeInstallSource(),
+        crashReporter: RecordingCrashReportingPort = RecordingCrashReportingPort(),
     ): AppUpdateGate =
         AppUpdateGate(
             playClient = play,
@@ -606,6 +684,7 @@ class AppUpdateGateTest {
             remoteConfigPort = FakeRemoteConfig(snapshot(priority, storeType)),
             cooldown = cooldown,
             installSource = installSource,
+            crashReporter = crashReporter,
             scope = scope,
             sideloadUpdateUrl = sideloadUpdateUrl,
         )

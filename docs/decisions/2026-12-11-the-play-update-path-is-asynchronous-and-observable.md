@@ -117,8 +117,20 @@ about are behind ports that a test can fake.
   The priority that skips the cooldown does not override either guard. It says
   "do not wait seven days", not "ask the user who has just closed the dialog
   again". The gate is a singleton, so the session is the process.
-- A failed check is logged and retried on the next resume. It is not cached as
-  an answer.
+- A failed check is reported, logged and retried on the next resume. It is
+  not cached as an answer.
+- **The failed check reaches crash-reporting in every build, once per
+  process.** The report does not depend on the channel the build uses: the
+  level of the log line does, and in the shipped build — the sideload one,
+  which carries a fallback URL and is therefore not a Play build by
+  configuration — that level is the debug one. A failure that only ever
+  reaches a debug line is a failure nobody fixes. Once per process, because
+  the check is retried on every resume and the sideload build's check fails on
+  every single one of them: one report says that the check does not answer,
+  and a report per resume is the noise that hides the failures that matter.
+  The issue key is a fixed literal — `update.play_check_failed` — because the
+  key is transmitted off-device and the stack trace is what tells two
+  failures apart.
 - **The level of that log line is chosen by whether Play could have answered,
   not by what the configuration names.** Play could have answered when the
   configuration names Play as the channel a new offer goes to *and* this is a
@@ -231,6 +243,17 @@ and this is a build Play installed — and not what the configuration alone says
 because the configuration says where a *new* offer goes, not what can be read
 from Play.
 
+The report does not follow that reasoning, because the report is not a log
+line. The criterion above picks a *level*, and the level of the shipped
+build's failed check is the debug one — the shipped build is the sideload one,
+it carries a fallback URL, and a build with a fallback URL is not a Play build
+by configuration. A rule that leaves the shipped build's failure in a debug
+line is a rule that hides it: the build that ships is the build nobody looks
+at. So the failure is reported to crash-reporting whatever the channel is,
+once per process — once, because the check is retried on every resume and the
+report is grouped under one issue key, and a report per resume is the same
+noise the level rule avoids.
+
 Completing a downloaded update before the priority is read follows from what
 the download is. The user accepted that update already; the priority governs
 whether to *start* offering, and the completion is the end of one that was
@@ -269,6 +292,12 @@ it first — which is why the graph has a test of its own.
 - The gate's `AppUpdateGate` constructor takes the collaborators as named
   parameters. The Koin module binds the Play client, the scope, the cooldown
   and the stores as separate singles.
+- The gate takes a `CrashReportingPort` as one of those collaborators, and a
+  failed Play check is reported through it under the fixed issue key
+  `update.play_check_failed`. The binding is the one the platform module
+  already provides — the free build's rolling file log, the pro build's
+  vendor buffer — so the report reaches the same place every other handled
+  failure reaches.
 - The update module moved out of `SingularityApp.kt` into
   `update/UpdateDiModule.kt`, so that the module can be resolved by a test
   without starting the application. `SingularityApp` now only wires it.

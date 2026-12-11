@@ -303,7 +303,7 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 | `jvmTest` | `:desktopApp` | Compose Multiplatform UI-тесты (харнесс `runDesktopAppTest`) | `:desktopApp:test` |
 | `test` | `:mcp-server` | MCP-сервер: CLI stdout, конфиг inspector host, end-to-end | `:mcp-server:test` |
 | `androidHostTest` | `:shared` | Android-порты на JVM: Robolectric, где нужен фреймворк, и JUnit 4 — где не нужен | `:shared:testAndroidHostTest` |
-| `test` | `:androidApp` | JVM-тесты логики апдейта: гейт обновления (приоритет, cooldown, один оффер за сессию, повтор после упавшей проверки Play, живость Activity-хоста по `isAlive`, каналы RuStore и DirectUrl) и клиент Play (комплит загрузки — один раз, повтор после неудачи и отмены) | `:androidApp:test` |
+| `test` | `:androidApp` | JVM-тесты логики апдейта: гейт обновления (приоритет, cooldown, один оффер за сессию, повтор после упавшей проверки Play, её попадание в crash-reporting, живость Activity-хоста по `isAlive`, каналы RuStore и DirectUrl) и клиент Play (комплит загрузки — один раз, повтор после неудачи и отмены) | `:androidApp:test` |
 | `androidTest` | `:androidApp` | приборные тесты на устройстве/эмуляторе | `:androidApp:connectedDebugAndroidTest` |
 | `Maestro/flows` | — | потоки устройства | `maestro:flows` |
 

@@ -2,6 +2,7 @@ package com.singularity.todo.update
 
 import android.content.Context
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.crashReportingFailureHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,9 +33,10 @@ private val UpdateScopeQualifier = named("update_scope")
  * ## The ports are bound as the ports
  *
  * The gate asks for [PlayUpdateClient], [UpdateStorePort], [DirectUrlStore],
- * [UpdateCooldown] and [InstallSourcePort]; a binding that registered only
- * the concrete class would leave the port unresolvable, and the failure would
- * be a `NoDefinitionFoundException` at the first resume — on the user's device.
+ * [UpdateCooldown], [InstallSourcePort] and [CrashReportingPort]; a binding
+ * that registered only the concrete class would leave the port unresolvable,
+ * and the failure would be a `NoDefinitionFoundException` at the first resume
+ * — on the user's device.
  * The Android graph is assembled from a runtime-computed module list, so the
  * `koin-compiler-plugin` cannot see it (KOIN-W003); `UpdateDiGraphTest`
  * resolves it instead.
@@ -83,6 +85,7 @@ fun updateDiModule(sideloadUpdateUrl: String?): Module =
                 remoteConfigPort = get(),
                 cooldown = get(),
                 installSource = get(),
+                crashReporter = get(),
                 scope = get(qualifier = UpdateScopeQualifier),
                 sideloadUpdateUrl = sideloadUpdateUrl,
             )

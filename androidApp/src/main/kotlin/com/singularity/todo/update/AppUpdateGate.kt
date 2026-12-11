@@ -6,6 +6,7 @@ import com.singularity.todo.core.config.RemoteConfigSnapshot
 import com.singularity.todo.core.config.UpdateStoreType
 import com.singularity.todo.core.config.UpdateTarget
 import com.singularity.todo.core.config.resolveUpdateTarget
+import com.singularity.todo.core.observability.CrashReportingPort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -63,13 +64,33 @@ class AppUpdateGate(
     private val remoteConfigPort: RemoteConfigPort,
     private val cooldown: UpdateCooldown,
     private val installSource: InstallSourcePort,
+    private val crashReporter: CrashReportingPort,
     private val scope: CoroutineScope,
     private val sideloadUpdateUrl: String? = RELEASES_URL,
 ) {
     companion object {
         const val SHOW_IMMEDIATELY_THRESHOLD = 4
         const val COOLDOWN_DAYS = 7L
+
+        /**
+         * The issue key a failed Play check is grouped under.
+         *
+         * A fixed literal, never the exception's message or type: the key is
+         * transmitted off-device, and the stack trace is what tells two
+         * failures apart.
+         */
+        const val PLAY_CHECK_FAILED_ISSUE_KEY = "update.play_check_failed"
     }
+
+    /**
+     * Whether the first failed Play check was already reported.
+     *
+     * The check is retried on every resume, and the sideload build's check
+     * fails on every single one of them. One report per process is what
+     * makes the failure visible without turning every resume into an event
+     * in the dashboard.
+     */
+    private val failedCheckReported = AtomicBoolean(false)
 
     /**
      * Whether an offer is on the screen right now.
@@ -245,11 +266,11 @@ class AppUpdateGate(
      * the build that downloaded it is a build Play installed, whatever the
      * configuration points at today.
      *
-     * A failed check is not an answer of "no update": it is logged, and the
-     * next resume checks again. The sideload build still falls back to the
-     * releases page, because Play cannot see an update for an APK it did not
-     * install — that fallback is the channel's behaviour, not a reading of
-     * the failed Task.
+     * A failed check is not an answer of "no update": it is reported and
+     * logged, and the next resume checks again. The sideload build still
+     * falls back to the releases page, because Play cannot see an update for
+     * an APK it did not install — that fallback is the channel's behaviour,
+     * not a reading of the failed Task.
      */
     @Suppress("TooGenericExceptionCaught") // Play answers with a Task, and a Task can fail with anything
     private suspend fun readPlayState(snapshot: RemoteConfigSnapshot): PlayUpdateState? =
@@ -258,19 +279,48 @@ class AppUpdateGate(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (playCouldHaveAnswered(snapshot)) {
-                Log.w(TAG, "The Google Play update check failed — it is retried on the next resume", e)
-            } else {
-                // Nobody was going to answer the question. A build that Play
-                // did not install has no Play state at all, and a channel that
-                // is not Play does not read one. That is not a failure worth a
-                // warning on every resume — the question is asked because a
-                // download Play made has to be completable whatever the
-                // channel says today.
-                Log.d(TAG, "Google Play cannot answer for this build — there is no Play state")
-            }
+            reportFailedCheck(e, snapshot)
             null
         }
+
+    /**
+     * Makes a failed Play check visible, and says how loud it is.
+     *
+     * ## The failure reaches crash-reporting in every build
+     *
+     * The log level below is chosen by whether Play could have answered, and
+     * in the shipped build the answer is "no": the build carries a sideload
+     * fallback URL, so the level is the debug one — and the failure that
+     * matters would have gone nowhere but a debug line. A failure nobody can
+     * see is a failure nobody fixes, so the report does not depend on the
+     * channel: it is made once per process, and the crash-reporting sink
+     * groups it under one issue key.
+     *
+     * Once, not every time: the check is retried on every resume, and the
+     * sideload build's check fails on every one of them. A stack trace per
+     * resume is the noise that hides the failures worth reading — and the
+     * first one is enough to say that the check does not answer.
+     *
+     * ## The log line keeps its level
+     *
+     * A build that Play did not install has no Play state at all, and a
+     * channel that is not Play does not read one. That is not a failure worth
+     * a warning on every resume — the question is asked because a download
+     * Play made has to be completable whatever the channel says today.
+     */
+    private fun reportFailedCheck(
+        error: Throwable,
+        snapshot: RemoteConfigSnapshot,
+    ) {
+        if (failedCheckReported.compareAndSet(false, true)) {
+            crashReporter.report(error, PLAY_CHECK_FAILED_ISSUE_KEY)
+        }
+        if (playCouldHaveAnswered(snapshot)) {
+            Log.w(TAG, "The Google Play update check failed — it is retried on the next resume", error)
+        } else {
+            Log.d(TAG, "Google Play cannot answer for this build — there is no Play state")
+        }
+    }
 
     /**
      * Whether Play was the channel that could have answered.
