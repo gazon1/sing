@@ -1,8 +1,6 @@
 package com.singularity.todo.core.linkpreview
 
 import com.sun.net.httpserver.HttpServer
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
@@ -53,15 +51,7 @@ class LinkPreviewHttpClientTest {
         server.stop(0)
     }
 
-    private fun client(resolve: (String) -> Array<InetAddress>) =
-        HttpClient(OkHttp) {
-            expectSuccess = false
-            followRedirects = false
-            engine {
-                config { proxy(Proxy.NO_PROXY) }
-                dns = vettedDns(resolve)
-            }
-        }
+    private fun client(resolve: (String) -> Array<InetAddress>) = createLinkPreviewHttpClient(resolve)
 
     @Test
     fun `a name that resolves to loopback is refused before connecting`() =

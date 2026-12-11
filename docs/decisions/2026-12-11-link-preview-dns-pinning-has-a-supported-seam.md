@@ -19,25 +19,22 @@ accepted the gap because "Ktor's engines do not expose that".
 That premise is false for the Ktor this project ships. Checked against the jars
 in the Gradle cache (Ktor **3.6.1**, `javap`):
 
-- **JVM Desktop, CIO engine** (`ktor-client-cio`, `jvmMain`):
-  `CIOEngineConfig.dnsResolver: suspend (String) -> List<String>` is a public
-  property. `Endpoint.connect` calls it for the request host, takes
-  `first()` of the answer, and builds `InetSocketAddress(resolved, port)` from
-  it. The TLS handshake is separate: `connect$lambda$0$1` sets
-  `TLSConfigBuilder.serverName` from the URL host unless
-  `https.serverName` was set explicitly. So the socket connects to the resolved
-  address while SNI (and the JVM's default certificate hostname check) use the
-  original name.
-- **Android, OkHttp engine** (`ktor-client-okhttp`, `androidMain`):
-  `OkHttpConfig.dns: okhttp3.Dns` is a public property, copied onto the
-  `OkHttpClient.Builder` in `createOkHttpClient`. OkHttp's `RouteSelector`
-  calls `Address.dns().lookup(host)` only to get socket addresses;
-  `RealConnection` derives Host header, SNI and the
-  `OkHostnameVerifier` target from `Address.url().host`.
+- **OkHttp engine** (`ktor-client-okhttp`), now used by the preview client on
+  **both** platforms: `OkHttpConfig.dns: okhttp3.Dns` is a public property, copied
+  onto the `OkHttpClient.Builder` in `createOkHttpClient`. OkHttp's
+  `RouteSelector` calls `Address.dns().lookup(host)` only to get socket addresses;
+  `RealConnection` derives the Host header, SNI and the `OkHostnameVerifier`
+  target from `Address.url().host`. OkHttp is also the one engine that lets a
+  single client opt out of the system proxy with `Proxy.NO_PROXY`.
+- **CIO engine** (`ktor-client-cio`, the shared JVM client): it also has
+  `CIOEngineConfig.dnsResolver`, and its TLS `serverName` comes from the URL
+  host. But it reports `Proxy.NO_PROXY` as an `UNKNOWN` proxy and throws, so it
+  cannot opt a single client out of a system proxy that would resolve the target
+  name itself. It is therefore not used for the preview client.
 
-Both are supported, documented engine configuration points, not adapters or
-unmaintained libraries. Both keep redirects under Ktor's client, where
-`PageFetcher` already forces `followRedirects = false` and judges each hop.
+These are supported, documented engine configuration points, not adapters or
+unmaintained libraries. Redirects stay under Ktor's client, where `PageFetcher`
+already forces `followRedirects = false` and judges each hop.
 
 # Idea
 

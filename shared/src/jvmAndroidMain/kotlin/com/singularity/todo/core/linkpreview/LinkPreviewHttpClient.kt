@@ -32,14 +32,24 @@ import java.net.Proxy
  * Host, SNI and certificate verification are untouched: only the socket address is
  * chosen here, and OkHttp keeps presenting the original hostname.
  */
-internal actual fun createLinkPreviewHttpClient(): HttpClient =
+internal actual fun createLinkPreviewHttpClient(): HttpClient = createLinkPreviewHttpClient(InetAddress::getAllByName)
+
+/**
+ * The production builder, with the resolver as a parameter.
+ *
+ * The DI graph calls the no-argument overload; a test passes its own resolver so it
+ * exercises **this** client's configuration rather than rebuilding an OkHttp client
+ * and re-stating the policy. If the DNS hook were dropped from here, the tests that
+ * go through this function would fail.
+ */
+internal fun createLinkPreviewHttpClient(resolve: (String) -> Array<InetAddress>): HttpClient =
     HttpClient(OkHttp) {
         expectSuccess = false
         followRedirects = false
         installSharedTimeouts()
         engine {
             config { proxy(Proxy.NO_PROXY) }
-            dns = vettedDns(InetAddress::getAllByName)
+            dns = vettedDns(resolve)
         }
     }
 
