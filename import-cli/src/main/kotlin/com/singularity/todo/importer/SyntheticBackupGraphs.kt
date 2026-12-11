@@ -23,36 +23,33 @@ import org.jgrapht.traverse.BreadthFirstIterator
  * direction makes "follow the edge" mean "walk to parent", which is the same direction the
  * generator/validator used before this adapter existed.
  *
- * Cycle detection uses [CycleDetector]. In JGraphT 1.5.3 [CycleDetector.detectCycles] traverses
- * via DepthFirstIterator (iterative, stack-safe) and [CycleDetector.findCycles] uses
- * KosarajuStrongConnectivityInspector (iterative in 1.5.3). We still only rely on these exact
- * algorithms after verifying them on 50k+ vertex deep chains in tests (see
- * SyntheticBackupGraphAlgorithmsTest).
+ * Cycle detection uses [CycleDetector]. In JGraphT 1.5.3 [CycleDetector.findCycles] uses
+ * KosarajuStrongConnectivityInspector (iterative in 1.5.3) and reports vertices that participate
+ * in directed cycles (SCC size > 1 or self-loop). We rely on this exact algorithm after verifying
+ * it on 50k+ vertex deep chains in tests (see SyntheticBackupGraphAlgorithmsTest).
  */
 internal object SyntheticBackupGraphs {
 
     /** Builds a child->parent graph for project hierarchy edges. */
-    fun projectHierarchyGraph(payload: BackupPayload): Graph<String, DefaultEdge> =
-        hierarchyGraph(payload.projects.map { it.id }) { id ->
-            payload.projects.firstOrNull { it.id == id }?.parentId
-        }.also { graph ->
-            // The payload list is authoritative; rebuild with direct lookup to avoid O(n^2).
-        }.let {
-            val parentById = payload.projects.associate { it.id to it.parentId }
-            hierarchyGraph(parentById.keys) { id -> parentById[id] }
-        }
+    fun projectHierarchyGraph(payload: BackupPayload): Graph<String, DefaultEdge> {
+        val parentById = HashMap<String, String?>(payload.projects.size * 2)
+        payload.projects.forEach { parentById[it.id] = it.parentId }
+        return hierarchyGraph(parentById.keys) { id -> parentById[id] }
+    }
 
     /** Builds a child->parent graph for task hierarchy edges. */
     fun taskHierarchyGraph(payload: BackupPayload): Graph<String, DefaultEdge> {
-        val parentById = payload.tasks.associate { it.id to it.parentTaskId }
+        val parentById = HashMap<String, String?>(payload.tasks.size * 2)
+        payload.tasks.forEach { parentById[it.id] = it.parentTaskId }
         return hierarchyGraph(parentById.keys) { id -> parentById[id] }
     }
 
     /**
      * Builds a child->parent hierarchy graph from ids and a parent lookup.
      *
-     * Self-edges and edges to missing parents are ignored (domain validation reports them
-     * separately). The graph still contains all ids as vertices.
+     * Self-edges and edges to missing parents are ignored by edge creation only where the
+     * referenced vertex is missing; a self-loop is represented faithfully so cycle detection can
+     * see it. Domain validation reports missing references / self-parents separately.
      */
     fun hierarchyGraph(
         ids: Collection<String>,
@@ -65,7 +62,7 @@ internal object SyntheticBackupGraphs {
             if (!graph.containsVertex(parent)) return@forEach
             if (parent == id) {
                 // Self-loop: represent it faithfully so cycle detection can see it.
-                if (!graph.containsEdge(id, id)) graph.addEdge(id, id)
+                graph.addEdge(id, id)
             } else {
                 graph.addEdge(id, parent)
             }
@@ -93,31 +90,20 @@ internal object SyntheticBackupGraphs {
         return graph
     }
 
-    /** Returns true when [graph] contains any directed cycle (including a self-loop). */
-    fun hasCycle(graph: Graph<String, DefaultEdge>): Boolean = CycleDetector(graph).detectCycles()
-
     /**
      * Returns one vertex that participates in a directed cycle, or null when acyclic.
      *
-     * Used for diagnostics. Prefers a deterministic pick (smallest by natural String order)
-     * from the cycle-participating vertex set so error messages are stable.
+     * Used for diagnostics. Picks the smallest vertex id (natural String order) from
+     * cycle-participating vertices so error messages are deterministic.
      */
-    fun findCycleVertex(graph: Graph<String, DefaultEdge>): String? {
-        val detector = CycleDetector(graph)
-        if (!detector.detectCycles()) return null
-        val cycles = detector.findCycles()
-        return cycles.minOrNull()
-    }
+    fun findCycleVertex(graph: Graph<String, DefaultEdge>): String? =
+        CycleDetector(graph).findCycles().minOrNull()
 
     /**
      * Returns all vertices participating in any directed cycle (SCC size > 1 or self-loop).
      * Empty when acyclic.
      */
-    fun cycleVertices(graph: Graph<String, DefaultEdge>): Set<String> {
-        val detector = CycleDetector(graph)
-        if (!detector.detectCycles()) return emptySet()
-        return detector.findCycles()
-    }
+    fun cycleVertices(graph: Graph<String, DefaultEdge>): Set<String> = CycleDetector(graph).findCycles()
 
     /**
      * Computes depths for a child->parent forest graph.

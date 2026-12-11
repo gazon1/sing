@@ -112,13 +112,11 @@ class SyntheticBackupGraphAlgorithmsTest {
 
     @Test
     fun `graph adapter detects self-loop as cycle vertex`() {
-        val tasks = listOf(task(id = "t1"))
-        val payload = payload(tasks = tasks)
         val graph = SyntheticBackupGraphs.taskHierarchyGraph(
-            payload.copy(tasks = listOf(task(id = "t1", parentTaskId = "t1"))),
+            payload(tasks = listOf(task(id = "t1", parentTaskId = "t1"))),
         )
-        assertTrue(SyntheticBackupGraphs.hasCycle(graph))
         assertEquals("t1", SyntheticBackupGraphs.findCycleVertex(graph))
+        assertEquals(setOf("t1"), SyntheticBackupGraphs.cycleVertices(graph))
     }
 
     @Test
@@ -161,11 +159,26 @@ class SyntheticBackupGraphAlgorithmsTest {
 
     @Test
     fun `acyclic graph reports no cycle vertex`() {
-        val payload = payload(tasks = chainTasks(10))
-        val graph = SyntheticBackupGraphs.taskHierarchyGraph(payload)
-        assertFalse(SyntheticBackupGraphs.hasCycle(graph))
+        val graph = SyntheticBackupGraphs.taskHierarchyGraph(payload(tasks = chainTasks(10)))
         assertNull(SyntheticBackupGraphs.findCycleVertex(graph))
         assertTrue(SyntheticBackupGraphs.cycleVertices(graph).isEmpty())
+    }
+
+    @Test
+    fun `cycle vertex pick is deterministic across disconnected cycles`() {
+        val graph = SyntheticBackupGraphs.taskDependencyGraph(
+            payload(
+                tasks = tasks(4),
+                taskDependencies = listOf(
+                    TaskDependencyDto(taskId = taskId(1), dependsOnTaskId = taskId(0), verb = "BLOCKS"),
+                    TaskDependencyDto(taskId = taskId(0), dependsOnTaskId = taskId(1), verb = "BLOCKS"),
+                    TaskDependencyDto(taskId = taskId(3), dependsOnTaskId = taskId(2), verb = "BLOCKS"),
+                    TaskDependencyDto(taskId = taskId(2), dependsOnTaskId = taskId(3), verb = "BLOCKS"),
+                ),
+            ),
+        )
+        assertEquals(setOf(taskId(0), taskId(1), taskId(2), taskId(3)), SyntheticBackupGraphs.cycleVertices(graph))
+        assertEquals(taskId(0), SyntheticBackupGraphs.findCycleVertex(graph))
     }
 
     private fun payload(

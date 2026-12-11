@@ -28,7 +28,6 @@ import org.jgrapht.util.SupplierUtil
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
-import kotlin.random.asJavaRandom
 
 /** Named scale profiles. Actual support is gated by archive budget + import verification. */
 enum class GenerateProfile(val taskCount: Int) {
@@ -255,9 +254,12 @@ object SyntheticBackupGenerator {
         val projectTagGroups = generateProjectTagGroups(params, projects, tagGroups)
         val savedSearches = generateSavedSearches(params)
         val timeEntries = generateTimeEntries(params, tasks)
-        // Dependencies are generated with an independent deterministic RNG (derived from seed)
-        // so this algorithm change does not shift the main Random stream consumed by the other
-        // generators above. The dependency edge set itself changes in v3 (documented below).
+        // Dependencies use an independent deterministic RNG (derived from seed), so dependency
+        // generation does not consume the main Random stream. This keeps dependency selection
+        // independent, but it also means v3 shifts the main-stream positions for generators that
+        // previously ran after dependencies in v2 (notes/checklistItems/taskReminders). v3
+        // therefore intentionally changes dependency edges and those post-dependency random fields
+        // relative to v2; see GENERATOR_VERSION.
         val dependencies = generateDependencies(tasks, params)
 
         val payload =
@@ -398,11 +400,12 @@ object SyntheticBackupGenerator {
         maxDepth: Int,
     ): List<ProjectDto> {
         if (projects.isEmpty()) return projects
-        val byId = projects.associateBy { it.id }.toMutableMap()
+        val byId = LinkedHashMap<String, ProjectDto>(projects.size * 2)
+        projects.forEach { byId[it.id] = it }
 
         // Break any accidental cycles using the library cycle detector.
         // Project generation already produces parent-earlier-index edges (acyclic by construction),
-        // but this keeps the sanitizer correct for defensive/ future changes.
+        // but this keeps the sanitizer correct for defensive/future changes.
         while (true) {
             val graph = SyntheticBackupGraphs.hierarchyGraph(byId.keys) { id -> byId[id]?.parentId }
             val cycleVertex = SyntheticBackupGraphs.findCycleVertex(graph) ?: break
@@ -410,9 +413,10 @@ object SyntheticBackupGenerator {
             byId[cycleVertex] = project.copy(parentId = null)
         }
 
-        // Enforce depth deterministically by walking from roots downward with a BFS over the
-        // parent->children view. When a node exceeds maxDepth, detach it (make it a root).
-        // The pass is repeated until stable because detaching a node can make its subtree valid.
+        // Enforce depth deterministically by walking from roots downward (BFS depths). Detach only
+        // nodes exactly at maxDepth + 1, then recompute depths. This preserves the internal
+        // hierarchy of detached subtrees (same repair policy as the previous implementation) while
+        // using JGraphT's iterative traversal for depth computation.
         var changed = true
         while (changed) {
             changed = false
@@ -421,7 +425,7 @@ object SyntheticBackupGenerator {
             for (project in projects) {
                 val current = byId.getValue(project.id)
                 val depth = depths[current.id] ?: 1
-                if (current.parentId != null && depth > maxDepth) {
+                if (current.parentId != null && depth == maxDepth + 1) {
                     byId[current.id] = current.copy(parentId = null)
                     changed = true
                 }
@@ -941,10 +945,16 @@ private const val DEPENDENCY_RANDOM_SALT = 0x3D3D_5EED_1A2B_3C4DL
 
 /**
  * Bumped to 3 when dependency generation switched from a hand-written retry loop to
- * JGraphT GnmRandomGraphGenerator + deterministic orientation. For the same seed/params the
- * dependency edge set may differ from v2, while the rest of the payload shape/semantics is
- * unchanged (acyclic, unique, non-self, within density contract). Dependency randomness is
- * isolated from the main generation Random stream so unrelated fields keep their previous
- * random consumption.
+ * JGraphT GnmRandomGraphGenerator + deterministic orientation.
+ *
+ * Compatibility contract (v2 -> v3, same seed + fully resolved params):
+ * - Changes: taskDependencies edge set/ordering (different selection algorithm) and
+ *   main-random-driven fields generated after dependencies in v2 (notes assignment/body is
+ *   fixed but note task/project attachment picks, checklist isCompleted picks, and task reminder
+ *   type/offset/view picks advance differently because v2 consumed main-stream RNG inside the
+ *   dependency retry loop).
+ * - Preserved: deterministic output, project/tag/task/taskTag generation, dependency semantics
+ *   (acyclic, unique, non-self, within density/edge-count contract), DTO shape/schema, IDs,
+ *   timestamps, and non-random fields.
  */
 internal const val GENERATOR_VERSION = 3
