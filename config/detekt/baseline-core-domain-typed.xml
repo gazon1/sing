@@ -1,0 +1,10 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>AbstractClassCanBeInterface:RecurrenceSpec.kt:RecurrenceSpec$RecurrenceSpec</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ProposalItem.kt:ProposalItem$when (status) { is ProposalItemStatus.Unknown -&gt; { "This change was written with the status «${status.raw}», " + "which this version of the app does not know." } else -&gt; { null } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ProposalItemKind.kt:ProposalItemKind$when (this) { is AddTags -&gt; names.toSet() is SetTaskTags -&gt; tagIds.toSet() else -&gt; emptySet() }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SelectorBuckets.kt:when (this) { is Selector.DateBucket -&gt; setOf(bucket) is Selector.AllOf -&gt; children.flatMapTo(mutableSetOf()) { it.heldBuckets() } is Selector.AnyOf -&gt; children.flatMapTo(mutableSetOf()) { it.heldBuckets() } else -&gt; emptySet() }</ID>
+  </CurrentIssues>
+</SmellBaseline>

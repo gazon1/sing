@@ -219,6 +219,18 @@ use, so "what CI measured" and "what I ran locally" are the same measurement.
   ever needs to go, the honest way is to drop the step and say so, not to merge
   the invocations.
 
+## Update (2026-12-12)
+
+The measurements above stand: `--auto-correct` is a **task** option, it reaches only the task it
+is written next to, and a task list in one invocation corrects one module and skips the rest.
+
+What changed is that there is now a mechanism that does not have that limitation.
+`-Pdetekt.autoCorrect=true` sets the detekt **extension** of the module, and the extension is the
+convention of every detekt task of that module — the aggregate and the per-compilation ones
+alike. ADR `2026-12-12-detekt-runs-with-type-resolution.md` records the measurement and the
+callers that use it. The rule "one invocation per detekt task" stays: it is still the shape that
+does not depend on which mechanism reaches which task.
+
 ## Links
 
 - `.just/tests/mod.just` — `detekt-fix`

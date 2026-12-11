@@ -1,9 +1,14 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.LibraryExtension
 import dev.detekt.gradle.Detekt
+import dev.detekt.gradle.DetektCreateBaselineTask
 import dev.detekt.gradle.extensions.DetektExtension
+import org.gradle.api.Transformer
+import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinSingleTargetExtension
@@ -11,6 +16,7 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
 import java.io.File
+import java.nio.file.Path
 
 plugins {
     // this is necessary to avoid the plugins to be loaded multiple times
@@ -343,6 +349,617 @@ subprojects {
                 // `getSource()`, so Kotlin sees a read-only property there.
                 setSource(moduleFiles)
             }
+        }
+    }
+}
+
+// detekt with type resolution — the analysis rules, run against a classpath
+// ---------------------------------------------------------------------------
+// WHY
+// ---
+// The detekt plugin registers, for every Kotlin compilation of a module, a
+// task that runs the analysis WITH that compilation's classpath:
+// `detektMainJvm`, `detektTestJvm`, `detektMainAndroid`, `detektHostTestAndroid`,
+// and so on. The rules that need a resolved symbol — everything marked
+// `dev.detekt.api.RequiresAnalysisApi` in detekt 2 (`UnusedPrivateFunction`,
+// `UseOrEmpty`, `NoNameShadowing`, `LongParameterList`, ...) — is SKIPPED
+// when the task carries no classpath.
+//
+// The task this repository gated on — `:module:detekt` — is the plugin's
+// PLAIN aggregate: one task over the module's source list, with no classpath
+// at all. So the analysis rules never ran here. The light analysis was the
+// whole of the detekt verdict, and the rules that need a symbol were dead
+// code in the gate.
+//
+// WHAT THIS BLOCK DOES
+// --------------------
+// 1. It reads the module's COMPILATIONS from the Kotlin model — the build's
+//    own answer to "which source sets does this module compile?" — and finds
+//    the type-resolution task of each. A compilation with no task is a source
+//    set nobody analyses, and the build fails BY NAME.
+// 2. It removes the GENERATED sources from them. The plugin gives a
+//    compilation task the source directories of its source sets, and those
+//    include the directories KSP and the Compose resource generator write into
+//    `build/`. The plain task never saw them — its source list is `src/` — and
+//    they are not code a developer wrote.
+// 3. It points them at the module's TYPED baseline: a file of its own,
+//    because the two runs do not report the same findings. The typed run
+//    reports everything the light one does, and the findings of the rules the
+//    light one skips. Which task is typed is decided by the task's own
+//    CLASSPATH — the property that says the analysis runs with type
+//    resolution — and read when the task runs.
+// 4. It makes `:module:detekt` depend on them, so the gate entry every script
+//    in this repository uses runs the analysis.
+// 5. It gives the module a WORKFLOW for its typed baseline: the tasks that
+//    produce the per-compilation baselines, the task that merges them into the
+//    module's typed baseline, and the task that checks the committed baseline
+//    against a fresh run. The root names the workflow; the module owns it.
+//
+// WHY THE TYPED BASELINE IS A SEPARATE FILE
+// -----------------------------------------
+// The light baseline (`config/detekt/baseline-shared.xml` and its siblings)
+// carries the findings the light run reports. The typed run reports those
+// PLUS the findings of the rules the light run skips, so one file cannot hold
+// both without either growing the light baseline (which the ratchet forbids)
+// or hiding the new findings. Two files, two ratchets: the light one keeps
+// shrinking as it does today, and the typed one starts from the measurement
+// this change took and shrinks from there.
+//
+// ADR: docs/decisions/2026-12-12-detekt-runs-with-type-resolution.md
+
+/** The plain aggregate task the detekt plugin registers for every module. */
+private val plainDetektTask = "detekt"
+
+/** The root task that runs every module's per-compilation baseline tasks and merges them. */
+private val typedBaselineTask = "detektTypedBaselines"
+
+/** The root task that checks every module's typed baseline against a fresh run. */
+private val typedBaselineCheckTask = "checkDetektTypedBaselines"
+
+/** The task of one module that merges its per-compilation baselines into its typed one. */
+private val mergeTypedBaselineTask = "mergeDetektTypedBaselines"
+
+/** The task of one module that checks its typed baseline. */
+private val checkTypedBaselineTask = "checkDetektTypedBaselines"
+
+/** The generator that merges the per-compilation baselines into the module's one. */
+private val baselineGenerator = "scripts/gen-detekt-typed-baselines.py"
+
+/**
+ * A Kotlin compilation the detekt plugin analyses WITH a classpath.
+ *
+ * The plugin registers one type-resolution task per compilation, and one
+ * sibling that writes the baseline of that run. The names are the plugin's own
+ * spelling — the compilation, and the target it belongs to, with the first
+ * letter capitalised — and they are READ from the build's model here, not
+ * written out by hand: a list of task names is a list that goes stale the
+ * moment a module adds a target.
+ */
+private class TypedCompilation(
+    val compilation: String,
+    val target: String?,
+    val taskName: String,
+    val baselineTaskName: String,
+) {
+    /** How the compilation is named in a message. */
+    val label: String get() = if (target == null) compilation else "$compilation / $target"
+}
+
+/**
+ * The compilations of [module] the detekt plugin analyses with a classpath.
+ *
+ * This is the build's own answer to "which source sets does this module
+ * compile?", read from the Kotlin model rather than from a list written by
+ * hand — the list is what the check below is supposed to catch being wrong.
+ *
+ * The three shapes a module can have:
+ *
+ *  - a KMP module: the plugin registers a task per compilation of every JVM
+ *    and Android target, and the task name carries the target;
+ *  - an Android application: the plugin registers a task per VARIANT, and a
+ *    variant is a compilation of the Android target;
+ *  - a plain JVM module: the plugin registers a task per compilation.
+ *
+ * A target the plugin does NOT analyse with a classpath — a native one, a
+ * JS one — is a build error, not a skipped target. The repository has no iOS
+ * and no JS, and a target that appears without a task would leave its source
+ * sets outside the gate without a word: the same silent hole this whole
+ * wiring exists to remove.
+ *
+ * The COMMON target of a multiplatform module is not such a target: it holds
+ * no source of its own (`commonMain` belongs to the platform compilations,
+ * which is where it is analysed), and the plugin registers no task for it.
+ */
+private fun typedCompilations(module: Project): List<TypedCompilation> {
+    val android = module.extensions.findByType(KotlinAndroidExtension::class.java)
+    if (android != null) {
+        return android.target.compilations.map { compilation ->
+            val suffix = compilation.name.replaceFirstChar { it.uppercase() }
+            TypedCompilation(
+                compilation = compilation.name,
+                target = null,
+                taskName = "detekt$suffix",
+                baselineTaskName = "detektBaseline$suffix",
+            )
+        }
+    }
+    val kotlin = module.extensions.findByType(KotlinProjectExtension::class.java) ?: return emptyList()
+    return when (kotlin) {
+        is KotlinMultiplatformExtension -> {
+            kotlin.targets.flatMap { target ->
+                if (target.platformType == KotlinPlatformType.common) {
+                    // The metadata target: no source of its own, no task.
+                    return@flatMap emptyList()
+                }
+                if (
+                    target.platformType != KotlinPlatformType.jvm &&
+                    target.platformType != KotlinPlatformType.androidJvm
+                ) {
+                    throw GradleException(
+                        "${module.path}: the Kotlin target '${target.name}' is a " +
+                            "${target.platformType} target, and the detekt plugin analyses " +
+                            "no such target with a classpath — its source sets would be " +
+                            "outside the gate without anybody saying so. The gate covers " +
+                            "the JVM and the Android JVM targets; a new platform needs a " +
+                            "decision, not a silent skip.",
+                    )
+                }
+                target.compilations.map { compilation ->
+                    val suffix =
+                        compilation.name.replaceFirstChar { it.uppercase() } +
+                            target.name.replaceFirstChar { it.uppercase() }
+                    TypedCompilation(
+                        compilation = compilation.name,
+                        target = target.name,
+                        taskName = "detekt$suffix",
+                        baselineTaskName = "detektBaseline$suffix",
+                    )
+                }
+            }
+        }
+
+        is KotlinSingleTargetExtension<*> -> {
+            kotlin.target.compilations.map { compilation ->
+                val suffix = compilation.name.replaceFirstChar { it.uppercase() }
+                TypedCompilation(
+                    compilation = compilation.name,
+                    target = null,
+                    taskName = "detekt$suffix",
+                    baselineTaskName = "detektBaseline$suffix",
+                )
+            }
+        }
+
+        else -> {
+            emptyList()
+        }
+    }
+}
+
+// The root tasks of the typed baselines.
+//
+// `detektTypedBaselines` is the whole workflow: it runs every module's
+// per-compilation create-baseline tasks and merges what they wrote into the
+// committed typed baselines. `checkDetektTypedBaselines` is the same run with
+// the merge replaced by a comparison — the check the CI job runs.
+//
+// The modules are the ones that are wired in: the root names the workflow, and
+// each module adds its own task to it from its own build script. The root
+// does NOT reach into the modules to collect them: a task collection of
+// another project realizes EVERY task of that project, and one of those
+// tasks (an Android module's Compose preview runfiles) refuses to be created
+// in a build that does not need it. The wiring goes the other way round —
+// the module names its task, the root only listens.
+tasks.register(typedBaselineTask) {
+    group = "verification"
+    description =
+        "Runs every module's per-compilation detekt create-baseline task and merges the " +
+        "results into the typed baselines."
+}
+
+tasks.register(typedBaselineCheckTask) {
+    group = "verification"
+    description =
+        "Checks that every module's typed baseline is what a fresh per-compilation run writes."
+}
+
+// The two routers below decide, for ONE detekt task, where its baseline is
+// written and whether the task is the task the build model says it is.
+//
+// They are classes, and not lambdas, because a lambda written inside the
+// wiring block would close over that block — and over the `Project` it lives
+// in. A `Project` in the state of a task is not serializable, and the
+// configuration cache of this repository is strict (`problems=fail`). A class
+// that holds paths and names holds nothing the cache cannot serialize.
+private class DetektBaselineRouter(
+    private val modulePath: String,
+    private val taskName: String,
+    private val typedBaseline: File,
+    private val lightBaseline: File,
+    private val expectedTyped: Boolean,
+) : Transformer<File, Set<FileSystemLocation>> {
+    override fun transform(locations: Set<FileSystemLocation>): File {
+        val typed = locations.isNotEmpty()
+        if (typed != expectedTyped) {
+            val expectation =
+                if (expectedTyped) {
+                    "must analyse with a classpath — without one the rules that need a " +
+                        "resolved symbol do not run, and the compilation it belongs to is not judged"
+                } else {
+                    "must not carry a classpath — it analyses the module's sources without type " +
+                        "resolution"
+                }
+            throw GradleException(
+                "$modulePath: the detekt task '$taskName' $expectation. The wiring and the build " +
+                    "disagree about what this task is.",
+            )
+        }
+        return if (typed) typedBaseline else lightBaseline
+    }
+}
+
+/** Where the create-baseline task of one detekt task writes its baseline. */
+private class CreateBaselineRouter(
+    private val modulePath: String,
+    private val taskName: String,
+    private val typedDirectory: File,
+    private val lightDirectory: File,
+    private val expectedTyped: Boolean,
+) : Transformer<File, Set<FileSystemLocation>> {
+    override fun transform(locations: Set<FileSystemLocation>): File {
+        val typed = locations.isNotEmpty()
+        if (typed != expectedTyped) {
+            throw GradleException(
+                "$modulePath: the detekt create-baseline task '$taskName' and the build disagree " +
+                    "about whether it analyses a compilation with a classpath.",
+            )
+        }
+        val directory = if (typed) typedDirectory else lightDirectory
+        return directory.resolve("$taskName.xml")
+    }
+}
+
+/** The sources of a compilation that are not generated code. */
+private class NotGeneratedSource(private val buildPath: Path) : Spec<File> {
+    override fun isSatisfiedBy(element: File): Boolean = !element.toPath().startsWith(buildPath)
+}
+
+// The coverage of the typed tasks, as a table a human can read.
+//
+// The wiring FAILS the build when a compilation has no typed task, so the
+// table is not the check — it is the evidence of the check, printed by a task
+// anybody can run: `Module | Compilation | Task | Classpath | Baseline`.
+//
+// The rows are collected while the build is configured — the model is only
+// known then — and printed when the task runs. They travel in the task's own
+// `extra` properties, because a list that a task prints must not drag the
+// script that filled it into the configuration cache.
+private object TypedCoverage {
+    const val TASK = "detektTypedCoverage"
+}
+
+// The task that prints the table.
+//
+// The rows are an INPUT of the task, not a property read at execution time:
+// the configuration cache does not let a task read the extensions of the
+// project it belongs to while it runs, and a table that a task cannot print
+// under the cache is a table nobody reads.
+abstract class DetektTypedCoverageTask : DefaultTask() {
+    @get:Input
+    abstract val rows: ListProperty<String>
+
+    @TaskAction
+    fun print() {
+        logger.lifecycle("Module | Compilation | Task | Classpath | Baseline")
+        rows.get().sorted().forEach { row -> logger.lifecycle(row) }
+    }
+}
+
+tasks.register<DetektTypedCoverageTask>(TypedCoverage.TASK) {
+    group = "verification"
+    description =
+        "Prints which detekt task covers which compilation of which module, and which " +
+        "baseline each of them reads."
+}
+
+// The wiring of the typed tasks, module by module.
+//
+// WHY PROJECT-LOCAL
+// ----------------
+// The wiring runs in the module that owns the tasks: `plugins.withId` fires
+// when the detekt plugin is applied, and `afterEvaluate` fires when the
+// module's build script has said everything it has to say. Nothing here walks
+// the projects of the build and changes the tasks of another project: a build
+// that mutates a project it does not own is a build whose configuration
+// depends on the order the projects happen to be evaluated in.
+//
+// WHY AFTER EVALUATE
+// ------------------
+// The plugin registers its type-resolution tasks from the Kotlin model, and
+// the model is final when the build script has run. The tasks are read — and
+// so realized — here, which means the plugin's own configuration of them has
+// happened before this wiring changes anything.
+//
+// WHY NO LIFECYCLE LISTENER
+// -------------------------
+// There is no `gradle.projectsEvaluated` here, and there is none anywhere in
+// this block: a lifecycle listener is not supported by the configuration cache,
+// and this repository runs with `org.gradle.configuration-cache=true` and
+// `org.gradle.configuration-cache.problems=fail`. The wiring is a callback of
+// the module that owns the tasks, which is what the configuration cache
+// supports.
+//
+// WHY NO PROJECT IN THE TASK STATE
+// --------------------------------
+// Every value that ends up in a task — a baseline path, a source filter — is
+// computed by an OBJECT that holds plain values (paths, names, flags) and by
+// nothing else. A lambda that closed over this block would close over the
+// `Project` it lives in, and the configuration cache cannot serialize a
+// `Project`. That is why the helpers below are classes and not lambdas.
+subprojects {
+    plugins.withId("dev.detekt") {
+        // The auto-correct switch.
+        //
+        // `--auto-correct` on the command line is a TASK option: it reaches
+        // the task it is written next to and no other task. The typed tasks
+        // are other tasks, so the command line cannot reach them — and the
+        // correction of a typed finding is a correction like any other. The
+        // property reaches EVERY detekt task of the module, the aggregate and
+        // the typed ones alike, and it reaches all of them in ONE invocation:
+        // the CLI option reached only the LAST matching task, which is why
+        // the correction had to be run once per module.
+        if (project.providers.gradleProperty("detekt.autoCorrect").orNull == "true") {
+            project.extensions
+                .getByType(DetektExtension::class.java)
+                .autoCorrect
+                .set(true)
+        }
+
+        afterEvaluate {
+            val module = project
+            val compilations = typedCompilations(module)
+            if (compilations.isEmpty()) return@afterEvaluate
+
+            // The typed baseline of the module: one file, shared by every
+            // compilation of the module. A baseline entry is a rule and a
+            // signature, not a compilation, so the union of the compilations'
+            // findings is exactly what one file has to hold.
+            val modulePath = module.path
+            val typedBaseline = rootProject.file("config/detekt/baseline-${module.name}-typed.xml")
+
+            // The generated sources. The plugin gives a compilation task the
+            // source directories of its source sets, and those include the
+            // directories KSP and the Compose resource generator write into
+            // `build/`.
+            val buildPath =
+                module.layout.buildDirectory
+                    .get()
+                    .asFile
+                    .toPath()
+
+            // Where the per-task baselines are written. NOT into `config/detekt/`:
+            // a baseline task that writes into the committed directory
+            // overwrites a committed baseline, and a baseline nobody reads is
+            // not worth the risk. The union of these files is the typed
+            // baseline — `scripts/gen-detekt-typed-baselines.py` writes it.
+            val baselineDirectory =
+                module.layout.buildDirectory
+                    .get()
+                    .asFile
+                    .resolve("detekt-baselines/${module.name}")
+            val typedDirectory = baselineDirectory.resolve("typed")
+            val lightDirectory = baselineDirectory.resolve("light")
+
+            // Every compilation the module compiles from must be analysed by a
+            // type-resolution task. A compilation no task covers is a source set
+            // the gate does not judge, and the gate is supposed to judge them
+            // all.
+            val typedTasks =
+                compilations.map { compilation ->
+                    val task = module.tasks.findByName(compilation.taskName) as? Detekt
+                    if (task == null) {
+                        throw GradleException(
+                            "$modulePath: the compilation ${compilation.label} has no " +
+                                "type-resolution detekt task (${compilation.taskName}) — a source " +
+                                "set the gate does not judge is a hole, and a silent hole is the " +
+                                "defect this wiring exists to remove.",
+                        )
+                    }
+                    task
+                }
+
+            // The create-baseline siblings of those tasks: the same
+            // compilations, the same names, the other half of the pair.
+            val typedBaselineTasks =
+                compilations.map { compilation ->
+                    val task =
+                        module.tasks.findByName(compilation.baselineTaskName)
+                            as? DetektCreateBaselineTask
+                    if (task == null) {
+                        throw GradleException(
+                            "$modulePath: the compilation ${compilation.label} has no detekt " +
+                                "create-baseline task (${compilation.baselineTaskName}) — the typed " +
+                                "baseline of the module cannot be written without it.",
+                        )
+                    }
+                    task
+                }
+
+            // The baseline of a task: the module's TYPED baseline for the task
+            // that analyses WITH a classpath, the task's own light baseline for
+            // the task that does not.
+            //
+            // The discriminator is the CLASSPATH — the property that says the
+            // analysis runs with type resolution — and it is read when the task
+            // runs, not while the build is configured: resolving the classpath
+            // resolves the compile classpath, and Gradle refuses that in the
+            // middle of a configuration ("ConcurrentModificationException"). So
+            // the decision is made by a provider, at the moment the task's own
+            // inputs are read.
+            //
+            // The wiring and the build have to agree about what a task is. A
+            // task the model says analyses a compilation and that carries no
+            // classpath is a task that silently analyses nothing, and a task
+            // the model says analyses nothing and that carries one is a task
+            // the gate does not judge. Both are build errors, by name.
+            module.tasks.withType(Detekt::class.java).forEach { task ->
+                val expectedTyped = compilations.any { it.taskName == task.name }
+                // The baseline the plugin gave the task, read AFTER the task was
+                // realized: the plugin sets it when it registers the task, and
+                // a task that is not realized yet carries no convention.
+                val lightBaseline =
+                    task.baseline.orNull?.asFile
+                        ?: extensions
+                            .getByType(DetektExtension::class.java)
+                            .baseline
+                            .get()
+                            .asFile
+                task.baseline.set(
+                    module.layout.file(
+                        task.classpath.elements.map(
+                            DetektBaselineRouter(
+                                modulePath = modulePath,
+                                taskName = task.name,
+                                typedBaseline = typedBaseline,
+                                lightBaseline = lightBaseline,
+                                expectedTyped = expectedTyped,
+                            ),
+                        ),
+                    ),
+                )
+            }
+
+            // The generated sources are not code a developer wrote, and the
+            // plain task never saw them — its source list is `src/`.
+            typedTasks.forEach { task ->
+                task.setSource(task.source.filter(NotGeneratedSource(buildPath)))
+            }
+
+            // The create-baseline siblings of those tasks. The plugin writes
+            // them to `<baseline>-<compilation>.xml`, and two compilations of
+            // the same name (the JVM and the Android `main`) would write to the
+            // SAME file, each replacing the other's findings. They are
+            // redirected into the build directory, one file per task, and the
+            // union of those files is the typed baseline.
+            //
+            // The LIGHT create-baseline tasks are redirected too, for the same
+            // reason: a baseline task that writes into `config/detekt/`
+            // overwrites a committed baseline.
+            module.tasks.withType(DetektCreateBaselineTask::class.java).forEach { task ->
+                val expectedTyped = compilations.any { it.baselineTaskName == task.name }
+                task.baseline.set(
+                    module.layout.file(
+                        task.classpath.elements.map(
+                            CreateBaselineRouter(
+                                modulePath = modulePath,
+                                taskName = task.name,
+                                typedDirectory = typedDirectory,
+                                lightDirectory = lightDirectory,
+                                expectedTyped = expectedTyped,
+                            ),
+                        ),
+                    ),
+                )
+                task.setSource(task.source.filter(NotGeneratedSource(buildPath)))
+            }
+
+            // The gate entry. `:module:detekt` is the task every script in this
+            // repository runs (CI, `hk`, the pre-push hook, `just detekt`), so the
+            // analysis is wired into it rather than into a new task nobody calls.
+            //
+            // FINALIZER, NOT DEPENDENCY
+            // -------------------------
+            // A dependency is not enough here. Gradle does NOT run a task whose
+            // dependency failed — `--continue` does not change that, it only
+            // keeps the INDEPENDENT tasks going. With `dependsOn`, a finding in
+            // `detektMainJvm` would skip `detekt` itself, and the module would
+            // lose the light verdict AND the corrections `--auto-correct` makes:
+            // the finding nobody could correct anyway would cost the
+            // correction of the finding that could be corrected.
+            //
+            // A finalizer runs when the finalized task is done — failed or not.
+            // So the light analysis always runs, the typed analysis always
+            // runs, and the gate is the verdict of both.
+            module.tasks.named(plainDetektTask).configure { finalizedBy(typedTasks) }
+
+            // The evidence of the coverage, for the table
+            // `detektTypedCoverage` prints.
+            val coverageRows =
+                compilations.map { compilation ->
+                    "${module.path} | ${compilation.label} | ${compilation.taskName} | typed | " +
+                        typedBaseline.relativeTo(rootProject.projectDir)
+                } +
+                    module.tasks
+                        .withType(Detekt::class.java)
+                        .filter { task -> compilations.none { it.taskName == task.name } }
+                        .map { task ->
+                            "${module.path} | - | ${task.name} | light | the module's own baseline"
+                        }
+            rootProject.tasks.named<DetektTypedCoverageTask>(TypedCoverage.TASK).configure {
+                rows.addAll(coverageRows)
+            }
+
+            // The workflow of the typed baseline, module by module.
+            //
+            // `mergeDetektTypedBaselines` runs the per-compilation create-baseline
+            // tasks and merges what they wrote into the module's typed baseline.
+            // `checkDetektTypedBaselines` runs the same tasks and compares the
+            // result with the committed baseline instead of writing it.
+            //
+            // Gradle owns the sequence: the merge runs after the tasks whose
+            // output it reads, and the check runs after them too. The generator
+            // is CALLED by the task — not by the configuration, and not by a
+            // human remembering to run it — and it is told WHICH module to
+            // merge, so the list of modules lives in the build and not in the
+            // script.
+            val merge =
+                module.tasks.register<Exec>(mergeTypedBaselineTask) {
+                    group = "verification"
+                    description =
+                        "Merges the per-compilation detekt baselines of ${module.path} into its " +
+                        "typed baseline."
+                    dependsOn(typedBaselineTasks)
+                    commandLine(
+                        listOf(
+                            "python3",
+                            rootProject.file(baselineGenerator).absolutePath,
+                            "--module",
+                            module.name,
+                        ) +
+                            typedBaselineTasks.flatMap { task ->
+                                listOf("--task", task.name)
+                            },
+                    )
+                    workingDir(rootProject.projectDir)
+                }
+
+            val check =
+                module.tasks.register<Exec>(checkTypedBaselineTask) {
+                    group = "verification"
+                    description =
+                        "Checks that the typed baseline of ${module.path} is what a fresh " +
+                        "per-compilation run writes."
+                    dependsOn(typedBaselineTasks)
+                    commandLine(
+                        listOf(
+                            "python3",
+                            rootProject.file(baselineGenerator).absolutePath,
+                            "--module",
+                            module.name,
+                            "--check",
+                        ) +
+                            typedBaselineTasks.flatMap { task ->
+                                listOf("--task", task.name)
+                            },
+                    )
+                    workingDir(rootProject.projectDir)
+                }
+
+            // The root workflows name the modules' tasks; the modules name the
+            // tasks they run. The two halves meet at the task name, and the
+            // root never reaches into a module it does not own.
+            rootProject.tasks.named(typedBaselineTask).configure { dependsOn(merge) }
+            rootProject.tasks.named(typedBaselineCheckTask).configure { dependsOn(check) }
         }
     }
 }

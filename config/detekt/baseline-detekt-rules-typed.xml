@@ -1,0 +1,25 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>HasPlatformType:NoRunCatchingInSuspend.kt:NoRunCatchingInSuspend.Companion$val SUSPEND_KEYWORD = KtTokens.SUSPEND_KEYWORD</ID>
+    <ID>MapGetWithNotNullAssertionOperator:RuleFiresSmokeTest.kt:MviViewModelRuleFiresTest$MviViewModelRulesProvider().instance().rules[name]!!</ID>
+    <ID>UnnecessarySafeCall:AppErrorCodeRule.kt:AppErrorCodePolicy$qualified.receiverExpression?.text</ID>
+    <ID>UnnecessarySafeCall:NoFalseImmutableRule.kt:NoFalseImmutableRule$valOrVarKeyword?.text</ID>
+    <ID>UnnecessarySafeCall:NoUnwiredReporterInBindingRule.kt:NoUnwiredReporterInBindingPolicy$qualified.receiverExpression?.text</ID>
+    <ID>UnreachableCode:NoStaticProfileAwareCurrentUserRule.kt:NoStaticProfileAwareCurrentUserPolicy$expression.receiverExpression ?: return false</ID>
+    <ID>UnusedPrivateFunction:NoFalseImmutableRule.kt:NoFalseImmutableRule$private fun KtParameter.isMutable: Boolean</ID>
+    <ID>UnusedPrivateFunction:NoStateInRule.kt:NoStateInRule$private fun hasCombineStateInOptIn: Boolean</ID>
+    <ID>UnusedVariable:NoEmptyOnClickLambdaRuleTest.kt:NoEmptyOnClickLambdaRuleTest$val code = """ package com.singularity.todo.feature.settings fun previewCountOfBrokenThings(): Int { onSelectTab = {} return 0 } """</ID>
+    <ID>UnusedVariable:PassThroughUseCaseRule.kt:PassThroughUseCaseRule$val selector = callExpression.selectorExpression as? KtCallExpression ?: return</ID>
+    <ID>UseOrEmpty:NoEmptyOnClickLambdaRule.kt:NoEmptyOnClickLambdaRule$file.virtualFile?.path ?: ""</ID>
+    <ID>UseOrEmpty:NoFalseImmutableRule.kt:NoFalseImmutableRule$parameter.name ?: ""</ID>
+    <ID>UseOrEmpty:NoFalseImmutableRule.kt:NoFalseImmutableRule$property.name ?: ""</ID>
+    <ID>UseOrEmpty:NoFalseImmutableRule.kt:NoFalseImmutableRule$valOrVarKeyword?.text ?: ""</ID>
+    <ID>UseOrEmpty:NoPopupWithoutResourceIdMapping.kt:NoPopupWithoutResourceIdMapping$file.virtualFile?.path ?: ""</ID>
+    <ID>UseOrEmpty:NoUnstableCollectionParamRule.kt:NoUnstableCollectionParamRule$current.name ?: ""</ID>
+    <ID>UseOrEmpty:NoUnstableCollectionParamRule.kt:NoUnstableCollectionParamRule$name ?: ""</ID>
+    <ID>UseOrEmpty:NoUnstableCollectionParamRule.kt:NoUnstableCollectionParamRule$register[qualifiedName] ?: emptyMap()</ID>
+    <ID>UseOrEmpty:NoValueBasedTextFieldRule.kt:NoValueBasedTextFieldRule$file.virtualFile?.path ?: ""</ID>
+  </CurrentIssues>
+</SmellBaseline>

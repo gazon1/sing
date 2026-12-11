@@ -526,10 +526,16 @@ jobs:
   # Two analyses of the same tree, one of them invisible in the verdict. This
   # job holds the auto-correct and the verdict, in that order, so the verdict
   # measures an already-corrected tree.
+  #
+  # 40 minutes, not 25: since ADR
+  # docs/decisions/2026-12-12-detekt-runs-with-type-resolution.md the gate runs
+  # the per-compilation analysis WITH a classpath beside the light one, so the
+  # job does roughly twice the work it did. A timeout that kills the analysis
+  # half-way through is a timeout that reports a verdict nobody asked for.
   detekt:
     name: detekt
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     needs: [changes]
     if: >
       (
@@ -690,6 +696,27 @@ jobs:
             -Pcoverage.enabled=false \
             2>&1 | tee build.log
 
+      # The typed baselines are current. The analysis that runs with a
+      # classpath has a baseline of its own, and a baseline that is not what a
+      # fresh per-compilation run writes is a baseline that stops hiding
+      # anything — silently, because the analysis still passes. The check is
+      # in THIS job on purpose: the typed baseline is part of the detekt
+      # verdict, and a verdict that lives in another job is a verdict nobody
+      # reads.
+      #
+      # The LIST is the build's: every module that has a detekt task adds its
+      # own check to the root task `checkDetektTypedBaselines`, so a module
+      # that joins the build is in this check from the build — there is no
+      # list here to go stale.
+      - name: Gradle (typed detekt baselines)
+        run: |
+          set -o pipefail
+          ./gradlew --continue \
+            --no-parallel \
+            checkDetektTypedBaselines \
+            -Pcoverage.enabled=false \
+            2>&1 | tee build-baselines.log
+
       # The Gradle log of the analysis run. `tee build.log` has been writing it
       # and nothing uploaded it, so a detekt failure kept its evidence only in
       # the run UI — truncated, unsearchable, and gone with the run.
@@ -698,7 +725,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: build-log-detekt-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build.log
+          path: |
+            build.log
+            build-baselines.log
           if-no-files-found: warn
           retention-days: 7
 
