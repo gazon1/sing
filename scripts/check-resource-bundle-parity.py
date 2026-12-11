@@ -12,6 +12,14 @@ same word in two languages ("AI Actions" is the same in Russian), so a gate
 that demanded two different strings would push a translator into writing a bad
 translation to satisfy it. The gate asks one question per key: is it there?
 
+The Russian bundle is required, not discovered
+----------------------------------------------
+The Russian bundle is named explicitly, because a bundle that is looked up by
+searching is a bundle that can quietly stop being checked: delete it, or the
+directory that holds it, and a gate that only walks the locales it finds
+reports success on a tree it never looked at. The Russian bundle missing is
+an error the gate says out loud (exit code 2), not a clean tree.
+
 Deliberately untranslated keys
 -------------------------------
 A key that is intentionally left out of a locale bundle is named in
@@ -56,6 +64,9 @@ BUNDLES = ROOT / "shared/src/commonMain/composeResources"
 
 #: The bundle every other bundle is measured against.
 DEFAULT_BUNDLE = BUNDLES / "values" / "strings.xml"
+
+#: The bundle the issue requires: the Russian translation.
+RUSSIAN_BUNDLE = BUNDLES / "values-ru" / "strings.xml"
 
 #: The keys that are deliberately left out of a locale bundle.
 UNTRANSLATED = ROOT / "config/resource-bundles/untranslated-keys.txt"
@@ -111,6 +122,9 @@ def cli(ctx: click.Context, quiet: bool) -> None:
     if not DEFAULT_BUNDLE.is_file():
         click.echo(f"ERROR: {DEFAULT_BUNDLE} not found")
         raise ctx.exit(IO_ERROR)
+    if not RUSSIAN_BUNDLE.is_file():
+        click.echo(f"ERROR: {RUSSIAN_BUNDLE} not found")
+        raise ctx.exit(IO_ERROR)
 
     try:
         default_keys = bundle_keys(DEFAULT_BUNDLE)
@@ -119,11 +133,19 @@ def cli(ctx: click.Context, quiet: bool) -> None:
         click.echo(f"ERROR: {error}")
         raise ctx.exit(IO_ERROR)
 
+    # The Russian bundle first, because it is required; the other locales
+    # after it, because they are there if the repository grows them.
+    bundles: list[tuple[str, Path]] = [("values-ru", RUSSIAN_BUNDLE)]
+    bundles += [
+        (directory.name, directory / "strings.xml")
+        for directory in locale_bundles(BUNDLES)
+        if directory.name != "values-ru"
+    ]
+
     findings: list[tuple[str, str]] = []
-    for bundle in locale_bundles(BUNDLES):
-        locale = bundle.name
+    for locale, bundle in bundles:
         try:
-            locale_keys = bundle_keys(bundle / "strings.xml")
+            locale_keys = bundle_keys(bundle)
         except (OSError, ET.ParseError) as error:
             click.echo(f"ERROR: {error}")
             raise ctx.exit(IO_ERROR)
