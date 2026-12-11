@@ -19,7 +19,6 @@ import kotlin.test.assertTrue
  * late/self cycles so a regression to a recursive algorithm fails loudly with StackOverflowError.
  */
 class SyntheticBackupGraphAlgorithmsTest {
-
     @Test
     fun `project hierarchy deep acyclic chain is validated without stack overflow`() {
         val payload = payload(projects = chainProjects(50_000))
@@ -37,9 +36,10 @@ class SyntheticBackupGraphAlgorithmsTest {
     fun `task dependency deep acyclic chain is validated without stack overflow`() {
         val n = 50_000
         val tasks = tasks(n)
-        val deps = (1 until n).map { i ->
-            TaskDependencyDto(taskId = taskId(i), dependsOnTaskId = taskId(i - 1), verb = "BLOCKS")
-        }
+        val deps =
+            (1 until n).map { i ->
+                TaskDependencyDto(taskId = taskId(i), dependsOnTaskId = taskId(i - 1), verb = "BLOCKS")
+            }
         val payload = payload(tasks = tasks, taskDependencies = deps)
         SyntheticBackupValidator.validate(payload)
     }
@@ -61,20 +61,23 @@ class SyntheticBackupGraphAlgorithmsTest {
 
     @Test
     fun `project hierarchy cycle is detected with domain-specific diagnostic`() {
-        val projects = listOf(
-            project(id = "p1", parentId = "p2"),
-            project(id = "p2", parentId = "p1"),
-        )
-        val ex = assertFailsWith<IllegalStateException> { SyntheticBackupValidator.validate(payload(projects = projects)) }
+        val projects =
+            listOf(
+                project(id = "p1", parentId = "p2"),
+                project(id = "p2", parentId = "p1"),
+            )
+        val ex =
+            assertFailsWith<IllegalStateException> { SyntheticBackupValidator.validate(payload(projects = projects)) }
         assertTrue(ex.message!!.contains("project hierarchy cycle detected at"), ex.message)
     }
 
     @Test
     fun `task hierarchy cycle is detected with domain-specific diagnostic`() {
-        val tasks = listOf(
-            task(id = "t1", parentTaskId = "t2"),
-            task(id = "t2", parentTaskId = "t1"),
-        )
+        val tasks =
+            listOf(
+                task(id = "t1", parentTaskId = "t2"),
+                task(id = "t2", parentTaskId = "t1"),
+            )
         val ex = assertFailsWith<IllegalStateException> { SyntheticBackupValidator.validate(payload(tasks = tasks)) }
         assertTrue(ex.message!!.contains("task hierarchy cycle detected at"), ex.message)
     }
@@ -82,13 +85,14 @@ class SyntheticBackupGraphAlgorithmsTest {
     @Test
     fun `disconnected components report only the cyclic one`() {
         val tasks = tasks(4)
-        val deps = listOf(
-            // acyclic component
-            TaskDependencyDto(taskId = taskId(1), dependsOnTaskId = taskId(0), verb = "BLOCKS"),
-            // cyclic component
-            TaskDependencyDto(taskId = taskId(2), dependsOnTaskId = taskId(3), verb = "BLOCKS"),
-            TaskDependencyDto(taskId = taskId(3), dependsOnTaskId = taskId(2), verb = "BLOCKS"),
-        )
+        val deps =
+            listOf(
+                // acyclic component
+                TaskDependencyDto(taskId = taskId(1), dependsOnTaskId = taskId(0), verb = "BLOCKS"),
+                // cyclic component
+                TaskDependencyDto(taskId = taskId(2), dependsOnTaskId = taskId(3), verb = "BLOCKS"),
+                TaskDependencyDto(taskId = taskId(3), dependsOnTaskId = taskId(2), verb = "BLOCKS"),
+            )
         val ex =
             assertFailsWith<IllegalStateException> {
                 SyntheticBackupValidator.validate(payload(tasks = tasks, taskDependencies = deps))
@@ -112,33 +116,37 @@ class SyntheticBackupGraphAlgorithmsTest {
 
     @Test
     fun `graph adapter detects self-loop as cycle vertex`() {
-        val graph = SyntheticBackupGraphs.taskHierarchyGraph(
-            payload(tasks = listOf(task(id = "t1", parentTaskId = "t1"))),
-        )
+        val graph =
+            SyntheticBackupGraphs.taskHierarchyGraph(
+                payload(tasks = listOf(task(id = "t1", parentTaskId = "t1"))),
+            )
         assertEquals("t1", SyntheticBackupGraphs.findCycleVertex(graph))
         assertEquals(setOf("t1"), SyntheticBackupGraphs.cycleVertices(graph))
     }
 
     @Test
     fun `edge direction is child to parent for hierarchies and task to dependsOn for dependencies`() {
-        val projectPayload = payload(
-            projects = listOf(project(id = "child", parentId = "root"), project(id = "root", parentId = null)),
-        )
+        val projectPayload =
+            payload(
+                projects = listOf(project(id = "child", parentId = "root"), project(id = "root", parentId = null)),
+            )
         val projectGraph = SyntheticBackupGraphs.projectHierarchyGraph(projectPayload)
         assertTrue(projectGraph.containsEdge("child", "root"))
         assertFalse(projectGraph.containsEdge("root", "child"))
 
-        val taskPayload = payload(
-            tasks = listOf(task(id = "child", parentTaskId = "root"), task(id = "root", parentTaskId = null)),
-        )
+        val taskPayload =
+            payload(
+                tasks = listOf(task(id = "child", parentTaskId = "root"), task(id = "root", parentTaskId = null)),
+            )
         val taskGraph = SyntheticBackupGraphs.taskHierarchyGraph(taskPayload)
         assertTrue(taskGraph.containsEdge("child", "root"))
         assertFalse(taskGraph.containsEdge("root", "child"))
 
-        val depPayload = payload(
-            tasks = listOf(task(id = "t1"), task(id = "t2")),
-            taskDependencies = listOf(TaskDependencyDto(taskId = "t1", dependsOnTaskId = "t2", verb = "BLOCKS")),
-        )
+        val depPayload =
+            payload(
+                tasks = listOf(task(id = "t1"), task(id = "t2")),
+                taskDependencies = listOf(TaskDependencyDto(taskId = "t1", dependsOnTaskId = "t2", verb = "BLOCKS")),
+            )
         val depGraph = SyntheticBackupGraphs.taskDependencyGraph(depPayload)
         assertTrue(depGraph.containsEdge("t1", "t2"))
         assertFalse(depGraph.containsEdge("t2", "t1"))
@@ -146,10 +154,14 @@ class SyntheticBackupGraphAlgorithmsTest {
 
     @Test
     fun `missing reference edges are ignored by graph adapter but caught by validator`() {
-        val depPayload = payload(
-            tasks = listOf(task(id = "t1")),
-            taskDependencies = listOf(TaskDependencyDto(taskId = "t1", dependsOnTaskId = "missing", verb = "BLOCKS")),
-        )
+        val depPayload =
+            payload(
+                tasks = listOf(task(id = "t1")),
+                taskDependencies =
+                    listOf(
+                        TaskDependencyDto(taskId = "t1", dependsOnTaskId = "missing", verb = "BLOCKS"),
+                    ),
+            )
         val depGraph = SyntheticBackupGraphs.taskDependencyGraph(depPayload)
         assertEquals(1, depGraph.vertexSet().size)
         assertEquals(0, depGraph.edgeSet().size)
@@ -166,17 +178,19 @@ class SyntheticBackupGraphAlgorithmsTest {
 
     @Test
     fun `cycle vertex pick is deterministic across disconnected cycles`() {
-        val graph = SyntheticBackupGraphs.taskDependencyGraph(
-            payload(
-                tasks = tasks(4),
-                taskDependencies = listOf(
-                    TaskDependencyDto(taskId = taskId(1), dependsOnTaskId = taskId(0), verb = "BLOCKS"),
-                    TaskDependencyDto(taskId = taskId(0), dependsOnTaskId = taskId(1), verb = "BLOCKS"),
-                    TaskDependencyDto(taskId = taskId(3), dependsOnTaskId = taskId(2), verb = "BLOCKS"),
-                    TaskDependencyDto(taskId = taskId(2), dependsOnTaskId = taskId(3), verb = "BLOCKS"),
+        val graph =
+            SyntheticBackupGraphs.taskDependencyGraph(
+                payload(
+                    tasks = tasks(4),
+                    taskDependencies =
+                        listOf(
+                            TaskDependencyDto(taskId = taskId(1), dependsOnTaskId = taskId(0), verb = "BLOCKS"),
+                            TaskDependencyDto(taskId = taskId(0), dependsOnTaskId = taskId(1), verb = "BLOCKS"),
+                            TaskDependencyDto(taskId = taskId(3), dependsOnTaskId = taskId(2), verb = "BLOCKS"),
+                            TaskDependencyDto(taskId = taskId(2), dependsOnTaskId = taskId(3), verb = "BLOCKS"),
+                        ),
                 ),
-            ),
-        )
+            )
         assertEquals(setOf(taskId(0), taskId(1), taskId(2), taskId(3)), SyntheticBackupGraphs.cycleVertices(graph))
         assertEquals(taskId(0), SyntheticBackupGraphs.findCycleVertex(graph))
     }

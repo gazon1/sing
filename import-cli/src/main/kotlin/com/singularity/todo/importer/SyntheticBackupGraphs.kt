@@ -29,7 +29,6 @@ import org.jgrapht.traverse.BreadthFirstIterator
  * it on 50k+ vertex deep chains in tests (see SyntheticBackupGraphAlgorithmsTest).
  */
 internal object SyntheticBackupGraphs {
-
     /** Builds a child->parent graph for project hierarchy edges. */
     fun projectHierarchyGraph(payload: BackupPayload): Graph<String, DefaultEdge> {
         val parentById = HashMap<String, String?>(payload.projects.size * 2)
@@ -96,8 +95,7 @@ internal object SyntheticBackupGraphs {
      * Used for diagnostics. Picks the smallest vertex id (natural String order) from
      * cycle-participating vertices so error messages are deterministic.
      */
-    fun findCycleVertex(graph: Graph<String, DefaultEdge>): String? =
-        CycleDetector(graph).findCycles().minOrNull()
+    fun findCycleVertex(graph: Graph<String, DefaultEdge>): String? = CycleDetector(graph).findCycles().minOrNull()
 
     /**
      * Returns all vertices participating in any directed cycle (SCC size > 1 or self-loop).

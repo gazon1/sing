@@ -7,13 +7,20 @@ fun main(args: Array<String>) {
     val dataset = SyntheticBackupGenerator.generate(params)
     val prepared = SyntheticBackupPreparator().prepare(dataset)
     when (mode) {
-        "checksum" -> println(prepared.payloadChecksum)
-        "dependencies" ->
+        "checksum" -> {
+            println(prepared.payloadChecksum)
+        }
+
+        "dependencies" -> {
             println(
                 dataset.payload.taskDependencies.joinToString("|") {
                     "${it.taskId}->${it.dependsOnTaskId}"
                 },
             )
-        else -> error("unknown mode: $mode")
+        }
+
+        else -> {
+            error("unknown mode: $mode")
+        }
     }
 }

@@ -181,9 +181,10 @@ causes:
   note: "Fixed by gazon1/sing#3191: a rotation recreated the Activity, the selected top-level route lived in a plain `remember`, so the shell came back on Today and the stack that held the open editor was never composed again — the app looked reset rather than broken. The route is saved now, and the state accepts a restored route. Verified on device (API 36 emulator, 2026-11-25); the cause is a regression guard from now on."
 - key: "Assertion is false: id: task_item_buy_milk is not visible"
   issue: 869
-  owner: unclassified
-  status: accepted
+  owner: test
+  status: fixed
   flows: 1
+  note: "Fixed by this change: the gesture was a slow drag to the screen edge, and the system back-gesture inset (the last ~24 dp) took it over before the row had crossed the delete threshold - the row did not move at all, and the flow reported the row as still visible. Measured on the API 36 emulator (2026-12-11): a 1500 ms drag to the edge does not dismiss the row, a 1500 ms drag that stops before the inset does, and a 150 ms flick to the edge does. The flow swipes as a flick now, so the app claims the gesture before the finger reaches the inset. The cause is a regression guard from now on."
 - key: "Assertion is false: id: task_item_pokupki is visible"
   issue: 833
   owner: unclassified
@@ -407,10 +408,10 @@ causes:
   note: "Measured 2026-11-09 (tasks/subtasks/TASK-SUB-01, RMX3938/API 35); the seeded subtask row is not on the screen. Owned by its own issue."
 - key: "No visible element found: id: task_item_r<n>_buy_milk"
   issue: 2723
-  owner: unclassified
-  status: accepted
+  owner: test
+  status: fixed
   flows: 1
-  note: "Measured 2026-11-09 (tasks/create-task, RMX3938/API 35); the task the flow types is not in the list afterwards. Owned by its own issue."
+  note: "Fixed by this change: the task was created all along - the flow looked for it in the wrong list. The FAB of the Today tab pre-fills the due date with today (FabActionResolver), so the task the flow types belongs to the Today agenda, and the flow looked for it in the Inbox, where an undated task would land. Measured on the API 36 emulator (2026-12-11); the flow looks for the row in the tab that owns it now. The cause is a regression guard from now on."
 
 # The causes the CI run found. The E2E build started as a user who had never seen
 # the spotlight tour, and the tour's scrim swallowed the flows' taps.
