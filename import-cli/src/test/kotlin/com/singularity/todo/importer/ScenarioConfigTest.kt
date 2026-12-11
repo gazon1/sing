@@ -1,7 +1,6 @@
 package com.singularity.todo.importer
 
 import org.junit.jupiter.api.io.TempDir
-import java.io.File
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -203,11 +202,7 @@ class ScenarioConfigTest {
         )
     }
 
-    private fun scenarioPath(name: String): String {
-        val candidates = listOf("scenarios/$name", "import-cli/scenarios/$name", "$name")
-        return candidates.firstOrNull { File(it).isFile }
-            ?: error("scenario '$name' not found in ${candidates.joinToString()}")
-    }
+    private fun scenarioPath(name: String): String = "scenarios/$name"
 
     private fun writeTemp(
         tempDir: Path,

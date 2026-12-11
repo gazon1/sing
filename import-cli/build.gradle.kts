@@ -21,13 +21,6 @@ application {
     applicationName = "singularity-import"
 }
 
-// The `run` task keeps the working directory of the invocation, so paths in
-// --args (scenario configs, outputs) resolve from the repository root, where
-// the `./gw :import-cli:run` commands are documented.
-tasks.named<JavaExec>("run") {
-    workingDir = rootDir
-}
-
 dependencies {
     implementation(project(":shared"))
     implementation(libs.kotlinx.datetime)

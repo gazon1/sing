@@ -130,11 +130,7 @@ class ScenarioConfigCliTest {
         assertTrue(leftovers.none { it.name.endsWith(".zip") }, "leftover output: ${leftovers.joinToString()}")
     }
 
-    private fun scenarioPath(name: String): String {
-        val candidates = listOf("scenarios/$name", "import-cli/scenarios/$name", "$name")
-        return candidates.firstOrNull { File(it).isFile }
-            ?: error("scenario '$name' not found in ${candidates.joinToString()}")
-    }
+    private fun scenarioPath(name: String): String = "scenarios/$name"
 
     private companion object {
         /** Every parameter flag of the `generate` command, with a sample value. */

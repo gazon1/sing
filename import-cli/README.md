@@ -137,7 +137,7 @@ Checked-in scenarios (small examples; large performance profiles stay named `1k`
 
 ```bash
 # The same dataset as the flat-flag command below
-./gw :import-cli:run --args='generate --config import-cli/scenarios/demo.json --output build/demo.zip'
+./gw :import-cli:run --args='generate --config scenarios/demo.json --output build/demo.zip'
 
 # Equivalent flat command: same seed + resolved params
 ./gw :import-cli:run --args='generate --profile 1k --seed 424242 --output build/demo.zip'
