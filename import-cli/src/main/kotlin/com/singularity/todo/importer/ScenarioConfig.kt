@@ -147,21 +147,10 @@ object ScenarioConfigLoader {
             return SyntheticBackupGenerator.defaultParams(profile, config.seed)
         }
         val overrides = config.overrides ?: emptyOverrides()
-        return GenerateParams(
-            seed = config.seed,
-            tasks =
-                overrides.tasks
-                    ?: throw IllegalArgumentException(
-                        "Scenario config without a profile must set 'tasks' in overrides",
-                    ),
-            projects = overrides.projects ?: 0,
-            taskHierarchyDepth = overrides.taskHierarchyDepth ?: 1,
-            subtaskShare = overrides.subtaskShare ?: 0.0,
-            tags = overrides.tags ?: 0,
-            dependencyDensity = overrides.dependencyDensity ?: 0.0,
-            notes = overrides.notes ?: 0,
-            checklistItems = overrides.checklistItems ?: 0,
-        )
+        val tasks =
+            overrides.tasks
+                ?: throw IllegalArgumentException("Scenario config without a profile must set 'tasks' in overrides")
+        return SyntheticBackupGenerator.customDefaults(config.seed, tasks)
     }
 
     private fun applyOverrides(

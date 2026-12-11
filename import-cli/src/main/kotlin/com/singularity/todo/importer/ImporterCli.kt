@@ -357,25 +357,10 @@ class GenerateCommand : CliktCommand(name = "generate") {
         return "Unknown profile '$requested'. Supported: $supported"
     }
 
-    private fun customBaseParams(): GenerateParams =
-        GenerateParams(
-            seed = seed ?: DEFAULT_SEED,
-            profile = null,
-            tasks = tasks ?: error("--tasks is required when --profile is not set"),
-            projects = projects ?: 0,
-            taskHierarchyDepth = taskHierarchyDepth ?: 1,
-            subtaskShare = subtaskShare ?: 0.0,
-            tags = tags ?: 0,
-            dependencyDensity = dependencyDensity ?: 0.0,
-            notes = notes ?: 0,
-            checklistItems = checklistItems ?: 0,
-            dueDateShare = dueDateShare ?: 0.75,
-            dueDateWindowStartDays = dueDateWindowStartDays ?: -30,
-            dueDateWindowEndDays = dueDateWindowEndDays ?: 120,
-            completedShare = completedShare ?: 0.20,
-            nextUpShare = nextUpShare ?: 0.19,
-            inProgressShare = inProgressShare ?: 0.13,
-        )
+    private fun customBaseParams(): GenerateParams {
+        val tasks = tasks ?: error("--tasks is required when --profile is not set")
+        return SyntheticBackupGenerator.customDefaults(seed = seed ?: DEFAULT_SEED, tasks = tasks)
+    }
 
     private fun writeSidecar(
         generated: GeneratedDataset,

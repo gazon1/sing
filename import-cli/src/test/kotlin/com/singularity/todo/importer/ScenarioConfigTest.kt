@@ -1,6 +1,8 @@
 package com.singularity.todo.importer
 
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -65,8 +67,37 @@ class ScenarioConfigTest {
     }
 
     @Test
-    fun `an unknown config version is rejected`() {
-        val path = writeTemp("unknown-version", """{"configVersion": 2, "seed": 1}""")
+    fun `a profile with overrides keeps the profile defaults for the other fields`(
+        @TempDir tempDir: Path,
+    ) {
+        val path =
+            writeTemp(
+                tempDir,
+                "precedence.json",
+                """{"configVersion": 1, "seed": 42, "profile": "1k", "overrides": {"tasks": 20, "projects": 3}}""",
+            )
+        val params = ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(path))
+
+        val expected =
+            SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 42L).copy(tasks = 20, projects = 3)
+        assertEquals(expected, params)
+    }
+
+    @Test
+    fun `a config with only tasks resolves the custom defaults`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = writeTemp(tempDir, "custom.json", """{"configVersion": 1, "seed": 1, "overrides": {"tasks": 20}}""")
+        val params = ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(path))
+
+        assertEquals(SyntheticBackupGenerator.customDefaults(seed = 1L, tasks = 20), params)
+    }
+
+    @Test
+    fun `an unknown config version is rejected`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = writeTemp(tempDir, "unknown-version.json", """{"configVersion": 2, "seed": 1}""")
 
         val error = assertFailsWith<IllegalArgumentException> { ScenarioConfigLoader.load(path) }
 
@@ -74,8 +105,10 @@ class ScenarioConfigTest {
     }
 
     @Test
-    fun `malformed JSON is rejected with an actionable message`() {
-        val path = writeTemp("malformed", """{ not json""")
+    fun `malformed JSON is rejected with an actionable message`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = writeTemp(tempDir, "malformed.json", """{ not json""")
 
         val error = assertFailsWith<IllegalArgumentException> { ScenarioConfigLoader.load(path) }
 
@@ -83,8 +116,10 @@ class ScenarioConfigTest {
     }
 
     @Test
-    fun `unknown fields are rejected (strict decoding)`() {
-        val path = writeTemp("unknown-field", """{"configVersion": 1, "seed": 1, "bogus": true}""")
+    fun `unknown fields are rejected (strict decoding)`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = writeTemp(tempDir, "unknown-field.json", """{"configVersion": 1, "seed": 1, "bogus": true}""")
 
         val error = assertFailsWith<IllegalArgumentException> { ScenarioConfigLoader.load(path) }
 
@@ -99,9 +134,10 @@ class ScenarioConfigTest {
     }
 
     @Test
-    fun `an unknown profile is rejected`() {
-        val path = writeTemp("unknown-profile", """{"configVersion": 1, "seed": 1, "profile": "5k"}""")
-
+    fun `an unknown profile is rejected`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = writeTemp(tempDir, "unknown-profile.json", """{"configVersion": 1, "seed": 1, "profile": "5k"}""")
         val error =
             assertFailsWith<IllegalArgumentException> { ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(path)) }
 
@@ -109,9 +145,10 @@ class ScenarioConfigTest {
     }
 
     @Test
-    fun `a config without a profile must set tasks`() {
-        val path = writeTemp("no-tasks", """{"configVersion": 1, "seed": 1}""")
-
+    fun `a config without a profile must set tasks`(
+        @TempDir tempDir: Path,
+    ) {
+        val path = writeTemp(tempDir, "no-tasks.json", """{"configVersion": 1, "seed": 1}""")
         val error =
             assertFailsWith<IllegalArgumentException> { ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(path)) }
 
@@ -119,13 +156,15 @@ class ScenarioConfigTest {
     }
 
     @Test
-    fun `invalid shares in a config fail validation`() {
+    fun `invalid shares in a config fail validation`(
+        @TempDir tempDir: Path,
+    ) {
         val path =
             writeTemp(
-                "bad-share",
+                tempDir,
+                "bad-share.json",
                 """{"configVersion": 1, "seed": 1, "overrides": {"tasks": 10, "dueDateShare": 1.5}}""",
             )
-
         val params = ScenarioConfigLoader.resolve(ScenarioConfigLoader.load(path))
 
         assertFailsWith<IllegalArgumentException> { SyntheticBackupGenerator.validate(params) }
@@ -171,12 +210,11 @@ class ScenarioConfigTest {
     }
 
     private fun writeTemp(
+        tempDir: Path,
         name: String,
         text: String,
     ): String {
-        val file =
-            java.nio.file.Files
-                .createTempFile("scenario-$name-", ".json")
+        val file = tempDir.resolve(name)
         file.toFile().writeText(text)
         return file.toAbsolutePath().toString()
     }

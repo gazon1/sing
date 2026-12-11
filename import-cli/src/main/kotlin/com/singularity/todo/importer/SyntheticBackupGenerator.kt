@@ -190,6 +190,27 @@ object SyntheticBackupGenerator {
         )
     }
 
+    /**
+     * The built-in custom defaults, for callers that pass no profile: only
+     * `seed` and `tasks` are required, the rest keep their `GenerateParams`
+     * defaults.
+     */
+    fun customDefaults(
+        seed: Long,
+        tasks: Int,
+    ): GenerateParams =
+        GenerateParams(
+            seed = seed,
+            tasks = tasks,
+            projects = 0,
+            taskHierarchyDepth = 1,
+            subtaskShare = 0.0,
+            tags = 0,
+            dependencyDensity = 0.0,
+            notes = 0,
+            checklistItems = 0,
+        )
+
     fun generate(params: GenerateParams): GeneratedDataset {
         validate(params)
         val random = Random(params.seed)
