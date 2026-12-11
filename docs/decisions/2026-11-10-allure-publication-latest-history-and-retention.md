@@ -3,6 +3,7 @@ title: "Define Allure publication, latest-report, history and retention contract
 date: 2026-11-10
 status: open
 tags: ["ci", "allure", "github-pages"]
+review-by: 2027-01-10
 ---
 
 ## Context

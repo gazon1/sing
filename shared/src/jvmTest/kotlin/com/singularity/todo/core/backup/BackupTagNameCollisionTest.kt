@@ -152,7 +152,6 @@ class BackupTagNameCollisionTest {
             chatMessageDao = db.chatMessageDao(),
             attachmentStorage = AttachmentStorage(fs, File(fixture.directory(), "attachments").absolutePath),
             codec = JvmBackupCodec(),
-            clock = Clock.System,
             createFileSource = JvmFileSourceFactory(),
             tasksSettings = FakeTasksSettingsRepository(),
             unitOfWork = RoomUnitOfWork(db),

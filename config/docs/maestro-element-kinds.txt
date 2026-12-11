@@ -37,6 +37,7 @@ agenda_section_not_touched_in_a_while item
 agenda_section_overdue item
 agenda_section_today item
 agenda_section_tomorrow item
+android:id/title dialog
 android:id/button1 button
 archive_bulk_action menu
 archive_empty text
@@ -68,6 +69,7 @@ calendar_weekday_mon text
 chat_input field
 checklist_inline_add_input field
 checklist_item_${RUN_ID}_milk item
+checklist_item_backupcontentstep item
 checklist_item_checkbox_${RUN_ID}_milk item
 checklist_item_milk item
 checklist_sheet dialog
@@ -118,6 +120,7 @@ note_editor_saved_indicator text
 note_editor_title_input field
 note_item_by_title_${RUN_ID}_alpha item
 note_item_by_title_${RUN_ID}_back_persist item
+note_item_by_title_backupprofilenote item
 note_item_by_title_${RUN_ID}_meeting_notes item
 note_item_by_title_launch_post_outline item
 note_item_by_title_link_source item
@@ -133,6 +136,8 @@ profile_create_button button
 profile_create_name_input field
 profile_item_personal item
 profile_item_work item
+project_card_backupdeathproject item
+project_card_backupprofileproject item
 project_card_childless item
 project_card_custom_emoji_flow item
 project_card_emoji_flow item
@@ -231,6 +236,12 @@ task_item_airport_run item
 task_item_anonymous_task item
 task_item_architecture_of_the_house item
 task_item_attachtesttask2026 item
+task_item_backupcanceltask item
+task_item_backupcontenttask item
+task_item_backupinvalidtask item
+task_item_backupdeathtask item
+task_item_backupprofiletask item
+task_item_backupprofileblocked item
 task_item_backuproundtriptask item
 task_item_bigoverdue_1 item
 task_item_book_the_electrician item

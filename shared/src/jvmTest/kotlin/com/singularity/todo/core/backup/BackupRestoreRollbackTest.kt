@@ -628,7 +628,6 @@ class BackupRestoreRollbackTest {
         chatMessageDao = db.chatMessageDao(),
         attachmentStorage = storage,
         codec = JvmBackupCodec(),
-        clock = Clock.System,
         createFileSource = JvmFileSourceFactory(),
         tasksSettings = settings,
         unitOfWork = unitOfWork,

@@ -1,0 +1,203 @@
+ # Backup: the content around a task survives a create-backup / wipe / restore
+ # round trip.
+ #
+ # Covers: seed a task with a tag, a checklist step, a text attachment and a
+ # note written against that attachment -> Create backup -> wipe the profile ->
+ # Restore -> the tag, the step, the file and the note are all back, and the
+ # file's bytes are the bytes the seed wrote.
+ #
+ # The attachment is the sharp end of the round trip: the archive carries the
+ # file's bytes and the checksum of them, the restore writes both the row and
+ # the file, and the viewer shows the text the seed wrote. A restore that lost
+ # the bytes would leave a row without a file, and the viewer would say the file
+ # is unavailable — so the text on the screen is the bytes.
+ #
+ # The wipe is the app's own `reset=content` link, and the restore goes through
+ # the real system picker, so the archive travels as a `content://` URI and is
+ # read by the production `FileSource`.
+ #
+# The seed's content keys hang on the task the link names: `tag=` files it
+# under a tag (a tag the profile does not have is created), `checklist=` adds
+# steps to its checklist, `attachment=` attaches a text file whose bytes are
+# written down (the file's first line is its own name, its second line a fixed
+# sentence), and `annotation=` writes a note against that file — the file has
+# to be there, so a note without one fails the seed.
+#
+# прогнан на устройстве: да (2026-12-09) — Medium_Phone (эмулятор, API 36),
+# сборка 7a1778e37; maestro 2.10.0, три прогона подряд.
+#
+# The build that ran is the debug APK whose versionName carries +g7a1778e37 —
+# the branch head at the moment it was built. The tree that was built carried
+# this flow's seed-content change; the change itself is committed on this
+# branch, and the qualification record names the build the three runs used.
+appId: com.singularity.todo
+name: backup-seeded-content-round-trip
+tags:
+  - backup
+---
+- runFlow: ../../helpers/launch-clean.yaml
+
+# ── Seed the profile ──────────────────────────────────────────────────────
+# The content keys hang on the seeded task: its tag, its checklist step, the
+# file attached to it and the note written against that file.
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupContentTask&tag=BackupContentTag&checklist=BackupContentStep&attachment=backupcontent.txt&annotation=BackupContentNote"
+
+# The seeded task is undated, so it is in the Inbox — not on the Today screen
+# the seed leaves the app on. The helper cannot wait for an Inbox row, so the
+# flow waits for the row itself after it navigates there.
+- runFlow:
+    file: ../../helpers/open-task.yaml
+    env:
+      TASK_ID: task_item_backupcontenttask
+
+# ── The content is there ──────────────────────────────────────────────────
+# The tag is a chip in the task's own Tags section, below the editor's rows.
+- scrollUntilVisible:
+    element:
+      text: "BackupContentTag"
+    direction: DOWN
+    timeout: 8000
+- assertVisible:
+    text: "BackupContentTag"
+
+# The checklist section is closed until its header is tapped: a section that
+# hides its rows is not a section whose rows are there.
+- scrollUntilVisible:
+    element:
+      id: task_checklist_section
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: task_checklist_section
+- extendedWaitUntil:
+    visible:
+      id: checklist_item_backupcontentstep
+    timeout: 8000
+
+# The attachments section is closed as well, and an open section grows past the
+# bottom of the screen: the tile is scrolled into view after the header is
+# tapped.
+- scrollUntilVisible:
+    element:
+      id: attachments_section
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: attachments_section
+- scrollUntilVisible:
+    element:
+      id: attachments_add_file_row
+    direction: DOWN
+    timeout: 8000
+- extendedWaitUntil:
+    visible:
+      text: "backupcontent.txt"
+    timeout: 8000
+
+# ── Back the profile up ───────────────────────────────────────────────────
+- back
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_create_button
+    timeout: 8000
+- runFlow: ../../helpers/backup-create-via-saf.yaml
+
+# ── Wipe the profile ──────────────────────────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "reset=content"
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    notVisible:
+      id: task_item_backupcontenttask
+    timeout: 8000
+
+# ── Restore it ────────────────────────────────────────────────────────────
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_restore_button
+    timeout: 8000
+- runFlow:
+    file: ../../helpers/backup-restore-via-saf.yaml
+    env:
+      FILE_NAME: "singularity_backup_[0-9]+.*"
+
+# ── The content is back ───────────────────────────────────────────────────
+- runFlow:
+    file: ../../helpers/open-task.yaml
+    env:
+      TASK_ID: task_item_backupcontenttask
+- scrollUntilVisible:
+    element:
+      text: "BackupContentTag"
+    direction: DOWN
+    timeout: 8000
+- assertVisible:
+    text: "BackupContentTag"
+
+- scrollUntilVisible:
+    element:
+      id: task_checklist_section
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: task_checklist_section
+- extendedWaitUntil:
+    visible:
+      id: checklist_item_backupcontentstep
+    timeout: 8000
+
+- scrollUntilVisible:
+    element:
+      id: attachments_section
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: attachments_section
+- scrollUntilVisible:
+    element:
+      id: attachments_add_file_row
+    direction: DOWN
+    timeout: 8000
+- extendedWaitUntil:
+    visible:
+      text: "backupcontent.txt"
+    timeout: 8000
+
+# The file itself: the viewer reads the bytes the restore wrote, and the note
+# is the one written against them.
+- tapOn:
+    text: "backupcontent.txt"
+- extendedWaitUntil:
+    visible:
+      text: ".*Seeded attachment content.*"
+    timeout: 8000
+- tapOn:
+    text: "Notes \\(1\\)"
+- extendedWaitUntil:
+    visible:
+      text: "BackupContentNote"
+    timeout: 8000
+
+# ── Leave the device as the flow found it ─────────────────────────────────
+- back
+- back
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "cleanup=BackupContent"

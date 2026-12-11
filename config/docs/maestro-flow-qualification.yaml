@@ -1463,15 +1463,15 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/backup/01-round-trip.yaml:
-    fingerprint: sha256:304deb75e69978fb166a7c390b2409bdbdd87d0432176ac0b6e6e6d91c703773
-    qualified_at: '2026-11-24'
+    fingerprint: sha256:1ebd8a291eac65bd1d10cbb2b1ae83e8543b63c76fccbd7231d2176639cba076
+    qualified_at: '2026-12-10'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5568
-    commit: 52fe5b1d6660
-    apk_commit_sha: 52fe5b1d6660
+      serial: emulator-5554
+    commit: 10cdb4da754a
+    apk_commit_sha: 10cdb4da754a
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -1483,9 +1483,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5568
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: 10cdb4da754a
+      apk_commit_sha: 10cdb4da754a
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -1497,9 +1497,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5568
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: 10cdb4da754a
+      apk_commit_sha: 10cdb4da754a
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -1511,9 +1511,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5568
-      commit: 52fe5b1d6660
-      apk_commit_sha: 52fe5b1d6660
+        serial: emulator-5554
+      commit: 10cdb4da754a
+      apk_commit_sha: 10cdb4da754a
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/nav/deep-link-task.yaml:
@@ -3784,6 +3784,276 @@ qualifications:
       apk_commit_sha: ae77cf8aaaca
       maestro_version: 2.10.0
       return_code: 0
+  Maestro/flows/backup/04-restore-cancel.yaml:
+    fingerprint: sha256:8de2e113d7b394fa95ac477bd8211c93a14f4cf4376860881bf6cb39b0e741f4
+    qualified_at: '2026-12-10'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/04-restore-cancel/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/backup/04-restore-cancel/attempt-1/04-restore-cancel.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/04-restore-cancel/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/backup/04-restore-cancel/attempt-2/04-restore-cancel.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/04-restore-cancel/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/backup/04-restore-cancel/attempt-3/04-restore-cancel.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/backup/05-restore-survives-process-death.yaml:
+    fingerprint: sha256:86678c9dbb75ce512162dd34812b4105469848404a3b372efff6f59d30554100
+    qualified_at: '2026-12-10'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/05-restore-survives-process-death/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/backup/05-restore-survives-process-death/attempt-1/05-restore-survives-process-death.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/05-restore-survives-process-death/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/backup/05-restore-survives-process-death/attempt-2/05-restore-survives-process-death.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/05-restore-survives-process-death/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/backup/05-restore-survives-process-death/attempt-3/05-restore-survives-process-death.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/backup/03-seeded-profile-round-trip.yaml:
+    fingerprint: sha256:361679e6e6e2a1cedc0d9e7ffcfc842102f189ee2b576c0cf2e868a5a402bbb2
+    qualified_at: '2026-12-10'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/03-seeded-profile-round-trip/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/backup/03-seeded-profile-round-trip/attempt-1/03-seeded-profile-round-trip.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/03-seeded-profile-round-trip/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/backup/03-seeded-profile-round-trip/attempt-2/03-seeded-profile-round-trip.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/03-seeded-profile-round-trip/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/backup/03-seeded-profile-round-trip/attempt-3/03-seeded-profile-round-trip.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/backup/07-seeded-content-round-trip.yaml:
+    fingerprint: sha256:cccce5ced4a42c4b40c6af1c482497e50eb76d3bd5d2f2fb5d39d10ede66a48d
+    qualified_at: '2026-12-10'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/07-seeded-content-round-trip/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/backup/07-seeded-content-round-trip/attempt-1/07-seeded-content-round-trip.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/07-seeded-content-round-trip/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/backup/07-seeded-content-round-trip/attempt-2/07-seeded-content-round-trip.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/07-seeded-content-round-trip/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/backup/07-seeded-content-round-trip/attempt-3/07-seeded-content-round-trip.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/backup/06-invalid-archive.yaml:
+    fingerprint: sha256:aa76441e75e58f757480a611e104f7b1d42279b1faaa13d6c5d4300114718893
+    qualified_at: '2026-12-10'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: a1c1bf7a8d87
+    apk_commit_sha: a1c1bf7a8d87
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/06-invalid-archive/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/backup/06-invalid-archive/attempt-1/06-invalid-archive.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/06-invalid-archive/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/backup/06-invalid-archive/attempt-2/06-invalid-archive.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/backup/06-invalid-archive/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/backup/06-invalid-archive/attempt-3/06-invalid-archive.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: a1c1bf7a8d87
+      apk_commit_sha: a1c1bf7a8d87
+      maestro_version: 2.10.0
+      return_code: 0
 exceptions:
   Maestro/flows/agenda/01-smart-lists.yaml:
     fingerprint: sha256:fc296af72e34f264d0d272c9720131283ce61e487c0fa2427f99b23ecc2ccd4b
@@ -3863,15 +4133,6 @@ exceptions:
     evidence: gazon1/sing#2555, gazon1/sing#2556
   Maestro/flows/auth/10-attach-account-validation-error.yaml:
     fingerprint: sha256:3698a1229582a9ccd369aff22043fd05543fa1d29556be3cc79385737aaa45af
-    reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
-      states the five cases, and this flow''s own comments changed): the flow''s behaviour
-      is unchanged — only comments were added to it and to the helper''s contract
-      header — so no selector, timing, navigation, assertion, or seeded data changed.
-      Requalification on device is required before treating this as runtime-qualified;
-      this exception is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#2555, gazon1/sing#2556
-  Maestro/flows/backup/01-round-trip.yaml:
-    fingerprint: sha256:06b64ecf6bcbe4f58776f0038bd845d7d0db8ffb3d10ad9499b3c24229f9057a
     reason: 'Fingerprint changed by #2556 (the seed helper''s contract header now
       states the five cases, and this flow''s own comments changed): the flow''s behaviour
       is unchanged — only comments were added to it and to the helper''s contract

@@ -1,0 +1,70 @@
+# Backup: cancelling the file picker leaves the profile exactly as it was.
+#
+# Covers: seed a task -> Settings -> Backup -> Restore… -> the system picker
+# opens -> cancel it -> the task is still there and the profile is untouched.
+#
+# The picker is the system's and the cancel is the user's. A cancelled pick
+# must not be read as a restore of nothing, and it must not touch the profile
+# on the way out: a restore that half-ran would be the worst outcome, because
+# the person would see a profile they never asked to change.
+#
+# прогнан на устройстве: да (2026-12-09) — Medium_Phone, API 36, сборка 6d8c3217
+appId: com.singularity.todo
+name: backup-restore-cancel
+tags:
+  - backup
+---
+- runFlow: ../../helpers/launch-clean.yaml
+
+# ── A task to lose ────────────────────────────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupCancelTask"
+# The seeded task is undated, so it is in the Inbox — not the screen the seed
+# leaves the app on. The wait is the flow's.
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupcanceltask
+    timeout: 8000
+
+# ── Open the picker and cancel it ─────────────────────────────────────────
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_restore_button
+    timeout: 8000
+- tapOn:
+    id: backup_restore_button
+# The picker is the system's own window, so it is named by the system's own
+# ids: the "Files" title is on the window that opened.
+- extendedWaitUntil:
+    visible:
+      id: "android:id/title"
+    timeout: 8000
+- pressKey: back
+
+# ── The profile is as it was ──────────────────────────────────────────────
+- extendedWaitUntil:
+    visible:
+      id: backup_create_button
+    timeout: 8000
+# The task is still in the Inbox: nothing was restored and nothing was lost.
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupcanceltask
+    timeout: 8000
+
+# ── Leave the device as the flow found it ─────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "cleanup=BackupCancelTask"

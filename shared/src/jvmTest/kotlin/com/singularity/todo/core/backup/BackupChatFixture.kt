@@ -105,7 +105,6 @@ internal fun chatImporter(
         chatMessageDao = chatMessageDao,
         attachmentStorage = AttachmentStorage(fs, File(directory, "attachments").absolutePath),
         codec = JvmBackupCodec(),
-        clock = Clock.System,
         createFileSource = JvmFileSourceFactory(),
         tasksSettings = settings,
         unitOfWork = RoomUnitOfWork(db),

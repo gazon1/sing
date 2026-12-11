@@ -83,6 +83,26 @@ class AttachmentStorage(
     ): String = AttachmentDomain.buildLocalPath("$dir/.restore", taskId, "$token-$id", ext)
 
     /**
+     * The path a copy of an attachment file is kept at while a write is in flight.
+     *
+     * A write that replaces a file the account already has has to be able to put
+     * the original back when the write does not land. The copy needs a path of
+     * its own - a path under the attachment directory that nothing points at, and
+     * that the write takes away when it is done with it.
+     *
+     * The copy belongs to one write, and the path says so: [token] is the name of
+     * the write that took the copy. Two writes of the same attachment keep their
+     * copies apart, because one write taking away the copy another one is about
+     * to put back is how an account loses a file it still has.
+     */
+    fun scratchPathFor(
+        taskId: String,
+        id: String,
+        ext: String,
+        token: String,
+    ): String = AttachmentDomain.buildLocalPath("$dir/.scratch", taskId, "$token-$id", ext)
+
+    /**
      * Copies the file at [from] to [to], in pieces.
      *
      * The copy is streamed rather than read into memory: an attachment is a

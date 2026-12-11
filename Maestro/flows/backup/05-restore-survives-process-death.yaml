@@ -1,0 +1,154 @@
+# Backup: a restore that was committed survives the app's death.
+#
+# Covers: seed a task in a project, with a description -> Create backup -> wipe
+# the profile -> Restore -> relaunch the app from nothing -> the restored task
+# is still there, the description is still on it, and the project still counts
+# the tasks it holds.
+#
+# The relaunch is a real process death: the app is stopped and started again,
+# so the restored rows are read back from the database by a fresh process. A
+# restore that only lived in the memory of the process that performed it would
+# be a restore that looks like it worked and is gone after the next crash.
+#
+# The count and the field are here, and not only in the round trip of flow 03,
+# because this is the flow that says the restored content is still there after
+# a restart: a row that is there before the crash proves the restore reached the
+# database, and a row that is there after it proves the database kept it. The
+# count is what says how many of them there are, and the description is a field
+# value rather than a row: a task that came back with an empty body is a task
+# that came back, and it is not the task the seed wrote.
+#
+# прогнан на устройстве: да (2026-12-10) — Medium_Phone (эмулятор, API 36),
+# сборка 57440476e3; maestro 2.10.0, три прогона подряд.
+#
+# The build that ran is the debug APK whose versionName carries
+# +g57440476e30 — the branch head at the moment it was built. The tree that was
+# built carried this flow's seed-content change; the change itself is committed
+# on this branch, and the qualification record names the build the three runs
+# used.
+appId: com.singularity.todo
+name: backup-restore-survives-process-death
+tags:
+  - backup
+---
+- runFlow: ../../helpers/launch-clean.yaml
+
+# The project comes first: a task that names a project that is not there fails
+# the seed on purpose, and the task would not be written at all.
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "project=BackupDeathProject"
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupDeathTask&inProject=BackupDeathProject&desc=BackupDeathDescription"
+# Two more tasks in the same project, so the count the flow asserts on is a
+# count of more than one row: a count of one would pass a restore that doubled
+# the single row.
+#
+# They are dated, so they are not on the Inbox the flow asserts its row on - a
+# bulk of undated rows would push the row the flow waits for down the list, and
+# the wait would be about the list rather than about the write.
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "task=BackupDeathBulk&inProject=BackupDeathProject&count=2&due=tomorrow"
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupdeathtask
+    timeout: 8000
+
+# ── Back the profile up ───────────────────────────────────────────────────
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_create_button
+    timeout: 8000
+- runFlow: ../../helpers/backup-create-via-saf.yaml
+
+# ── Wipe the profile ──────────────────────────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "reset=content"
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    notVisible:
+      id: task_item_backupdeathtask
+    timeout: 8000
+
+# ── Restore it ────────────────────────────────────────────────────────────
+- runFlow: ../../helpers/open-settings.yaml
+- runFlow:
+    file: ../../helpers/settings-tab.yaml
+    env:
+      SETTINGS_TAB: settings_tab_backup
+- extendedWaitUntil:
+    visible:
+      id: backup_restore_button
+    timeout: 8000
+- runFlow:
+    file: ../../helpers/backup-restore-via-saf.yaml
+    env:
+      FILE_NAME: "singularity_backup_[0-9]+.*"
+
+# ── The process dies and comes back ───────────────────────────────────────
+- runFlow: ../../helpers/relaunch.yaml
+# The relaunch helper waits for the process, not for the screen: the shell is
+# what says the fresh process read its database and drew the agenda.
+- extendedWaitUntil:
+    visible:
+      id: nav_tab_today
+    timeout: 30000
+- tapOn:
+    id: nav_tab_inbox
+- extendedWaitUntil:
+    visible:
+      id: task_item_backupdeathtask
+    timeout: 8000
+
+# The description the seed wrote: a field value, read back by a fresh process.
+- runFlow:
+    file: ../../helpers/open-task.yaml
+    env:
+      TASK_ID: task_item_backupdeathtask
+- assertVisible:
+    text: "BackupDeathDescription"
+- back
+
+# The count: the project holds the seeded task and the two of the bulk - three.
+# The card says "0/3": three tasks, none of them done. A restore that lost one
+# of them says "0/2" and fails here, and one that doubled a row says "0/4".
+# The count is loaded from the database after the card appears, so wait for it
+# instead of asserting at once - a bounded wait still fails on a wrong count.
+- runFlow: ../../helpers/open-app-menu.yaml
+- scrollUntilVisible:
+    element:
+      id: menu_all_projects
+    direction: DOWN
+    timeout: 5000
+- tapOn:
+    id: menu_all_projects
+    point: "50%,15%"
+- extendedWaitUntil:
+    visible:
+      id: project_card_backupdeathproject
+    timeout: 8000
+- extendedWaitUntil:
+    visible:
+      text: "0/3"
+    timeout: 8000
+
+# ── Leave the device as the flow found it ─────────────────────────────────
+- runFlow:
+    file: ../../helpers/seed.yaml
+    env:
+      QUERY: "cleanup=BackupDeath"
