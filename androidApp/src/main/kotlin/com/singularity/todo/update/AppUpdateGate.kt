@@ -131,7 +131,7 @@ class AppUpdateGate(
 
     internal suspend fun checkAndOfferUpdate(play: PlayUpdateHost): Boolean {
         val snapshot = remoteConfigPort.observe().value
-        val state = readPlayState(snapshot)
+        val state = readPlayState()
 
         if (state?.downloadCompleted == true) {
             // The update finished downloading while the app was away. Asking
@@ -273,13 +273,13 @@ class AppUpdateGate(
      * not a reading of the failed Task.
      */
     @Suppress("TooGenericExceptionCaught") // Play answers with a Task, and a Task can fail with anything
-    private suspend fun readPlayState(snapshot: RemoteConfigSnapshot): PlayUpdateState? =
+    private suspend fun readPlayState(): PlayUpdateState? =
         try {
             playClient.updateState()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            reportFailedCheck(e, snapshot)
+            reportFailedCheck(e)
             null
         }
 
@@ -289,12 +289,12 @@ class AppUpdateGate(
      * ## The failure reaches crash-reporting in every build
      *
      * The log level below is chosen by whether Play could have answered, and
-     * in the shipped build the answer is "no": the build carries a sideload
-     * fallback URL, so the level is the debug one — and the failure that
-     * matters would have gone nowhere but a debug line. A failure nobody can
-     * see is a failure nobody fixes, so the report does not depend on the
-     * channel: it is made once per process, and the crash-reporting sink
-     * groups it under one issue key.
+     * in the shipped build the answer is "no": the build was sideloaded, so
+     * the level is the debug one — and the failure that matters would have
+     * gone nowhere but a debug line. A failure nobody can see is a failure
+     * nobody fixes, so the report does not depend on the channel: it is made
+     * once per process, and the crash-reporting sink groups it under one
+     * issue key.
      *
      * Once, not every time: the check is retried on every resume, and the
      * sideload build's check fails on every one of them. A stack trace per
@@ -308,14 +308,11 @@ class AppUpdateGate(
      * a warning on every resume — the question is asked because a download
      * Play made has to be completable whatever the channel says today.
      */
-    private fun reportFailedCheck(
-        error: Throwable,
-        snapshot: RemoteConfigSnapshot,
-    ) {
+    private fun reportFailedCheck(error: Throwable) {
         if (failedCheckReported.compareAndSet(false, true)) {
             crashReporter.report(error, PLAY_CHECK_FAILED_ISSUE_KEY)
         }
-        if (playCouldHaveAnswered(snapshot)) {
+        if (playCouldHaveAnswered()) {
             Log.w(TAG, "The Google Play update check failed — it is retried on the next resume", error)
         } else {
             Log.d(TAG, "Google Play cannot answer for this build — there is no Play state")
@@ -325,23 +322,22 @@ class AppUpdateGate(
     /**
      * Whether Play was the channel that could have answered.
      *
-     * Two things have to hold: the configuration names Play as the channel a
-     * new offer goes to, and this is a build that Play installed.
+     * One thing has to hold: this is a build that Play installed. That is a
+     * fact about the build, and the package manager is what knows it.
      *
-     * The second is a fact about the build, and the package manager is what
-     * knows it. The sideload fallback URL is not that fact: a build can carry
-     * a fallback URL and still have been installed by Play, and a build with
-     * no fallback URL is a Play build by configuration. So the URL is a way
-     * of saying "this build expects to fall back", and the install source is
-     * a way of saying "Play installed it" — and only the second one answers
-     * the question. A build that Play did not install has no Play state, its
+     * Neither the configuration nor the fallback URL is that fact. The
+     * configuration names the channel a *new* offer goes to, and it says
+     * nothing about what can be read from Play; the fallback URL says what
+     * this build does when Play has nothing to offer, and a build can carry
+     * one and still have been installed by Play. So the URL is a way of saying
+     * "this build expects to fall back", and the install source is a way of
+     * saying "Play installed it" — and only the second one answers the
+     * question. A build that Play did not install has no Play state, its
      * check fails on every resume, and that is not a failure to warn about.
+     *
+     * The answer is reachable in the build that ships: the package manager
+     * says who installed it, whatever the configuration says and whatever
+     * fallback URL the build carries.
      */
-    internal fun playCouldHaveAnswered(snapshot: RemoteConfigSnapshot): Boolean {
-        if (snapshot.updateStoreType != UpdateStoreType.GOOGLE_PLAY) return false
-        // A build with no sideload fallback is a Play build by configuration.
-        if (sideloadUpdateUrl == null) return true
-        // Otherwise the build itself is the only thing that can say.
-        return installSource.installedByPlay()
-    }
+    internal fun playCouldHaveAnswered(): Boolean = installSource.installedByPlay()
 }

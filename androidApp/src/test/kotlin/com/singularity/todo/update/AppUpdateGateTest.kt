@@ -395,29 +395,6 @@ class AppUpdateGateTest {
     // ── The channel that could have answered ────────────────────────────────────────
 
     @Test
-    fun `Play could have answered only for a Play build on the Play channel`() =
-        gateTest {
-            val gate =
-                gate(
-                    FakePlayClient(),
-                    FakeCooldown(),
-                    scope = backgroundScope,
-                    sideloadUpdateUrl = null,
-                )
-
-            assertTrue(
-                gate.playCouldHaveAnswered(
-                    snapshot(AppUpdateGate.SHOW_IMMEDIATELY_THRESHOLD, UpdateStoreType.GOOGLE_PLAY),
-                ),
-            )
-            assertFalse(
-                gate.playCouldHaveAnswered(
-                    snapshot(AppUpdateGate.SHOW_IMMEDIATELY_THRESHOLD, UpdateStoreType.RUSTORE),
-                ),
-            )
-        }
-
-    @Test
     fun `a build Play did not install has no Play state to fail`() =
         gateTest {
             // The sideload build: the configuration may well name Play, but
@@ -425,11 +402,7 @@ class AppUpdateGateTest {
             // fails on every resume, and that is not a failure to warn about.
             val gate = gate(FakePlayClient(), FakeCooldown(), scope = backgroundScope)
 
-            assertFalse(
-                gate.playCouldHaveAnswered(
-                    snapshot(AppUpdateGate.SHOW_IMMEDIATELY_THRESHOLD, UpdateStoreType.GOOGLE_PLAY),
-                ),
-            )
+            assertFalse(gate.playCouldHaveAnswered())
         }
 
     @Test
@@ -447,11 +420,47 @@ class AppUpdateGateTest {
                     installSource = FakeInstallSource(byPlay = true),
                 )
 
-            assertTrue(
-                gate.playCouldHaveAnswered(
-                    snapshot(AppUpdateGate.SHOW_IMMEDIATELY_THRESHOLD, UpdateStoreType.GOOGLE_PLAY),
-                ),
-            )
+            assertTrue(gate.playCouldHaveAnswered())
+        }
+
+    @Test
+    fun `the build that ships answers the question`() =
+        gateTest {
+            // The configuration that ships: the sideload fallback URL is
+            // there, and the package manager says who installed the build.
+            // The fallback URL is not the answer — the install source is —
+            // so the branch that warns about a failed Play check is
+            // reachable in this configuration too.
+            val gate =
+                gate(
+                    FakePlayClient(),
+                    FakeCooldown(),
+                    scope = backgroundScope,
+                    storeType = UpdateStoreType.GOOGLE_PLAY,
+                    sideloadUpdateUrl = RELEASES_URL,
+                    installSource = FakeInstallSource(byPlay = true),
+                )
+
+            assertTrue(gate.playCouldHaveAnswered())
+        }
+
+    @Test
+    fun `the configured channel does not say who installed the build`() =
+        gateTest {
+            // The configuration names the channel a new offer goes to. It
+            // says nothing about what can be read from Play: a build that
+            // Play installed can be configured to offer through another
+            // store, and its failing Play check is still worth a warning.
+            val gate =
+                gate(
+                    FakePlayClient(),
+                    FakeCooldown(),
+                    scope = backgroundScope,
+                    storeType = UpdateStoreType.RUSTORE,
+                    installSource = FakeInstallSource(byPlay = true),
+                )
+
+            assertTrue(gate.playCouldHaveAnswered())
         }
 
     // ── The stores other than Play ────────────────────────────────────────────
