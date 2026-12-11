@@ -935,6 +935,7 @@ class MaestroFlowTagsTest {
                 "pasteText",
                 "pressKey",
                 "repeat",
+                "retry",
                 "runFlow",
                 "runScript",
                 "scroll",

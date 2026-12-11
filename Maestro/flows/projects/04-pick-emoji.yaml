@@ -16,8 +16,8 @@ tags:
   - projects
 ---
 - runFlow: ../../helpers/launch-clean.yaml
-# The project list is reached from the menu's Projects section. The helper centers
-# the row before tapping it: the menu's last row can be "visible" while sitting on
+# The project list is reached from the menu's Projects section. The helper taps the
+# row in its upper part: the menu's last row can be "visible" while sitting on
 # the gesture-navigation strip, and a tap there is a home gesture. Measured on
 # Medium_Phone (API 36): the row's text was on screen and the tap did nothing.
 - runFlow:

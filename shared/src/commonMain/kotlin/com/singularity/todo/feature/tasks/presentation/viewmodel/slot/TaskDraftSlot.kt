@@ -222,9 +222,36 @@ class TaskDraftSlot(
      * The debounce does not try a refused value again: the user was told the write
      * failed, and a second attempt would only tell them twice. Only an explicit flush
      * tries again.
+     *
+     * A title that is only the stored title with its end cut off is not written — see
+     * [isTrimmedTitle]. The person who erases the title to type a new one passes
+     * through every shortened title on the way, and none of them is a name they chose.
      */
     private fun writeCurrentDraft() {
-        writeOf(currentDraftValues(), editGeneration, mayRetry = false)
+        val values = currentDraftValues()
+        if (isTrimmedTitle(values.title)) return
+        writeOf(values, editGeneration, mayRetry = false)
+    }
+
+    /**
+     * Whether [candidate] is the stored title with characters cut off its end.
+     *
+     * The person who empties the title to type a new one deletes it character by
+     * character, and every step of the way is a shorter title than the one they
+     * started with. A write of one of those steps stores a name nobody chose: the task
+     * would be called "R" because the person deleted "enameMe" on the way to
+     * something else — and the blank title that ends the run is refused, so the task
+     * keeps the mangled name instead of the one it had.
+     *
+     * The stored title is the yardstick, not the length: a title the person wrote from
+     * scratch that happens to be shorter is a new name and is written like any other.
+     * Only the *end* being cut off tells a trimming from a name.
+     */
+    private fun isTrimmedTitle(candidate: String): Boolean {
+        val stored = taskFlow.value?.title ?: return false
+        return candidate.isNotEmpty() &&
+            candidate.length < stored.length &&
+            stored.startsWith(candidate)
     }
 
     /**

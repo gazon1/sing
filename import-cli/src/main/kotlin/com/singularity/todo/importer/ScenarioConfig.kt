@@ -93,7 +93,7 @@ object ScenarioConfigLoader {
         val profile = resolveProfile(config)
         val base = baseParams(config, profile)
         val params = applyOverrides(base, config.overrides)
-        return params.copy(profile = profile?.cliName ?: null)
+        return params.copy(profile = profile?.cliName)
     }
 
     private fun readText(

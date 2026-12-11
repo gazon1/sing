@@ -175,6 +175,13 @@ class GenerateCommand : CliktCommand(name = "generate") {
     ).double()
     val notes by option("--notes", help = "Number of notes").int()
     val checklistItems by option("--checklist-items", help = "Number of checklist items").int()
+    val agendaViews by option("--agenda-views", help = "Number of agenda views").int()
+    val taskReminders by option("--task-reminders", help = "Number of task reminders").int()
+    val projectReminders by option("--project-reminders", help = "Number of project reminders").int()
+    val tagGroups by option("--tag-groups", help = "Number of tag groups").int()
+    val projectTagGroups by option("--project-tag-groups", help = "Number of project-tag-group links").int()
+    val savedSearches by option("--saved-searches", help = "Number of saved searches").int()
+    val timeEntries by option("--time-entries", help = "Number of time entries").int()
     val dueDateShare by option(
         "--due-date-share",
         help = "Share of tasks with a due date (0.0..1.0)",
@@ -272,6 +279,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
      * the whole set of nullable options in one branch — the profile is resolved once,
      * and every other parameter is one "flag or default" pair.
      */
+    @Suppress("CyclomaticComplexMethod")
     private fun overlayExplicitParams(base: GenerateParams): GenerateParams =
         base.copy(
             seed = seed ?: base.seed,
@@ -283,6 +291,13 @@ class GenerateCommand : CliktCommand(name = "generate") {
             dependencyDensity = dependencyDensity ?: base.dependencyDensity,
             notes = notes ?: base.notes,
             checklistItems = checklistItems ?: base.checklistItems,
+            agendaViews = agendaViews ?: base.agendaViews,
+            taskReminders = taskReminders ?: base.taskReminders,
+            projectReminders = projectReminders ?: base.projectReminders,
+            tagGroups = tagGroups ?: base.tagGroups,
+            projectTagGroups = projectTagGroups ?: base.projectTagGroups,
+            savedSearches = savedSearches ?: base.savedSearches,
+            timeEntries = timeEntries ?: base.timeEntries,
             dueDateShare = dueDateShare ?: base.dueDateShare,
             dueDateWindowStartDays = dueDateWindowStartDays ?: base.dueDateWindowStartDays,
             dueDateWindowEndDays = dueDateWindowEndDays ?: base.dueDateWindowEndDays,
@@ -312,6 +327,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
      * config owns seed and every parameter, so a per-field flag next to it is
      * a contradiction, not a silent override.
      */
+    @Suppress("CyclomaticComplexMethod")
     private fun rejectParamsFlagsWhenConfig() {
         val set = mutableListOf<String>()
         if (seed != null) set += "--seed"
@@ -324,6 +340,13 @@ class GenerateCommand : CliktCommand(name = "generate") {
         if (dependencyDensity != null) set += "--dependency-density"
         if (notes != null) set += "--notes"
         if (checklistItems != null) set += "--checklist-items"
+        if (agendaViews != null) set += "--agenda-views"
+        if (taskReminders != null) set += "--task-reminders"
+        if (projectReminders != null) set += "--project-reminders"
+        if (tagGroups != null) set += "--tag-groups"
+        if (projectTagGroups != null) set += "--project-tag-groups"
+        if (savedSearches != null) set += "--saved-searches"
+        if (timeEntries != null) set += "--time-entries"
         if (dueDateShare != null) set += "--due-date-share"
         if (dueDateWindowStartDays != null) set += "--due-date-window-start-days"
         if (dueDateWindowEndDays != null) set += "--due-date-window-end-days"
@@ -382,6 +405,13 @@ class GenerateCommand : CliktCommand(name = "generate") {
                         checklistItems = payload.checklistItems.size,
                         taskDependencies = payload.taskDependencies.size,
                         taskTags = payload.taskTags.size,
+                        agendaViews = payload.agendaViews.size,
+                        taskReminders = payload.taskReminders.size,
+                        projectReminders = payload.projectReminders.size,
+                        tagGroups = payload.tagGroups.size,
+                        projectTagGroups = payload.projectTagGroups.size,
+                        savedSearches = payload.savedSearches.size,
+                        timeEntries = payload.timeEntries.size,
                     ),
                 schemaVersion = manifest.schemaVersion,
                 payloadChecksum = manifest.payloadChecksum,
@@ -445,7 +475,11 @@ class GenerateCommand : CliktCommand(name = "generate") {
         println(
             "Counts: tasks=${payload.tasks.size} projects=${payload.projects.size} tags=${payload.tags.size} " +
                 "notes=${payload.notes.size} checklistItems=${payload.checklistItems.size} " +
-                "taskDependencies=${payload.taskDependencies.size} taskTags=${payload.taskTags.size}",
+                "taskDependencies=${payload.taskDependencies.size} taskTags=${payload.taskTags.size} " +
+                "agendaViews=${payload.agendaViews.size} taskReminders=${payload.taskReminders.size} " +
+                "projectReminders=${payload.projectReminders.size} tagGroups=${payload.tagGroups.size} " +
+                "projectTagGroups=${payload.projectTagGroups.size} savedSearches=${payload.savedSearches.size} " +
+                "timeEntries=${payload.timeEntries.size}",
         )
         println(
             "Manifest: schemaVersion=${manifest.schemaVersion} formatVersion=${manifest.formatVersion} payloadChecksum=${manifest.payloadChecksum}",

@@ -45,6 +45,14 @@
 #     profile that is active when it runs, so `profile=X&reset=content` wipes X
 #     and nothing else. It is not concurrency-safe: it wipes whatever else is in
 #     that profile.
+#   reset=backupKey           — forget the device key the archives are sealed under,
+#     and with it the wrapped block the password wraps. The key is asked for once
+#     per device, so this is what puts a device back into the state before the
+#     first time: without it the authorisation button is gone for good and the
+#     password dialog can never open again. The key lives in the platform
+#     keystore, not in the database, so `reset=content` does not reach it. The
+#     archives the device already wrote cannot be opened afterwards — the key was
+#     their only copy.
 #   cleanup=<prefix>[,<prefix>…] — delete rows whose title starts with a prefix
 #
 # This helper does NOT run launch-clean — the caller decides.

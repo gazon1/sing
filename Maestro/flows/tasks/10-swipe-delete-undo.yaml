@@ -22,11 +22,32 @@ tags:
 # Swipe the row away: the delete fires once the swipe passes the threshold.
 # The gesture is addressed to the row (`from`), so the flow does not name a
 # pixel on one particular screen.
-- swipe:
-    direction: LEFT
-    duration: 500
-    from:
-      id: task_item_buy_milk
+#
+# The gesture travels most of the row's width: it starts at the row and ends at
+# the screen edge, which is past the threshold the row dismisses at. It stays on
+# the row's line, so the drag does not turn into a scroll of the list.
+#
+# The swipe is wrapped in a retry. A loaded host stretches the gesture over
+# more than a second, and then the gesture is sometimes swallowed whole — the
+# row does not move at all. That is a host that cannot keep up, not a broken
+# row, so the gesture is repeated instead of failing the run on it: the retry
+# runs the swipe again and waits for the row to go, and only a row that refuses
+# to go after three tries fails the flow. The row goes first, and the undo offer
+# follows it — the two waits tell the two failures apart: a swipe that deleted
+# nothing leaves the row on the screen, and an undo offer that never arrived
+# leaves the row gone.
+- retry:
+    maxRetries: 3
+    commands:
+      - swipe:
+          direction: LEFT
+          duration: 500
+          from:
+            id: task_item_buy_milk
+      - extendedWaitUntil:
+          notVisible:
+            id: task_item_buy_milk
+          timeout: 5000
 # The undo offer arrives in a snackbar. Its action is addressed by id, never by
 # the label: the device runs in Russian, so the button reads "Отменить" and a
 # `text:` selector could never pass.

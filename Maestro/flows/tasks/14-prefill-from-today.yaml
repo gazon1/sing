@@ -35,18 +35,34 @@ tags:
       id: task_editor_title_input
     timeout: 5000
 
-# Due date row should show a pre-filled date (today's date as YYYY-MM-DD).
-# The exact label is the ISO date string from today.
-- assertVisible:
-    id: task_editor_due_row
-
 # ── Fill title ─────────────────────────────────────────────────────────
+#
+# The title goes in first, because the keyboard has to go down before the due
+# row can be looked at — and the dismissal saves the draft, so it may not
+# happen while the draft is empty (the hideKeyboard gate says so).
 - tapOn:
     id: task_editor_title_input
 - inputText: "${RUN_ID} Task from Today tab"
+- hideKeyboard
+
+# Due date row should show a pre-filled date (today's date as YYYY-MM-DD).
+# The exact label is the ISO date string from today.
+#
+# The row is below the fold while the keyboard is up: the FAB path puts the
+# caret in the title, and the soft keyboard covers the lower half of the
+# editor, so the due row is off-screen even though the editor has it. The
+# keyboard goes down first, and the row is scrolled to before it is asserted —
+# the same order the full-task flow uses (type the title, hide the keyboard,
+# scroll to the row).
+- scrollUntilVisible:
+    element:
+      id: task_editor_due_row
+    direction: DOWN
+    timeout: 8000
+- assertVisible:
+    id: task_editor_due_row
 
 # ── Save ──────────────────────────────────────────────────────────────
-- hideKeyboard
 - tapOn:
     id: task_editor_save
 
