@@ -106,6 +106,9 @@ internal fun AgendaStartRoute.stableContentKey(): String =
         is AgendaStartRoute.Blocked -> "agenda-blocked"
         is AgendaStartRoute.Stagnant -> "agenda-stagnant"
         is AgendaStartRoute.Overdue -> "agenda-overdue"
+        is AgendaStartRoute.InProgress -> "agenda-in-progress"
+        is AgendaStartRoute.FollowUps -> "agenda-follow-ups"
+        is AgendaStartRoute.SmartLists -> "agenda-smart-lists"
     }
 
 internal fun TasksRoute.stableContentKey(): String =

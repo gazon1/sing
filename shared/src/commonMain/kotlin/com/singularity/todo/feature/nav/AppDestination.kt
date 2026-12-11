@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.nav
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.ListAlt
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderShared
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LocalOffer
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoveToInbox
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
@@ -413,6 +416,12 @@ sealed interface AppDestination : AppNavKey {
                 AgendaStartRoute.Stagnant -> "Stagnant"
 
                 AgendaStartRoute.Overdue -> "Overdue"
+
+                AgendaStartRoute.InProgress -> "In progress"
+
+                AgendaStartRoute.FollowUps -> "Follow-ups"
+
+                AgendaStartRoute.SmartLists -> "Smart lists"
             }
     }
 }
@@ -559,6 +568,17 @@ private fun agendaStartIcon(start: AgendaStartRoute): ImageVector =
         AgendaStartRoute.Stagnant -> Icons.Filled.HourglassEmpty
 
         AgendaStartRoute.Overdue -> Icons.Filled.WarningAmber
+
+        // The two lists the user curated themselves: the work in flight and the
+        // work that follows another task.
+        AgendaStartRoute.InProgress -> Icons.Filled.PlayArrow
+
+        AgendaStartRoute.FollowUps -> Icons.AutoMirrored.Filled.ArrowForward
+
+        // The screen that lists the built-in views: a grid of them, where the
+        // saved-views screen beside it is a list of the views the user made. The
+        // sparkle is the AI chat's glyph and stays there.
+        AgendaStartRoute.SmartLists -> Icons.Filled.GridView
     }
 
 /** Title for the special "Menu" bottom-bar item that opens the bottom sheet. */

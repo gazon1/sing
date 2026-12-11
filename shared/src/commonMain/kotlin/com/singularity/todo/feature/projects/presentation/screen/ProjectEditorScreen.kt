@@ -43,11 +43,11 @@ import com.singularity.todo.core.text.StaticText
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ColorSwatch
 import com.singularity.todo.core.ui.components.DiscardChangesDialog
+import com.singularity.todo.core.ui.components.ErrorResultDialog
 import com.singularity.todo.core.ui.components.ImeAwareBackHandler
 import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
-import com.singularity.todo.core.ui.components.ResultDialog
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.BottomSheetHost
@@ -202,8 +202,8 @@ fun ProjectEditorContent(
     }
 
     if (state.errorMessage != null && !state.saving) {
-        EditorErrorDialog(
-            message = state.errorMessage ?: "",
+        ErrorResultDialog(
+            text = state.errorMessage ?: "",
             onDismiss = { viewModel.onIntent(ProjectEditorIntent.ErrorShown) },
         )
     }
@@ -332,18 +332,6 @@ private fun EditorTopBar(
         // pops the nested projects graph — and it keeps the unsaved-changes
         // guard, which the shell's arrow does not know about.
         overrideShell = true,
-    )
-}
-
-@Composable
-private fun EditorErrorDialog(
-    message: String,
-    onDismiss: () -> Unit,
-) {
-    ResultDialog(
-        title = "Error",
-        text = message,
-        onDismiss = onDismiss,
     )
 }
 
