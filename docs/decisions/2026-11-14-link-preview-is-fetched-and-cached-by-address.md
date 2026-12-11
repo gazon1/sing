@@ -5,6 +5,14 @@ status: accepted
 tags: [tasks, link-preview, security, cache, ssrf]
 ---
 
+> **Superseded in part (2026-12-11):** the "Known limit: DNS rebinding" section
+> below said Ktor's engines do not expose a pinned-address transport. In Ktor
+> 3.6.1 they do: `CIOEngineConfig.dnsResolver` (JVM) and `OkHttpConfig.dns`
+> (Android) let the socket connect to a vetted address while Host, SNI and
+> certificate verification keep the original hostname. The gap is now a choice,
+> not a limit. Everything else in this record still holds.
+> See [2026-12-11-link-preview-dns-pinning-has-a-supported-seam.md](2026-12-11-link-preview-dns-pinning-has-a-supported-seam.md).
+
 # Context
 
 A task title is plain text, and people paste links into it. #2953 asks for the
