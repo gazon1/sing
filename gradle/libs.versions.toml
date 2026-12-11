@@ -178,6 +178,7 @@ kotlinxIo = "0.9.3"
 
 # The importer CLI's argument parser. A JVM library, used only by :import-cli.
 clikt = "5.1.0"
+datafaker = "3.0.0"
 
 [libraries]
 # Kotlin / Build
@@ -395,6 +396,7 @@ ktor-io-jvm = { module = "io.ktor:ktor-io-jvm", version.ref = "ktor" }
 
 # The importer CLI's argument parser. A JVM library, used only by :import-cli.
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+datafaker = { module = "net.datafaker:datafaker", version.ref = "datafaker" }
 
 # Lint / Quality tools
 detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
