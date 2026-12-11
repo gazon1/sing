@@ -476,6 +476,7 @@ object SyntheticBackupGenerator {
                     projects = projects,
                     random = random,
                     forceProjectId = parent.projectId,
+                    forceProjectSpecified = true,
                 )
             tasks.add(child)
             val childDepth = parentDepth + 1
@@ -498,6 +499,7 @@ object SyntheticBackupGenerator {
         projects: List<ProjectDto>,
         random: Random,
         forceProjectId: String? = null,
+        forceProjectSpecified: Boolean = false,
     ): TaskDto {
         val id = deterministicId("task", index, params.seed)
         val createdAt = BASE_EPOCH_MS + index * 60_000L
@@ -522,8 +524,12 @@ object SyntheticBackupGenerator {
             }
         val priority = pickPriority(params.priorityWeights, random)
         val projectId =
-            forceProjectId ?: projects.takeIf { it.isNotEmpty() }?.let {
-                if (random.nextDouble() < 0.8) it[random.nextInt(it.size)].id else null
+            if (forceProjectSpecified) {
+                forceProjectId
+            } else {
+                projects.takeIf { it.isNotEmpty() }?.let {
+                    if (random.nextDouble() < 0.8) it[random.nextInt(it.size)].id else null
+                }
             }
         return TaskDto(
             id = id,
