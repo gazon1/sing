@@ -151,6 +151,11 @@ sourceSets {
             implementation(libs.kotlin.test.junit5)
             implementation(libs.junit.jupiter)
             implementation(libs.junit.jupiter.params)
+            // The JUnit Platform launcher: the retry policy test runs a case in a
+            // real JUnit Platform run of its own, because the final JUnit status
+            // of a failing test is something a test that catches the failure
+            // itself cannot see (#3433).
+            implementation(libs.junit.platform.launcher)
             testImplementation(libs.kotlinx.coroutines.debug)
             // The toolbox-wiring test resolves the real Koin tool list, whose type
             // is Koog's. Without it the test cannot name what it is checking.
