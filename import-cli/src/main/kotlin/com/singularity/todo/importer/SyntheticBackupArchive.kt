@@ -100,10 +100,29 @@ object SyntheticBackupArchive {
     ): SyntheticArchive {
         val archive = prepare(params)
 
-        val directory = File(destinationDir)
-        directory.mkdirs()
-        File(directory, BackupFormat.ENTRY_MANIFEST).writeBytes(archive.manifestBytes)
-        File(directory, BackupFormat.ENTRY_PAYLOAD).writeBytes(archive.payloadBytes)
+        val target = java.io.File(destinationDir)
+        if (target.exists()) {
+            throw IllegalArgumentException("destination directory already exists: $destinationDir")
+        }
+        val parent = target.parentFile ?: java.io.File(".")
+        parent.mkdirs()
+        val temp =
+            java.nio.file.Files
+                .createTempDirectory(parent.toPath(), "synthetic-dir-")
+        try {
+            java.nio.file.Files
+                .write(temp.resolve(BackupFormat.ENTRY_MANIFEST), archive.manifestBytes)
+            java.nio.file.Files
+                .write(temp.resolve(BackupFormat.ENTRY_PAYLOAD), archive.payloadBytes)
+            java.nio.file.Files.move(
+                temp,
+                target.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (e: Throwable) {
+            temp.toFile().deleteRecursively()
+            throw e
+        }
         return archive
     }
 }

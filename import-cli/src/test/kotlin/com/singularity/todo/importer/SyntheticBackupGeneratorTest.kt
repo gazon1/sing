@@ -593,7 +593,8 @@ class SyntheticBackupGeneratorTest {
                     savedSearches = 1,
                     timeEntries = 2,
                 )
-            val tmpDir = Files.createTempDirectory("synthetic-dir")
+            val parent = Files.createTempDirectory("synthetic-parent")
+            val tmpDir = parent.resolve("synthetic-dir")
             try {
                 val dirArchive = SyntheticBackupArchive.writeDirectory(params, tmpDir.toString())
                 assertTrue(Files.exists(tmpDir.resolve("manifest.json")))
@@ -628,7 +629,7 @@ class SyntheticBackupGeneratorTest {
                     )
                 }
             } finally {
-                tmpDir.toFile().deleteRecursively()
+                parent.toFile().deleteRecursively()
             }
         }
 
