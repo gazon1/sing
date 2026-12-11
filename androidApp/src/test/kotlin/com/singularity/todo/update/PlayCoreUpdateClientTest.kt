@@ -2,7 +2,6 @@
 
 package com.singularity.todo.update
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -13,6 +12,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -26,8 +27,9 @@ import org.junit.jupiter.api.Test
  * install prompt is offered was the one rule the JVM suite could not reach.
  *
  * The client now talks to a narrow operations port, and this test drives it:
- * the two paths that start the completion, the completion that fails, and
- * the completion that is cancelled.
+ * the two paths that start the completion, the completion that fails, the
+ * completion Play refuses to start, and the wait that is cancelled while the
+ * completion goes on.
  */
 @Tag("fast")
 class PlayCoreUpdateClientTest {
@@ -100,10 +102,13 @@ class PlayCoreUpdateClientTest {
             val operations = FakePlayCoreOperations()
             val client = PlayCoreUpdateClient(operations)
 
-            client.completeDownloadedUpdate()
-            client.completeDownloadedUpdate()
+            val completion = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion()
+            completion.await()
 
             // The install prompt is not put in front of the user twice.
+            client.completeDownloadedUpdate()
             assertEquals(1, operations.completions)
         }
 
@@ -116,8 +121,12 @@ class PlayCoreUpdateClientTest {
             // Play reports the finished download through its listener, and
             // the resume path finds the same download.
             operations.finishDownload()
-            client.completeDownloadedUpdate()
+            val completion = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion()
+            completion.await()
 
+            // One download, one completion, one Play Task.
             assertEquals(1, operations.completions)
         }
 
@@ -125,11 +134,17 @@ class PlayCoreUpdateClientTest {
     fun `a failed completion is retried`() =
         clientTest {
             val operations = FakePlayCoreOperations()
-            operations.failures.add(IllegalStateException("Play refused the completion"))
             val client = PlayCoreUpdateClient(operations)
 
-            client.completeDownloadedUpdate()
-            client.completeDownloadedUpdate()
+            val failed = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion(IllegalStateException("Play refused the completion"))
+            failed.await()
+
+            val retried = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion()
+            retried.await()
 
             // The completion did not happen, so the next attempt may try
             // again — the download is not stranded.
@@ -137,58 +152,55 @@ class PlayCoreUpdateClientTest {
         }
 
     @Test
-    fun `a cancelled completion is retried`() =
+    fun `a completion Play refused to start is retried`() =
         clientTest {
             val operations = FakePlayCoreOperations()
-            operations.failures.add(CancellationException("the resume was cancelled"))
+            operations.startFailure = IllegalStateException("Play refused to start the completion")
             val client = PlayCoreUpdateClient(operations)
 
-            var cancelled: CancellationException? = null
-            try {
-                client.completeDownloadedUpdate()
-            } catch (e: CancellationException) {
-                cancelled = e
-            }
-            assertNotNull(cancelled)
+            val refused = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            refused.await()
 
-            // A cancelled completion is a completion that did not happen: the
-            // claim is given back, and the next resume may try again.
-            client.completeDownloadedUpdate()
+            // Play threw before it answered, so the completion did not
+            // happen and the claim was given back.
+            assertEquals(1, operations.completions)
+
+            operations.startFailure = null
+            val retried = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion()
+            retried.await()
+
             assertEquals(2, operations.completions)
         }
 
     @Test
-    fun `the claim is given back when the completion did not happen`() {
-        val guard = CompletionGuard()
-
-        // The claim is taken by the first attempt, and the second attempt
-        // finds it taken: the install prompt is not put in front of the user
-        // twice.
-        assertTrue(guard.claim())
-        assertFalse(guard.claim())
-
-        // A completion that was cancelled — or that failed — did not happen,
-        // so the claim is given back. Holding it would strand the download
-        // for the life of the process: the user could never install the
-        // update they had already accepted.
-        guard.release()
-        assertTrue(guard.claim())
-        assertTrue(guard.isClaimed)
-    }
-
-    @Test
-    fun `a completion the listener could not start is retried`() =
+    fun `a cancelled wait is not a cancelled completion`() =
         clientTest {
             val operations = FakePlayCoreOperations()
-            operations.asyncFailure = IllegalStateException("Play refused the completion")
             val client = PlayCoreUpdateClient(operations)
 
-            operations.finishDownload()
-            client.completeDownloadedUpdate()
+            val waiting = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            waiting.cancel()
+            runCurrent()
 
-            // The listener's completion did not happen either, so the resume
-            // path may still offer the install prompt.
+            // The wait was abandoned; the Play operation was not. A plain
+            // `Task.await()` does not cancel the Task it waits for, so the
+            // completion is still the one that is in flight.
+            assertEquals(1, operations.completions)
+
+            // The answer still comes to the callback that was registered with
+            // the completion, and a failure is what gives the claim back —
+            // not the cancelled wait.
+            operations.answerCompletion(IllegalStateException("Play refused the completion"))
+
+            val retried = async { client.completeDownloadedUpdate() }
+            runCurrent()
             assertEquals(2, operations.completions)
+            operations.answerCompletion()
+            retried.await()
         }
 
     @Test
@@ -197,17 +209,58 @@ class PlayCoreUpdateClientTest {
             val operations = FakePlayCoreOperations()
             val client = PlayCoreUpdateClient(operations)
 
-            client.completeDownloadedUpdate()
+            val completion = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion()
+            completion.await()
 
             // The download is gone: it was installed. The next download is a
             // different one, and it may be completed on its own terms.
             operations.downloaded = false
             client.updateState()
-            client.completeDownloadedUpdate()
+
+            val next = async { client.completeDownloadedUpdate() }
+            runCurrent()
+            operations.answerCompletion()
+            next.await()
 
             assertEquals(2, operations.completions)
             assertEquals(1, operations.stateRequests)
         }
+
+    @Test
+    fun `the claim is given back when the completion did not happen`() {
+        val slot = CompletionSlot()
+        var answer: ((Throwable?) -> Unit)? = null
+
+        val first = slot.start { onResult -> answer = onResult }
+        assertFalse(first.isCompleted)
+
+        // The completion failed, so the claim is given back and the next
+        // attempt starts a new one. Holding it would strand the download for
+        // the life of the process: the user could never install the update
+        // they had already accepted.
+        answer?.invoke(IllegalStateException("Play refused the completion"))
+        assertTrue(first.isCompleted)
+
+        val second = slot.start { onResult -> answer = onResult }
+        assertFalse(second.isCompleted)
+        assertNotSame(first, second)
+    }
+
+    @Test
+    fun `a completion that happened keeps the claim`() {
+        val slot = CompletionSlot()
+        var answer: ((Throwable?) -> Unit)? = null
+
+        val first = slot.start { onResult -> answer = onResult }
+        answer?.invoke(null)
+        assertTrue(first.isCompleted)
+
+        // The prompt was shown and it worked: it is not shown again.
+        val second = slot.start { onResult -> answer = onResult }
+        assertSame(first, second)
+    }
 
     /**
      * The test's own scheduler.
@@ -227,7 +280,9 @@ class PlayCoreUpdateClientTest {
  * Play Core's three operations, without Play Core.
  *
  * The client counts what it was asked to do, and answers what the test needs
- * it to answer: a failure, a finished download, or a state.
+ * it to answer: a failure, a finished download, or a state. The completion
+ * is answered on the test's own terms, so that the answer can come after the
+ * coroutine that waits for it is gone.
  */
 private class FakePlayCoreOperations(
     var downloaded: Boolean = false,
@@ -244,11 +299,10 @@ private class FakePlayCoreOperations(
     var completions = 0
         private set
 
-    /** The failures the completions throw, one per attempt, in order. */
-    val failures = ArrayDeque<Throwable>()
+    /** The failure the completion throws before Play answers, if any. */
+    var startFailure: Throwable? = null
 
-    /** The failure the listener's completion reports, when it reports one. */
-    var asyncFailure: Throwable? = null
+    private var completionAnswer: ((Throwable?) -> Unit)? = null
 
     private var downloadFinished: (() -> Unit)? = null
 
@@ -263,14 +317,10 @@ private class FakePlayCoreOperations(
         )
     }
 
-    override suspend fun completeDownloadedUpdate() {
+    override fun startCompletion(onResult: (Throwable?) -> Unit) {
         completions++
-        failures.removeFirstOrNull()?.let { throw it }
-    }
-
-    override fun completeDownloadedUpdateAsync(onResult: (Throwable?) -> Unit) {
-        completions++
-        onResult(asyncFailure)
+        startFailure?.let { throw it }
+        completionAnswer = onResult
     }
 
     override fun onDownloadFinished(callback: () -> Unit) {
@@ -280,5 +330,10 @@ private class FakePlayCoreOperations(
     /** What Play does when a download finishes. */
     fun finishDownload() {
         downloadFinished?.invoke()
+    }
+
+    /** Play answers the completion: it failed, or it happened. */
+    fun answerCompletion(failure: Throwable? = null) {
+        completionAnswer?.invoke(failure)
     }
 }

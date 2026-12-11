@@ -5,7 +5,6 @@ import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.google.android.play.core.ktx.requestAppUpdateInfo
-import com.google.android.play.core.ktx.requestCompleteUpdate
 
 /**
  * The Play Core operations the update client needs.
@@ -22,20 +21,23 @@ internal interface PlayCoreOperations {
     suspend fun updateState(): PlayUpdateState
 
     /**
-     * Starts the completion of a downloaded update and suspends until Play
-     * answers. Throws when the completion failed.
-     */
-    suspend fun completeDownloadedUpdate()
-
-    /**
-     * Starts the completion without waiting for it.
+     * Starts the completion of the downloaded update.
      *
-     * The install-state listener is not a coroutine and does not become one:
-     * Play calls it on the main thread, and the completion has to be started
-     * from there. [onResult] is called with the failure, or with null when the
-     * completion succeeded.
+     * One operation, one Play Task, one answer: the completion is started
+     * from two places — the install-state listener and the resume path — and
+     * they are the same offer, so they must not be two different Tasks with
+     * two different answers. The Task is registered once, and [onResult] is
+     * called with the failure, or with null when the completion succeeded.
+     *
+     * The call does not wait for the answer: the install-state listener is not
+     * a coroutine and does not become one — Play calls it on the main thread,
+     * and the completion has to be started from there. A caller that waits
+     * for the answer waits on the callback, not on this call.
+     *
+     * Throws when Play refuses to start the completion at all; the completion
+     * did not happen then, and the caller may try again.
      */
-    fun completeDownloadedUpdateAsync(onResult: (Throwable?) -> Unit)
+    fun startCompletion(onResult: (Throwable?) -> Unit)
 
     /** Registers the callback Play calls when a download finishes. */
     fun onDownloadFinished(callback: () -> Unit)
@@ -58,13 +60,18 @@ internal class PlayCoreOperationsImpl(private val manager: AppUpdateManager) : P
         )
     }
 
-    override suspend fun completeDownloadedUpdate() {
-        manager.requestCompleteUpdate()
-    }
-
-    override fun completeDownloadedUpdateAsync(onResult: (Throwable?) -> Unit) {
+    override fun startCompletion(onResult: (Throwable?) -> Unit) {
         manager.completeUpdate().addOnCompleteListener { task ->
-            onResult(if (task.isSuccessful) null else task.exception)
+            // A Task that did not succeed may carry no exception of its own
+            // — a cancelled one does not — and a completion without a
+            // failure would read as a completion that happened.
+            val failure =
+                if (task.isSuccessful) {
+                    null
+                } else {
+                    task.exception ?: IllegalStateException("Play did not complete the downloaded update")
+                }
+            onResult(failure)
         }
     }
 

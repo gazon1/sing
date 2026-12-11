@@ -1,8 +1,7 @@
 package com.singularity.todo.update
 
 import android.util.Log
-import kotlinx.coroutines.CancellationException
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
 
 private const val TAG = "PlayCoreUpdateClient"
 
@@ -16,7 +15,7 @@ private const val TAG = "PlayCoreUpdateClient"
  */
 class PlayCoreUpdateClient internal constructor(private val operations: PlayCoreOperations) : PlayUpdateClient {
     /**
-     * Whether the completion of the current download was already started.
+     * The completion of the current download.
      *
      * The install prompt is started from two places: the install-state
      * listener, which Play calls with the current state as soon as it is
@@ -25,15 +24,13 @@ class PlayCoreUpdateClient internal constructor(private val operations: PlayCore
      * must not be put in front of the user twice — and not again on every
      * foreground, either.
      *
-     * It is cleared when the download is gone, which means the update was
-     * installed: the next download is a different one and may be completed on
-     * its own terms. It is also cleared when a completion did not happen —
-     * one that failed, and one that was cancelled. A completion that was
-     * cancelled is a completion that did not happen, and holding the claim
-     * after it would strand the download for the life of the process: the
-     * user could never install the update they had already accepted.
+     * The slot holds the completion that is in flight, and it is given back
+     * when a completion did not happen: one that failed, and one that Play
+     * refused to start. Holding it after that would strand the download for
+     * the life of the process: the user could never install the update they
+     * had already accepted.
      */
-    private val completion = CompletionGuard()
+    private val completion = CompletionSlot()
 
     init {
         // A flexible update downloads in the background, and the download can
@@ -55,29 +52,27 @@ class PlayCoreUpdateClient internal constructor(private val operations: PlayCore
 
     override suspend fun updateState(): PlayUpdateState {
         val state = operations.updateState()
+        // The download is gone: it was installed. The next download is a
+        // different one, and it may be completed on its own terms.
         if (!state.downloadCompleted) completion.release()
         return state
     }
 
-    @Suppress("TooGenericExceptionCaught") // Play answers with a Task, and a Task can fail with anything
+    /**
+     * Completes the downloaded update, and waits for Play's answer.
+     *
+     * The wait is on the completion's own answer, not on the Play Task: a
+     * coroutine that is cancelled while it waits gives up the wait, and the
+     * Play operation goes on — the callback that was registered with it still
+     * holds the control over its outcome, and the completion is not offered a
+     * second time because the wait was abandoned.
+     */
     override suspend fun completeDownloadedUpdate() {
-        if (!completion.claim()) return
-        var completed = false
-        try {
-            operations.completeDownloadedUpdate()
-            completed = true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Play could not complete the downloaded update", e)
-        } finally {
-            // The claim is given back when the completion did not happen: a
-            // failure, and a cancellation. A cancelled completion is a
-            // completion that did not happen, and holding the claim after it
-            // would strand the download for the life of the process — the
-            // user could never install the update they had accepted.
-            if (!completed) completion.release()
-        }
+        // The answer is the failure, or null when the completion succeeded.
+        // It was reported where it was seen — the callback Play answered on —
+        // and the caller only needs to know that the completion did not
+        // happen.
+        completion.start(::startCompletion).await()
     }
 
     /**
@@ -86,48 +81,98 @@ class PlayCoreUpdateClient internal constructor(private val operations: PlayCore
      * The non-suspend counterpart of [completeDownloadedUpdate], for the
      * listener: it is not a coroutine, and it must not become one.
      */
-    @Suppress("TooGenericExceptionCaught") // Play answers with a Task, and a Task can fail with anything
     private fun completeUpdate() {
-        if (!completion.claim()) return
+        completion.start(::startCompletion)
+    }
+
+    /**
+     * Starts the one completion, and reports how it ended.
+     *
+     * Play answers with a Task, and the answer comes to the callback that was
+     * registered with it — not to whoever is waiting for it now. That is what
+     * keeps the outcome of the completion with the operation itself: a
+     * coroutine that stopped waiting does not take the answer with it.
+     */
+    @Suppress("TooGenericExceptionCaught") // Play answers with a Task, and a Task can fail with anything
+    private fun startCompletion(onResult: (Throwable?) -> Unit) {
         try {
-            operations.completeDownloadedUpdateAsync { failure ->
+            operations.startCompletion { failure ->
                 if (failure != null) {
-                    // The completion did not happen, so the next resume may
-                    // try again.
-                    completion.release()
                     Log.w(TAG, "Play could not complete the downloaded update", failure)
                 }
+                onResult(failure)
             }
         } catch (e: Exception) {
             // Play threw before it answered. The completion did not happen,
             // so the next resume may try again.
-            completion.release()
             Log.w(TAG, "Play could not complete the downloaded update", e)
+            onResult(e)
         }
     }
 }
 
 /**
- * The claim that the completion of a downloaded update is started once.
+ * The completion of a downloaded update: one at a time, and the claim is
+ * given back when it did not happen.
  *
  * The two paths that start the completion — the install-state listener and
  * the resume path — are the same offer, and the prompt must not be put in
  * front of the user twice. The claim is taken before the completion starts
- * and given back when it did not happen, so a failed or cancelled completion
- * can be retried.
+ * and given back when it did not happen, so a failed completion can be
+ * retried.
+ *
+ * The claim is *not* given back when the coroutine that waits for the answer
+ * is cancelled: a cancelled wait is not a cancelled completion. Play's Task
+ * goes on, the registered callback still holds the answer, and the claim is
+ * given back by that answer — if the completion failed.
  */
-internal class CompletionGuard {
-    private val started = AtomicBoolean(false)
+internal class CompletionSlot {
+    private val lock = Any()
 
-    /** Takes the claim. False when it was already taken. */
-    fun claim(): Boolean = started.compareAndSet(false, true)
+    /** The completion that is in flight, and the answer it will have. */
+    private var outcome: CompletableDeferred<Throwable?>? = null
 
-    /** Gives the claim back, so that the next attempt may start the completion. */
-    fun release() {
-        started.set(false)
+    /**
+     * Starts the completion, or joins the one that is already in flight.
+     *
+     * [begin] is called with the callback that receives the answer. The
+     * answer may come before [begin] returns, and a start that failed comes
+     * through the same callback: a completion that did not happen gives the
+     * claim back, and the answer is what says so.
+     */
+    fun start(begin: (onResult: (Throwable?) -> Unit) -> Unit): CompletableDeferred<Throwable?> =
+        synchronized(lock) {
+            outcome?.let { return@synchronized it }
+            val deferred = CompletableDeferred<Throwable?>()
+            outcome = deferred
+            begin { failure -> finish(deferred, failure) }
+            deferred
+        }
+
+    /**
+     * The answer of the completion.
+     *
+     * A failure gives the claim back: the completion did not happen, and the
+     * next attempt may try again. A success keeps it: the install prompt is
+     * not put in front of the user twice.
+     */
+    private fun finish(
+        deferred: CompletableDeferred<Throwable?>,
+        failure: Throwable?,
+    ) {
+        if (failure != null) {
+            synchronized(lock) {
+                if (outcome === deferred) outcome = null
+            }
+        }
+        deferred.complete(failure)
     }
 
-    /** Whether the claim is taken. */
-    val isClaimed: Boolean
-        get() = started.get()
+    /**
+     * Gives the claim back: the download is gone, so the next download is a
+     * different one and may be completed on its own terms.
+     */
+    fun release() {
+        synchronized(lock) { outcome = null }
+    }
 }
