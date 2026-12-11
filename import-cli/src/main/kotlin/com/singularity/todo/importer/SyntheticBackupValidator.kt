@@ -82,6 +82,24 @@ object SyntheticBackupValidator {
         }
         ensureNoDependencyCycles(payload)
 
+        validateReferences(payload, taskIds, projectIds, agendaViewIds, tagGroupIds)
+    }
+
+    /**
+     * Checks that every reference in the payload points at something that is
+     * in the payload.
+     *
+     * The references are checked against the id sets [validate] has already
+     * built: a reference to a missing task, project, view or tag group is a
+     * dataset the decoder would refuse.
+     */
+    private fun validateReferences(
+        payload: BackupPayload,
+        taskIds: Set<String>,
+        projectIds: Set<String>,
+        agendaViewIds: Set<String>,
+        tagGroupIds: Set<String>,
+    ) {
         payload.notes.forEach { note ->
             note.taskId?.let { require(it in taskIds) { "note ${note.id} references missing task $it" } }
             note.projectId?.let { require(it in projectIds) { "note ${note.id} references missing project $it" } }

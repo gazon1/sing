@@ -27,21 +27,27 @@ tags:
 # the screen edge, which is past the threshold the row dismisses at. It stays on
 # the row's line, so the drag does not turn into a scroll of the list.
 #
-# The swipe is wrapped in a retry. A loaded host stretches the gesture over
-# more than a second, and then the gesture is sometimes swallowed whole — the
-# row does not move at all. That is a host that cannot keep up, not a broken
-# row, so the gesture is repeated instead of failing the run on it: the retry
-# runs the swipe again and waits for the row to go, and only a row that refuses
-# to go after three tries fails the flow. The row goes first, and the undo offer
-# follows it — the two waits tell the two failures apart: a swipe that deleted
-# nothing leaves the row on the screen, and an undo offer that never arrived
-# leaves the row gone.
+# The gesture is a flick, not a drag: it is given a short duration on purpose.
+# A slow drag that reaches the screen edge is taken over by the system
+# back-gesture inset (the last ~24 dp), and the row then snaps back undismissed
+# — the flow used to fail exactly there, on a host slow enough to stretch the
+# 500 ms gesture past a second. A short flick is claimed by the app before the
+# finger ever reaches that inset, so the row dismisses.
+#
+# The swipe is wrapped in a retry. A loaded host stretches the gesture, and then
+# the gesture is sometimes swallowed whole — the row does not move at all. That
+# is a host that cannot keep up, not a broken row, so the gesture is repeated
+# instead of failing the run on it: the retry runs the swipe again and waits for
+# the row to go, and only a row that refuses to go after three tries fails the
+# flow. The row goes first, and the undo offer follows it — the two waits tell
+# the two failures apart: a swipe that deleted nothing leaves the row on the
+# screen, and an undo offer that never arrived leaves the row gone.
 - retry:
     maxRetries: 3
     commands:
       - swipe:
           direction: LEFT
-          duration: 500
+          duration: 150
           from:
             id: task_item_buy_milk
       - extendedWaitUntil:

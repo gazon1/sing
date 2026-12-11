@@ -11,10 +11,11 @@ class SyntheticBackupPreparationTest {
     @Test
     fun `encode is called exactly once`() {
         var calls = 0
-        val preparator = SyntheticBackupPreparator { payload ->
-            calls++
-            StableJson.encodeToString(BackupPayload.serializer(), payload).encodeToByteArray()
-        }
+        val preparator =
+            SyntheticBackupPreparator { payload ->
+                calls++
+                StableJson.encodeToString(BackupPayload.serializer(), payload).encodeToByteArray()
+            }
         val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 42L)
         val dataset = SyntheticBackupGenerator.generate(params)
         preparator.prepare(dataset)
@@ -33,7 +34,11 @@ class SyntheticBackupPreparationTest {
     fun `manifest bytes round trip`() {
         val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 42L)
         val prepared = SyntheticBackupPreparator().prepare(SyntheticBackupGenerator.generate(params))
-        val decoded = StableJson.decodeFromString(BackupManifest.serializer(), prepared.nativeManifestBytes.decodeToString())
+        val decoded =
+            StableJson.decodeFromString(
+                BackupManifest.serializer(),
+                prepared.nativeManifestBytes.decodeToString(),
+            )
         assertEquals(prepared.nativeManifest, decoded)
     }
 
