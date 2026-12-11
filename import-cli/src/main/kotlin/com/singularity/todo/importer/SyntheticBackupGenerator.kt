@@ -949,18 +949,22 @@ object SyntheticBackupGenerator {
 
 private const val DEPENDENCY_RANDOM_SALT = 0x3D3D_5EED_1A2B_3C4DL
 
-/**
- * Bumped to 3 when dependency generation switched from a hand-written retry loop to
- * JGraphT GnmRandomGraphGenerator + deterministic orientation.
- *
- * Compatibility contract (v2 -> v3, same seed + fully resolved params):
- * - Changes: taskDependencies edge set/ordering (different selection algorithm) and
- *   main-random-driven fields generated after dependencies in v2 (notes assignment/body is
- *   fixed but note task/project attachment picks, checklist isCompleted picks, and task reminder
- *   type/offset/view picks advance differently because v2 consumed main-stream RNG inside the
- *   dependency retry loop).
- * - Preserved: deterministic output, project/tag/task/taskTag generation, dependency semantics
- *   (acyclic, unique, non-self, within density/edge-count contract), DTO shape/schema, IDs,
- *   timestamps, and non-random fields.
- */
-internal const val GENERATOR_VERSION = 3
+    /**
+     * Bumped to 3 when dependency generation switched from a hand-written retry loop to
+     * JGraphT GnmRandomGraphGenerator + deterministic orientation.
+     *
+     * v3 contract (same fully resolved seed/params):
+     * - Same generator version + same seed/params => deterministic payload, including stable
+     *   ordered relation lists across repeated runs and fresh JVM processes.
+     * - v2 and v3 with the same seed/params are NOT required to produce identical payloads.
+     * - v3 intentionally changes RNG-dependent selections that were consumed after dependency
+     *   generation in v2 (note task/project attachment picks, checklist isCompleted picks,
+     *   task reminder type/offset/view picks) because dependency generation now uses an
+     *   independent RNG and runs after those main-stream fields are no longer interleaved with
+     *   the old dependency retry loop. Task dependency edge set/ordering also changes because
+     *   the selection algorithm changed.
+     * - Preserved in v3: backup schema/DTO shape, IDs, timestamps, task/project/tag structure,
+     *   task-tag/agenda/project-reminder/project-tag-group/saved-search/time-entry generation,
+     *   and dependency semantics (acyclic, unique, non-self, within density/edge-count contract).
+     */
+    internal const val GENERATOR_VERSION = 3
