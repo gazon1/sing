@@ -113,6 +113,12 @@ class ConvertCommand : CliktCommand(name = "convert") {
 
 class VerifyCommand : CliktCommand(name = "verify") {
     val input by option("--input", help = "Native backup ZIP path").required()
+    val sidecar by option(
+        "--sidecar",
+        help =
+            "Generator sidecar to check the archive against. A sidecar that describes another " +
+                "dataset is refused: the two are one publication unit.",
+    )
 
     override fun run() {
         val fs = JvmFileSystem()
@@ -132,6 +138,15 @@ class VerifyCommand : CliktCommand(name = "verify") {
                 "timeEntries=${payload.timeEntries.size} taskTags=${payload.taskTags.size} " +
                 "taskReminders=${payload.taskReminders.size}",
         )
+        val sidecarPath = sidecar
+        if (sidecarPath != null) {
+            SyntheticBackupArchive.verifySidecarMatches(
+                read.manifestBytes,
+                read.payloadBytes,
+                File(sidecarPath).readBytes(),
+            )
+            println("Sidecar: matches the archive")
+        }
     }
 }
 
@@ -219,33 +234,61 @@ class GenerateCommand : CliktCommand(name = "generate") {
         val (params, configVersion) = resolveRequestedParams()
         SyntheticBackupGenerator.validate(params)
         val asDirectory = resolveFormat()
+        val publication = GeneratePublication(output, asDirectory)
         val form = if (asDirectory) "dataset directory" else "archive"
-        System.err.print("\r[1/3] Generating the dataset and writing the $form...")
+        System.err.print("\r[1/2] Generating the dataset...")
         System.err.flush()
-        File(output).parentFile?.mkdirs()
-        // The archive is written by the same helper the desktop measurement
-        // uses, so both platforms restore the same file of the same dataset.
-        val archive =
+        val archive = SyntheticBackupArchive.prepare(params)
+        val sidecarBytes = publication.sidecarBytes(archive, configVersion)
+        System.err.print("\r[2/2] Publishing the $form and its sidecar...")
+        System.err.flush()
+        // The dataset is published in one step: staged, verified and moved
+        // onto the destination, so the destination never holds a half-written
+        // dataset and the sidecar never describes a different one.
+        //
+        // The verification is the one the publisher makes, on the staged
+        // bytes, under the publication lock. A second check of the published
+        // paths would run *after* the lock is released — and a concurrent run
+        // could be halfway through its own commit by then, so the check would
+        // read one run's archive next to the other run's sidecar and report a
+        // failure that did not happen. The publisher verifies the exact bytes
+        // it publishes, and the checksum in the sidecar is what a reader
+        // checks later.
+        val outcome =
             runBlocking {
+                val publisher = SyntheticDatasetPublisher()
                 if (asDirectory) {
-                    SyntheticBackupArchive.writeDirectory(params, output)
+                    publisher.publishDirectory(archive, output, sidecarBytes)
                 } else {
-                    SyntheticBackupArchive.write(params, output)
+                    publisher.publishArchive(archive, output, sidecarBytes, publication.sidecarPath)
                 }
             }
-        val generated = archive.dataset
-        val sidecarPath = writeSidecar(generated, archive.manifest, asDirectory, configVersion)
-        if (asDirectory) verifyDataset() else verifyArchive()
+        reportLeftovers(outcome)
 
         printSummary(
-            generated.payload,
+            archive.dataset.payload,
             archive.manifest,
-            sidecarPath,
-            generated,
+            publication.sidecarPath,
+            archive.dataset,
             archive.payloadBytes,
             archive.manifestBytes,
             asDirectory,
         )
+    }
+
+    /**
+     * Reports the copies of the previous files that could not be removed.
+     *
+     * The publication stands — the dataset is at its destination and it is
+     * complete — but a file was left behind, and a run that leaves files
+     * behind has to say so rather than let the next run trip over them.
+     */
+    private fun reportLeftovers(outcome: PublicationResult) {
+        outcome.leftoverBackups.forEach { leftover ->
+            System.err.println(
+                "Warning: the previous file could not be removed: ${leftover.path} (${leftover.reason})",
+            )
+        }
     }
 
     /**
@@ -372,62 +415,6 @@ class GenerateCommand : CliktCommand(name = "generate") {
         return "Unknown profile '$requested'. Supported: $supported"
     }
 
-    private fun writeSidecar(
-        generated: GeneratedDataset,
-        manifest: BackupManifest,
-        asDirectory: Boolean,
-        configVersion: Int?,
-    ): String {
-        System.err.print("\r[2/3] Writing sidecar...")
-        System.err.flush()
-        val sidecar =
-            generated.manifest.copy(
-                schemaVersion = manifest.schemaVersion,
-                payloadChecksum = manifest.payloadChecksum,
-                configVersion = configVersion,
-            )
-        val sidecarPath = if (asDirectory) File(output, SIDECAR_NAME).path else sidecarPathFor(output)
-        File(sidecarPath).writeText(StableJson.encodeToString(GenerateManifest.serializer(), sidecar))
-        return sidecarPath
-    }
-
-    private fun verifyArchive() {
-        System.err.print("\r[3/3] Verifying...      ")
-        System.err.flush()
-        val read = runBlocking { JvmBackupCodec().import(output, JvmFileSystem()).getOrThrow() }
-        verifyBytes(read.manifestBytes, read.payloadBytes)
-    }
-
-    /**
-     * Verifies the dataset directory the way the archive is verified: the manifest
-     * is checked against the payload it describes, and the payload is validated.
-     *
-     * The archive path reads the file back through the codec; here the two files
-     * are read back directly, because the codec is the archive reader and a
-     * dataset directory is not an archive.
-     */
-    private fun verifyDataset() {
-        System.err.print("\r[3/3] Verifying...      ")
-        System.err.flush()
-        val directory = File(output)
-        val manifestBytes = File(directory, BackupFormat.ENTRY_MANIFEST).readBytes()
-        val payloadBytes = File(directory, BackupFormat.ENTRY_PAYLOAD).readBytes()
-        verifyBytes(manifestBytes, payloadBytes)
-    }
-
-    private fun verifyBytes(
-        manifestBytes: ByteArray,
-        payloadBytes: ByteArray,
-    ) {
-        val decodedPayload = StableJson.decodeFromString(BackupPayload.serializer(), payloadBytes.decodeToString())
-        BackupDomain
-            .validateManifest(
-                StableJson.decodeFromString(BackupManifest.serializer(), manifestBytes.decodeToString()),
-                payloadBytes,
-            ).getOrThrow()
-        SyntheticBackupValidator.validate(decodedPayload)
-    }
-
     private fun printSummary(
         payload: BackupPayload,
         manifest: BackupManifest,
@@ -437,7 +424,7 @@ class GenerateCommand : CliktCommand(name = "generate") {
         manifestBytes: ByteArray,
         asDirectory: Boolean,
     ) {
-        System.err.println("\r[3/3] Done.                    ")
+        System.err.println("\r[2/2] Done.                    ")
         println("Generated: ${File(output).path}")
         println("Sidecar: $sidecarPath")
         println("Profile: ${generated.manifest.profile ?: "custom"} seed=${generated.manifest.seed}")
@@ -468,13 +455,6 @@ class GenerateCommand : CliktCommand(name = "generate") {
         }
     }
 
-    private fun sidecarPathFor(archivePath: String): String =
-        if (archivePath.endsWith(".zip")) {
-            archivePath.removeSuffix(".zip") + ".manifest.json"
-        } else {
-            "$archivePath.manifest.json"
-        }
-
     private companion object {
         /** Priorities the format knows: none, low, medium, high, urgent. */
         const val PRIORITY_COUNT = 5
@@ -484,9 +464,6 @@ class GenerateCommand : CliktCommand(name = "generate") {
 
         /** The output form that writes a dataset directory instead of an archive. */
         const val FORMAT_DIR = "dir"
-
-        /** The generator's own record of what it made, next to the dataset. */
-        const val SIDECAR_NAME = "dataset.json"
 
         /** Seed used when --seed is not passed: the flat-flag default. */
         const val DEFAULT_SEED = 1L
