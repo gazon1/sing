@@ -394,6 +394,8 @@ jobs:
         run: python3 scripts/check-coverage-contract.py
       - name: selectable text coverage
         run: python3 scripts/check-selectable-text-coverage.py --quiet --check
+      - name: resource bundles stay in parity
+        run: python3 scripts/check-resource-bundle-parity.py --quiet
       - name: detekt rules config is current
         run: python3 scripts/gen-detekt-rules-config.py --check
       - name: detekt rule inventory is current

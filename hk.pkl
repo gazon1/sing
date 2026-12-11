@@ -152,6 +152,11 @@ hooks {
         check = "python3 scripts/check-selectable-text-coverage.py --quiet --check"
       }
 
+      ["gate: resource bundles stay in parity"] {
+        exclusive = true
+        check = "python3 scripts/check-resource-bundle-parity.py --quiet"
+      }
+
       ["gate: detekt rules config is current"] {
         exclusive = true
         check = "python3 scripts/gen-detekt-rules-config.py --check"
