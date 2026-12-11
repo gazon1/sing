@@ -302,7 +302,7 @@ object SyntheticBackupGenerator {
             require(params.projects > 0 && params.tagGroups > 0) {
                 "projectTagGroups requires projects and tagGroups"
             }
-            require(params.projectTagGroups <= params.projects * params.tagGroups) {
+            require(params.projectTagGroups.toLong() <= params.projects.toLong() * params.tagGroups.toLong()) {
                 "projectTagGroups exceeds available project/tagGroup pairs"
             }
         }
@@ -798,7 +798,7 @@ object SyntheticBackupGenerator {
             SavedSearchDto(
                 id = deterministicId("savedsearch", index, params.seed),
                 name = "Saved Search ${index + 1}",
-                queryString = "status:open",
+                queryString = "state:active",
                 createdAt = createdAt,
                 updatedAt = createdAt + 100L,
             )

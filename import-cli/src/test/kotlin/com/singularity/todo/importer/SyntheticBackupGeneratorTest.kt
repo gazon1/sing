@@ -432,6 +432,103 @@ class SyntheticBackupGeneratorTest {
             }
         }
 
+    @Test
+    fun `mixed new entities generate with valid references`() {
+        val params =
+            GenerateParams(
+                seed = 99L,
+                profile = null,
+                tasks = 50,
+                projects = 5,
+                taskHierarchyDepth = 2,
+                subtaskShare = 0.2,
+                tags = 6,
+                dependencyDensity = 0.1,
+                notes = 3,
+                checklistItems = 10,
+                agendaViews = 3,
+                taskReminders = 4,
+                projectReminders = 2,
+                tagGroups = 3,
+                projectTagGroups = 4,
+                savedSearches = 2,
+                timeEntries = 5,
+            )
+        val payload = SyntheticBackupGenerator.generate(params).payload
+        SyntheticBackupValidator.validate(payload)
+
+        assertEquals(3, payload.agendaViews.size)
+        assertEquals(4, payload.taskReminders.size)
+        assertEquals(2, payload.projectReminders.size)
+        assertEquals(3, payload.tagGroups.size)
+        assertEquals(4, payload.projectTagGroups.size)
+        assertEquals(2, payload.savedSearches.size)
+        assertEquals(5, payload.timeEntries.size)
+
+        val taskIds = payload.tasks.map { it.id }.toSet()
+        val projectIds = payload.projects.map { it.id }.toSet()
+        val tagGroupIds = payload.tagGroups.map { it.id }.toSet()
+        val agendaViewIds = payload.agendaViews.map { it.id }.toSet()
+
+        payload.taskReminders.forEach { r ->
+            assertTrue(r.taskId in taskIds)
+            r.viewId?.let {
+                assertTrue(it in agendaViewIds)
+            }
+        }
+        payload.projectReminders.forEach { r -> assertTrue(r.projectId in projectIds) }
+        payload.projectTagGroups.forEach { l ->
+            assertTrue(l.projectId in projectIds)
+            assertTrue(l.tagGroupId in tagGroupIds)
+        }
+        payload.timeEntries.forEach { e -> assertTrue(e.taskId in taskIds) }
+        payload.tags.forEach { t -> t.groupId?.let { assertTrue(it in tagGroupIds) } }
+
+        // sectionsJson decodes
+        payload.agendaViews.forEach { v ->
+            StableJson.decodeFromString<com.singularity.todo.feature.agenda.domain.model.AgendaDefinition>(
+                v.sectionsJson,
+            )
+        }
+
+        // deterministic
+        val a = SyntheticBackupGenerator.generate(params).payload
+        val b = SyntheticBackupGenerator.generate(params).payload
+        assertEquals(a, b)
+    }
+
+    @Test
+    fun `all new params zero produces empty collections`() {
+        val params =
+            GenerateParams(
+                seed = 1L,
+                profile = null,
+                tasks = 10,
+                projects = 2,
+                taskHierarchyDepth = 2,
+                subtaskShare = 0.0,
+                tags = 2,
+                dependencyDensity = 0.0,
+                notes = 0,
+                checklistItems = 0,
+                agendaViews = 0,
+                taskReminders = 0,
+                projectReminders = 0,
+                tagGroups = 0,
+                projectTagGroups = 0,
+                savedSearches = 0,
+                timeEntries = 0,
+            )
+        val payload = SyntheticBackupGenerator.generate(params).payload
+        assertEquals(0, payload.agendaViews.size)
+        assertEquals(0, payload.taskReminders.size)
+        assertEquals(0, payload.projectReminders.size)
+        assertEquals(0, payload.tagGroups.size)
+        assertEquals(0, payload.projectTagGroups.size)
+        assertEquals(0, payload.savedSearches.size)
+        assertEquals(0, payload.timeEntries.size)
+    }
+
     private companion object {
         /** The generator's fixed base epoch, `2025-01-01T00:00:00Z`, as a date string. */
         const val BASE_EPOCH_DATE = "2025-01-01"
