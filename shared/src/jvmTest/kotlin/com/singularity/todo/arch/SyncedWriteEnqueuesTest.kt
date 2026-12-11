@@ -78,7 +78,7 @@ class SyncedWriteEnqueuesTest {
         )
 
         val offenders =
-            repoImplFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 val source = file.readText()
                 if (!hasSyncDependency(source)) return@flatMap emptyList()
                 SourceScan
@@ -124,7 +124,7 @@ class SyncedWriteEnqueuesTest {
         // already happened, and a presence check cannot tell the two apart.
         val applyHandlers = applyHandlerNames()
         val offenders =
-            repoImplFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 val source = file.readText()
                 if (!hasSyncDependency(source)) return@flatMap emptyList()
                 SourceScan
@@ -162,7 +162,7 @@ class SyncedWriteEnqueuesTest {
         val applyHandlers = applyHandlerNames()
         val notSynced = NOT_SYNCED_WRITES.map { it.first }.toSet()
         val offenders =
-            repoImplFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 val source = file.readText()
                 if (!hasSyncDependency(source)) return@flatMap emptyList()
                 SourceScan
@@ -212,7 +212,7 @@ class SyncedWriteEnqueuesTest {
 
     // ── source helpers (SourceScan.eliminated to eliminate) ──────────────────────
 
-    private fun repoImplFiles() = SourceScan.productionFiles().filter { it.name.endsWith("RepositoryImpl.kt") }
+    private fun syncedWriteFiles() = SourceScan.syncedWriteCandidates()
 
     private fun applyHandlerNames(): Set<String> {
         val root = SourceScan.commonMainRoot()

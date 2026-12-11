@@ -64,8 +64,8 @@ class TaskRepositoryImpl(
     private val dependencyValidator: DependencyValidator,
     private val log: Logger = Logger.withTag("TaskRepository"),
 ) : TaskRepository {
-    private val writer: TaskWriterRepositoryImpl =
-        TaskWriterRepositoryImpl(
+    private val writer: TaskWriter =
+        TaskWriter(
             taskDao = taskDao,
             currentUser = currentUser,
             syncRepository = syncRepository,

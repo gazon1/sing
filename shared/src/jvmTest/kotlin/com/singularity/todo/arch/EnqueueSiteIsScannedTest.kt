@@ -14,13 +14,13 @@ import kotlin.test.fail
  *
  * `SyncedWriteEnqueuesTest`, `an unscoped write is guarded` and `a method that writes twice
  * enqueues twice` all answer questions *about a file they are already looking at*. None of
- * them can notice a file it is not looking at — and the files it looks at are chosen by a
- * glob: `feature/**/*RepositoryImpl.kt` declaring a `SyncRepository`-typed property.
+ * them can notice a file it is not looking at — and the files it looks at are chosen
+ * structurally: files under `feature/` that declare a `SyncRepository`-typed property.
  *
  * A glob is a hypothesis about where the code lives, and a hypothesis does not fail when it
  * stops being true; it just quietly stops covering. A new widget store under
  * `feature/widget/data/` writes rows and enqueues, and every rule above passes, because
- * none of them was ever asked about a file that is not named `*RepositoryImpl.kt`. The
+ * a file outside that structural set is never examined by the write rules.
  * write is unscoped, or unguarded, or half-patched, and the suite is green.
  *
  * This is the same shape as the failure `PlatformModuleMirrorTest` and the missing
@@ -76,8 +76,8 @@ class EnqueueSiteIsScannedTest {
                 "These files enqueue a patch but are not scanned by SyncedWriteEnqueuesTest, so " +
                     "none of its three rules can see their writes:\n" +
                     offenders.joinToString("\n") { "  ${it.path}:${it.line}" } +
-                    "\n\nEither move the write into a `feature/**/data/*RepositoryImpl.kt` that " +
-                    "declares the port, or — if it is not a repository — say why it enqueues at " +
+                    "\n\nEither move the write into a file under `feature/` that declares the " +
+                    "port, or — if it is not a repository — say why it enqueues at " +
                     "all. Do not leave it here: a file the rules cannot see is a file the " +
                     "rules cannot fail.",
             )
@@ -85,7 +85,7 @@ class EnqueueSiteIsScannedTest {
     }
 
     @Test
-    fun `a repository outside the glob is reported`() {
+    fun `a synced writer outside feature is reported`() {
         // The control that makes the rule above meaningful. The synthetic file has every
         // property the rule looks at — it writes a row and enqueues — and differs only in
         // where it lives. A rule whose scan set silently excluded it would pass the first
@@ -94,7 +94,7 @@ class EnqueueSiteIsScannedTest {
             escapedSites(
                 listOf(
                     SourceFile(
-                        "feature/widget/data/WidgetStore.kt",
+                        "core/widget/data/WidgetStore.kt",
                         """
                         class WidgetStore(
                             private val syncRepository: SyncRepository,
@@ -109,14 +109,14 @@ class EnqueueSiteIsScannedTest {
                 ),
             )
         assertEquals(
-            listOf("feature/widget/data/WidgetStore.kt:6"),
+            listOf("core/widget/data/WidgetStore.kt:6"),
             escaped.map { "${it.path}:${it.line}" },
-            "a file under feature/ that writes a row and enqueues is not scanned by any rule",
+            "a synced writer outside feature/ that writes a row and enqueues is not scanned",
         )
     }
 
     @Test
-    fun `a repository inside the glob is not reported`() {
+    fun `a synced writer inside feature is not reported`() {
         val escaped =
             escapedSites(
                 listOf(
@@ -215,7 +215,7 @@ class EnqueueSiteIsScannedTest {
             escapedSites(
                 listOf(
                     SourceFile(
-                        "feature/widget/data/WidgetStore.kt",
+                        "core/widget/data/WidgetStore.kt",
                         """
                         class WidgetStore(private val syncRepository: SyncRepository) {
                             suspend fun rename() {
@@ -228,7 +228,7 @@ class EnqueueSiteIsScannedTest {
                 ),
             )
         assertEquals(
-            listOf("feature/widget/data/WidgetStore.kt:4"),
+            listOf("core/widget/data/WidgetStore.kt:4"),
             escaped.map { "${it.path}:${it.line}" },
             "a call after a URL string was lost to the comment stripper",
         )
@@ -280,7 +280,6 @@ class EnqueueSiteIsScannedTest {
         source: String,
     ): Boolean =
         path.startsWith(FEATURE_ROOT) &&
-            path.endsWith(REPOSITORY_IMPL_SUFFIX) &&
             DECLARES_PORT.containsMatchIn(source)
 
     /**
@@ -317,7 +316,6 @@ class EnqueueSiteIsScannedTest {
 
     private companion object {
         const val FEATURE_ROOT = "feature/"
-        const val REPOSITORY_IMPL_SUFFIX = "RepositoryImpl.kt"
 
         /** A repository enqueueing its own write. The receiver is what makes it one. */
         val PORT_ENQUEUE = Regex("""syncRepository\s*\.\s*enqueue\s*\(""")
