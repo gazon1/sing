@@ -77,14 +77,14 @@ what was then wired is the next section, and it is engine configuration only.
 # Decision, as implemented
 
 The seam is now wired: `createLinkPreviewHttpClient()` (in
-`core/linkpreview/LinkPreviewHttpClient.{kt,jvm.kt,android.kt}`) builds a
-dedicated client whose engine DNS hook re-judges the address **at connect time**
-through `PublicAddresses`. CIO's `dnsResolver` and OkHttp's `dns` both return the
-answer only when every address is fetchable, and an empty list otherwise, so a
-name that changed to a private address after preflight has no address to connect
-to. `PageFetcher` takes this client through `LinkPreviewHttpClientQualifier`;
-the process-wide client keeps the platform resolver. No custom HTTP/TLS is
-written, and Host, SNI and certificate verification are untouched.
+`core/linkpreview/LinkPreviewHttpClient.kt`, under `jvmAndroidMain`) builds a
+dedicated OkHttp client whose `Dns` hook re-judges the address **at connect
+time** through `PublicAddresses`. The hook returns the answer only when every
+address is fetchable, and an empty list otherwise, so a name that changed to a
+private address after preflight has no address to connect to. `PageFetcher`
+takes this client through `LinkPreviewHttpClientQualifier`; the process-wide
+client keeps the platform resolver. No custom HTTP/TLS is written, and Host,
+SNI and certificate verification are untouched.
 
 # Rationale
 
@@ -103,8 +103,8 @@ The investigation checklist, answered:
 
 | Question | Answer |
 |---|---|
-| Ktor version and engines | 3.6.1; OkHttp on Android, CIO on JVM Desktop (`HttpClientFactory.{android,jvm}.kt`). |
-| Supported pinning seam | `CIOEngineConfig.dnsResolver` (JVM), `OkHttpConfig.dns` (Android) — public, documented, no adapter. |
+| Ktor version and engines | 3.6.1. Shared clients: CIO on JVM Desktop, OkHttp on Android. Link-preview client: OkHttp on both (`jvmAndroidMain`). |
+| Supported pinning seam | `OkHttpConfig.dns` on the link-preview client — public, documented, no adapter. |
 | Redirects stay under `PageFetcher` | Yes: `followRedirects = false` is set on the fetcher's client; every hop goes through `refusalReason` again, so each hop re-resolves and re-validates. |
 | Connection pooling | A dedicated client keeps its own pool. Reconfiguring the shared client would be wrong-scoped. |
 | IPv4 / IPv6 | Both flow through the same resolver answer; `PublicAddresses` already judges both families. |
