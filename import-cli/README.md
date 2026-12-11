@@ -22,9 +22,29 @@ Verifies a native backup ZIP can be read by the current build.
 ./gw :import-cli:run --args='verify --input /path/to/backup.zip'
 ```
 
+`--sidecar` checks a generator sidecar against the archive next to it. The two are
+published as one unit, but they are two files, and a run that died between the two
+renames can leave a sidecar that describes another dataset — so the check is a
+refusal, not a warning:
+
+```bash
+./gw :import-cli:run --args='verify --input /path/to/backup.zip --sidecar /path/to/backup.zip.manifest.json'
+```
+
 ### `generate`
 
-Generates a deterministic synthetic native backup ZIP for performance testing. The payload is built from backup DTOs and serialized with the current `StableJson` + `JvmBackupCodec`. A sidecar manifest is written next to the archive.
+Generates a deterministic synthetic dataset for performance testing. The payload is built from backup DTOs and serialized with the current `StableJson` + `JvmBackupCodec`.
+
+There are two output forms, and they are different things:
+
+| Form | Flag | What it is | Who can read it |
+|---|---|---|---|
+| Backup archive | `--format zip` (default) | A native backup ZIP — the artifact the app restores | The app: phone (system file picker / SAF) and desktop |
+| Dataset directory | `--format dir` | `manifest.json` + `payload.json` + the `dataset.json` sidecar | JVM test and performance harnesses only |
+
+The directory form is **not** a backup and not a larger backup: it is a fixture. The app cannot restore it, Android SAF cannot pick it up, and nothing in the app reads it. The harnesses read it through the test-only `DatasetDirectoryBackupCodec`, which returns the same bytes an archive codec returns and hands them to the same `BackupImporter` — the load path is the production one, only the container is different. The reasoning is in the accepted decision [Generated datasets live in a dataset directory, not in an archive](../docs/decisions/2026-11-25-generated-datasets-live-in-a-directory-not-in-an-archive.md).
+
+`--output` is the **exact** path of what is written: the command does not append `.zip`, and it does not create a directory for the directory form. `--output /tmp/ds` writes a file at `/tmp/ds` in the archive form and a directory at `/tmp/ds` in the directory form.
 
 Named profiles set defaults; explicit params override them. Actual support for a profile is gated by archive budget checks and `verify`/decoder validation, not by the task count alone.
 
@@ -39,22 +59,64 @@ Profiles: `1k`, `10k`, `50k`, `100k`. A profile is a composition that fits the a
 
 `100k` is the largest profile provided and measured, and it is constrained by the archive budget rather than by a task-count limit: the 100k task rows alone are ~61.7 MB of the 64 MiB budget, so that profile carries no tags, notes or checklist items and only a token dependency graph. Nothing forbids a custom dataset above 100k tasks — feasibility is decided by the serialized size, so pass the explicit parameters and the command either produces a smaller-composition dataset or fails the archive budget check with diagnostics, as designed. The limit is a contract the app enforces on import.
 
+That budget — 64 MiB of decompressed payload and 100 000 entries — is a limit on what
+the **app** reads out of a file the user picked, so it applies to the archive form
+only. The directory form is not bounded by it, and a directory dataset that exceeds
+it is not "a bigger backup": it is a fixture that carries rows the archive form
+cannot. The `100k` dataset of the ADR, for instance, is 100 000 tasks with 75 034
+`task_tags` rows (73 MB) — the archive form refuses to produce it, and the
+directory form writes it as what it is.
+
 ```bash
 # Reproducible 10k profile
 ./gw :import-cli:run --args='generate --profile 10k --seed 42 --output /tmp/synthetic-10k.zip'
+
+# The same dataset as a dataset directory (a harness fixture, not a backup)
+./gw :import-cli:run --args='generate --profile 10k --seed 42 --format dir --output /tmp/synthetic-10k-dir'
 
 # Custom dataset
 ./gw :import-cli:run --args='generate --seed 7 --tasks 2000 --projects 40 --task-hierarchy-depth 4 --subtask-share 0.25 --tags 60 --dependency-density 0.15 --notes 200 --checklist-items 4000 --output /tmp/synthetic-custom.zip'
 
 # Verify generated archive
 ./gw :import-cli:run --args='verify --input /tmp/synthetic-10k.zip'
+
+# Verify the archive against the sidecar published with it
+./gw :import-cli:run --args='verify --input /tmp/synthetic-10k.zip --sidecar /tmp/synthetic-10k.zip.manifest.json'
 ```
+
+From a checked-in scenario (the command runs with `import-cli/` as its working
+directory, so `--config scenarios/demo.json` is that file and `--output build/demo.zip`
+lands in `import-cli/build/`):
+
+```bash
+# The archive form of the demo scenario
+./gw :import-cli:run --args='generate --config scenarios/demo.json --output build/demo.zip'
+
+# The dataset directory form of the same scenario
+./gw :import-cli:run --args='generate --config scenarios/demo.json --format dir --output build/demo-dir'
+```
+
+Measuring on either form:
+
+```bash
+# An archive: -Pperf.archive
+./gw :shared:dependencyQueryPerf -Pperf.archive=$PWD/build/perf/10k.zip
+
+# A dataset directory: -Pperf.dataset
+./gw :shared:dependencyQueryPerf -Pperf.dataset=$PWD/build/perf/10k-dir
+```
+
+The two properties are two forms of the same input and cannot be combined — a run
+that names both has no single answer to what it measured. The harness reads the
+form out of the argument, not out of the path: `PerfDataset`
+(`shared/src/jvmTest/kotlin/com/singularity/todo/feature/tasks/performance/PerfDataset.kt`).
 
 Parameters:
 
 | Option | Meaning |
 |---|---|
-| `--output` | Output ZIP path (required) |
+| `--output` | Exact path of the output (required): a ZIP file in the archive form, a directory in the directory form |
+| `--format` | Output form: `zip` (default) — a native backup archive; `dir` — a dataset directory for the JVM harnesses. An unknown value is rejected, never silently treated as `zip` |
 | `--config` | Path to a versioned JSON scenario config (with `--config`, only `--output` and `--format` may be combined with it) |
 | `--seed` | Deterministic seed, default `1` |
 | `--profile` | `1k`, `10k`, `50k`, `100k` |
@@ -84,15 +146,90 @@ A scenario that needs a mostly-overdue, mostly-completed dataset asks for it dir
 
 Output:
 
-- `<output>.zip` — native backup archive.
-- `<output>.manifest.json` (or `<output>.manifest.json` next to non-`.zip` output) — sidecar with seed, generator version, profile/params, actual counts, schema version, payload checksum, and (for `--config` runs) the scenario config version.
+Archive form (`--format zip`):
+
+- `<output>` — the native backup archive. The path is used as given.
+- `<output>.manifest.json` — the sidecar next to the archive (`/tmp/ds.zip` → `/tmp/ds.zip.manifest.json`). The name is built from the *whole* output, so two different outputs never share one sidecar: `/tmp/ds.zip` and `/tmp/ds` get `/tmp/ds.zip.manifest.json` and `/tmp/ds.manifest.json`. It carries the seed, generator version, profile/params, actual counts, schema version, payload checksum and (for `--config` runs) the scenario config version.
+
+Directory form (`--format dir`):
+
+- `<output>/manifest.json` and `<output>/payload.json` — the same bytes the archive form holds, uncompressed.
+- `<output>/dataset.json` — the same sidecar, inside the directory, so the whole form appears at the destination in one step.
+
+## How a dataset is published
+
+The final path of a dataset is a promise: whatever is there is a complete, verified
+dataset. So the bytes are written to a temporary file next to the destination,
+verified there (the archive is read back through the codec, the directory file by
+file), and only then moved into place by a rename on the same filesystem — an
+atomic one for the archive form.
+The sidecar is verified the same way, in both forms, before anything is
+published — a broken sidecar means nothing is published.
+
+- The archive form replaces an archive that is already there — the way it always
+  did. The previous archive and sidecar are *copied* aside before the first
+  rename, so the previous dataset stays readable until the moment it is replaced,
+  and are put back if the replacement fails. A failure that cancels the run is
+  treated like any other failure: the rollback runs first, the original error is
+  the one that is reported, and a failing rollback is attached to it as a
+  suppressed exception.
+- The directory form refuses a destination that is already there: a dataset
+  directory is not overwritten by accident. Remove it yourself and run again.
+  The directory is published with one directory rename that asks for no
+  replacement: a destination that is there — a directory, a file, or a symlink
+  that points nowhere — makes the run fail instead of being replaced, and a
+  destination that appears between the check and the rename makes it fail as
+  well. There is no copy-in-place fallback, so a filesystem that cannot rename
+  the staged directory fails the run instead of publishing something half-way.
+  Java NIO does not promise that a directory rename is atomic, so what is
+  promised here is the refusal to replace, not the atomicity of the move.
+- The archive and its sidecar are two files, and two files cannot be made atomic by
+  one rename. What closes the gap is the checksum: a reader that finds a sidecar
+  whose checksum is not the one of the archive it holds refuses the pair instead of
+  using one half of it. `verify --sidecar` is that check. A process killed between
+  the two renames can therefore leave a mismatched pair — it is detected, but it is
+  not repaired automatically; there is no recovery journal.
+- Concurrent runs are serialized by one publication lock (a coroutine lock inside
+  one process, a file lock across processes), so two runs cannot interleave and
+  publish a mixed pair. The lock is one lock for every publication and not one
+  lock per destination, because a destination is written in more than one way —
+  through `..`, through a symlinked directory, or through a name that differs
+  only in case — and two spellings of one place that are not told apart are two
+  locks of one file. The price is that two runs that publish to two different
+  destinations take their turn as well; the staging of the bytes, which is the
+  part that takes the time, happens before the lock. The paths of one
+  publication are checked as the *files* they are, before anything is written:
+  an archive and a sidecar that name one file — through `..`, through a
+  symlinked directory, or through a symlink above a directory that is not there
+  yet — are refused, because a publication that writes one file twice leaves the
+  second half of the pair under the name of the first one. For the files that are
+  there, the filesystem itself is asked whether two paths name one file — it is
+  the one that knows whether the names it holds differ only in case; for the
+  files that are not there yet, the paths themselves are compared, with the
+  nearest ancestor that exists resolved through its symlinks.
+  Waiting for the lock stays responsive to cancellation: the wait for the file
+  lock is the wait of the operating system, on a thread of the IO pool, and a
+  cancelled publication interrupts it. The file lock lives in the system temp
+  directory, so two processes are serialized against each other only when they
+  use the same `java.io.tmpdir`.
+- A backup copy that cannot be removed after a successful publication is reported
+  (path and reason) instead of being dropped silently; the published pair is not
+  rolled back because of it.
+- A removal that the filesystem refuses — it returns false and the file is still
+  there — is a failure, not a success: the cleanup of a half-written copy, the
+  rollback that removes what a failed replacement published, and the removal of
+  the copies of the previous files all say so, beside the failure that caused
+  them.
+
+The decision is recorded in
+[Generated datasets are published atomically](../docs/decisions/2026-12-11-generated-datasets-are-published-atomically.md).
 
 Constraints:
 
 - Deterministic for same seed + params: same logical data, IDs, and relationships. Byte-identical ZIP is not required.
 - No current time, no unseeded randomness, no machine-specific data in generated payload.
 - Dependency graph is generated acyclic.
-- Archive budget is enforced; on overflow the command fails with diagnostics and does not bypass/truncate.
+- Archive budget is enforced in the archive form; on overflow the command fails with diagnostics and does not bypass/truncate. The directory form is not a backup and is not bounded by it.
 - Attachments are not generated in this stage.
 
 ## Scenario configs

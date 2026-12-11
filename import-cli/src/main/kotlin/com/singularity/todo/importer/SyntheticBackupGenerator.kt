@@ -294,28 +294,37 @@ object SyntheticBackupGenerator {
                 seed = params.seed,
                 profile = params.profile,
                 params = params,
-                actualCounts =
-                    ActualCounts(
-                        tasks = payload.tasks.size,
-                        projects = payload.projects.size,
-                        tags = payload.tags.size,
-                        notes = payload.notes.size,
-                        checklistItems = payload.checklistItems.size,
-                        taskDependencies = payload.taskDependencies.size,
-                        taskTags = payload.taskTags.size,
-                        agendaViews = payload.agendaViews.size,
-                        taskReminders = payload.taskReminders.size,
-                        projectReminders = payload.projectReminders.size,
-                        tagGroups = payload.tagGroups.size,
-                        projectTagGroups = payload.projectTagGroups.size,
-                        savedSearches = payload.savedSearches.size,
-                        timeEntries = payload.timeEntries.size,
-                    ),
+                actualCounts = actualCountsOf(payload),
                 schemaVersion = payload.schemaVersion,
                 payloadChecksum = "",
             )
         return GeneratedDataset(payload, manifest)
     }
+
+    /**
+     * The counts of the payload that was generated.
+     *
+     * The sidecar carries these counts, and the sidecar is checked against
+     * the payload it is published with — one function for both, so the two
+     * cannot drift apart.
+     */
+    fun actualCountsOf(payload: BackupPayload): ActualCounts =
+        ActualCounts(
+            tasks = payload.tasks.size,
+            projects = payload.projects.size,
+            tags = payload.tags.size,
+            notes = payload.notes.size,
+            checklistItems = payload.checklistItems.size,
+            taskDependencies = payload.taskDependencies.size,
+            taskTags = payload.taskTags.size,
+            agendaViews = payload.agendaViews.size,
+            taskReminders = payload.taskReminders.size,
+            projectReminders = payload.projectReminders.size,
+            tagGroups = payload.tagGroups.size,
+            projectTagGroups = payload.projectTagGroups.size,
+            savedSearches = payload.savedSearches.size,
+            timeEntries = payload.timeEntries.size,
+        )
 
     fun validate(params: GenerateParams) {
         require(params.tasks > 0) { "tasks must be > 0" }

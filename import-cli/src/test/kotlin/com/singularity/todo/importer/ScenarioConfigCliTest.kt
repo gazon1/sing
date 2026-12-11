@@ -73,7 +73,7 @@ class ScenarioConfigCliTest {
             .parse(listOf("--config", scenarioPath("minimal.json"), "--output", output.toString()))
 
         assertTrue(output.toFile().isFile, "the archive was not written: $output")
-        val sidecar = tempDir.resolve("minimal.manifest.json")
+        val sidecar = tempDir.resolve("minimal.zip.manifest.json")
         val text = sidecar.toFile().readText()
         assertTrue("\"configVersion\":1" in text, "sidecar does not record the config version: $text")
     }
