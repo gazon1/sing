@@ -299,13 +299,13 @@ causes:
   owner: test
   status: fixed
   flows: 0
-  note: "Fixed by this change: TASK-CHECK-01 now scrolls to the inline add input after expanding the checklist section; on small viewports the add row renders below the fold."
+  note: "TASK-CHECK-01 scrolls to the inline add input after expanding the checklist section: on small viewports the add row renders below the fold. The claim that the flow already scrolled was not true until 2026-12-11 — it waited for the row without scrolling it into view — and the scroll is there now (#3440)."
 - key: "Assertion is false: id: subtask_add_input is visible"
   issue: 3113
   owner: test
   status: fixed
   flows: 0
-  note: "Fixed by this change: TASK-SUB-01 now scrolls to the subtask add input after expanding the subtasks section; on small viewports the add row renders below the fold."
+  note: "TASK-SUB-01 scrolls to the subtask add input after expanding the subtasks section: on small viewports the add row renders below the fold. The claim that the flow already scrolled was not true until 2026-12-11 — it waited for the row without scrolling it into view, the cause came back on `main` (the E2E run 48683044577 of 2026-12-11, whose results gate reported it as a regression), and the scroll is there now (#3440)."
 - key: "Assertion is false: \"Discuss roadmap\" is visible"
   issue: 3113
   owner: test

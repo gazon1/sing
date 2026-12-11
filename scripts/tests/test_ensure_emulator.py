@@ -916,6 +916,76 @@ class DevicePreparationTest(unittest.TestCase):
             "a physical device was touched by prepare_device: it must be left alone",
         )
 
+    def test_preparing_an_emulator_keeps_its_screen_on(self):
+        """A screen that goes off puts the lock screen over the app.
+
+        A fresh AVD turns its screen off after half a minute, and the lock
+        screen it puts up is a real window: the instrumented suite of
+        2026-12-11 failed twelve of its twenty-four suites with *"Expected
+        the app shell (bottom navigation) to be on screen within 30000ms"*,
+        and the failure bundle carries the emulator's own notification shade
+        (run 48683044620). The screen-off timeout is the setting that decides
+        — an AVD reports no power, so `svc power stayon true` is answered
+        with `mStayOn=false` and the screen sleeps anyway.
+        """
+        commands = self._prepared_commands("emulator-5554")
+        self.assertTrue(
+            any("screen_off_timeout" in c
+                and c.rstrip().endswith(_startup.SCREEN_OFF_TIMEOUT_MS)
+                for c in commands),
+            f"the emulator's screen can still go off during the run: {commands}",
+        )
+
+    def test_preparing_an_emulator_dismisses_the_keyguard(self):
+        """The belt to the braces: a keyguard that was already up.
+
+        `wm dismiss-keyguard` clears a lock screen that was on the device
+        before the run started — the platform's own answer, and the one the
+        platform itself uses when a test asks for the keyguard to go away.
+        """
+        commands = self._prepared_commands("emulator-5554")
+        self.assertTrue(
+            any("dismiss-keyguard" in c for c in commands),
+            f"a keyguard can still cover the app: {commands}",
+        )
+
+    def test_preparing_an_emulator_collapses_the_notification_shade(self):
+        """The half of the recovery that `dismiss-keyguard` cannot do.
+
+        A keyguard under an open notification shade is not a keyguard that
+        `wm dismiss-keyguard` clears: the CI logcat of run 48683044620 shows
+        the suite's own helper running `wm dismiss-keyguard` every
+        thirty-one seconds, and the shade is still in front of the app
+        afterwards. The shade is collapsed with the platform's own command.
+        """
+        commands = self._prepared_commands("emulator-5554")
+        self.assertTrue(
+            any("statusbar" in c and "collapse" in c for c in commands),
+            f"an open notification shade can still cover the app: {commands}",
+        )
+
+    def test_the_screen_off_timeout_has_one_owner(self):
+        """One meaning, one place — so the next copy cannot drift from it.
+
+        The instrumentation runner asks the emulator module for the
+        preparation; it does not write the setting itself, and neither does
+        the Maestro runner. (The store capture keeps a screen awake for its
+        own reasons and writes its own value — a different meaning, and the
+        value it writes is not the one the preparation writes.)
+        """
+        root = pathlib.Path(__file__).resolve().parent.parent
+        owners = [
+            path.relative_to(root).as_posix()
+            for path in sorted(root.rglob("*.py"))
+            if "tests" not in path.parts
+            and _startup.SCREEN_OFF_TIMEOUT_MS in path.read_text(encoding="utf-8", errors="replace")
+        ]
+        self.assertEqual(
+            ["src/emulator/_startup.py"],
+            owners,
+            "the preparation's screen-off timeout is written in more than one place: it will drift",
+        )
+
     def test_acquiring_a_physical_device_does_not_prepare_it(self):
         """The acquisition path must not prepare a physical device either."""
         seen: list[str] = []

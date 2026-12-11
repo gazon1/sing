@@ -29,7 +29,7 @@ class SyntheticBackupDirectoryFormTest {
         runTest {
             val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = MEASUREMENT_SEED)
             val archiveFile = workDir("archive").resolve("dataset.zip").also { it.parentFile.mkdirs() }
-            val directory = workDir("directory")
+            val directory = destinationDir("directory")
 
             val archive = SyntheticBackupArchive.write(params, archiveFile.absolutePath)
             val dataset = SyntheticBackupArchive.writeDirectory(params, directory.absolutePath)
@@ -64,7 +64,7 @@ class SyntheticBackupDirectoryFormTest {
                     .defaultParams(GenerateProfile.TASKS_100K, seed = MEASUREMENT_SEED)
                     .copy(tags = 1)
             val archiveFile = workDir("over-budget").resolve("dataset.zip").also { it.parentFile.mkdirs() }
-            val directory = workDir("over-budget-directory")
+            val directory = destinationDir("over-budget-directory")
 
             val refused = runCatching { SyntheticBackupArchive.write(params, archiveFile.absolutePath) }
             assertTrue(
@@ -85,6 +85,15 @@ class SyntheticBackupDirectoryFormTest {
         File("build/tmp/dataset-form-$name").apply {
             deleteRecursively()
         }
+
+    /**
+     * The directory the dataset is written into.
+     *
+     * It is *inside* a fresh work directory and does not exist yet: the
+     * writer refuses a destination that is already there, so a fixture that
+     * creates the destination itself asks for a failure.
+     */
+    private fun destinationDir(name: String): File = workDir(name).resolve("dataset")
 
     private companion object {
         /** The seed the datasets were measured with. */

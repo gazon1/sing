@@ -22,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -30,6 +31,19 @@ SCRIPT_DIR = ROOT / "scripts"
 SRC = SCRIPT_DIR / "src"
 GRADLEW = ROOT / "gradlew"
 APP_ID = "com.singularity.todo"
+
+# The emulator module is the owner of the device preparation, and this runner
+# asks it for the preparation rather than writing a second copy of it.  The
+# module is on the path before the import: the runner already runs
+# ``python -m emulator`` in a subprocess, so the module and its dependencies
+# (click, loguru) belong to the environments this script runs in.
+sys.path.insert(0, str(SRC))
+
+from emulator._startup import (  # noqa: E402
+    is_emulator_serial,
+    keep_the_screen_awake,
+    prepare_device,
+)
 
 #: Where the instrumented suite leaves its failure bundle on the device.
 #:
@@ -51,6 +65,25 @@ DIAGNOSTICS_HOST_PATH = ROOT / "androidApp" / "build" / "diagnostics"
 #: known — before the tests run — so a run that dies mid-flight still leaves
 #: the environment behind.
 ENVIRONMENT_PATH = ROOT / "build" / "android-ui-results" / "environment.json"
+
+#: How often the device is prepared again while the suite runs.
+#:
+#: A preparation that happens once is a preparation that can be undone: the
+#: screen of an AVD goes off on its own, and the lock screen it puts up — with
+#: the notification shade drawn over it — covers the app.  The instrumented
+#: suite of 2026-12-11 lost 22 of its 70 tests that way, and the failure
+#: bundle of each one carries the emulator's own notification panel rather
+#: than a missing bottom bar (run 48683044620).  The screen went off *during*
+#: the run — the last application activity in that logcat is at 00:46:50 and
+#: the first bundle with a shade in it is at 00:47:49 — so a preparation
+#: before the build cannot prevent it and a preparation after the build only
+#: moves the moment the screen goes off further down the run.
+#:
+#: Ten seconds is the interval: the shell probe gives an assertion thirty
+#: seconds, and a keeper that comes back later than that cannot rescue the
+#: assertion it was meant to rescue.  The preparation is seven adb calls, so
+#: it costs the suite nothing to ask for it every ten seconds.
+KEEP_PREPARED_INTERVAL_SECONDS = 10
 
 
 def write_environment(facts: dict[str, str]) -> None:
@@ -84,6 +117,36 @@ def apk_facts(apk: Path, version: str, installed_sha: str) -> dict[str, str]:
         "app_version": version,
         "apk_commit_sha": installed_sha,
     }
+
+
+def keep_prepared(device: str, stop: threading.Event) -> None:
+    """Keep the screen of the device awake for as long as the suite runs.
+
+    The failure this answers is not a preparation that was forgotten — the
+    runner asks for the preparation before the build and once more at the
+    moment the assertions begin.  It is a screen that goes off *in the
+    middle* of the run: from that moment on, the lock screen and the
+    notification shade cover the app, and every assertion that waits for the
+    shell times out with "Expected the app shell (bottom navigation) to be on
+    screen within 30000ms, and it never was".
+
+    The three commands that do it are the emulator module's, and this asks
+    for them rather than writing a second copy: what keeps a device awake
+    has one owner.  They are deliberately *not* the whole preparation — the
+    preparation sends key events (MENU, among them), and an application that
+    answers a key press would be answering a key press that no test made.
+
+    Nothing here raises.  A device that stopped answering is a fact the run
+    reports on its own, and a thread that dies on the way would take the
+    suite's own diagnostics with it.
+    """
+    while not stop.is_set():
+        try:
+            keep_the_screen_awake(device)
+        except Exception:  # noqa: BLE001 — a keeper must not be the failure
+            pass
+        if stop.wait(KEEP_PREPARED_INTERVAL_SECONDS):
+            break
 
 
 # ── APK provenance ─────────────────────────────────────────────────────────────
@@ -393,9 +456,19 @@ def main(argv: list[str] | None = None) -> int:
     }
     write_environment(environment)
 
-    # ── 2. Wake + unlock ────────────────────────────────────────────────────
-    adb("-s", device, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
-    adb("-s", device, "shell", "input", "keyevent", "KEYCODE_MENU")  # unlock
+    # ── 2. Prepare the device ───────────────────────────────────────────────
+    # The emulator module owns the meaning of "prepared": it wakes the
+    # device, unlocks it, takes the soft keyboard out of the way, hides the
+    # AVD's error dialogs, and keeps the screen awake so that the lock screen
+    # does not cover the app for the whole suite (#3439).
+    #
+    # A phone belongs to a person, and the emulator's preparation leaves a
+    # phone alone on purpose — so a phone is still woken here, the way it
+    # always was.
+    prepare_device(device)
+    if not is_emulator_serial(device):
+        adb("-s", device, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        adb("-s", device, "shell", "input", "keyevent", "KEYCODE_MENU")  # unlock
 
     # ── 3. Build ────────────────────────────────────────────────────────────
     print(f"\n{YELLOW}=== Building debug APK ==={_col('0', '')}", flush=True)
@@ -448,6 +521,13 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_DEVICE_UNAVAILABLE
         print(f"{GREEN}Re-acquired: {device}{_col('0', '')}", flush=True)
 
+    # The device is prepared again, here, because this is the moment the
+    # assertions begin.  The preparation above happened before the build, and
+    # the build takes minutes: an emulator that rebooted in the meantime
+    # comes back with the default screen-off timeout, and a screen that goes
+    # off puts the lock screen over the app the suite is about to measure.
+    prepare_device(device)
+
     adb("-s", device, "logcat", "-c")
 
     # ── 5. Run instrumentation tests ──────────────────────────────────────
@@ -458,11 +538,26 @@ def main(argv: list[str] | None = None) -> int:
     # suite would otherwise hand this run diagnostics that belong to it, and a
     # bundle from another run is worse than no bundle.
     adb("-s", device, "shell", "rm", "-rf", DIAGNOSTICS_DEVICE_PATH)
-    test = gradle(
-        ":androidApp:connectedDebugAndroidTest",
-        f"-Pandroid.testInstrumentationRunnerArguments.device={device}",
-        "--no-build-cache",
+    # The keeper holds the device prepared for the length of the run: the
+    # screen of an AVD goes off on its own, and the lock screen it puts up
+    # covers the app for every assertion that follows.
+    stop_preparing = threading.Event()
+    keeper = threading.Thread(
+        target=keep_prepared,
+        args=(device, stop_preparing),
+        name="keep-prepared",
+        daemon=True,
     )
+    keeper.start()
+    try:
+        test = gradle(
+            ":androidApp:connectedDebugAndroidTest",
+            f"-Pandroid.testInstrumentationRunnerArguments.device={device}",
+            "--no-build-cache",
+        )
+    finally:
+        stop_preparing.set()
+        keeper.join(timeout=5)
     capture_diagnostics(device)
 
     if test.returncode == 0:

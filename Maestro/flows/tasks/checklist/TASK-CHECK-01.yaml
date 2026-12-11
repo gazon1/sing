@@ -91,9 +91,17 @@ tags:
 # tag is on the header row, so the tap opens the section the flow needs.
 - tapOn:
     id: task_checklist_section
-- extendedWaitUntil:
-    visible:
+
+# The add row of the section is below the fold of the task detail screen: the
+# header is the last thing on the screen, and the row that adds an item is
+# under it. A wait that names a position says nothing about whether the row
+# exists, and it never brings the row on screen either — the wait fails on a
+# row that is there and only out of view. So the flow scrolls to the row
+# instead of waiting for it.
+- scrollUntilVisible:
+    element:
       id: checklist_inline_add_input
+    direction: DOWN
     timeout: 5000
 
 # ── Add an item inline ───────────────────────────────────────────

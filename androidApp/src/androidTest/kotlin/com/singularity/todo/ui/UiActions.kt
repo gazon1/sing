@@ -1,10 +1,10 @@
 package com.singularity.todo.ui
 
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import com.singularity.todo.core.ui.TestTags
 
 /*
  * Actions that record themselves.
@@ -166,25 +166,17 @@ private fun UiObject2.elementLabel(): String = resourceName ?: text ?: "unknown 
  * The menu sheet is a scrollable column: an entry can be in the tree and still
  * be below the fold, so the sheet is scrolled until the entry is on screen.
  *
- * `scroll(Direction.DOWN)` is a swipe towards the top of the screen, and that
- * is what moves the content of the sheet up and brings the later entries into
- * it — the same direction a thumb moves to read further down a list.
- *
- * @param sheet the menu sheet to scroll.
  * @param tag the test tag of the entry.
  * @return the entry, on screen.
  * @throws AssertionError when the entry is not on the sheet.
  */
-internal fun UiDevice.menuEntry(
-    sheet: UiObject2,
-    tag: String,
-): UiObject2 {
+internal fun UiDevice.menuEntry(tag: String): UiObject2 {
     var attempts = 0
     while (true) {
         val entry = findObject(By.res(tag))
         if (entry != null && !entry.visibleBounds.isEmpty) return entry
         if (attempts >= MENU_SCROLL_ATTEMPTS) break
-        sheet.scroll(Direction.DOWN, MENU_SCROLL_PERCENT)
+        scrollMenuSheetContent(towardsTheEnd = true)
         attempts++
     }
     throw AssertionError(
@@ -195,5 +187,40 @@ internal fun UiDevice.menuEntry(
 /** How many times the menu sheet is scrolled before an entry is given up on. */
 private const val MENU_SCROLL_ATTEMPTS = 6
 
-/** How much of the sheet one scroll gesture covers. */
-private const val MENU_SCROLL_PERCENT = 0.5f
+/**
+ * Scrolls the content of the menu sheet, away from the edges of the screen.
+ *
+ * The sheet is a window of its own that covers the whole screen, and the tag
+ * the tests address it by sits on that window: a scroll aimed at the sheet
+ * therefore starts its gesture at the edge of the screen, where the platform
+ * answers it before the sheet does. A scroll from the top edge opens the
+ * notification shade, and a scroll from the bottom edge answers the home
+ * gesture — both measured on the device, and both of them take the app off
+ * the screen: the shade covered the app for every test that followed the menu
+ * sheet test (run 48683044620), and the launcher was the screen a menu entry
+ * scroll left behind.
+ *
+ * The content of the sheet is the column that scrolls, and it is addressed as
+ * the scrollable node inside the sheet. The gesture is placed in the middle
+ * band of that node: it neither starts at the edge of the screen nor reaches
+ * the sheet's own drag handle, and it cannot be mistaken for a gesture of the
+ * platform.
+ *
+ * @param towardsTheEnd whether the content is scrolled towards its end (the
+ *   later entries) or back towards its beginning.
+ */
+internal fun UiDevice.scrollMenuSheetContent(towardsTheEnd: Boolean) {
+    val content = findObject(By.res(TestTags.MENU_SHEET))?.findObject(By.scrollable(true)) ?: return
+    val bounds = content.visibleBounds
+    if (bounds.isEmpty) return
+    val x = bounds.centerX()
+    val height = bounds.height()
+    val near = bounds.top + (height * 0.25f).toInt()
+    val far = bounds.top + (height * 0.75f).toInt()
+    val from = if (towardsTheEnd) far else near
+    val to = if (towardsTheEnd) near else far
+    swipe(x, from, x, to, MENU_SCROLL_STEPS)
+}
+
+/** How many steps the scroll gesture of the menu sheet is made of. */
+private const val MENU_SCROLL_STEPS = 20
