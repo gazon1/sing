@@ -169,8 +169,8 @@ class SyncWriteIsAtomicTest {
         val readers = syncedWriteFiles().count { vocabulary(it.readText()).receiver.isNotEmpty() }
         assertTrue(
             readers > 0,
-            "no scanned repository exposes a SyncRepository dependency — the glob or the " +
-                "pattern has moved, and every check in this class now passes vacuously",
+            "no scanned feature file exposes a SyncRepository dependency — " +
+                "the structural scan rule may have stopped matching",
         )
     }
 
