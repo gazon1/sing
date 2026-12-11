@@ -45,6 +45,23 @@ class Acquisition(NamedTuple):
         return bool(self.serial)
 
 
+#: How long the emulator's screen stays on, in milliseconds.
+#:
+#: The platform's own "never": ``2**31 - 1`` milliseconds is the value a
+#: screen-off timeout of "never" is written as, and it is the value the AVD
+#: this repository measures on already carries.  A number of minutes would
+#: have to be longer than the slowest run — the build alone can take ten
+#: minutes before the first test starts — and a timeout that is merely long
+#: enough is a timeout that eventually fires in the middle of a suite.
+#:
+#: The setting is the screen-off timeout, and it is the *only* one that
+#: decides: ``svc power stayon true`` asks the platform to keep the screen on
+#: while the device is plugged in, and an AVD reports ``USB powered: false``
+#: (measured on an API 36 image, 2026-12-11), so the platform reads
+#: ``mStayOn=false`` and the screen sleeps anyway.
+SCREEN_OFF_TIMEOUT_MS = "2147483647"
+
+
 # ── device kind ────────────────────────────────────────────────────────────────
 
 def is_emulator_serial(serial: str) -> bool:
@@ -301,6 +318,27 @@ def start_avd(pin: str) -> int:
 
 # ── preparation ───────────────────────────────────────────────────────────────
 
+def keep_the_screen_awake(serial: str) -> None:
+    """The part of the preparation that is safe to repeat while the app runs.
+
+    The key events of :func:`prepare_device` wake the device and unlock it,
+    and they are *input*: ``input keyevent 82`` is the MENU key, and an
+    application that answers it would be answering a key press that the
+    test never made.  The three commands here change no state the app can
+    see: they set the screen-off timeout, dismiss a keyguard and collapse the
+    notification shade.
+
+    They are the answer to a screen that goes off in the middle of a run, so
+    they are asked for again and again while the run lasts — which is only
+    safe because none of them is input.
+    """
+    if not is_emulator_serial(serial):
+        return
+    adb_on(serial, "shell", "settings", "put", "system", "screen_off_timeout", SCREEN_OFF_TIMEOUT_MS)
+    adb_on(serial, "shell", "wm", "dismiss-keyguard")
+    adb_on(serial, "shell", "cmd", "statusbar", "collapse")
+
+
 def prepare_device(serial: str) -> None:
     """Wake the device, unlock it, and take the soft keyboard out of the way.
 
@@ -335,6 +373,26 @@ def prepare_device(serial: str) -> None:
     (`settings put global hide_error_dialogs 1`); it changes nothing about the
     app under test, and it is set on the emulator only.
 
+    The fifth and the sixth keep the screen awake, and they are the answer to
+    a failure that is not the app's: the screen of an AVD goes off on its own,
+    and the lock screen it puts up is a real window that covers the app — the
+    instrumented suite of 2026-12-11 failed 22 of its 70 tests with *"Expected
+    the app shell (bottom navigation) to be on screen within 30000ms, and it
+    never was"*, and the failure bundle carries the emulator's own
+    notification shade, not a missing bottom bar (run 48683044620).  The
+    screen-off timeout is what decides that, because the AVD reports no power:
+    ``svc power stayon true`` is answered with ``mStayOn=false`` and the
+    screen sleeps anyway.
+
+    The sixth and the seventh are the two halves of the recovery, and they are
+    not the same half: ``wm dismiss-keyguard`` clears a keyguard, and
+    ``cmd statusbar collapse`` clears the notification shade that is drawn
+    over it.  The second one is the half that was missing, and the CI logcat
+    says so — the suite's own helper runs ``wm dismiss-keyguard`` every
+    thirty seconds (logcat of run 48683044620, 00:52:51 and onwards) and the
+    shade is still in front of the app afterwards: a keyguard under an open
+    shade is not a keyguard that ``dismiss-keyguard`` can dismiss.
+
     Nothing here raises: a device that does not answer these commands is still
     a device, and the caller decides what to do about it.
     """
@@ -344,6 +402,7 @@ def prepare_device(serial: str) -> None:
     adb_on(serial, "shell", "input", "keyevent", "82")
     adb_on(serial, "shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     adb_on(serial, "shell", "settings", "put", "global", "hide_error_dialogs", "1")
+    keep_the_screen_awake(serial)
 
 
 def _prepared(serial: str) -> Acquisition:

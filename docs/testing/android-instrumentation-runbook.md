@@ -134,6 +134,28 @@ script `run-android-ui-tests.py` treats that as a failure and says so, and it is
 the reason the step refuses to call a run a pass on the strength of an exit code
 alone.
 
+### "the app shell was never on screen"
+
+`AssertionError: Expected the app shell (bottom navigation) to be on screen
+within 30000ms, and it never was` is not necessarily about the shell. Open the
+failure bundle's `tree.txt` and read it: on 2026-12-11 it carried
+`com.android.systemui:id/notification_panel` and
+`com.android.systemui:id/keyguard_long_press` — the emulator's own lock screen,
+drawn over the app (run 48683044620: twenty-two of the seventy tests, in twelve
+of the twenty-four suites).
+
+The cause was the device, not the app: the screen of an AVD goes off on its
+own, and the lock screen and the notification shade that come up over the app
+are real windows. The preparation asks the device to keep its screen on (the
+screen-off timeout is set to the platform's "never"), dismisses the keyguard
+and collapses the shade; the runner asks for the preparation again after the
+build, because an emulator that rebooted in the meantime comes back with the
+default timeout, and again every ten seconds while the suite runs, because the
+shade came up *during* the run (the last application activity in that logcat
+is at 00:46:50 and the first bundle with a shade in it is at 00:47:49) and a
+preparation that happens once is a preparation that can be undone. ADR
+`docs/decisions/2026-12-11-the-emulator-keeps-its-screen-on-for-the-run.md`.
+
 ### Verifying that a failure keeps its evidence
 
 The three artifacts above are only worth what a failed run can show. To prove the

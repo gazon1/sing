@@ -2597,15 +2597,15 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/subtasks/TASK-SUB-01.yaml:
-    fingerprint: sha256:671d5444667e6c3c45d6d0bef1a928dacec5030987f882ba83bc895b1105dbb0
-    qualified_at: '2026-11-24'
+    fingerprint: sha256:aa67d9220a9a0514df27c35f91b1f60e16321080239c3378ac475849840eadf7
+    qualified_at: '2026-12-11'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5566
-    commit: 38f87de9b959
-    apk_commit_sha: 38f87de9b959
+      serial: emulator-5564
+    commit: e07a0a9b265f
+    apk_commit_sha: e07a0a9b265f
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -2617,9 +2617,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 38f87de9b959
-      apk_commit_sha: 38f87de9b959
+        serial: emulator-5564
+      commit: e07a0a9b265f
+      apk_commit_sha: e07a0a9b265f
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -2631,9 +2631,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 38f87de9b959
-      apk_commit_sha: 38f87de9b959
+        serial: emulator-5564
+      commit: e07a0a9b265f
+      apk_commit_sha: e07a0a9b265f
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -2645,9 +2645,9 @@ qualifications:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5566
-      commit: 38f87de9b959
-      apk_commit_sha: 38f87de9b959
+        serial: emulator-5564
+      commit: e07a0a9b265f
+      apk_commit_sha: e07a0a9b265f
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/menu/06-tree-live.yaml:
@@ -4432,6 +4432,60 @@ qualifications:
       apk_commit_sha: f6a41edeb8f0
       maestro_version: 2.10.0
       return_code: 0
+  Maestro/flows/tasks/checklist/TASK-CHECK-01.yaml:
+    fingerprint: sha256:21d055afc0560816fa920f8b821dffbe89b90f17131824ec8f000eb35a39c0ce
+    qualified_at: '2026-12-11'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5564
+    commit: e07a0a9b265f
+    apk_commit_sha: e07a0a9b265f
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/checklist/TASK-CHECK-01/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/tasks/checklist/TASK-CHECK-01/attempt-1/TASK-CHECK-01.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5564
+      commit: e07a0a9b265f
+      apk_commit_sha: e07a0a9b265f
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/checklist/TASK-CHECK-01/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/tasks/checklist/TASK-CHECK-01/attempt-2/TASK-CHECK-01.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5564
+      commit: e07a0a9b265f
+      apk_commit_sha: e07a0a9b265f
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/checklist/TASK-CHECK-01/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/tasks/checklist/TASK-CHECK-01/attempt-3/TASK-CHECK-01.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5564
+      commit: e07a0a9b265f
+      apk_commit_sha: e07a0a9b265f
+      maestro_version: 2.10.0
+      return_code: 0
 exceptions:
   Maestro/flows/agenda/01-smart-lists.yaml:
     fingerprint: sha256:f86438bca30f4361c0a19a5f665525deb41fe9e5a4770fea4a16d6e9f08698ab
@@ -4865,16 +4919,6 @@ exceptions:
     evidence: gazon1/sing#3435
   Maestro/flows/tasks/open-task-detail.yaml:
     fingerprint: sha256:2b5a9f81a472fad3409f63da7f38a4aa78adf84d5008f7341a2db69c721f352c
-    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
-      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
-      the helper it runs only gained comment lines -- the helper''s steps, its selectors
-      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
-      no selector, timing, navigation, assertion, or seeded data changed. Requalification
-      on device is required before treating this as runtime-qualified; this exception
-      is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#3435
-  Maestro/flows/tasks/subtasks/TASK-SUB-01.yaml:
-    fingerprint: sha256:c39e3db4c78214de28b35aab9c9d85c9e9ce98c35a96945f52bf52bddba71670
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
       states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
       the helper it runs only gained comment lines -- the helper''s steps, its selectors
