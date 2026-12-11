@@ -83,6 +83,27 @@ class SyntheticBackupDependencyGenerationTest {
     }
 
     @Test
+    fun `single task with positive dependency density fails explicitly`() {
+        // 1 task => possible DAG edges = 0, but density 1.0 requests 1.
+        val params = GenerateParams(
+            seed = 1L,
+            profile = null,
+            tasks = 1,
+            projects = 0,
+            taskHierarchyDepth = 1,
+            subtaskShare = 0.0,
+            tags = 0,
+            dependencyDensity = 1.0,
+            notes = 0,
+            checklistItems = 0,
+        )
+        val ex = assertFailsWith<IllegalArgumentException> {
+            SyntheticBackupGenerator.generate(params)
+        }
+        assertTrue(ex.message!!.contains("only 0 unique DAG edges are possible"), ex.message)
+    }
+
+    @Test
     fun `dependency orientation is later index to earlier index`() {
         val params = GenerateParams(
             seed = 99L,

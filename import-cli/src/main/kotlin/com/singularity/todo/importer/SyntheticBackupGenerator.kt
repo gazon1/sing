@@ -657,14 +657,18 @@ object SyntheticBackupGenerator {
         tasks: List<TaskDto>,
         params: GenerateParams,
     ): List<TaskDependencyDto> {
-        if (tasks.size < 2 || params.dependencyDensity <= 0.0) return emptyList()
+        if (params.dependencyDensity <= 0.0) return emptyList()
+
         val nodeCount = tasks.size
         val possibleEdges = nodeCount.toLong() * (nodeCount - 1L) / 2L
-        val requestedEdges = (nodeCount.toDouble() * params.dependencyDensity).roundToInt().coerceAtLeast(0)
-        if (requestedEdges == 0) return emptyList()
+        val requestedEdges =
+            (nodeCount.toDouble() * params.dependencyDensity).roundToInt().coerceAtLeast(0)
+
         require(requestedEdges.toLong() <= possibleEdges) {
             "dependencyDensity requests $requestedEdges edges but only $possibleEdges unique DAG edges are possible for $nodeCount tasks"
         }
+
+        if (requestedEdges == 0) return emptyList()
 
         // DAG by construction: pick unique undirected pairs with JGraphT's GnmRandomGraphGenerator,
         // then orient each pair as (laterIndex -> earlierIndex). The vertex rank is the task list
