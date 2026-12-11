@@ -24,12 +24,18 @@ from a device with no update available, and nothing was logged.
 The cooldown was recorded on the wrong result. The old constant was
 `START_UPDATE_RESULT_AVAILABLE = 1`, and Play's flow answers with an Activity
 result code: `RESULT_OK` (-1) when the user accepted the update,
-`RESULT_CANCELED` (0) when they refused it, and `RESULT_FIRST_USER` (1) when
-the user is the first user to install the app and the flow had no dialog to
-show. The comparison therefore matched the one result that means *nothing was
-offered*, and did not match the acceptance: the cooldown was started by the
-flow that showed nothing, and a user who accepted an update was asked again
-on the next resume.
+`RESULT_CANCELED` (0) when they refused it, and
+`ActivityResult.RESULT_IN_APP_UPDATE_FAILED` (1) when Play could not ask for
+the confirmation and the flow failed. The comparison therefore matched the
+one result that means *nothing was offered*, and did not match the
+acceptance: the cooldown was started by the flow that showed nothing, and a
+user who accepted an update was asked again on the next resume.
+
+`RESULT_FIRST_USER` is not one of Play's results: it is
+`android.app.Activity.RESULT_FIRST_USER` (3), and it says that the user is
+the first user of the device. Reading it as a Play result is what a comment
+in the update path did, and a comment that explains an API wrongly is a
+comment the next reader believes.
 
 A flexible update downloads in the background while the app runs. Nothing in
 the code asked Play to complete that download, so an update that had finished
@@ -72,8 +78,8 @@ about are behind ports that a test can fake.
   call anyway.
 - `Task.await()` replaces `Task.result`. Play's KTX artifact does expose a
   public `runTask`, but it is shaped around a callback rather than a plain
-  suspension, and the manager's own calls (`requestAppUpdateInfo`,
-  `requestCompleteUpdate`) are already suspending in that artifact. The
+  suspension, and the manager's own call (`requestAppUpdateInfo`) is already
+  suspending in that artifact. The
   general `Task` adapter is the separate `kotlinx-coroutines-play-services`
   artifact, whose `await()` is the plain suspension the ports need.
 - The gate launches the check in an injected scope on the main thread — Play
@@ -122,8 +128,8 @@ about are behind ports that a test can fake.
 - **The failed check reaches crash-reporting in every build, once per
   process.** The report does not depend on the channel the build uses: the
   level of the log line does, and in the shipped build — the sideload one,
-  which carries a fallback URL and is therefore not a Play build by
-  configuration — that level is the debug one. A failure that only ever
+  which the package manager says was not installed by Play — that level is the
+  debug one. A failure that only ever
   reaches a debug line is a failure nobody fixes. Once per process, because
   the check is retried on every resume and the sideload build's check fails on
   every single one of them: one report says that the check does not answer,
@@ -132,21 +138,24 @@ about are behind ports that a test can fake.
   key is transmitted off-device and the stack trace is what tells two
   failures apart.
 - **The level of that log line is chosen by whether Play could have answered,
-  not by what the configuration names.** Play could have answered when the
-  configuration names Play as the channel a new offer goes to *and* this is a
-  build that Play installed. The second half is a fact about the build, and
-  the package manager is what knows it: `InstallSourcePort` asks it, and
-  `PackageInstallSource` answers with the installing package. The sideload
-  fallback URL is *not* that fact — a build can carry a fallback URL and have
-  been installed by Play all the same — so the URL only says what the build
-  does when Play has nothing to offer, and the install source says who put it
-  there. A build with no fallback URL is a Play build by configuration. A
-  failure that nobody was going to answer is a debug line, not a warning on
-  every resume: the sideload channel's check fails on every single resume,
-  and a warning with a stack trace on every resume is noise that hides the
-  failures that matter.
-- A flexible update that finished downloading is completed through
-  `requestCompleteUpdate()`. The completion happens **before** the priority
+  not by what the configuration names.** Play could have answered when this
+  is a build that Play installed — a fact about the build, and the package
+  manager is what knows it: `InstallSourcePort` asks it, and
+  `PackageInstallSource` answers with the installing package. Neither the
+  configuration nor the sideload fallback URL is that fact: the configuration
+  names the channel a *new* offer goes to, and it says nothing about what
+  can be read from Play; the URL says what this build does when Play has
+  nothing to offer, and a build can carry a fallback URL and have been
+  installed by Play all the same. So the URL only says what the build does
+  when Play has nothing to offer, and the install source says who put it
+  there. A failure that nobody was going to answer is a debug line, not a
+  warning on every resume: the sideload channel's check fails on every single
+  resume, and a warning with a stack trace on every resume is noise that
+  hides the failures that matter. The branch is reachable in the build that
+  ships: the package manager answers the question in every build, whatever
+  the configuration says and whatever fallback URL the build carries.
+- A flexible update that finished downloading is completed through Play's
+  `completeUpdate()`. The completion happens **before** the priority
   and the cooldown are read: a finished download is the end of an offer the
   user already accepted, so the priority — which governs new offers — does not
   apply to it, and the call returns afterwards instead of putting a second
@@ -164,18 +173,32 @@ about are behind ports that a test can fake.
 - The install-state listener is not a coroutine and does not become one: Play
   calls it on the main thread, and the completion is started from there
   directly.
-- **The completion of a downloaded update is started once.** The
-  install-state listener and the resume path are the same offer — Play calls
-  the listener with the current state as soon as it is registered, so the
-  completion starts there, and the resume path finds the same finished
-  download. The client keeps one flag: the install prompt is not put in front
-  of the user twice, and not again on every foreground either. The flag is
-  cleared when the download is gone, which means the update was installed —
-  the next download is a different one — and it is cleared when a completion
-  did not happen: one that failed, and one that was cancelled. A cancelled
-  completion is a completion that did not happen, and holding the flag after
-  it would strand the download for the life of the process: the user could
-  never install the update they had already accepted.
+- **The completion of a downloaded update is started once, and it is one Play
+  Task.** The install-state listener and the resume path are the same offer —
+  Play calls the listener with the current state as soon as it is registered,
+  so the completion starts there, and the resume path finds the same finished
+  download. The two paths therefore start the *same* completion: one
+  `completeUpdate()` Task, one registered callback, and one answer. Two Tasks
+  would be two install prompts for one download.
+
+  The claim on the completion is given back when the completion did not
+  happen: one that failed, and one that Play refused to start — the second
+  is a synchronous throw before Play answered, and it is the case a flag that
+  is only cleared by the Task's answer never clears. A completion that did
+  not happen and keeps the claim strands the download for the life of the
+  process: the user could never install the update they had already accepted.
+
+  The claim is **not** given back when the coroutine that waits for the
+  answer is cancelled. A cancelled wait is not a cancelled completion: a plain
+  `Task.await()` does not cancel the Task it waits for, and the callback that
+  was registered with the Task still holds its outcome. The answer — and with
+  it the claim — belongs to the operation, not to whoever happened to be
+  waiting for it. The wait is on the completion's own answer rather than on
+  the Task, which is what makes that separation possible.
+
+  The claim is cleared when the download is gone, which means the update was
+  installed: the next download is a different one, and it may be completed on
+  its own terms.
 - **The Play Core operations the client needs are behind a narrow port.**
   `PlayCoreOperations` is the three things the app asks Play for — the update
   state, the completion of a download, and the callback that says the
@@ -193,8 +216,9 @@ about are behind ports that a test can fake.
   `isDestroyed` checks need an Activity, and `PlayCoreOperationsImpl`'s
   mapping of Play Core's `AppUpdateInfo` onto the three booleans needs
   Play Core's types. The client's own decision — whether the completion is
-  started, and whether a failed or cancelled one is tried again — is behind
-  the operations port, and it is executed. The DI-graph test resolves the
+  started, and whether a failed one — or one Play refused to start — is
+  tried again — is behind the operations port, and it is executed. The
+  DI-graph test resolves the
   real client, so the wiring is checked; the mapping inside it is not.
   The module's `useJUnitPlatform` block applies the same tag filter as every
   other module, so `fast` and `slow` mean the same thing here.
@@ -238,21 +262,21 @@ The log level of a failed check follows the same reasoning: the question that
 failed was one nobody was going to answer. A build that Play did not install
 has no Play state, and its check fails on every resume; a warning with a stack
 trace on every resume is the noise that hides a failure worth reading. The
-criterion is what Play could have answered — the configuration names Play,
-and this is a build Play installed — and not what the configuration alone says,
-because the configuration says where a *new* offer goes, not what can be read
-from Play.
+criterion is what Play could have answered — this is a build Play installed —
+and not what the configuration says, because the configuration says where a
+*new* offer goes, not what can be read from Play. The fallback URL is not that
+fact either: it says what the build does when Play has nothing to offer, and
+a build can carry one and have been installed by Play all the same.
 
 The report does not follow that reasoning, because the report is not a log
 line. The criterion above picks a *level*, and the level of the shipped
 build's failed check is the debug one — the shipped build is the sideload one,
-it carries a fallback URL, and a build with a fallback URL is not a Play build
-by configuration. A rule that leaves the shipped build's failure in a debug
-line is a rule that hides it: the build that ships is the build nobody looks
-at. So the failure is reported to crash-reporting whatever the channel is,
-once per process — once, because the check is retried on every resume and the
-report is grouped under one issue key, and a report per resume is the same
-noise the level rule avoids.
+and the package manager says that nobody from Play put it there. A rule that
+leaves the shipped build's failure in a debug line is a rule that hides it:
+the build that ships is the build nobody looks at. So the failure is reported
+to crash-reporting whatever the channel is, once per process — once, because
+the check is retried on every resume and the report is grouped under one
+issue key, and a report per resume is the same noise the level rule avoids.
 
 Completing a downloaded update before the priority is read follows from what
 the download is. The user accepted that update already; the priority governs
@@ -265,6 +289,25 @@ Registering the install-state listener once, in the client's constructor, is
 what keeps the listener count constant. A per-resume registration is a leak
 that looks like nothing until the manager's listener list is long enough to
 matter.
+
+One completion for one download follows from what the two paths are. Play
+calls the listener with the current state as soon as it is registered, so the
+listener and the resume path describe the same download, and two Play Tasks
+would be two install prompts for it. One Task and one registered callback
+also fix the two ways the claim could be lost: a Task that fails and a start
+that Play refuses — a synchronous throw before any Task exists — are both
+completions that did not happen, and both must give the claim back. A claim
+that is only given back by the Task's answer is never given back by the
+second.
+
+The claim is not given back by a cancelled wait, because a cancelled wait is
+not a cancelled completion. `Task.await()` does not cancel the Task it waits
+for, so the operation goes on after the waiter is gone, and the callback
+that was registered with it is the only thing that still holds its outcome.
+Releasing the claim there would put a second install prompt in front of a
+user who is already looking at one — and holding it there would strand a
+download whose completion failed after the waiter left. So the answer, not
+the waiter, decides.
 
 The JVM source set is what makes any of this checkable. The alternative —
 instrumented tests on a device — would not have covered the pending-Task case
@@ -329,14 +372,20 @@ it first — which is why the graph has a test of its own.
   operations it needs, and the Play Core types stay in the implementation.
   The JVM suite drives the client through it, so the rule that starts the
   install prompt once — and starts it again after a completion that failed or
-  was cancelled — is checked without a device.
+  that Play refused to start — is checked without a device.
 - An offer is made at most once per session. A user who is asked on every
   foreground is asked again after closing the dialog, which the cooldown was
   supposed to prevent; now the priority that skips the cooldown does not
   re-open it either. The next session asks again.
 - The install prompt for a downloaded update appears once. Play's install-state
   listener and the resume path describe the same download, and the prompt is
-  not put in front of the user a second time on the next foreground.
+  not put in front of the user a second time on the next foreground. The
+  completion is one Play Task with one registered callback: a completion that
+  failed or that Play refused to start is tried again on the next resume, and
+  a completion that is still running when the coroutine that waited for it is
+  cancelled keeps running — the callback that was registered with it still
+  holds its outcome, and the prompt is not offered a second time because the
+  waiter left.
 - `RuStoreUpdateStore`'s browser fallback catches `ActivityNotFoundException`
   and only that, like `DirectUrlUpdateStore` next to it. A `SecurityException`
   is not a missing browser, and a log that says it is sends the reader of the
