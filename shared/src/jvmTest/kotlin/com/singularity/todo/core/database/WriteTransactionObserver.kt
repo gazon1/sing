@@ -132,6 +132,7 @@ class WriteTransactionProbe {
             thread.stackTrace.forEach { appendLine("  at $it") }
         }
     }
+
     /**
      * Waits for the observed writer to enter the bundled driver's native step.
      *
@@ -140,7 +141,10 @@ class WriteTransactionProbe {
      * the driver: the caller decides how to report it, using
      * [contentionDiagnostic].
      */
-    suspend fun awaitNativeStep(window: kotlin.time.Duration, poll: kotlin.time.Duration): Boolean =
+    suspend fun awaitNativeStep(
+        window: kotlin.time.Duration,
+        poll: kotlin.time.Duration,
+    ): Boolean =
         kotlinx.coroutines.withContext(Dispatchers.Default) {
             kotlinx.coroutines.withTimeoutOrNull(window) {
                 while (!waitingInNativeStep()) kotlinx.coroutines.delay(poll)
