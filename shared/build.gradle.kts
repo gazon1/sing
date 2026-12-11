@@ -1494,6 +1494,10 @@ afterEvaluate {
             // The E2E build starts after the spotlight tour (#2819). The module lives
             // in androidMain, so the JVM lane cannot reach it.
             "com/singularity/todo/test/stubs/TestOnboardingModuleTest.class",
+            // The link-preview DNS hook on the OkHttp engine. `vettedDns` lives in
+            // androidMain, and the JVM lane runs the CIO hook instead, so the one test
+            // that says "the phone refuses a mixed or loopback answer" has to be here.
+            "com/singularity/todo/core/linkpreview/LinkPreviewDnsHookTest.class",
         )
     }
 }

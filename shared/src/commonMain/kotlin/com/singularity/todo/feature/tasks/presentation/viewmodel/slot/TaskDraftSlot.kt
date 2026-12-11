@@ -1,6 +1,5 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
-import com.singularity.todo.core.coroutines.LatestWrite
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.text.TaskDescriptionHtml
@@ -18,6 +17,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -166,14 +166,10 @@ class TaskDraftSlot(
      * that is already running is taken over rather than repeated: the flush waits for
      * it, and the debounce that wakes up afterwards writes nothing.
      *
-     * The record is the shared one ([LatestWrite]): the project detail's draft keeps a
-     * record of the same kind, so both screens answer "what is being written right
-     * now" the same way.
-     *
      * The record is touched on the screen's own thread — the debounce runs there and
      * the flush is asked for there — while the write itself runs on the writer's scope.
      */
-    private var activeWrite: LatestWrite<DraftValues>? = null
+    private var activeWrite: WriteRecord? = null
 
     /**
      * How many edits the person has made.
@@ -301,23 +297,13 @@ class TaskDraftSlot(
         values: DraftValues,
         generation: Long,
         mayRetry: Boolean,
-    ): Deferred<Result<Unit>>? {
-        val previous = activeWrite
-        if (previous == null || !previous.isWriteOf(values, generation)) {
-            return startWrite(values, generation)
+    ): Deferred<Result<Unit>>? =
+        when (val decision = pendingWriteOf(values, generation)) {
+            is WriteDecision.Running -> decision.write
+            WriteDecision.Landed -> completedSuccess()
+            WriteDecision.Refused -> if (mayRetry) startWrite(values, generation) else null
+            WriteDecision.None -> startWrite(values, generation)
         }
-        return when {
-            previous.isRunning -> previous.write
-
-            previous.isLanded -> completedSuccess()
-
-            // The write was refused: the debounce does not try it again, an explicit
-            // flush does.
-            mayRetry -> startWrite(values, generation)
-
-            else -> null
-        }
-    }
 
     /**
      * The values the draft holds right now.
@@ -328,6 +314,32 @@ class TaskDraftSlot(
     private fun currentDraftValues(): DraftValues {
         val draft = draftState.state.value
         return DraftValues(title = draft.title.value, description = draft.description.value)
+    }
+
+    /**
+     * What the record of the last write says about these values.
+     *
+     * The four cases are the four answers to "what does the write of these values look
+     * like right now", and each of them leads somewhere different: the running write is
+     * waited for, the landed one is the answer, the refused one is tried again by an
+     * explicit flush and left alone by the debounce, and the absent one is written.
+     *
+     * The generation is part of the question: a write of the same text that follows a
+     * *new* edit is not the write that was refused — the person typed the words again,
+     * and that edit has to be written.
+     */
+    private fun pendingWriteOf(
+        values: DraftValues,
+        generation: Long,
+    ): WriteDecision {
+        val previous = activeWrite
+        return when {
+            previous == null -> WriteDecision.None
+            previous.values != values || previous.generation != generation -> WriteDecision.None
+            !previous.write.isCompleted -> WriteDecision.Running(previous.write)
+            previous.landed.value -> WriteDecision.Landed
+            else -> WriteDecision.Refused
+        }
     }
 
     /**
@@ -355,6 +367,7 @@ class TaskDraftSlot(
             description != task.descriptionRichHtml && description != draft.originalDescription
         if (!writeTitle && !writeDescription) return null
 
+        val landed = MutableStateFlow(false)
         val write =
             writer.async(writeTarget(task)) {
                 val result =
@@ -364,13 +377,15 @@ class TaskDraftSlot(
                         if (writeDescription) next = next.withDescriptionHtml(description)
                         next
                     }
+                landed.value = result.isSuccess
                 result
             }
         activeWrite =
-            LatestWrite(
+            WriteRecord(
                 values = values,
-                edit = generation,
+                generation = generation,
                 write = write,
+                landed = landed,
             )
         return write
     }
@@ -504,12 +519,54 @@ class TaskDraftSlot(
      * The values one write carries.
      *
      * The values alone do not tell a write from another one: the write also carries
-     * the edit it was made for (see [LatestWrite.edit]). Two writes of the same
+     * the edit it was made for (see [WriteRecord.generation]). Two writes of the same
      * values *for the same edit* are the same write: the one the navigation asked for
      * and the one the disposal asked for. The same values for a *new* edit are a new
      * write, and that write is made.
      */
     private data class DraftValues(val title: String, val description: String)
+
+    /**
+     * One write: the values it carried, the edit it carried them for, the write, and
+     * whether it landed.
+     *
+     * The edit is the count of the edits the person had made when the write was
+     * started. It tells a write that was refused from the write that follows a *new*
+     * edit of the same text: the second one is not a retry of the first one, and the
+     * edit it carries has to be written.
+     *
+     * [landed] is a flow rather than a flag because the write runs on the writer's
+     * scope and the flush is asked for on the screen's — two different threads, and
+     * the answer has to be visible across them.
+     */
+    private class WriteRecord(
+        val values: DraftValues,
+        val generation: Long,
+        val write: Deferred<Result<Unit>>,
+        val landed: StateFlow<Boolean>,
+    )
+
+    /**
+     * What the record of the last write says about the values of a new ask.
+     *
+     * The four answers lead somewhere different, and each of the callers of a write
+     * needs its own: the running write is waited for, the landed one is the answer,
+     * the refused one is tried again by an explicit flush and left alone by the
+     * debounce, and the absent one is written.
+     */
+    private sealed interface WriteDecision {
+        /** The write of these values is on its way. */
+        class Running(val write: Deferred<Result<Unit>>) : WriteDecision
+
+        /** The write of these values landed. */
+        data object Landed : WriteDecision
+
+        /** The write of these values was refused. */
+        data object Refused : WriteDecision
+
+        /** There is no write of these values. */
+        data object None : WriteDecision
+    }
 }
 
 /**

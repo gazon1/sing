@@ -57,19 +57,22 @@ unmaintained libraries. Both keep redirects under Ktor's client, where
 # Decision
 
 The gap is **closable with a supported seam on both platforms**; no custom
-HTTP/TLS is needed. The recommended shape, for a follow-up implementation
-issue, is a `PageFetcher`-owned client whose engine DNS is a pinned resolver:
+HTTP/TLS is needed. The shape is a `PageFetcher`-owned client whose engine DNS
+**re-validates the address at connect time**:
 
 1. `PageFetcher` resolves the host through `HostAddressResolver` and judges
-   **every** address (unchanged). It keeps the vetted answer.
-2. The client it uses for that hop has engine DNS that, for that one host,
-   returns the vetted address (and nothing else); every other host falls
-   through to the system resolver.
+   **every** address (unchanged), so a bad address is refused before a request.
+2. The engine resolves the name again to open the socket, and its DNS hook
+   judges **that** answer with the same `PublicAddresses` policy. The address the
+   connection uses is therefore the address that was just judged — the check and
+   the use are the same event, which is what closes the TOCTOU. It is *not*
+   pinning the preflight answer: the engine's answer is a fresh one, judged
+   again.
 3. Host / SNI / certificate validation stay the engine's own, keyed on the
    original name (verified above for both engines).
 4. Redirect handling stays in `PageFetcher`; each hop re-resolves, re-validates
-   and re-pins. `followRedirects = false`, the all-address rejection, the
-   no-credentials policy and the size/type bounds are unchanged.
+   and re-checks at connect. `followRedirects = false`, the all-address
+   rejection, the no-credentials policy and the size/type bounds are unchanged.
 
 This issue asked for a reassessment, not a transport. The reassessment is above;
 what was then wired is the next section, and it is engine configuration only.
@@ -105,25 +108,34 @@ The investigation checklist, answered:
 |---|---|
 | Ktor version and engines | 3.6.1; OkHttp on Android, CIO on JVM Desktop (`HttpClientFactory.{android,jvm}.kt`). |
 | Supported pinning seam | `CIOEngineConfig.dnsResolver` (JVM), `OkHttpConfig.dns` (Android) — public, documented, no adapter. |
-| Redirects stay under `PageFetcher` | Yes: `followRedirects = false` is set on the fetcher's client; every hop goes through `refusalReason` again, so each hop re-resolves, re-validates and would re-pin. |
+| Redirects stay under `PageFetcher` | Yes: `followRedirects = false` is set on the fetcher's client; every hop goes through `refusalReason` again, so each hop re-resolves and re-validates. |
 | Connection pooling | A dedicated client keeps its own pool. Reconfiguring the shared client would be wrong-scoped. |
 | IPv4 / IPv6 | Both flow through the same resolver answer; `PublicAddresses` already judges both families. |
-| Multiple DNS answers | The existing policy refuses a name if **any** answer is non-public; the pinned resolver returns only the vetted address. |
-| Cancellation | The fetch coroutine owns the request; a cancelled fetch cancels the connection, as today. |
+| Multiple DNS answers | The existing policy refuses a name if **any** answer is non-public; the connect-time hook applies the same rule to the engine's answer. |
+| Cancellation | The fetch coroutine owns the request; on JVM the lookup is Ktor's `JvmDnsResolver` (interruptible on `Dispatchers.IO`), so a cancelled fetch interrupts it. |
 | Proxy | No proxy is configured anywhere in this project; proxy interaction is out of scope until one exists. |
-| Certificate validation | Default JVM/OkHttp hostname verifier, keyed on the URL host, not the pinned address (see Context). |
+| Certificate validation | Default JVM/OkHttp hostname verifier, keyed on the URL host, not the resolved address (see Context). |
 | Prefer a maintained solution | Yes: engine configuration only; no library, no raw sockets/TLS. |
 
-**What is proven, and where.** `DnsPinningSeamTest` (JVM, `slow:platform`)
-binds a loopback server, pins the fake name `pinned.test` to `127.0.0.1` through
-CIO's `dnsResolver`, and asserts the server received `Host: pinned.test:<port>`.
-That is the two halves at once: the socket went to the pinned address (the
-server listens nowhere else), and the request still presented the original
-hostname. It does not cover TLS: SNI and certificate-hostname verification read
-the same URL host that the `Host` header does (CIO sets
-`TLSConfigBuilder.serverName` from it; OkHttp uses `Address.url().host`), so the
-header is the JVM-observable half of the same fact, and asserting it over TLS
-would need a certificate issued for the fake name.
+**What is proven, and where.**
+
+- `LinkPreviewHttpClientTest` (JVM): a real loopback server listens, and the
+  **production** `createLinkPreviewHttpClient()` is asked for `http://localhost:<port>/`.
+  The request fails and the server records **zero** connections. A test against a
+  closed port would pass with no protection at all, which is why the server exists.
+- `LinkPreviewDnsHookTest` (Android host, Robolectric): the production
+  `vettedDns` refuses loopback, refuses a mixed public+private answer whole,
+  refuses an empty answer, and passes a public answer unchanged. The system
+  resolver cannot be asked for those answers, so the resolver is a parameter.
+- `DnsPinningSeamTest` (JVM, `slow:platform`): the socket goes to the pinned
+  address while the server still receives the original `Host`. It shows the
+  engine's own behaviour; it is not the production client.
+
+None of these assert TLS directly: SNI and certificate verification read the same
+URL host as the `Host` header (CIO sets `TLSConfigBuilder.serverName` from it;
+OkHttp uses `Address.url().host`), so the header is the observable half of the
+same fact, and asserting it over TLS would need a certificate issued for the test
+name.
 
 **What is not tested here.** The end-to-end property ("a DNS answer that changes
 between preflight and connect cannot reach an unvetted address") needs the
