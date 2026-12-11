@@ -4863,6 +4863,44 @@ private class FakeChatMessageDao(
         return changed
     }
 
+    override fun observeUnseenCountForUser(
+        userId: String,
+        assistantRole: String,
+        inProgressStatus: String,
+    ): Flow<Int> =
+        store.map { map ->
+            map.values.count {
+                it.userId == userId &&
+                    it.role == assistantRole &&
+                    !it.seen &&
+                    it.status != inProgressStatus
+            }
+        }
+
+    override suspend fun markSeenForUser(
+        userId: String,
+        assistantRole: String,
+        inProgressStatus: String,
+    ): Int {
+        var changed = 0
+        store.update { map ->
+            map.mapValues { (_, entity) ->
+                if (
+                    entity.userId == userId &&
+                    entity.role == assistantRole &&
+                    !entity.seen &&
+                    entity.status != inProgressStatus
+                ) {
+                    changed++
+                    entity.copy(seen = true)
+                } else {
+                    entity
+                }
+            }
+        }
+        return changed
+    }
+
     override suspend fun listAllForUser(userId: String): List<ChatMessageEntity> {
         owner.chatReads += "chat_messages" to owner.insideReadSnapshot
         return store.value.values

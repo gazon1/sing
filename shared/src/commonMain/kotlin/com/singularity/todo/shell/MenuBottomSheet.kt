@@ -129,6 +129,9 @@ fun MenuBottomSheet(
                             selected = item.destination == currentDestination,
                             onClick = { onSelect(item.destination) },
                             icon = item.iconContent(),
+                            // The badge of the entry — the number of replies waiting, for
+                            // the one entry that has something waiting.
+                            badge = item.badge,
                             // Ensure testTagsAsResourceId reaches this item individually.
                             // mapTestTagsAsResourceIds() on the Column covers descendants, but
                             // NavigationDrawerItem may establish its own semantics scope.

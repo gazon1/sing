@@ -38,6 +38,11 @@ data class ChatConversationEntity(
  * [position] provides deterministic ordering and is unique per conversation.
  * [status] stores the assistant lifecycle: InProgress, Completed, Interrupted.
  * User messages are stored as Completed.
+ *
+ * [seen] says whether the reader has seen this reply. It is the marker the
+ * unread count is built from: a reply the reader walked away from stays
+ * unseen, and the row itself says so — the count is a question about the
+ * messages, not a number kept somewhere else.
  */
 @Entity(
     tableName = "chat_messages",
@@ -66,6 +71,15 @@ data class ChatMessageEntity(
     @ColumnInfo("position") val position: Int,
     @ColumnInfo("created_at") val createdAt: Long,
     @ColumnInfo("updated_at") val updatedAt: Long,
+    /**
+     * Whether the reader has seen this reply.
+     *
+     * The column's SQL default is 1 — *seen* — because the only rows that take
+     * the default are the rows an upgrade adds to a transcript that was already
+     * read: a reply that existed before the marker existed is a reply the reader
+     * has read. Every row the app writes states the marker itself.
+     */
+    @ColumnInfo(name = "seen", defaultValue = "1") val seen: Boolean = true,
 )
 
 /**
@@ -371,6 +385,47 @@ interface ChatMessageDao {
         inProgressStatus: String,
         status: String,
         updatedAt: Long,
+    ): Int
+
+    /**
+     * The number of replies of this profile the reader has not seen.
+     *
+     * The count is asked of the rows themselves: a reply that arrived while the
+     * reader was somewhere else is a row that is still marked unseen, and the
+     * number of such rows is the number of unread replies. A reply that is still
+     * being written is not counted: it has not arrived yet, and a reply that is
+     * still being written is not something the reader is waiting for.
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM chat_messages
+        WHERE user_id = :userId AND role = :assistantRole AND seen = 0 AND status != :inProgressStatus
+        """,
+    )
+    fun observeUnseenCountForUser(
+        userId: String,
+        assistantRole: String,
+        inProgressStatus: String,
+    ): Flow<Int>
+
+    /**
+     * Marks the replies of this profile as seen, and says how many rows it touched.
+     *
+     * A reply that is still being written is left alone: the reader has not seen
+     * its text yet, and a marker that claimed otherwise would make the reply that
+     * lands after the reader walked away look like one they had read.
+     */
+    @Query(
+        """
+        UPDATE chat_messages
+        SET seen = 1
+        WHERE user_id = :userId AND role = :assistantRole AND seen = 0 AND status != :inProgressStatus
+        """,
+    )
+    suspend fun markSeenForUser(
+        userId: String,
+        assistantRole: String,
+        inProgressStatus: String,
     ): Int
 
     @Query(

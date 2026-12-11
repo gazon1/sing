@@ -199,6 +199,9 @@ object TestTags {
     /** The AI usage entry in the menu. */
     const val MENU_AI_USAGE = "menu_ai_usage"
 
+    /** The badge on the AI chat entry — it says how many replies are waiting to be read. */
+    const val CHAT_UNREAD_BADGE = "chat_unread_badge"
+
     /** Empty state of the proposals screen. */
     const val PROPOSALS_EMPTY = "proposals_empty"
 

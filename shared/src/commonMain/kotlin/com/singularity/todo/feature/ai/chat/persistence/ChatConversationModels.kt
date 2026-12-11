@@ -53,6 +53,10 @@ data class ChatConversation(val id: ChatConversationId, val userId: String, val 
  *
  * [position] gives deterministic ordering within the owning conversation.
  * [status] tracks assistant generation lifecycle; user messages are [ChatMessageStatus.Completed].
+ *
+ * [seen] says whether the reader has seen this message. It is false for a reply
+ * that has not been read yet — the reply that lands while the reader is
+ * somewhere else — and it is what the unread count is built from.
  */
 data class ChatMessageRecord(
     val id: ChatMessageId,
@@ -64,4 +68,6 @@ data class ChatMessageRecord(
     val position: Int,
     val createdAt: Long,
     val updatedAt: Long,
+    /** Whether the reader has seen this message. A reply nobody read yet is not seen. */
+    val seen: Boolean = false,
 )

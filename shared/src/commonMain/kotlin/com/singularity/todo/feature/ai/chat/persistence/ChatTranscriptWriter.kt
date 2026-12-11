@@ -140,6 +140,8 @@ internal class ChatTranscriptWriter(
                                 position = first,
                                 createdAt = now,
                                 updatedAt = now,
+                                // The reader wrote this one, so they have seen it.
+                                seen = true,
                             ),
                         ).getOrThrow()
                 }
@@ -155,6 +157,11 @@ internal class ChatTranscriptWriter(
                             position = if (question != null) first + 1 else first,
                             createdAt = now,
                             updatedAt = now,
+                            // The answer has not been read yet: nobody has seen a text
+                            // that has not been written. The marker is what the unread
+                            // count is built from, so a reply starts unseen and stays
+                            // unseen until the reader is on the screen.
+                            seen = false,
                         ),
                     ).getOrThrow()
                 repository.touchConversation(id, now).getOrThrow()

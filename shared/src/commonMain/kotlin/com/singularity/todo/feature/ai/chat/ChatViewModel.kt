@@ -127,6 +127,23 @@ class ChatViewModel(
         data object DismissSurfaceError : Intent
 
         /**
+         * The reader is looking at the transcript.
+         *
+         * The replies on the screen are replies the reader has read, so the transcript
+         * says so: the unread count is a question about the rows, and a row that is on
+         * the screen has been seen.
+         */
+        data object ReaderHere : Intent
+
+        /**
+         * The reader is not looking at the transcript any more.
+         *
+         * A reply that lands from here on is a reply nobody read, and it stays that way
+         * until the reader comes back — which is the whole point of the unread count.
+         */
+        data object ReaderAway : Intent
+
+        /**
          * The user pressed a control inside a rendered surface.
          *
          * A surface is part of the conversation, not a picture of one, so a press is the next turn
@@ -146,6 +163,15 @@ class ChatViewModel(
      */
     private var turnJob: Job? = null
     private var restoreJob: Job? = null
+
+    /**
+     * Whether the reader is looking at the transcript right now.
+     *
+     * The unread count depends on it: a reply that finishes while the reader is away is
+     * a reply nobody read, and one that finishes while the reader is watching is a
+     * reply they saw.
+     */
+    private var readerHere: Boolean = false
 
     /** Writes the transcript, or null on a platform (and in a test) that keeps none. */
     private val transcript: ChatTranscriptWriter? =
@@ -173,6 +199,10 @@ class ChatViewModel(
         restoreJob =
             vmScope.launch {
                 val records: List<ChatMessageRecord> = writer.restore()
+                // The transcript is on the screen now, so the replies in it have been
+                // seen — including the ones a restart turned from a running turn into
+                // an interrupted one.
+                if (readerHere) markRepliesSeen()
                 if (records.isEmpty()) return@launch
                 updateState { state ->
                     // Never overwrite an active turn; restoration is only for initial open.
@@ -191,7 +221,29 @@ class ChatViewModel(
             Intent.Send -> send(currentState.input.text)
             Intent.Stop -> stop()
             Intent.DismissSurfaceError -> updateState { it.copy(surfaceError = null) }
+            Intent.ReaderHere -> {
+                readerHere = true
+                markRepliesSeen()
+            }
+            Intent.ReaderAway -> readerHere = false
             is Intent.SurfaceAction -> act(intent.name, intent.context)
+        }
+    }
+
+    /**
+     * Says in the transcript that the replies on the screen have been seen.
+     *
+     * The marker is a property of the rows, so the unread count is a question about the
+     * rows too: nothing counts the replies as they arrive, and nothing has to remember
+     * what the reader did or did not read. The rows that are still being written are
+     * left alone — their text has not been read yet.
+     */
+    private fun markRepliesSeen() {
+        val repository = conversationRepository ?: return
+        vmScope.launch {
+            repository.markRepliesSeen().onFailure { error ->
+                log.w(error) { "Chat transcript could not mark the replies as seen" }
+            }
         }
     }
 
@@ -312,6 +364,9 @@ class ChatViewModel(
             // that was cancelled while the spinner was up must not leave the spinner up.
             updateState { it.copy(isLoading = false) }
             turnJob = null
+            // The answer has landed. If the reader is watching, they have seen it; if they
+            // are not, it is a reply nobody read, and it stays unread.
+            if (readerHere) markRepliesSeen()
         }
     }
 

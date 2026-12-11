@@ -314,6 +314,9 @@ fun DesktopShellNav3Root(
                                     contentDescription = entry.label,
                                 )
                             },
+                            // The badge of the entry — the number of replies waiting, for
+                            // the one entry that has something waiting.
+                            badge = entry.badge,
                             modifier =
                                 Modifier
                                     .padding(horizontal = 12.dp)

@@ -52,4 +52,23 @@ interface ChatConversationRepository {
         conversationId: ChatConversationId,
         updatedAt: Long,
     ): Result<Unit>
+
+    /**
+     * Observe how many replies the current user has not seen.
+     *
+     * The count is a question about the rows: it is the number of assistant
+     * messages that are still marked unseen, so a reply that lands while the
+     * reader is somewhere else is counted without anybody counting it, and the
+     * count follows the profile the reader is on.
+     */
+    fun observeUnreadCount(): Flow<Int>
+
+    /**
+     * Mark the replies of the current user as seen, and say how many rows it touched.
+     *
+     * A reply that is still being written is left alone — the reader has not
+     * seen its text yet — so a turn that finishes after the reader walked away
+     * stays unread.
+     */
+    suspend fun markRepliesSeen(): Result<Int>
 }

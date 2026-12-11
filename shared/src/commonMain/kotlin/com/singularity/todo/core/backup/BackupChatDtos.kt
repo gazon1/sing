@@ -82,6 +82,11 @@ fun ChatMessageDto.toEntity(userId: String): ChatMessageEntity =
         position = position,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        // A restored transcript is a transcript the reader has read: the archive
+        // carries what was said, not whether it was on the screen when it was said.
+        // Restoring it as unread would greet the reader with a badge full of
+        // replies nobody is waiting for.
+        seen = true,
     )
 
 /**

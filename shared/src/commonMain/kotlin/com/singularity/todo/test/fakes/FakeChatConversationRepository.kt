@@ -7,6 +7,7 @@ import com.singularity.todo.feature.ai.chat.persistence.ChatConversationReposito
 import com.singularity.todo.feature.ai.chat.persistence.ChatMessageId
 import com.singularity.todo.feature.ai.chat.persistence.ChatMessageRecord
 import com.singularity.todo.feature.ai.chat.persistence.ChatMessageStatus
+import com.singularity.todo.feature.ai.chat.persistence.PersistedChatRole
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -112,5 +113,34 @@ class FakeChatConversationRepository(
             val current =
                 conversations.value[conversationId] ?: error("Chat conversation not found: ${conversationId.value}")
             conversations.update { it + (conversationId to current.copy(updatedAt = updatedAt)) }
+        }
+
+    override fun observeUnreadCount(): Flow<Int> =
+        messages.map { map ->
+            map.values.count {
+                it.role == PersistedChatRole.Assistant &&
+                    !it.seen &&
+                    it.status != ChatMessageStatus.InProgress
+            }
+        }
+
+    override suspend fun markRepliesSeen(): Result<Int> =
+        runCatchingCancellable {
+            var changed = 0
+            messages.update { map ->
+                map.mapValues { (_, message) ->
+                    if (
+                        message.role == PersistedChatRole.Assistant &&
+                        !message.seen &&
+                        message.status != ChatMessageStatus.InProgress
+                    ) {
+                        changed++
+                        message.copy(seen = true)
+                    } else {
+                        message
+                    }
+                }
+            }
+            changed
         }
 }

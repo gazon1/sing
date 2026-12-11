@@ -95,6 +95,25 @@ class ChatConversationRepositoryImpl(
             val rows = conversationDao.touchForUser(conversationId.value, uid, updatedAt)
             require(rows > 0) { "Chat conversation not found: ${conversationId.value}" }
         }
+
+    override fun observeUnreadCount(): Flow<Int> =
+        currentUser.observeForCurrentUser { uid ->
+            messageDao.observeUnseenCountForUser(
+                userId = uid.value,
+                assistantRole = PersistedChatRole.Assistant.name,
+                inProgressStatus = ChatMessageStatus.InProgress.name,
+            )
+        }
+
+    override suspend fun markRepliesSeen(): Result<Int> =
+        runCatchingCancellable {
+            val uid = currentUser.scopedUserId.value.value
+            messageDao.markSeenForUser(
+                userId = uid,
+                assistantRole = PersistedChatRole.Assistant.name,
+                inProgressStatus = ChatMessageStatus.InProgress.name,
+            )
+        }
 }
 
 private fun ChatConversationEntity.toDomain(): ChatConversation =
@@ -124,6 +143,7 @@ private fun ChatMessageEntity.toDomain(): ChatMessageRecord =
         position = position,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        seen = seen,
     )
 
 private fun ChatMessageRecord.toEntity(): ChatMessageEntity =
@@ -137,4 +157,5 @@ private fun ChatMessageRecord.toEntity(): ChatMessageEntity =
         position = position,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        seen = seen,
     )

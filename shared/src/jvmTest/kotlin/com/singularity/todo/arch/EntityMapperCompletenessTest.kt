@@ -338,6 +338,7 @@ private val ENTITY_PARAMS =
                 "position",
                 "createdAt",
                 "updatedAt",
+                "seen",
             ),
     )
 
@@ -633,6 +634,7 @@ private val MAPPER_NON_STANDARD_ACCESSED =
                     "position",
                     "createdAt",
                     "updatedAt",
+                    "seen",
                 )
         ),
         "ChatMessageEntity.toDomain" to (
@@ -647,6 +649,7 @@ private val MAPPER_NON_STANDARD_ACCESSED =
                     "position",
                     "createdAt",
                     "updatedAt",
+                    "seen",
                 )
         ),
     )

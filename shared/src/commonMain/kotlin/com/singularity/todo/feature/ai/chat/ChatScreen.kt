@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +98,17 @@ fun ChatScreenContent(
     modifier: Modifier = Modifier,
 ) {
     val state by vm.stateFlow.collectAsStateWithLifecycle()
+
+    // Whether the reader is looking at the transcript is a fact about this screen, and the
+    // transcript needs it: a reply that lands while the reader is somewhere else is a reply
+    // nobody read, and the unread count is built from exactly that.
+    //
+    // The screen says so when it appears and says the opposite when it goes away, so a
+    // reply that lands after the reader left stays unread.
+    DisposableEffect(vm) {
+        vm.onIntent(ChatViewModel.Intent.ReaderHere)
+        onDispose { vm.onIntent(ChatViewModel.Intent.ReaderAway) }
+    }
 
     // The field owns its text; the ViewModel keeps the last value so the chat can still be
     // restored and the send action can read it. Sending clears the ViewModel's copy, and the

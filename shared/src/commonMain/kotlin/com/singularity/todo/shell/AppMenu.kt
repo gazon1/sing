@@ -1,7 +1,9 @@
 package com.singularity.todo.shell
 
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.Composable
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.ai.chat.ChatUnreadBadge
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.DestinationKind
 import com.singularity.todo.feature.nav.icon
@@ -14,8 +16,17 @@ import com.singularity.todo.feature.nav.icon
  * @param label The text the user reads.
  * @param destination Where the entry goes.
  * @param icon The icon of the entry, if it has one.
+ * @param badge What the entry carries beside its label — the number of replies waiting,
+ *   for the one entry that has something waiting. Null for the entries that have nothing
+ *   to say beyond their name.
  */
-data class MenuEntry(val id: String, val label: String, val destination: AppDestination, val icon: ImageVector? = null)
+data class MenuEntry(
+    val id: String,
+    val label: String,
+    val destination: AppDestination,
+    val icon: ImageVector? = null,
+    val badge: (@Composable () -> Unit)? = null,
+)
 
 /**
  * The app menu, as one model both platforms draw.
@@ -97,6 +108,13 @@ object AppMenu {
                     label = destination.title,
                     destination = destination,
                     icon = destination.icon,
+                    // The chat is the one entry that can have something waiting for the
+                    // reader: an answer that landed while they were somewhere else.
+                    badge = if (destination == AppDestination.AiChat) {
+                        { ChatUnreadBadge() }
+                    } else {
+                        null
+                    },
                 )
             if (entry.icon == null) entry.copy(icon = entry.destination.icon) else entry
         }

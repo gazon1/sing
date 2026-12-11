@@ -101,4 +101,17 @@ class AppMenuTest {
             "Menu entries without an icon: $withoutIcon",
         )
     }
+
+    @Test
+    fun theChatEntryCarriesTheBadgeAndTheOthersDoNot() {
+        // The badge belongs to the entry that opens the chat, and to nothing else:
+        // it is the one entry that can have a reply waiting for the reader.
+        val withBadge = AppMenu.destinations.filter { it.badge != null }.map { it.destination }
+
+        assertEquals(
+            listOf(AppDestination.AiChat),
+            withBadge,
+            "Only the chat entry carries a badge: $withBadge",
+        )
+    }
 }
