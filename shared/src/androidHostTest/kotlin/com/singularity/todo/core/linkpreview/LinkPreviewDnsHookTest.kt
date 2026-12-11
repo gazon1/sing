@@ -1,29 +1,57 @@
 package com.singularity.todo.core.linkpreview
 
+import com.sun.net.httpserver.HttpServer
+import io.ktor.client.request.get
+import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.ServerSocket
+import java.net.SocketAddress
+import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The Android link-preview DNS hook, fed answers the system resolver would never
- * hand back on demand.
+ * The Android link-preview DNS hook and the client that carries it.
  *
  * ## What is at stake
  *
- * The JVM test can drive the whole client against a loopback server because `localhost`
- * resolves to loopback there. On Android the same proof would depend on the machine's
- * resolver, and the interesting answers — "one public and one loopback", "none" — cannot
- * be asked of it at all. So this test drives the production [vettedDns] with a resolver
- * it chooses, and checks the decision the hook makes for each answer. The hook is the
- * security-relevant half; the OkHttp engine calling it is OkHttp's own contract.
+ * The JVM lane runs the CIO hook; the phone runs OkHttp, whose `Dns` is a different
+ * class. Two things must be shown here and nowhere else: the policy refuses a bad
+ * answer, and the production client actually uses it and does not route around it
+ * through a system proxy.
+ *
+ * ## Why the resolver is a parameter
+ *
+ * A mixed answer ("one public, one loopback") cannot be asked of the real resolver,
+ * so [vettedDns] takes the lookup as a function and the test supplies the answer.
+ * The policy under test is the production one.
  *
  * ## Why a JUnit4 class
  *
- * `androidHostTest` runs Robolectric, which is a JUnit4 runner.
+ * `androidHostTest` runs Robolectric, a JUnit4 runner, and a test method must return
+ * void: `fun x() = runTest {}` returns a `TestResult` and is never discovered.
  */
 class LinkPreviewDnsHookTest {
-    private fun ip(text: String): InetAddress = InetAddress.getByName(text)
+    private var saved: ProxySelector? = null
+
+    @Before
+    fun setUp() {
+        saved = ProxySelector.getDefault()
+    }
+
+    @After
+    fun tearDown() {
+        ProxySelector.setDefault(saved)
+    }
+
+    private fun ip(text: String) = InetAddress.getByName(text)
 
     @Test
     fun `a loopback answer is refused`() {
@@ -49,5 +77,58 @@ class LinkPreviewDnsHookTest {
         val public = arrayOf(ip("93.184.216.34"))
         val dns = vettedDns { public }
         assertEquals(public.toList(), dns.lookup("example.test"))
+    }
+
+    /**
+     * The production client does not reach a system proxy.
+     *
+     * A proxy is offered by a [ProxySelector] and counts connections; the request is
+     * made through the real OkHttp client. A proxy would resolve the target name
+     * itself, so the DNS hook could not judge it — that is the hole this closes.
+     */
+    @Test
+    fun `the client does not use a system proxy`() {
+        runTest {
+            val proxyConnections = AtomicInteger()
+            ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { proxyServer ->
+                val address = InetSocketAddress("127.0.0.1", proxyServer.localPort)
+                ProxySelector.setDefault(
+                    object : ProxySelector() {
+                        override fun select(uri: URI): List<Proxy> = listOf(Proxy(Proxy.Type.HTTP, address))
+
+                        override fun connectFailed(
+                            uri: URI,
+                            sa: SocketAddress,
+                            ioe: java.io.IOException,
+                        ) = Unit
+                    },
+                )
+                val accepter =
+                    Thread {
+                        runCatching {
+                            proxyServer.accept().close()
+                            proxyConnections.incrementAndGet()
+                        }
+                    }
+                accepter.isDaemon = true
+                accepter.start()
+
+                val hits = AtomicInteger()
+                val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+                server.createContext("/") { exchange ->
+                    hits.incrementAndGet()
+                    exchange.sendResponseHeaders(200, -1)
+                    exchange.close()
+                }
+                server.start()
+                try {
+                    val client = createLinkPreviewHttpClient()
+                    client.use { runCatching { it.get("http://localhost:${server.address.port}/") } }
+                } finally {
+                    server.stop(0)
+                }
+                assertEquals("the preview client must not use a system proxy", 0, proxyConnections.get())
+            }
+        }
     }
 }

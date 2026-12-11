@@ -12,13 +12,23 @@ import java.net.InetAddress
  * changed its answer after [PageFetcher]'s preflight is judged again here, on the
  * answer that would be used, and refused before a socket opens. The `Host` header,
  * SNI and certificate check stay keyed on the original name.
+ *
+ * ## No proxy
+ *
+ * With no proxy set, OkHttp consults the system `ProxySelector`, and a proxy
+ * resolves the target name itself: the `Dns` hook would never see the address the
+ * request reaches. `NO_PROXY` keeps the connect-time check meaningful. It is set
+ * only on this client; the shared one keeps its behaviour.
  */
 internal actual fun createLinkPreviewHttpClient(): HttpClient =
     HttpClient(OkHttp) {
         expectSuccess = false
         followRedirects = false
         installSharedTimeouts()
-        engine { dns = vettedDns(InetAddress::getAllByName) }
+        engine {
+            config { proxy(java.net.Proxy.NO_PROXY) }
+            dns = vettedDns(InetAddress::getAllByName)
+        }
     }
 
 /**

@@ -113,7 +113,7 @@ The investigation checklist, answered:
 | IPv4 / IPv6 | Both flow through the same resolver answer; `PublicAddresses` already judges both families. |
 | Multiple DNS answers | The existing policy refuses a name if **any** answer is non-public; the connect-time hook applies the same rule to the engine's answer. |
 | Cancellation | The fetch coroutine owns the request; on JVM the lookup is Ktor's `JvmDnsResolver` (interruptible on `Dispatchers.IO`), so a cancelled fetch interrupts it. |
-| Proxy | No proxy is configured anywhere in this project; proxy interaction is out of scope until one exists. |
+| Proxy | Android (OkHttp) sets `NO_PROXY` on the preview client, so a system proxy cannot resolve the target itself; the shared client keeps its proxy behaviour. JVM (CIO) is a **known limit**: 3.6.1 rejects `NO_PROXY` as an `UNKNOWN` proxy and has no per-client opt-out, and overriding the process-wide selector would race with the shared client. |
 | Certificate validation | Default JVM/OkHttp hostname verifier, keyed on the URL host, not the resolved address (see Context). |
 | Prefer a maintained solution | Yes: engine configuration only; no library, no raw sockets/TLS. |
 

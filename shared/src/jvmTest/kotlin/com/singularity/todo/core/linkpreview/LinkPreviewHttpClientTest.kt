@@ -25,6 +25,13 @@ import kotlin.test.assertFailsWith
  * protection at all, because the TCP refusal alone fails it. That is why the
  * server exists.
  *
+ * ## What is not here
+ *
+ * The system-proxy opt-out. On the JVM, CIO has no per-client way to disable the
+ * system proxy in 3.6.1 (see the client's KDoc), so the proxy case is a documented
+ * limit, not a tested property. Android, on OkHttp, opts out and tests it in
+ * `androidHostTest`.
+ *
  * ## Why it is slow
  *
  * It binds a real socket and drives a real client. Loopback only, ephemeral port,
