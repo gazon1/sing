@@ -172,7 +172,7 @@ causes:
   owner: product
   status: fixed
   flows: 1
-  note: "Fixed by #842 (EventBus double-collect); seeing it again is a regression. The 2026-11-24 smoke run (45357418110) reported this cause on tasks/10-swipe-delete-undo, and that run did not record whether the row had gone first. The flow does not assert that today: it swipes and waits for the snackbar action, so one key covers two failure modes — a swipe that never crossed the delete threshold, and a row that went but whose snackbar action never arrived. Until the flow distinguishes them (a `notVisible: task_item_buy_milk` wait before the snackbar assertion), the observed failure stays counted here rather than being written off as fixed."
+  note: "Fixed by #842 (EventBus double-collect); seeing it again is a regression. The 2026-11-24 smoke run (45357418110) reported this cause on tasks/10-swipe-delete-undo, and that run did not record whether the row had gone first: the flow swiped and waited for the snackbar action, so one key covered two failure modes - a swipe that never crossed the delete threshold, and a row that went but whose snackbar action never arrived. The flow tells the two modes apart now: it waits for the row to go before it waits for the undo offer. The nightly run of 2026-12-10 (48589925262) reported this cause again - the swipe was swallowed whole by a loaded host (half a second asked for, a second and a half taken) and the row had not moved at all, so the flow could not tell the modes apart and the missing snackbar was all it saw. The gesture is repeated when the row does not go, so the two modes are two failures again. The cause is a regression guard from now on."
 - key: "Assertion is false: id: task_editor_title_input is visible"
   issue: 837
   owner: product
@@ -477,3 +477,43 @@ causes:
   status: fixed
   flows: 1
   note: "Fixed by gazon1/sing#3191: the undo snackbar lived four seconds (`SnackbarDuration.Short`) while the tap that accepts it cost three to nine seconds on the loaded host, so the offer was gone before the tap landed — the undo never happened and the screen was no longer the one the flow expects, and the flow's next step found no back button. The undo offer now lives ten seconds (`SnackbarDuration.Long`), which is also what Material 3 asks for of a snackbar that carries an action. ADR: docs/decisions/2026-11-26-the-undo-offer-outlives-the-tap.md. The cause is a regression guard from now on."
+
+
+# The causes the nightly run of 2026-12-10 found (CI run 48589925262,
+# gazon1/sing#3435). Five causes, one per flow; the sixth failure of that run
+# is a cause the registry already knows (#2723).
+#
+# One of the five is the product's: the editor wrote a title the person was
+# still typing over. The other four are the flows' - each of them waited for a
+# control that was on the screen but not on the *visible* screen, or for a row
+# that cannot be there at all.
+- key: "Assertion is false: \"RenameMe\", id: task_editor_title_input is visible"
+  issue: 3435
+  owner: product
+  status: fixed
+  flows: 1
+  note: "Fixed by gazon1/sing#3435: the editor's autosave wrote every step of the erasing, so the task was renamed to the last character that was standing ('R' out of 'RenameMe') - and the blank title that ends the run is refused, so the mangled name stayed. A title that is the stored title with characters cut off its end is not written any more; the flush on the way out still writes a title the person meant to shorten. ADR: docs/decisions/2026-12-11-a-title-that-is-being-cut-short-is-not-written.md. The cause is a regression guard from now on."
+- key: "Assertion is false: id: backup_push is visible"
+  issue: 3435
+  owner: test
+  status: fixed
+  flows: 1
+  note: "Fixed by gazon1/sing#3435: an archive created through the platform's save dialog lands where the person confirmed - outside the app's own backup directory - so the list the screen shows never has a row to push and the push button is never on the screen. The flow asks the cloud for the same password on the reachable path - the device's own authorisation - and asserts that the button that asked for it is gone."
+- key: "Assertion is false: id: calendar_sync_google_connect_button is visible"
+  issue: 3435
+  owner: test
+  status: fixed
+  flows: 1
+  note: "Fixed by gazon1/sing#3435: the settings sheet is one scroll view and the Google button sits below the fold of it, so the wait was a claim about a pixel. The flow scrolls to the button before it waits for it, and back up to the provider selector before the tap that switches away from it."
+- key: "Assertion is false: id: task_editor_due_row is visible"
+  issue: 3435
+  owner: test
+  status: fixed
+  flows: 1
+  note: "Fixed by gazon1/sing#3435: the FAB path puts the caret in the title, and the soft keyboard covers the lower half of the editor, so the due row was off-screen even though the editor had it. The flow types the title, closes the keyboard and scrolls to the row - the order the full-task flow uses."
+- key: "No visible element found: id: menu_all_projects"
+  issue: 3435
+  owner: test
+  status: fixed
+  flows: 2
+  note: "Fixed by gazon1/sing#3435: Maestro's centering keeps scrolling until the row sits in the middle of the screen, and the menu sheet's last row cannot scroll any further - the search ran to its timeout and the step failed on a row that was on the screen all along (the API 36 emulator: 'menu_all_projects' at y=2102 of 2400). The helper scrolls without centering now and taps the row in its upper quarter, clear of the gesture-navigation strip."

@@ -145,6 +145,47 @@ object SeedLinkKeys {
 }
 
 /**
+ * The vocabulary of the `reset=` value.
+ *
+ * The key says *that* something is deleted; the value says *what*. The two
+ * targets are different kinds of thing: `content` is the profile's rows, and
+ * `backupKey` is the device key the archives are sealed under — a secret that
+ * lives in the platform keystore, not in the database, and that no row of the
+ * profile carries.
+ *
+ * The second target exists because the device key is asked for **once per
+ * device**: a flow that drives the password dialog can reach it on a fresh
+ * install and never again on the same device, so the flow that covers it
+ * cannot be run twice against one device without forgetting the key first.
+ * That is what `reset=backupKey` is for — the same role `reset=content` plays
+ * for the rows.
+ */
+object SeedResetTargets {
+    /** The active profile's content: tasks, notes, projects and the rest. */
+    const val CONTENT = "content"
+
+    /** The device key the archives are sealed under, and its wrapped block. */
+    const val BACKUP_KEY = "backupKey"
+
+    /** Every target the vocabulary knows. */
+    val all: Set<String> = setOf(CONTENT, BACKUP_KEY)
+
+    /**
+     * The target a `reset=` value names, or null when it names none.
+     *
+     * An absent or empty value names the content reset: `reset=content` is
+     * what the suite has always sent, and a link that says `reset=` alone has
+     * always meant the same thing.
+     */
+    fun parse(raw: String?): String? =
+        when (raw) {
+            null, "", CONTENT -> CONTENT
+            BACKUP_KEY -> BACKUP_KEY
+            else -> null
+        }
+}
+
+/**
  * The `count=` fixture size: one task per seed unless the link asks for more.
  *
  * Bounded so a malformed debug link cannot ask the device to write an unbounded

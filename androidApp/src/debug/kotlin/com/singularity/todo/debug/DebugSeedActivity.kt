@@ -23,6 +23,7 @@ import com.singularity.todo.core.seed.SeedFailure
 import com.singularity.todo.core.seed.SeedLinkKeys
 import com.singularity.todo.core.seed.SeedQueue
 import com.singularity.todo.core.seed.SeedRequest
+import com.singularity.todo.core.seed.SeedResetTargets
 import com.singularity.todo.core.seed.SeedSequencer
 import com.singularity.todo.core.seed.SeedTaskWriter
 import com.singularity.todo.core.seed.SeedWriter
@@ -150,6 +151,14 @@ import kotlin.time.Instant
  *   `docs/architecture/wipe-inventory.md`. The seeds run one at a time, so a
  *   wipe does not race another seed's writes — but it does wipe the rows a
  *   flow typed itself.
+ * - `reset=backupKey` — deletes instead of seeding: forgets the device key the
+ *   archives are sealed under, and with it the wrapped block the person's
+ *   password wraps. The key is asked for once per device, so a device that has
+ *   been authorised cannot be authorised again — this link is what puts it back
+ *   into the state before the first time. The key lives in the platform
+ *   keystore, not in the database, so `reset=content` does not reach it. The
+ *   archives this device already wrote cannot be opened afterwards: the key was
+ *   their only copy.
  * - `session=anonymous|signedout|signedin` — changes the *session*, not the content:
  *   the app is put into a local (anonymous) session, into a signed-out one, or a
  *   session is installed in the app's own encrypted store — the store a real
@@ -782,7 +791,22 @@ class DebugSeedActivity :
         // because of the previous run, and the suite's independence was a
         // claim rather than a fact.
         if (params.containsKey(SeedLinkKeys.RESET)) {
-            resetContent()
+            when (SeedResetTargets.parse(params[SeedLinkKeys.RESET])) {
+                SeedResetTargets.BACKUP_KEY -> {
+                    DeviceKeyResetter.forget()
+                }
+
+                SeedResetTargets.CONTENT -> {
+                    resetContent()
+                }
+
+                else -> {
+                    throw IllegalArgumentException(
+                        "Unknown reset target '${params[SeedLinkKeys.RESET]}'; " +
+                            "expected ${SeedResetTargets.all.joinToString()}",
+                    )
+                }
+            }
             return
         }
 
