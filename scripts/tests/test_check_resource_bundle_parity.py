@@ -68,15 +68,26 @@ class TestGate(unittest.TestCase):
     """The gate itself, on trees built for the test."""
 
     def run_gate(self, bundles: pathlib.Path, untranslated: pathlib.Path | None):
-        original = (parity.BUNDLES, parity.DEFAULT_BUNDLE, parity.UNTRANSLATED)
+        original = (
+            parity.BUNDLES,
+            parity.DEFAULT_BUNDLE,
+            parity.RUSSIAN_BUNDLE,
+            parity.UNTRANSLATED,
+        )
         parity.BUNDLES = bundles
         parity.DEFAULT_BUNDLE = bundles / "values" / "strings.xml"
+        parity.RUSSIAN_BUNDLE = bundles / "values-ru" / "strings.xml"
         if untranslated is not None:
             parity.UNTRANSLATED = untranslated
         try:
             result = CliRunner().invoke(parity.cli, [])
         finally:
-            parity.BUNDLES, parity.DEFAULT_BUNDLE, parity.UNTRANSLATED = original
+            (
+                parity.BUNDLES,
+                parity.DEFAULT_BUNDLE,
+                parity.RUSSIAN_BUNDLE,
+                parity.UNTRANSLATED,
+            ) = original
         return result
 
     def test_a_missing_key_fails_and_is_named(self):
@@ -109,6 +120,27 @@ class TestGate(unittest.TestCase):
             untranslated.write_text("values-ru:brand\n", encoding="utf-8")
             result = self.run_gate(bundles, untranslated)
             self.assertEqual(result.exit_code, parity.CLEAN)
+
+    def test_a_missing_russian_bundle_is_an_error(self):
+        # The bundle is looked up by search, a deleted one is simply not found,
+        # and the gate reports success on a tree it never checked.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            bundles = root / "composeResources"
+            write_bundle(bundles, "values", ["error"])
+            (bundles / "values-ru").mkdir(parents=True)
+            result = self.run_gate(bundles, None)
+            self.assertEqual(result.exit_code, parity.IO_ERROR)
+            self.assertIn("values-ru", result.output)
+
+    def test_a_missing_russian_directory_is_an_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            bundles = root / "composeResources"
+            write_bundle(bundles, "values", ["error"])
+            result = self.run_gate(bundles, None)
+            self.assertEqual(result.exit_code, parity.IO_ERROR)
+            self.assertIn("values-ru", result.output)
 
 
 class TestCommittedTree(unittest.TestCase):
