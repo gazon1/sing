@@ -47,6 +47,7 @@ import com.singularity.todo.core.linkpreview.LinkPreviewRepository
 import com.singularity.todo.core.linkpreview.LinkPreviewRepositoryImpl
 import com.singularity.todo.core.linkpreview.PageFetcher
 import com.singularity.todo.core.linkpreview.PageSource
+import com.singularity.todo.core.linkpreview.createLinkPreviewHttpClient
 import com.singularity.todo.core.network.createHttpClient
 import com.singularity.todo.core.notifications.DataStoreNotificationsSettingsRepository
 import com.singularity.todo.core.notifications.NotificationsContributor
@@ -116,6 +117,12 @@ fun coreModule(): org.koin.core.module.Module =
         // resource: Ktor clients hold a connection pool, and a second one would mean a second
         // pool. Consumers must not close it — the graph owns its lifetime.
         single { createHttpClient() }
+
+        // The link-preview client, kept apart from the shared one because its DNS hook
+        // enforces the preview address policy at connect time (the only place DNS
+        // rebinding can be closed). Qualified so it cannot take over the process-wide
+        // client, and not closed by consumers like the shared one.
+        single(LinkPreviewHttpClientQualifier) { createLinkPreviewHttpClient() }
 
         // ─── Coroutine Scope ────────────────────────────────────────────────
 
@@ -422,10 +429,14 @@ fun coreModule(): org.koin.core.module.Module =
 
         // The fetcher is bound as the contract the repository reads, so the security
         // rules — scheme, public address, size, media type, redirect target — are the
-        // same single implementation for a page and for its image. It takes the graph's
-        // one HttpClient: a second client would mean a second connection pool and a
-        // second answer to "how long may a request take".
-        single<PageSource> { PageFetcher(client = get(), addresses = get()) }
+        // same single implementation for a page and for its image. It takes the
+        // link-preview client, not the shared one: that client's DNS hook re-judges the
+        // address at connect time, which is the only place DNS rebinding can be closed,
+        // and pinning that policy on the process-wide client would apply it to calendar
+        // sync and image loading too.
+        single<PageSource> {
+            PageFetcher(client = get(LinkPreviewHttpClientQualifier), addresses = get())
+        }
 
         // The preview cache. Bound here rather than in the tasks module because the
         // directory qualifier is a platform binding, and because the value it stores is

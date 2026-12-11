@@ -38,3 +38,13 @@ val AttachmentDirQualifier = named("attachment_dir")
  * resolve to whichever directory happened to be bound without a qualifier.
  */
 val PreviewImageDirQualifier = named("preview_image_dir")
+
+/**
+ * The HTTP client a link preview fetches through.
+ *
+ * A qualifier for the same reason as the directories above: it is an `HttpClient`
+ * like the shared one, and an unqualified binding of the same type would silently
+ * take over (or be taken over by) the process-wide client that calendar sync, the AI
+ * client and image loading use.
+ */
+val LinkPreviewHttpClientQualifier = named("link_preview_http_client")
