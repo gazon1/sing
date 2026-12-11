@@ -112,30 +112,33 @@ The investigation checklist, answered:
 | Connection pooling | A dedicated client keeps its own pool. Reconfiguring the shared client would be wrong-scoped. |
 | IPv4 / IPv6 | Both flow through the same resolver answer; `PublicAddresses` already judges both families. |
 | Multiple DNS answers | The existing policy refuses a name if **any** answer is non-public; the connect-time hook applies the same rule to the engine's answer. |
-| Cancellation | The fetch coroutine owns the request; on JVM the lookup is Ktor's `JvmDnsResolver` (interruptible on `Dispatchers.IO`), so a cancelled fetch interrupts it. |
-| Proxy | Android (OkHttp) sets `NO_PROXY` on the preview client, so a system proxy cannot resolve the target itself; the shared client keeps its proxy behaviour. JVM (CIO) is a **known limit**: 3.6.1 rejects `NO_PROXY` as an `UNKNOWN` proxy and has no per-client opt-out, and overriding the process-wide selector would race with the shared client. |
+| Cancellation | The fetch coroutine owns the request; a cancelled fetch cancels the OkHttp call, as today. |
+| Proxy | Both platforms run the preview client on OkHttp and set `NO_PROXY` on it, so a system proxy cannot resolve the target itself; the shared clients keep their proxy behaviour. CIO was rejected for the preview client because 3.6.1 has no per-client opt-out (see Context). |
 | Certificate validation | Default JVM/OkHttp hostname verifier, keyed on the URL host, not the resolved address (see Context). |
 | Prefer a maintained solution | Yes: engine configuration only; no library, no raw sockets/TLS. |
 
-**What is proven, and where.**
+**What is proven, and where.** `LinkPreviewHttpClientTest` (JVM; the client is
+the same OkHttp one the phone runs) drives the production mechanism:
 
-- `LinkPreviewHttpClientTest` (JVM): a real loopback server listens, and the
-  **production** `createLinkPreviewHttpClient()` is asked for `http://localhost:<port>/`.
-  The request fails and the server records **zero** connections. A test against a
-  closed port would pass with no protection at all, which is why the server exists.
-- `LinkPreviewDnsHookTest` (Android host, Robolectric): the production
-  `vettedDns` refuses loopback, refuses a mixed public+private answer whole,
-  refuses an empty answer, and passes a public answer unchanged. The system
-  resolver cannot be asked for those answers, so the resolver is a parameter.
-- `DnsPinningSeamTest` (JVM, `slow:platform`): the socket goes to the pinned
-  address while the server still receives the original `Host`. It shows the
-  engine's own behaviour; it is not the production client.
+- a name that resolves to loopback is refused before a real loopback server
+  receives any connection;
+- **DNS rebinding end to end**: `PageFetcher`'s preflight resolver answers a
+  public address, so the request is allowed to go, while the engine's connect-time
+  resolver answers loopback. The fetch fails and the loopback server records
+  **zero** connections. The two resolvers are separate seams, so the answer can
+  change between them deterministically, offline;
+- a mixed public+private answer is refused whole, an empty answer is refused, and
+  a public answer passes unchanged;
+- the system `ProxySelector` is never consulted, and the local origin is never
+  reached.
+
+`LinkPreviewDnsHookTest` (Android host, Robolectric) runs the same policy and the
+same proxy assertion against the Android artifacts.
 
 None of these assert TLS directly: SNI and certificate verification read the same
-URL host as the `Host` header (CIO sets `TLSConfigBuilder.serverName` from it;
-OkHttp uses `Address.url().host`), so the header is the observable half of the
-same fact, and asserting it over TLS would need a certificate issued for the test
-name.
+URL host as the `Host` header (OkHttp uses `Address.url().host`), so the header is
+the observable half of the same fact, and asserting it over TLS would need a
+certificate issued for the test name.
 
 **What is not tested here.** The end-to-end property ("a DNS answer that changes
 between preflight and connect cannot reach an unvetted address") needs the
@@ -147,18 +150,18 @@ against.
 
 - The "engines do not expose that" justification is retired; the DNS-rebinding
   gap is a **choice**, not a limit.
-- Closable on both platforms with supported engine config:
-  `CIOEngineConfig.dnsResolver` (JVM) and `OkHttpConfig.dns` (Android).
-- Pinning must be **per-fetch, not process-wide**: the shared client serves
+- Closable on both platforms with supported engine config (`OkHttpConfig.dns`).
+- The preview client runs on OkHttp on both platforms, because it is the only
+  engine that can opt a single client out of the system proxy; the shared JVM
+  client stays on CIO.
+- Keeping the policy off the shared client is required: the shared one serves
   calendar sync, Koog and Coil too.
 - Host header, SNI and certificate verification keep using the original
-  hostname; only the socket address is pinned.
-- Redirects stay in `PageFetcher`; every hop re-resolves, re-validates and
-  re-pins. `followRedirects = false`, all-address rejection, no credentials,
-  and response size/type bounds remain mandatory.
+  hostname; only the socket address is judged.
+- Redirects stay in `PageFetcher`; every hop re-resolves and re-validates.
+  `followRedirects = false`, all-address rejection, no credentials, and response
+  size/type bounds remain mandatory.
 - No custom HTTP/TLS transport is written; no unmaintained library is added.
-- A production implementation is a separate issue with platform acceptance
-  tests.
 
 # Links
 
@@ -166,6 +169,6 @@ against.
 - Superseded in part: [2026-11-14-link-preview-is-fetched-and-cached-by-address.md](2026-11-14-link-preview-is-fetched-and-cached-by-address.md).
 - Related: #2969 (IPv6 classification), #2953 (link previews).
 - Code: `shared/src/commonMain/kotlin/com/singularity/todo/core/linkpreview/PageFetcher.kt`,
-  `shared/src/jvmMain/kotlin/com/singularity/todo/core/network/HttpClientFactory.jvm.kt`,
-  `shared/src/androidMain/kotlin/com/singularity/todo/core/network/HttpClientFactory.android.kt`.
-- Test: `shared/src/jvmTest/kotlin/com/singularity/todo/core/linkpreview/DnsPinningSeamTest.kt`.
+  `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/linkpreview/LinkPreviewHttpClient.kt`.
+- Tests: `shared/src/jvmTest/kotlin/com/singularity/todo/core/linkpreview/LinkPreviewHttpClientTest.kt`,
+  `shared/src/androidHostTest/kotlin/com/singularity/todo/core/linkpreview/LinkPreviewDnsHookTest.kt`.

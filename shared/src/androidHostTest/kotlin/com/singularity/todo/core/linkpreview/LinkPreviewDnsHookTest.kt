@@ -12,7 +12,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
-import java.net.ServerSocket
 import java.net.SocketAddress
 import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
@@ -80,55 +79,49 @@ class LinkPreviewDnsHookTest {
     }
 
     /**
-     * The production client does not reach a system proxy.
+     * The system proxy is not consulted.
      *
-     * A proxy is offered by a [ProxySelector] and counts connections; the request is
-     * made through the real OkHttp client. A proxy would resolve the target name
-     * itself, so the DNS hook could not judge it — that is the hole this closes.
+     * A [ProxySelector] that records every call stands in for a system proxy. If the
+     * client used it, the selector would be asked for this request and the proxy would
+     * resolve the target itself, bypassing the DNS hook. The assertions are that it is
+     * never asked, and that the local origin is never reached either (the DNS hook
+     * refused the loopback answer).
      */
     @Test
-    fun `the client does not use a system proxy`() {
+    fun `the client does not consult the system proxy`() {
         runTest {
-            val proxyConnections = AtomicInteger()
-            ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { proxyServer ->
-                val address = InetSocketAddress("127.0.0.1", proxyServer.localPort)
-                ProxySelector.setDefault(
-                    object : ProxySelector() {
-                        override fun select(uri: URI): List<Proxy> = listOf(Proxy(Proxy.Type.HTTP, address))
-
-                        override fun connectFailed(
-                            uri: URI,
-                            sa: SocketAddress,
-                            ioe: java.io.IOException,
-                        ) = Unit
-                    },
-                )
-                val accepter =
-                    Thread {
-                        runCatching {
-                            proxyServer.accept().close()
-                            proxyConnections.incrementAndGet()
-                        }
+            val selections = AtomicInteger()
+            ProxySelector.setDefault(
+                object : ProxySelector() {
+                    override fun select(uri: URI): List<Proxy> {
+                        selections.incrementAndGet()
+                        return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 9)))
                     }
-                accepter.isDaemon = true
-                accepter.start()
 
-                val hits = AtomicInteger()
-                val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-                server.createContext("/") { exchange ->
-                    hits.incrementAndGet()
-                    exchange.sendResponseHeaders(200, -1)
-                    exchange.close()
-                }
-                server.start()
-                try {
-                    val client = createLinkPreviewHttpClient()
-                    client.use { runCatching { it.get("http://localhost:${server.address.port}/") } }
-                } finally {
-                    server.stop(0)
-                }
-                assertEquals("the preview client must not use a system proxy", 0, proxyConnections.get())
+                    override fun connectFailed(
+                        uri: URI,
+                        sa: SocketAddress,
+                        ioe: java.io.IOException,
+                    ) = Unit
+                },
+            )
+
+            val hits = AtomicInteger()
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") { exchange ->
+                hits.incrementAndGet()
+                exchange.sendResponseHeaders(200, -1)
+                exchange.close()
             }
+            server.start()
+            try {
+                val client = createLinkPreviewHttpClient()
+                client.use { runCatching { it.get("http://preview.test:${server.address.port}/") } }
+            } finally {
+                server.stop(0)
+            }
+            assertEquals("the system proxy selector must not be consulted", 0, selections.get())
+            assertEquals("the loopback origin must receive no connection", 0, hits.get())
         }
     }
 }

@@ -161,6 +161,13 @@ kotlin {
         val jvmAndroidMain by creating {
             dependsOn(commonMain.get())
         }
+        jvmAndroidMain.dependencies {
+            // OkHttp is the link-preview client's engine on both platforms: it is the
+            // one that can opt a single client out of the system proxy, which the
+            // connect-time DNS check needs to stay meaningful. The shared JVM client
+            // stays on CIO (declared in jvmMain below).
+            implementation(libs.ktor.client.okhttp)
+        }
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
@@ -340,8 +347,7 @@ kotlin {
             implementation(libs.androidx.navigation3.ui.android)
             implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 
-            // Ktor OkHttp
-            implementation(libs.ktor.client.okhttp)
+            // Ktor OkHttp engine: declared once in jvmAndroidMain, which this set depends on.
 
             // DataStore
             implementation(libs.androidx.datastore.preferences)
