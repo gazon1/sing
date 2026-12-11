@@ -650,6 +650,9 @@ class SyntheticBackupGeneratorTest {
             )
         val payload = SyntheticBackupGenerator.generate(params).payload
         val byId = payload.tasks.associateBy { it.id }
+        val parents = payload.tasks.filter { it.parentTaskId == null }
+        assertTrue(parents.any { it.projectId == null }, "expected at least one parent without project")
+        assertTrue(parents.any { it.projectId != null }, "expected at least one parent with project")
         payload.tasks.filter { it.parentTaskId != null }.forEach { child ->
             val parent = byId[child.parentTaskId!!]!!
             assertEquals(parent.projectId, child.projectId)
