@@ -44,8 +44,9 @@ import kotlin.time.Clock
  *
  * The rules that keep a row and the patch that describes it together —
  * `SyncedWriteEnqueuesTest`, `SyncWriteIsAtomicTest` and `EnqueueSiteIsScannedTest`
- * — scan the `feature` data files that declare a `SyncRepository` property, plus
- * this writer by name. A writer that enqueues its own patches therefore lives in
+ * — scan the `feature` files that declare a `SyncRepository` property. `TaskWriter`
+ * is covered by that same structural rule, not by a name-based exception. A writer
+ * that enqueues its own patches therefore lives in
  * a file the rules scan: *a file the rules cannot see is a file the rules cannot
  * fail*. It implements no port: the port's implementation is [TaskRepositoryImpl],
  * and this is the write side it forwards to.

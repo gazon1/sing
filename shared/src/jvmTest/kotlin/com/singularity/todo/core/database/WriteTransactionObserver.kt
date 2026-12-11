@@ -114,6 +114,21 @@ class WriteTransactionProbe {
         return thread.stackTrace.any { it.className == NATIVE_STEP && it.methodName == "nativeStep" }
     }
 
+    /** Diagnostic snapshot for a failed contention observation. */
+    fun contentionDiagnostic(): String {
+        val thread = enteredThread.get()
+        if (thread == null) return "no write-transaction execution was registered"
+        return buildString {
+            appendLine("registered executions: entered")
+            appendLine("finished executions: ${finished.get()}")
+            appendLine("failed executions: ${failed.get()}")
+            appendLine("observed thread: ${thread.name}")
+            appendLine("expected frame: $NATIVE_STEP.nativeStep")
+            appendLine("actual stack trace:")
+            thread.stackTrace.forEach { appendLine("  at $it") }
+        }
+    }
+
     private companion object {
         /** The native step of the bundled driver — the call that blocks for the lock. */
         const val NATIVE_STEP = "androidx.sqlite.driver.bundled.BundledSQLiteStatementKt"
