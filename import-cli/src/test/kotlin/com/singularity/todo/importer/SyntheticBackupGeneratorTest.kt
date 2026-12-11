@@ -11,6 +11,7 @@ import com.singularity.todo.core.serialization.StableJson
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -391,7 +392,26 @@ class SyntheticBackupGeneratorTest {
     @Test
     fun `generated archive passes codec roundtrip and backup domain validation`() =
         runTest {
-            val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 123L)
+            val params =
+                GenerateParams(
+                    seed = 123L,
+                    profile = null,
+                    tasks = 50,
+                    projects = 5,
+                    taskHierarchyDepth = 2,
+                    subtaskShare = 0.2,
+                    tags = 6,
+                    dependencyDensity = 0.1,
+                    notes = 3,
+                    checklistItems = 10,
+                    agendaViews = 2,
+                    taskReminders = 2,
+                    projectReminders = 1,
+                    tagGroups = 2,
+                    projectTagGroups = 2,
+                    savedSearches = 1,
+                    timeEntries = 3,
+                )
             val generated = SyntheticBackupGenerator.generate(params)
             val payload = generated.payload
             SyntheticBackupValidator.validate(payload)
@@ -425,12 +445,219 @@ class SyntheticBackupGeneratorTest {
                     )
                 BackupDomain.validateManifest(decodedManifest, read.payloadBytes).getOrThrow()
                 SyntheticBackupValidator.validate(decodedPayload)
-                assertEquals(payload.tasks.size, decodedPayload.tasks.size)
-                assertEquals(payload.taskDependencies.size, decodedPayload.taskDependencies.size)
+                assertEquals(payload.tasks, decodedPayload.tasks)
+                assertEquals(payload.taskDependencies, decodedPayload.taskDependencies)
+                assertEquals(payload.agendaViews, decodedPayload.agendaViews)
+                assertEquals(payload.taskReminders, decodedPayload.taskReminders)
+                assertEquals(payload.projectReminders, decodedPayload.projectReminders)
+                assertEquals(payload.tagGroups, decodedPayload.tagGroups)
+                assertEquals(payload.projectTagGroups, decodedPayload.projectTagGroups)
+                assertEquals(payload.savedSearches, decodedPayload.savedSearches)
+                assertEquals(payload.timeEntries, decodedPayload.timeEntries)
             } finally {
                 Files.deleteIfExists(tmp)
             }
         }
+
+    @Test
+    fun `mixed new entities generate with valid references`() {
+        val params =
+            GenerateParams(
+                seed = 99L,
+                profile = null,
+                tasks = 50,
+                projects = 5,
+                taskHierarchyDepth = 2,
+                subtaskShare = 0.2,
+                tags = 6,
+                dependencyDensity = 0.1,
+                notes = 3,
+                checklistItems = 10,
+                agendaViews = 3,
+                taskReminders = 4,
+                projectReminders = 2,
+                tagGroups = 3,
+                projectTagGroups = 4,
+                savedSearches = 2,
+                timeEntries = 5,
+            )
+        val payload = SyntheticBackupGenerator.generate(params).payload
+        SyntheticBackupValidator.validate(payload)
+
+        assertEquals(3, payload.agendaViews.size)
+        assertEquals(4, payload.taskReminders.size)
+        assertEquals(2, payload.projectReminders.size)
+        assertEquals(3, payload.tagGroups.size)
+        assertEquals(4, payload.projectTagGroups.size)
+        assertEquals(2, payload.savedSearches.size)
+        assertEquals(5, payload.timeEntries.size)
+
+        val taskIds = payload.tasks.map { it.id }.toSet()
+        val projectIds = payload.projects.map { it.id }.toSet()
+        val tagGroupIds = payload.tagGroups.map { it.id }.toSet()
+        val agendaViewIds = payload.agendaViews.map { it.id }.toSet()
+
+        payload.taskReminders.forEach { r ->
+            assertTrue(r.taskId in taskIds)
+            r.viewId?.let {
+                assertTrue(it in agendaViewIds)
+            }
+        }
+        payload.projectReminders.forEach { r -> assertTrue(r.projectId in projectIds) }
+        payload.projectTagGroups.forEach { l ->
+            assertTrue(l.projectId in projectIds)
+            assertTrue(l.tagGroupId in tagGroupIds)
+        }
+        payload.timeEntries.forEach { e -> assertTrue(e.taskId in taskIds) }
+        payload.tags.forEach { t -> t.groupId?.let { assertTrue(it in tagGroupIds) } }
+
+        // sectionsJson decodes
+        payload.agendaViews.forEach { v ->
+            StableJson.decodeFromString<com.singularity.todo.feature.agenda.domain.model.AgendaDefinition>(
+                v.sectionsJson,
+            )
+        }
+
+        if (payload.savedSearches.isNotEmpty()) {
+            val q =
+                com.singularity.todo.feature.search.query
+                    .SingularityQueryParser(
+                        payload.savedSearches.first().queryString,
+                    ).parse()
+            assertEquals(
+                com.singularity.todo.feature.search.query.Condition.HasStatus(
+                    com.singularity.todo.feature.tasks.domain.model.TaskStatus.Active,
+                ),
+                q.condition,
+            )
+        }
+
+        // deterministic
+        val a = SyntheticBackupGenerator.generate(params).payload
+        val b = SyntheticBackupGenerator.generate(params).payload
+        assertEquals(a, b)
+    }
+
+    @Test
+    fun `all new params zero produces empty collections`() {
+        val params =
+            GenerateParams(
+                seed = 1L,
+                profile = null,
+                tasks = 10,
+                projects = 2,
+                taskHierarchyDepth = 2,
+                subtaskShare = 0.0,
+                tags = 2,
+                dependencyDensity = 0.0,
+                notes = 0,
+                checklistItems = 0,
+                agendaViews = 0,
+                taskReminders = 0,
+                projectReminders = 0,
+                tagGroups = 0,
+                projectTagGroups = 0,
+                savedSearches = 0,
+                timeEntries = 0,
+            )
+        val payload = SyntheticBackupGenerator.generate(params).payload
+        assertEquals(0, payload.agendaViews.size)
+        assertEquals(0, payload.taskReminders.size)
+        assertEquals(0, payload.projectReminders.size)
+        assertEquals(0, payload.tagGroups.size)
+        assertEquals(0, payload.projectTagGroups.size)
+        assertEquals(0, payload.savedSearches.size)
+        assertEquals(0, payload.timeEntries.size)
+    }
+
+    @Test
+    fun `directory output matches generator and zip manifest payload`() =
+        runTest {
+            val params =
+                GenerateParams(
+                    seed = 77L,
+                    profile = null,
+                    tasks = 20,
+                    projects = 3,
+                    taskHierarchyDepth = 2,
+                    subtaskShare = 0.2,
+                    tags = 4,
+                    dependencyDensity = 0.1,
+                    notes = 2,
+                    checklistItems = 5,
+                    agendaViews = 2,
+                    taskReminders = 2,
+                    projectReminders = 1,
+                    tagGroups = 2,
+                    projectTagGroups = 2,
+                    savedSearches = 1,
+                    timeEntries = 2,
+                )
+            val parent = Files.createTempDirectory("synthetic-parent")
+            val tmpDir = parent.resolve("synthetic-dir")
+            try {
+                val dirArchive = SyntheticBackupArchive.writeDirectory(params, tmpDir.toString())
+                assertTrue(Files.exists(tmpDir.resolve("manifest.json")))
+                assertTrue(Files.exists(tmpDir.resolve("payload.json")))
+
+                val manifestBytes = Files.readAllBytes(tmpDir.resolve("manifest.json"))
+                val payloadBytes = Files.readAllBytes(tmpDir.resolve("payload.json"))
+                val decodedManifest =
+                    StableJson.decodeFromString(
+                        BackupManifest.serializer(),
+                        manifestBytes.decodeToString(),
+                    )
+                val decodedPayload =
+                    StableJson.decodeFromString(
+                        BackupPayload.serializer(),
+                        payloadBytes.decodeToString(),
+                    )
+                BackupDomain.validateManifest(decodedManifest, payloadBytes).getOrThrow()
+                SyntheticBackupValidator.validate(decodedPayload)
+                assertEquals(dirArchive.dataset.payload, decodedPayload)
+
+                // zip
+                val zipPath = Files.createTempFile("synthetic", ".zip").toString()
+                try {
+                    val zipArchive = SyntheticBackupArchive.write(params, zipPath)
+                    assertContentEquals(zipArchive.manifestBytes, manifestBytes)
+                    assertContentEquals(zipArchive.payloadBytes, payloadBytes)
+                } finally {
+                    Files.deleteIfExists(
+                        java.nio.file.Paths
+                            .get(zipPath),
+                    )
+                }
+            } finally {
+                parent.toFile().deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `subtask inherits parent project including null`() {
+        val params =
+            GenerateParams(
+                seed = 5L,
+                profile = null,
+                tasks = 20,
+                projects = 5,
+                taskHierarchyDepth = 2,
+                subtaskShare = 0.5,
+                tags = 0,
+                dependencyDensity = 0.0,
+                notes = 0,
+                checklistItems = 0,
+            )
+        val payload = SyntheticBackupGenerator.generate(params).payload
+        val byId = payload.tasks.associateBy { it.id }
+        val parents = payload.tasks.filter { it.parentTaskId == null }
+        assertTrue(parents.any { it.projectId == null }, "expected at least one parent without project")
+        assertTrue(parents.any { it.projectId != null }, "expected at least one parent with project")
+        payload.tasks.filter { it.parentTaskId != null }.forEach { child ->
+            val parent = byId[child.parentTaskId!!]!!
+            assertEquals(parent.projectId, child.projectId)
+        }
+    }
 
     private companion object {
         /** The generator's fixed base epoch, `2025-01-01T00:00:00Z`, as a date string. */
