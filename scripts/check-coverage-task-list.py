@@ -51,11 +51,14 @@ asking about its tests would be asking about a configuration this gate does
 not describe. That is the difference between a module the report says
 nothing about and a module the report scores at 0%.
 
-And the module's OWN test task is not always visible: `:androidApp` declares
-no JVM `Test` task at all, so a scan of the build scripts for `Test` tasks
-never sees it — and the module whose classes are in the denominator goes
-unmeasured while every gate stays green. A module HAS tests when it has a
-test source set with files in it, and that is what this gate asks.
+And the module's OWN test task is not always visible in a scan of the build
+scripts: a module can have a test source set with files in it and still not
+declare a JVM `Test` task out loud — and the module whose classes are in the
+denominator goes unmeasured while every gate stays green. `:androidApp` was
+such a module until #3397 gave it a `src/test` source set and a `Test` task;
+before that, the scan of the build scripts never saw it. A module HAS tests
+when it has a test source set with files in it, and that is what this gate
+asks — the build script is the second signal, not the first.
 
 What this does not do
 ---------------------

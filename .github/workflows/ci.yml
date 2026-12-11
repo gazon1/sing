@@ -962,12 +962,13 @@ jobs:
       # kover also aggregates :adr-core:jvmTest. Naming the tasks here is the
       # list itself, and the coverage job keeps the aggregate.
       #
-      # :androidApp:test is not named here: the task is NO-SOURCE — the module
-      # has no JVM unit-test source set, its suite is `src/androidTest/`, which
-      # needs a device. It stays in kover's list, where it also contributes no
-      # data; `scripts/check-coverage-task-list.py` is the gate that answers the
-      # real question — does a project in the coverage denominator have a test
-      # source set with files in it.
+      # :androidApp:test IS named here. The module had no JVM unit-test source
+      # set until the update gate's decision logic was extracted into testable
+      # ports; the suite that exists now is a JVM suite, it needs no device, and
+      # a task that is not named in the invocation that runs the tests is a
+      # suite whose breakage nobody sees. `scripts/check-coverage-task-list.py`
+      # is the gate that answers the broader question — does a project in the
+      # coverage denominator have a test source set with files in it.
       #
       # :mcp-server:jar is REQUIRED in this same invocation. McpServerEndToEndTest
       # resolves build/libs/mcp-server.jar, and the test task builds that JAR before
@@ -1070,13 +1071,12 @@ jobs:
         # The id is what the evidence step below reads: the index says whether
         # the suite itself finished, and only the step that ran it knows.
         id: jvm-tests
-        # `:androidApp:test` is NOT named here: the task is NO-SOURCE and runs
-        # zero tests — the module has no JVM unit-test source set, its suite is
-        # `src/androidTest/`, which needs a device and cannot run here. Naming
-        # it would add a line that runs nothing and imply a suite that does not
-        # exist. `scripts/check-coverage-task-list.py` is the gate that answers
-        # the real question — does a project in the coverage denominator have a
-        # test source set with files in it.
+        # `:androidApp:test` IS named here: the module has a JVM unit-test
+        # source set now (`src/test/`), the suite runs without a device, and a
+        # suite that is not named in the invocation is a suite whose breakage
+        # nobody sees. `scripts/check-coverage-task-list.py` is the gate that
+        # answers the broader question — does a project in the coverage
+        # denominator have a test source set with files in it.
         run: |
           set -o pipefail
           ./gradlew --continue \
@@ -1089,6 +1089,7 @@ jobs:
             :shared:testAndroidHostTest \
             :desktopApp:test \
             :mcp-server:test \
+            :androidApp:test \
             :detekt-rules:test \
             :mvi:jvmTest \
             :mvi-consumer:jvmTest \
@@ -1210,7 +1211,12 @@ jobs:
           jvm=0
           host=0
           mcp=0
-          python3 scripts/check-test-runs.py --require shared:jvmTest,shared:archTest,core-domain:jvmTest,desktopApp:test --since "$RUN_STARTED" --gradle-log build.log || jvm=$?
+          # `androidApp:test` is required here for the same reason the others are:
+          # the module has a JVM unit-test source set now, the task is named in
+          # the invocation above, and a task whose suite silently stopped being
+          # selected must not stay green because nobody compared its count with a
+          # floor.
+          python3 scripts/check-test-runs.py --require shared:jvmTest,shared:archTest,core-domain:jvmTest,desktopApp:test,androidApp:test --since "$RUN_STARTED" --gradle-log build.log || jvm=$?
           python3 scripts/check-test-runs.py --require shared:testAndroidHostTest --since "$RUN_STARTED" --gradle-log build.log || host=$?
           # The mcp-server module keeps ONE test: the end-to-end one, which spawns the
           # jar. It is slow, so the fast population has nothing to run in that module —

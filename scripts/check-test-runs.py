@@ -176,6 +176,10 @@ SOURCE_SETS = {
     "core-domain:jvmTest": "core-domain/build/test-results/jvmTest",
     "desktopApp:test": "desktopApp/build/test-results/test",
     "mcp-server:test": "mcp-server/build/test-results/test",
+    # The Android module's JVM unit tests. AGP writes the report of the
+    # `testDebugUnitTest` variant — the task CI names is the `:androidApp:test`
+    # lifecycle, and the variant task is the one that produces the XML.
+    "androidApp:test": "androidApp/build/test-results/testDebugUnitTest",
 }
 
 SUITE_RE = re.compile(r'tests="(\d+)"')
@@ -188,6 +192,8 @@ _TASK_PATH_TO_LABEL: dict[str, str] = {
     ":core-domain:jvmTest": "core-domain:jvmTest",
     ":desktopApp:test": "desktopApp:test",
     ":mcp-server:test": "mcp-server:test",
+    ":androidApp:test": "androidApp:test",
+    ":androidApp:testDebugUnitTest": "androidApp:test",
 }
 
 #: Pattern matching a Gradle task outcome line in the build log.
@@ -298,6 +304,7 @@ EXPECTED_CLASS_SOURCES = {
     ),
     "core-domain:jvmTest": ("core-domain/src/commonTest/kotlin",),
     "desktopApp:test": ("desktopApp/src/jvmTest/kotlin",),
+    "androidApp:test": ("androidApp/src/test/kotlin",),
     "mcp-server:test": ("mcp-server/src/test/kotlin",),
 }
 

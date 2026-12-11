@@ -303,6 +303,7 @@ awaitState { vm.state.value is UiState.Content }   // виртуальное в�
 | `jvmTest` | `:desktopApp` | Compose Multiplatform UI-тесты (харнесс `runDesktopAppTest`) | `:desktopApp:test` |
 | `test` | `:mcp-server` | MCP-сервер: CLI stdout, конфиг inspector host, end-to-end | `:mcp-server:test` |
 | `androidHostTest` | `:shared` | Android-порты на JVM: Robolectric, где нужен фреймворк, и JUnit 4 — где не нужен | `:shared:testAndroidHostTest` |
+| `test` | `:androidApp` | JVM-тесты логики апдейта: гейт обновления (приоритет, cooldown, один оффер за сессию, повтор после упавшей проверки Play, живость Activity-хоста по `isAlive`, каналы RuStore и DirectUrl) и клиент Play (комплит загрузки — один раз, повтор после неудачи и отмены) | `:androidApp:test` |
 | `androidTest` | `:androidApp` | приборные тесты на устройстве/эмуляторе | `:androidApp:connectedDebugAndroidTest` |
 | `Maestro/flows` | — | потоки устройства | `maestro:flows` |
 
@@ -322,6 +323,12 @@ Robolectric — это JUnit 4 runner, и Jupiter его не запускает
 instrumentation runner Android), но это другой набор: он не выполняется на JVM и
 фильтр платформенных тегов к нему не относится.
 
+JVM-набор `androidApp/src/test` — Jupiter, и к нему относятся все правила тегов
+(`fast`/`slow`): в `androidApp/build.gradle.kts` для него тот же фильтр
+`useJUnitPlatform`, что и в остальных модулях. Набор появился вместе с
+решением #3397 — до него у модуля не было JVM-source set'а, и логика апдейта
+проверялась только приборными тестами на устройстве.
+
 ## Идиомы JUnit Jupiter
 
 Jupiter уже умеет то, что чаще всего пишут руками. Прежде чем писать свой вариант —
@@ -334,6 +341,7 @@ Jupiter уже умеет то, что чаще всего пишут рукам
 | `@Nested` | семейство кейсов одного объекта | когда у одного класса есть «свои» сценарии, а не второй независимый класс |
 | `@TempDir` | обычные временные файлы | **не** для базы: у БД свой владелец, `DatabaseTestFixture` |
 | `@field:AutoClose` | closeable-поле теста | фикстура закрывается движком — в том числе когда тест **упал** |
+| `@ResourceLock("…")` | ресурс, общий для нескольких классов | имя ресурса — это то, что класс меняет **глобально** (у нас — `Dispatchers.Main`); классы с одним именем не идут внахлёст |
 
 **`@field:AutoClose` вместо пары `@BeforeTest`/`@AfterTest`.** Поле, помеченное
 `@field:AutoClose`, закрывается Jupiter'ом **после каждого тестового метода** —
@@ -365,6 +373,30 @@ private val fixture = DatabaseTestFixture.onDisk()   // закрывается �
 оправдан, только если **одно и то же нетривиальное** (а) жизненный цикл ресурса
 повторяется во многих тестах, и (б) инъекция параметров заметно повышает читаемость.
 До этого — обычный хелпер в `shared/src/commonTest/.../test/helpers/`.
+
+### Планировщик теста — свой, а не глобальный
+
+`runTest` без контекста **берёт планировщик у подменённого `Dispatchers.Main`**, если
+тот подменён в момент создания scope: `TestScope(context)` смотрит на
+`TestMainDispatcher.currentTestScheduler` и, найдя его, использует ровно его
+(`kotlinx-coroutines-test` 1.11). Планировщик — это очередь задач, и очередь одна на
+всех: два класса, идущие внахлёст, крутят один и тот же список из двух потоков.
+
+Что из этого следует:
+
+- тест, который кладёт работу в `backgroundScope`, должен **закрепить свой
+  планировщик**: `runTest(StandardTestDispatcher(TestCoroutineScheduler()))`. Иначе
+  фоновая работа попадает в чужую очередь, и соседний поток может забрать её
+  событие и выполнить его, пока этот поток проверяет результат;
+- класс, который подменяет `Dispatchers.Main`, — это класс, который меняет состояние
+  **всего JVM**. Такие классы сериализуются `@ResourceLock("Dispatchers.Main")`:
+  подмена и снятие подмены из двух потоков — это `IllegalStateException` из
+  `NonConcurrentlyModifiable`, а не «тест не прошёл».
+
+Симптом первого правила — утверждение, которое не сработало без исключения: работа
+«не произошла». В CI это выглядит как сломанный продукт, хотя сломана изоляция
+теста. ADR `2026-12-11-the-play-update-path-is-asynchronous-and-observable.md`
+разбирает такой случай на `AppUpdateGateTest`.
 
 ## Диагностика падения
 

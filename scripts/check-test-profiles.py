@@ -75,8 +75,8 @@ diff can change silently and a reviewer cannot see.
 
 The one judgement it makes about a source set is a small table: a Gradle task
 draws its testcases from a named source set, and a task whose module has no
-such source set cannot produce testcases at all. That is how
-`:androidApp:test` — which is NO-SOURCE, and runs zero tests — stays out of
+such source set cannot produce testcases at all. That is how a task that runs
+no test — a plugin creates it, and there is no report to expect — stays out of
 the expectations without a special case in the rule.
 
 One task is judged by its target rather than by its source sets:
@@ -145,9 +145,10 @@ INCLUDE = re.compile(r'include\("(:[^"]+)"\)')
 #: The source sets a test task draws its testcases from.
 #:
 #: A task whose module has no such source set cannot produce testcases, and
-#: that is the whole reason `:androidApp:test` — NO-SOURCE, zero tests — does
-#: not have to be declared by any profile. The table is small on purpose: it
-#: names the source sets this repository actually has.
+#: that is the whole reason a task that runs no test does not have to be
+#: declared by any profile: the task exists (a plugin creates it), and the
+#: expectation is a report, and there is no report to expect. The table is
+#: small on purpose: it names the source sets this repository actually has.
 #:
 #: `testAndroidHostTest` draws from `commonTest` as well as `androidHostTest`:
 #: the Android host test compiles the common test sources, so a module whose

@@ -60,6 +60,15 @@ dependencies {
     implementation(libs.play.app.update)
     implementation(libs.play.app.update.ktx)
 
+    // `Task.await()` — the way a Play Task is awaited without reading
+    // `Task.result` synchronously. Play's own KTX wrapper around it is
+    // `internal`, so the coroutine adapter is a separate artifact.
+    implementation(libs.kotlinx.coroutines.play.services)
+
+    // `Dispatchers.Main` — Play's update flow has to be started from the main
+    // thread, and the gate's scope lives there.
+    implementation(libs.kotlinx.coroutines.android)
+
     // Compose
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
@@ -92,6 +101,13 @@ dependencies {
     // depends on `:core-database` with `implementation`, so the seam is not
     // visible here on its own.
     androidTestImplementation(project(":core-database"))
+
+    // JVM unit tests. The update gate's decision — priority, cooldown, retry
+    // after a failed check, the lifetime of the Activity that hosts the offer
+    // — is logic, not device behaviour, and it is exercised on the JVM.
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +369,16 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    testOptions {
+        unitTests {
+            // The framework's methods are stubs in a JVM unit test, and a
+            // stub throws by default. `Log.w` is how a failed update check is
+            // made observable, and a test that exercises the failure path
+            // would fail on the log call rather than on the decision — the
+            // default value is the log line the check would have written.
+            isReturnDefaultValues = true
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -414,8 +440,49 @@ detekt {
     // without a signal. Only *compilation* is gated on `withPro`, not linting.
     source.setFrom(
         "src/main/kotlin",
+        "src/test/kotlin",
         "src/androidTest/kotlin",
         "src/debug/kotlin",
         "src/pro/kotlin",
     )
+}
+
+// JUnit Platform (Jupiter) — the JVM unit tests.
+//
+// The tag filter is the same one every other module applies, so the
+// population a run selects is the population every module sees: an absent
+// selector runs everything except the slow half.
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform {
+        systemProperty("junit.jupiter.execution.parallel.enabled", "true")
+        systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+        systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "concurrent")
+        systemProperty("junit.jupiter.execution.parallel.config.strategy", "dynamic")
+
+        val tags =
+            (project.findProperty("test.tags") as String?)
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() } ?: emptyList()
+        when {
+            tags.isEmpty() -> {
+                // Default: run everything EXCEPT @Tag("slow") — slow requires -Ptest.tags=slow
+                excludeTags("slow")
+            }
+
+            tags == listOf("all") -> {
+                Unit
+            }
+
+            else -> {
+                includeTags(*tags.toTypedArray())
+            }
+        }
+    }
+
+    // Discovering nothing is a configuration error, not a pass — the same rule
+    // every other module carries. This module's classes are `@Tag("fast")`,
+    // so a run that selects the fast population discovers them, and a run
+    // that selects nothing is a broken selector rather than an empty suite.
+    failOnNoDiscoveredTests = true
 }

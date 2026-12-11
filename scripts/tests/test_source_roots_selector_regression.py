@@ -219,13 +219,18 @@ class ProductionRootScenariosTest(unittest.TestCase):
         tree of the map reads it. An empty selection would say "this change
         breaks nothing" — and the change is in the manifest of the shipped
         application. So the fallback is the widest selection the map knows for
-        production code: every tree-wide gate.
+        production code: every tree-wide gate, plus the tests of the module
+        that owns the file and of the modules that compile against it.
+
+        The expectation is computed by the rule
+        ([expected_fallback_for]), not written down: the module that owns the
+        manifest has a JVM unit-test source set of its own, and those tests
+        are part of the fallback — a hardcoded list would have to be edited
+        every time a module gains a test, and an edited list stops being a
+        check.
         """
         selected, reasons = impact.map_tests([MANIFEST_FILE], self.tests)
-        tree_wide = sorted(
-            test.qualified_name for test in self.tests if impact._is_tree_wide(test)
-        )
-        self.assertEqual(selected, tree_wide)
+        self.assertEqual(selected, sorted(expected_fallback_for(MANIFEST_FILE, self.tests)))
         self.assertTrue(
             any('the conservative fallback' in reason for reason in reasons),
             f'the fallback is not reported: {reasons}',

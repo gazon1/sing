@@ -360,6 +360,7 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'shared/src/androidHostTest': 'shared',
     'desktopApp/src/jvmTest': 'desktopApp',
     'mcp-server/src/test': 'mcp-server',
+    'androidApp/src/test': 'androidApp',
 }
 
 #: The source roots that hold production code — every root of the
@@ -406,6 +407,12 @@ SOURCE_SET_TASKS: dict[str, str] = {
     'shared/src/androidHostTest': ':shared:testAndroidHostTest',
     'desktopApp/src/jvmTest': ':desktopApp:test',
     'mcp-server/src/test': ':mcp-server:test',
+    # `:androidApp:test` is a LIFECYCLE task in the Android Gradle plugin: it
+    # depends on `testDebugUnitTest` and `testReleaseUnitTest` and runs
+    # neither. Gradle rejects `--tests` on it — "Unknown command-line option
+    # '--tests'" — and the filter is how this map narrows a run. The task that
+    # draws the testcases and takes the filter is `testDebugUnitTest`.
+    'androidApp/src/test': ':androidApp:testDebugUnitTest',
 }
 
 #: The task the architecture gates run in.
