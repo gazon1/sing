@@ -55,6 +55,32 @@ class PublicAddressesTest {
                 Arguments.of("2001:2:0:ffff:ffff:ffff:ffff:ffff"),
                 Arguments.of("2001:10::1"),
                 Arguments.of("2001:1f:ffff:ffff:ffff:ffff:ffff:ffff"),
+                // The IETF Protocol Assignments parent 2001::/23 is not globally
+                // reachable by default, so its remainder is refused: 2001:5::1 is in
+                // the non-global remainder, and 2001:2:1::1 is outside benchmarking
+                // 2001:2::/48 yet still inside the parent.
+                Arguments.of("2001:5::1"),
+                Arguments.of("2001:2:1::1"),
+                // Parent boundaries: the first address in 2001::/23 and the last one.
+                // The address immediately after the parent, 2001:200::, is allowed
+                // (see `allowed`) so the boundary is pinned from both sides.
+                Arguments.of("2001::"),
+                Arguments.of("2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff"),
+                // The anycast exceptions are single hosts: the network address before
+                // them and the address after them must not inherit the exemption.
+                Arguments.of("2001:1::"),
+                Arguments.of("2001:1::4"),
+                // AMT 2001:3::/32: the addresses around it.
+                Arguments.of("2001:2:ffff:ffff:ffff:ffff:ffff:ffff"),
+                Arguments.of("2001:4::"),
+                // AS112-v6 2001:4:112::/48: the addresses around it.
+                Arguments.of("2001:4:111:ffff:ffff:ffff:ffff:ffff"),
+                Arguments.of("2001:4:113::"),
+                // ORCHIDv2 2001:20::/28: the address just before it is in deprecated
+                // ORCHID 2001:10::/28, and the last address before DETs 2001:30::/28.
+                Arguments.of("2001:1f:ffff:ffff:ffff:ffff:ffff:ffff"),
+                // DETs 2001:30::/28: the address after it.
+                Arguments.of("2001:40::"),
                 // Outside global unicast 2000::/3 (unassigned space, deprecated
                 // site-local, SRv6 SIDs) and Teredo inside it.
                 Arguments.of("4000::1"),
@@ -78,14 +104,23 @@ class PublicAddressesTest {
                 // 2001:2:0:ffff:…; ORCHIDv2 2001:20::/28 is globally reachable (only the
                 // deprecated 2001:10::/28 is refused).
                 Arguments.of("3fff:1000::1"),
-                Arguments.of("2001:2:1::1"),
+                Arguments.of("2001:200::1"),
                 Arguments.of("2001:20::1"),
                 Arguments.of("2001:30::1"),
-                // Globally reachable allocations inside the 2001::/23 protocol block:
-                // the PCP/TURN/DNS-SD anycast addresses, AMT, and AS112-v6.
+                // Globally reachable allocations inside the 2001::/23 protocol block,
+                // each pinned at both ends: the PCP/TURN/DNS-SD anycast hosts, AMT,
+                // AS112-v6, ORCHIDv2 and DETs.
                 Arguments.of("2001:1::1"),
-                Arguments.of("2001:3::1"),
-                Arguments.of("2001:4:112::1"),
+                Arguments.of("2001:1::2"),
+                Arguments.of("2001:1::3"),
+                Arguments.of("2001:3::"),
+                Arguments.of("2001:3:ffff:ffff:ffff:ffff:ffff:ffff"),
+                Arguments.of("2001:4:112::"),
+                Arguments.of("2001:4:112:ffff:ffff:ffff:ffff:ffff"),
+                Arguments.of("2001:20::"),
+                Arguments.of("2001:2f:ffff:ffff:ffff:ffff:ffff:ffff"),
+                Arguments.of("2001:30::"),
+                Arguments.of("2001:3f:ffff:ffff:ffff:ffff:ffff:ffff"),
             )
     }
 

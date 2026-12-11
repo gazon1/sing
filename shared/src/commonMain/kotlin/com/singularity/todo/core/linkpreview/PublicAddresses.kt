@@ -180,8 +180,9 @@ object PublicAddresses {
      * Global unicast is not uniform either: the special-purpose registry marks blocks
      * inside it as not globally reachable — documentation `3fff::/20`, benchmarking
      * `2001:2::/48`, the deprecated ORCHID prefix `2001:10::/28` — and those are refused
-     * by name. The blocks inside it that *are* globally reachable (ORCHIDv2, the DETs
-     * prefix, the anycast and AS112 addresses) are deliberately left alone.
+     * by name. The IETF Protocol Assignments parent `2001::/23` is likewise
+     * non-globally-reachable by default; only its more-specific allocations the registry
+     * marks globally reachable are exempted.
      *
      * ## The embedded forms
      *
@@ -207,12 +208,12 @@ object PublicAddresses {
         return when {
             // IPv4-mapped and IPv4-compatible: the last 32 bits are the address.
             groups.take(5).all { it == 0 } && (groups[5] == 0 || groups[5] == 0xffff) -> {
-                isPublicIv4(embeddedIpv4(groups))
+                isPublicIv4(intArrayOf(groups[6] shr 8, groups[6] and 0xff, groups[7] shr 8, groups[7] and 0xff))
             }
 
             // NAT64 64:ff9b::/96: the last 32 bits are the address.
             isPrefix(groups, 0x64, 0xff9b) && groups.take(6).drop(2).all { it == 0 } -> {
-                isPublicIv4(embeddedIpv4(groups))
+                isPublicIv4(intArrayOf(groups[6] shr 8, groups[6] and 0xff, groups[7] shr 8, groups[7] and 0xff))
             }
 
             // 6to4 2002::/16: groups 1 and 2 are the address.
@@ -223,6 +224,14 @@ object PublicAddresses {
             // Teredo, documentation, benchmarking, deprecated ORCHID, discard.
             isSpecialPurpose(groups) -> {
                 false
+            }
+
+            // IETF protocol assignments 2001::/23: non-globally-reachable by default,
+            // with only the more-specific allocations the registry marks globally
+            // reachable exempted. A non-exempt address is decided here and cannot fall
+            // through to global unicast.
+            groups[0] == 0x2001 && groups[1] and 0xfe00 == 0x0000 -> {
+                isGloballyReachableProtocolAllocation(groups)
             }
 
             // Unique local fc00::/7.
@@ -265,9 +274,9 @@ object PublicAddresses {
      * `2001:10::/28`. Teredo is here because the address it carries belongs to the
      * client behind a relay, and `100::/64` because it is discarded by protocol.
      *
-     * The blocks inside global unicast that *are* globally reachable — ORCHIDv2
-     * `2001:20::/28`, the DETs prefix `2001:30::/28`, the anycast addresses and
-     * AS112-v6 — are deliberately absent and fall through to the allowlist.
+     * The blocks inside global unicast that *are* globally reachable are deliberately
+     * absent: the ones in `2001::/23` are exempted from the parent's default-deny in
+     * [isPublicIv6] itself.
      */
     private fun isSpecialPurpose(groups: IntArray): Boolean {
         val first = groups[0]
@@ -308,13 +317,68 @@ object PublicAddresses {
         }
     }
 
+    /**
+     * Whether [groups] is one of the `2001::/23` more-specific allocations the registry
+     * marks globally reachable.
+     *
+     * The caller has already established that [groups] is in `2001::/23`, whose registry
+     * row is "Globally Reachable: False [1]" with the footnote "Unless allowed by a more
+     * specific allocation". So this is the entire allowlist for that parent, and false
+     * means refused.
+     *
+     * Keep this table directly comparable with the registry: each row is the exact
+     * prefix, and nothing is exempted by a broader parent. The anycast hosts are three
+     * single addresses (`/128`), so `2001:1::/32` as a whole stays refused:
+     *
+     * - `2001:1::1/128` PCP anycast
+     * - `2001:1::2/128` TURN anycast
+     * - `2001:1::3/128` DNS-SD anycast
+     * - `2001:3::/32` AMT
+     * - `2001:4:112::/48` AS112-v6
+     * - `2001:20::/28` ORCHIDv2
+     * - `2001:30::/28` DETs
+     *
+     * The blocks the registry marks non-globally-reachable inside the parent
+     * (Teredo `2001::/32`, benchmarking `2001:2::/48`, deprecated ORCHID `2001:10::/28`,
+     * documentation `2001:db8::/32`) are refused earlier by [isSpecialPurpose] and are
+     * absent here, so this predicate can never widen them.
+     */
+    private fun isGloballyReachableProtocolAllocation(groups: IntArray): Boolean =
+        when {
+            // 2001:1::1/128, 2001:1::2/128, 2001:1::3/128: the anycast hosts, exactly.
+            isPrefix(groups, 0x2001, 0x0001) &&
+                groups[2] == 0 &&
+                groups[3] == 0 &&
+                groups[4] == 0 &&
+                groups[5] == 0 &&
+                groups[6] == 0 &&
+                groups[7] in 1..3 -> {
+                true
+            }
+
+            // AMT 2001:3::/32.
+            isPrefix(groups, 0x2001, 0x0003) -> {
+                true
+            }
+
+            // AS112-v6 2001:4:112::/48.
+            isPrefix(groups, 0x2001, 0x0004, 0x0112) -> {
+                true
+            }
+
+            // ORCHIDv2 2001:20::/28 and DETs 2001:30::/28.
+            groups[1] and 0xfff0 == 0x0020 || groups[1] and 0xfff0 == 0x0030 -> {
+                true
+            }
+
+            else -> {
+                false
+            }
+        }
+
     /** Whether the first [values] of [groups] are exactly those. */
     private fun isPrefix(
         groups: IntArray,
         vararg values: Int,
     ): Boolean = values.indices.all { groups[it] == values[it] }
-
-    /** The last 32 bits of an address that embeds one, as four IPv4 octets. */
-    private fun embeddedIpv4(groups: IntArray): IntArray =
-        intArrayOf(groups[6] shr 8, groups[6] and 0xff, groups[7] shr 8, groups[7] and 0xff)
 }
