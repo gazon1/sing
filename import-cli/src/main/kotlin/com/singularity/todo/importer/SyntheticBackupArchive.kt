@@ -42,10 +42,7 @@ object SyntheticBackupArchive {
      * export writes them, so the file that comes out can be restored by the
      * app without knowing anything about the generator.
      */
-    suspend fun write(
-        params: GenerateParams,
-        destination: String,
-    ): SyntheticArchive {
+    private fun prepare(params: GenerateParams): SyntheticArchive {
         val generated = SyntheticBackupGenerator.generate(params)
         SyntheticBackupValidator.validate(generated.payload)
 
@@ -60,12 +57,20 @@ object SyntheticBackupArchive {
                 counts = BackupDomain.countsOf(generated.payload),
             )
         val manifestBytes = StableJson.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray()
-        SyntheticBackupValidator.ensureWithinArchiveBudget(payloadBytes, manifestBytes)
+        return SyntheticArchive(generated, manifest, payloadBytes, manifestBytes)
+    }
+
+    suspend fun write(
+        params: GenerateParams,
+        destination: String,
+    ): SyntheticArchive {
+        val archive = prepare(params)
+        SyntheticBackupValidator.ensureWithinArchiveBudget(archive.payloadBytes, archive.manifestBytes)
 
         JvmBackupCodec()
-            .export(manifestBytes, payloadBytes, emptyList(), destination, JvmFileSystem())
+            .export(archive.manifestBytes, archive.payloadBytes, emptyList(), destination, JvmFileSystem())
             .getOrThrow()
-        return SyntheticArchive(generated, manifest, payloadBytes, manifestBytes)
+        return archive
     }
 
     /**
@@ -93,25 +98,12 @@ object SyntheticBackupArchive {
         params: GenerateParams,
         destinationDir: String,
     ): SyntheticArchive {
-        val generated = SyntheticBackupGenerator.generate(params)
-        SyntheticBackupValidator.validate(generated.payload)
-
-        val payloadBytes =
-            StableJson.encodeToString(BackupPayload.serializer(), generated.payload).encodeToByteArray()
-        val manifest =
-            BackupDomain.buildManifest(
-                appVersion = appVersion().name,
-                nowEpochMillis = 0L,
-                userId = UserId.anonymous,
-                payloadBytes = payloadBytes,
-                counts = BackupDomain.countsOf(generated.payload),
-            )
-        val manifestBytes = StableJson.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray()
+        val archive = prepare(params)
 
         val directory = File(destinationDir)
         directory.mkdirs()
-        File(directory, BackupFormat.ENTRY_MANIFEST).writeBytes(manifestBytes)
-        File(directory, BackupFormat.ENTRY_PAYLOAD).writeBytes(payloadBytes)
-        return SyntheticArchive(generated, manifest, payloadBytes, manifestBytes)
+        File(directory, BackupFormat.ENTRY_MANIFEST).writeBytes(archive.manifestBytes)
+        File(directory, BackupFormat.ENTRY_PAYLOAD).writeBytes(archive.payloadBytes)
+        return archive
     }
 }

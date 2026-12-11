@@ -391,7 +391,26 @@ class SyntheticBackupGeneratorTest {
     @Test
     fun `generated archive passes codec roundtrip and backup domain validation`() =
         runTest {
-            val params = SyntheticBackupGenerator.defaultParams(GenerateProfile.TASKS_1K, seed = 123L)
+            val params =
+                GenerateParams(
+                    seed = 123L,
+                    profile = null,
+                    tasks = 50,
+                    projects = 5,
+                    taskHierarchyDepth = 2,
+                    subtaskShare = 0.2,
+                    tags = 6,
+                    dependencyDensity = 0.1,
+                    notes = 3,
+                    checklistItems = 10,
+                    agendaViews = 2,
+                    taskReminders = 2,
+                    projectReminders = 1,
+                    tagGroups = 2,
+                    projectTagGroups = 2,
+                    savedSearches = 1,
+                    timeEntries = 3,
+                )
             val generated = SyntheticBackupGenerator.generate(params)
             val payload = generated.payload
             SyntheticBackupValidator.validate(payload)
@@ -427,6 +446,13 @@ class SyntheticBackupGeneratorTest {
                 SyntheticBackupValidator.validate(decodedPayload)
                 assertEquals(payload.tasks.size, decodedPayload.tasks.size)
                 assertEquals(payload.taskDependencies.size, decodedPayload.taskDependencies.size)
+                assertEquals(payload.agendaViews.size, decodedPayload.agendaViews.size)
+                assertEquals(payload.taskReminders.size, decodedPayload.taskReminders.size)
+                assertEquals(payload.projectReminders.size, decodedPayload.projectReminders.size)
+                assertEquals(payload.tagGroups.size, decodedPayload.tagGroups.size)
+                assertEquals(payload.projectTagGroups.size, decodedPayload.projectTagGroups.size)
+                assertEquals(payload.savedSearches.size, decodedPayload.savedSearches.size)
+                assertEquals(payload.timeEntries.size, decodedPayload.timeEntries.size)
             } finally {
                 Files.deleteIfExists(tmp)
             }
@@ -488,6 +514,20 @@ class SyntheticBackupGeneratorTest {
         payload.agendaViews.forEach { v ->
             StableJson.decodeFromString<com.singularity.todo.feature.agenda.domain.model.AgendaDefinition>(
                 v.sectionsJson,
+            )
+        }
+
+        if (payload.savedSearches.isNotEmpty()) {
+            val q =
+                com.singularity.todo.feature.search.query
+                    .SingularityQueryParser(
+                        payload.savedSearches.first().queryString,
+                    ).parse()
+            assertEquals(
+                com.singularity.todo.feature.search.query.Condition.HasStatus(
+                    com.singularity.todo.feature.tasks.domain.model.TaskStatus.Active,
+                ),
+                q.condition,
             )
         }
 
