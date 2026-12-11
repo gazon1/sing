@@ -141,7 +141,10 @@ class WriteTransactionProbe {
      * the driver: the caller decides how to report it, using
      * [contentionDiagnostic].
      */
-    suspend fun awaitNativeStep(window: kotlin.time.Duration, poll: kotlin.time.Duration): Boolean =
+    suspend fun awaitNativeStep(
+        window: kotlin.time.Duration,
+        poll: kotlin.time.Duration,
+    ): Boolean =
         withContext(Dispatchers.Default) {
             withTimeoutOrNull(window) {
                 while (!waitingInNativeStep()) delay(poll)

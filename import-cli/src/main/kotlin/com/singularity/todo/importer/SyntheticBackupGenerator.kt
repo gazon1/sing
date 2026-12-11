@@ -763,7 +763,10 @@ object SyntheticBackupGenerator {
         }
     }
 
-    private fun generateAgendaViews(params: GenerateParams, textProvider: SyntheticBackupDataProvider): List<AgendaViewDto> {
+    private fun generateAgendaViews(
+        params: GenerateParams,
+        textProvider: SyntheticBackupDataProvider,
+    ): List<AgendaViewDto> {
         if (params.agendaViews <= 0) return emptyList()
         return List(params.agendaViews) { index ->
             val createdAt = BASE_EPOCH_MS + index * 100_000L
@@ -833,7 +836,10 @@ object SyntheticBackupGenerator {
         }
     }
 
-    private fun generateTagGroups(params: GenerateParams, textProvider: SyntheticBackupDataProvider): List<TagGroupDto> {
+    private fun generateTagGroups(
+        params: GenerateParams,
+        textProvider: SyntheticBackupDataProvider,
+    ): List<TagGroupDto> {
         if (params.tagGroups <= 0) return emptyList()
         return List(params.tagGroups) { index ->
             val createdAt = BASE_EPOCH_MS + index * 70_000L
@@ -864,7 +870,10 @@ object SyntheticBackupGenerator {
         return out
     }
 
-    private fun generateSavedSearches(params: GenerateParams, textProvider: SyntheticBackupDataProvider): List<SavedSearchDto> {
+    private fun generateSavedSearches(
+        params: GenerateParams,
+        textProvider: SyntheticBackupDataProvider,
+    ): List<SavedSearchDto> {
         if (params.savedSearches <= 0) return emptyList()
         return List(params.savedSearches) { index ->
             val createdAt = BASE_EPOCH_MS + index * 80_000L

@@ -25,7 +25,11 @@ internal class SyntheticBackupDataProvider(seed: Long) {
     fun projectDescription(): String = faker.lorem().sentence()
 
     fun taskTitle(): String =
-        faker.lorem().words(2).joinToString(" ").replaceFirstChar { it.uppercase() }
+        faker
+            .lorem()
+            .words(2)
+            .joinToString(" ")
+            .replaceFirstChar { it.uppercase() }
 
     fun taskDescription(): String = faker.lorem().words(5).joinToString(" ")
 
@@ -35,12 +39,21 @@ internal class SyntheticBackupDataProvider(seed: Long) {
 
     fun noteTitle(): String = faker.book().title()
 
-    fun noteBody(): String =
-        faker.lorem().paragraph(2).trim() + "\n" + faker.lorem().paragraph(1).trim()
+    fun noteBody(): String = faker.lorem().paragraph(2).trim() + "\n" + faker.lorem().paragraph(1).trim()
 
     fun checklistTitle(): String = faker.lorem().sentence().trimEnd('.')
 
-    fun agendaViewName(): String = faker.lorem().words(2).joinToString(" ").replaceFirstChar { it.uppercase() }
+    fun agendaViewName(): String =
+        faker
+            .lorem()
+            .words(2)
+            .joinToString(" ")
+            .replaceFirstChar { it.uppercase() }
 
-    fun savedSearchName(): String = faker.lorem().words(2).joinToString(" ").replaceFirstChar { it.uppercase() }
+    fun savedSearchName(): String =
+        faker
+            .lorem()
+            .words(2)
+            .joinToString(" ")
+            .replaceFirstChar { it.uppercase() }
 }
