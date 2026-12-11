@@ -65,7 +65,7 @@ import kotlin.test.fail
 class SyncWriteIsAtomicTest {
     @Test
     fun `every patch enqueue is inside a unit of work`() {
-        val files = repositoryFiles()
+        val files = syncedWriteFiles()
         assertTrue(files.isNotEmpty(), "no repository file found — the path this test reads has moved")
 
         val offenders =
@@ -94,7 +94,7 @@ class SyncWriteIsAtomicTest {
         // wrapped is exactly the split this ADR describes, reached through a function call
         // rather than a visible pair of statements.
         val offenders =
-            repositoryFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 sitesIn(file)
                     .filter { it.kind == Kind.HELPER_CALL && !it.insideWrite }
                     .map {
@@ -133,7 +133,7 @@ class SyncWriteIsAtomicTest {
         // file first: its own control source declared no constructor, so the vocabulary was
         // empty, so the walk found nothing — and the two checks above passed on it.
         val problems =
-            repositoryFiles().flatMap { file ->
+            syncedWriteFiles().flatMap { file ->
                 val source = file.readText()
                 val enqueues = ".enqueue(" in source
                 val readable = vocabulary(source).receiver.isNotEmpty()
@@ -166,7 +166,7 @@ class SyncWriteIsAtomicTest {
     @Test
     fun `the rule reads at least one repository today`() {
         // A file set that resolved to zero would make all three checks above pass for free.
-        val readers = repositoryFiles().count { vocabulary(it.readText()).receiver.isNotEmpty() }
+        val readers = syncedWriteFiles().count { vocabulary(it.readText()).receiver.isNotEmpty() }
         assertTrue(
             readers > 0,
             "no scanned repository exposes a SyncRepository dependency — the glob or the " +
@@ -295,7 +295,7 @@ class SyncWriteIsAtomicTest {
 
     private data class Vocabulary(val receiver: String, val helpers: Set<String>)
 
-    private fun repositoryFiles(): List<File> = SourceScan.syncedWriteCandidates()
+    private fun syncedWriteFiles(): List<File> = SourceScan.syncedWriteCandidates()
 
     private fun sitesIn(file: File): List<Site> = walkOn(file.readText())
 

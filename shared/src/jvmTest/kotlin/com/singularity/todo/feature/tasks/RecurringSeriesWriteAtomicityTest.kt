@@ -450,10 +450,11 @@ class RecurringSeriesWriteAtomicityTest {
             probe.failedExecutions(),
             "the second writer's write transaction was refused instead of waiting for the lock",
         )
-        withContext(Dispatchers.Default) {
-            withTimeout(NATIVE_WINDOW) {
-                while (!probe.waitingInNativeStep()) delay(NATIVE_POLL)
-            }
+        val observed = probe.awaitNativeStep(NATIVE_WINDOW, NATIVE_POLL)
+        check(observed) {
+            "the second writer was not observed inside the bundled driver's native step " +
+                "within $NATIVE_WINDOW; this usually means the bundled SQLite driver " +
+                "changed its internal frame name. Diagnostic:\n${probe.contentionDiagnostic()}"
         }
     }
 

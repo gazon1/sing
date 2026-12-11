@@ -4,7 +4,11 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteException
 import androidx.sqlite.SQLiteStatement
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -128,6 +132,21 @@ class WriteTransactionProbe {
             thread.stackTrace.forEach { appendLine("  at $it") }
         }
     }
+    /**
+     * Waits for the observed writer to enter the bundled driver's native step.
+     *
+     * Returns `true` when the frame is observed and `false` when the window
+     * expires without seeing it. A `false` result is not by itself a failure of
+     * the driver: the caller decides how to report it, using
+     * [contentionDiagnostic].
+     */
+    suspend fun awaitNativeStep(window: kotlin.time.Duration, poll: kotlin.time.Duration): Boolean =
+        kotlinx.coroutines.withContext(Dispatchers.Default) {
+            kotlinx.coroutines.withTimeoutOrNull(window) {
+                while (!waitingInNativeStep()) kotlinx.coroutines.delay(poll)
+                true
+            } ?: false
+        }
 
     private companion object {
         /** The native step of the bundled driver — the call that blocks for the lock. */
