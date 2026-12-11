@@ -51,22 +51,6 @@
     <string name="agenda_save_current">Сохранить текущую подборку</string>
     <string name="agenda_multi_date">Задача на несколько дат</string>
     <string name="agenda_more_actions">Другие действия</string>
-    <!-- Умные подборки: встроенные списки приложения, собранные в одном месте. -->
-    <string name="agenda_smart_lists">Умные подборки</string>
-    <string name="smart_list_today">Сегодня</string>
-    <string name="smart_list_today_subtitle">Задачи на сегодня, просроченные — сверху</string>
-    <string name="smart_list_upcoming">Наступающие</string>
-    <string name="smart_list_upcoming_subtitle">Всё, что датировано позже сегодняшнего дня</string>
-    <string name="smart_list_overdue">Просроченные</string>
-    <string name="smart_list_overdue_subtitle">Срок вышел, а задача не закрыта</string>
-    <string name="smart_list_in_progress">В работе</string>
-    <string name="smart_list_in_progress_subtitle">Задачи, которые вы отметили как текущие</string>
-    <string name="smart_list_follow_ups">Продолжения</string>
-    <string name="smart_list_follow_ups_subtitle">Задачи, следующие за другой задачей</string>
-    <string name="smart_list_blocked">Заблокированные</string>
-    <string name="smart_list_blocked_subtitle">Ждут незавершённую предпосылку</string>
-    <string name="smart_list_stagnant">Заброшенные</string>
-    <string name="smart_list_stagnant_subtitle">Без даты и без движения долгое время</string>
     <!-- Date parts for the task editor's due-date row; the same short forms the
          agenda list uses, so one date reads the same on both screens. -->
     <string name="weekday_short_mon">Пн</string>

@@ -114,9 +114,6 @@ internal fun agendaScreenEntryProvider(contextMenuHost: AgendaContextMenuHost) =
         entry<AgendaStartRoute.Tag>(clazzContentKey = { it.stableContentKey() }) { route ->
             AgendaNavContent(route = route, contextMenuHost = contextMenuHost)
         }
-        entry<AgendaStartRoute.Tags>(clazzContentKey = { it.stableContentKey() }) { route ->
-            AgendaNavContent(route = route, contextMenuHost = contextMenuHost)
-        }
         entry<AgendaStartRoute.SavedAgendaList>(clazzContentKey = { it.stableContentKey() }) { route ->
             AgendaNavContent(route = route)
         }
@@ -137,14 +134,5 @@ internal fun agendaScreenEntryProvider(contextMenuHost: AgendaContextMenuHost) =
         }
         entry<AgendaStartRoute.Overdue>(clazzContentKey = { it.stableContentKey() }) { route ->
             AgendaNavContent(route = route, contextMenuHost = contextMenuHost)
-        }
-        entry<AgendaStartRoute.InProgress>(clazzContentKey = { it.stableContentKey() }) { route ->
-            AgendaNavContent(route = route, contextMenuHost = contextMenuHost)
-        }
-        entry<AgendaStartRoute.FollowUps>(clazzContentKey = { it.stableContentKey() }) { route ->
-            AgendaNavContent(route = route, contextMenuHost = contextMenuHost)
-        }
-        entry<AgendaStartRoute.SmartLists>(clazzContentKey = { it.stableContentKey() }) { route ->
-            AgendaNavContent(route = route)
         }
     }

@@ -52,23 +52,6 @@
     <string name="agenda_save_current">Save current agenda</string>
     <string name="agenda_multi_date">Task on several dates</string>
     <string name="agenda_more_actions">More actions</string>
-    <!-- The smart lists: the built-in views the app offers, in one list. Each row
-         opens the agenda it names, and each subtitle says what that agenda holds. -->
-    <string name="agenda_smart_lists">Smart lists</string>
-    <string name="smart_list_today">Today</string>
-    <string name="smart_list_today_subtitle">Today\'s tasks, with the overdue ones at the top</string>
-    <string name="smart_list_upcoming">Upcoming</string>
-    <string name="smart_list_upcoming_subtitle">Everything dated after today</string>
-    <string name="smart_list_overdue">Overdue</string>
-    <string name="smart_list_overdue_subtitle">Past their due date and still open</string>
-    <string name="smart_list_in_progress">In progress</string>
-    <string name="smart_list_in_progress_subtitle">The tasks you marked as being worked on</string>
-    <string name="smart_list_follow_ups">Follow-ups</string>
-    <string name="smart_list_follow_ups_subtitle">The tasks that follow up on another task</string>
-    <string name="smart_list_blocked">Blocked</string>
-    <string name="smart_list_blocked_subtitle">Waiting on an unfinished prerequisite</string>
-    <string name="smart_list_stagnant">Stagnant</string>
-    <string name="smart_list_stagnant_subtitle">Undated and untouched for a long time</string>
     <!-- Date parts for the task editor's due-date row. Short names: the row is a
          list line, not a title, and "Wednesday" would not fit next to the time. -->
     <string name="weekday_short_mon">Mon</string>

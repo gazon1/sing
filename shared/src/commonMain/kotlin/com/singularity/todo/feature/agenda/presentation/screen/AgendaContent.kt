@@ -87,7 +87,6 @@ import singularity_todo.shared.generated.resources.agenda_more_actions
 import singularity_todo.shared.generated.resources.agenda_multi_date
 import singularity_todo.shared.generated.resources.agenda_save_current
 import singularity_todo.shared.generated.resources.agenda_saved_views
-import singularity_todo.shared.generated.resources.agenda_smart_lists
 
 /**
  * Content composable for the Agenda screen.
@@ -124,7 +123,6 @@ fun AgendaContent(
     greeting: String = "",
     onIntent: (AgendaIntent) -> Unit,
     onSavedViewsClick: (() -> Unit)? = null,
-    onSmartListsClick: (() -> Unit)? = null,
     onMultiDateCreate: (() -> Unit)? = null,
     onSaveCurrentClick: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
@@ -263,12 +261,8 @@ fun AgendaContent(
                                     )
                                 }
                             }
-                            if (onMultiDateCreate != null ||
-                                onSaveCurrentClick != null ||
-                                onSmartListsClick != null
-                            ) {
+                            if (onMultiDateCreate != null || onSaveCurrentClick != null) {
                                 AgendaOverflowMenu(
-                                    onSmartListsClick = onSmartListsClick,
                                     onMultiDateCreate = onMultiDateCreate,
                                     onSaveCurrentClick = onSaveCurrentClick,
                                     spotlightRegistry = spotlightRegistry,
@@ -463,7 +457,6 @@ private fun AgendaGroupingControl(
  */
 @Composable
 private fun AgendaOverflowMenu(
-    onSmartListsClick: (() -> Unit)?,
     onMultiDateCreate: (() -> Unit)?,
     onSaveCurrentClick: (() -> Unit)?,
     spotlightRegistry: SpotlightAnchorRegistry?,
@@ -498,22 +491,6 @@ private fun AgendaOverflowMenu(
             // required so Maestro id: selectors can find the items inside.
             modifier = Modifier.mapTestTagsAsResourceIds(),
         ) {
-            if (onSmartListsClick != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.agenda_smart_lists)) },
-                    leadingIcon = {
-                        Icon(
-                            AgendaTopBarIcons.smartLists,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        overflowOpen = false
-                        onSmartListsClick()
-                    },
-                    modifier = Modifier.testTag(TestTags.AGENDA_SMART_LISTS_BUTTON),
-                )
-            }
             if (onMultiDateCreate != null) {
                 DropdownMenuItem(
                     text = { Text(stringResource(Res.string.agenda_multi_date)) },

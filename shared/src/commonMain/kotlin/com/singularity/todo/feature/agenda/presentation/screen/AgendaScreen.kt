@@ -130,7 +130,6 @@ fun AgendaScreen(
                 greeting = (state as? AgendaUiState.Loaded)?.greeting ?: "",
                 onIntent = vm::onIntent,
                 onSavedViewsClick = { navigator.openSavedAgendaList() },
-                onSmartListsClick = { navigator.openSmartLists() },
                 onMultiDateCreate = { showMultiDatePicker = true },
                 onSaveCurrentClick = {
                     seedStore.setSeed(definition)

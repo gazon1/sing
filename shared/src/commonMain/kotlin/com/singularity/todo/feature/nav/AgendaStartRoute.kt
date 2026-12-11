@@ -80,32 +80,4 @@ sealed interface AgendaStartRoute : AppNavKey {
      */
     @Serializable
     data object Overdue : AgendaStartRoute
-
-    /**
-     * The smart lists — the built-in views the app offers in one place.
-     *
-     * The screen is a list of routes, not a list of tasks: each row opens the
-     * agenda the row names. It exists so that the built-in views are reachable
-     * by name, instead of only through the tab bar and the Statistics drill-down.
-     */
-    @Serializable
-    data object SmartLists : AgendaStartRoute
-
-    /**
-     * The tasks the user marked as being worked on now.
-     *
-     * The state stays on the task after it is closed, so this list holds work
-     * that is still to do.
-     */
-    @Serializable
-    data object InProgress : AgendaStartRoute
-
-    /**
-     * The tasks that follow up on another task.
-     *
-     * The other projection of the dependency table: an ordering relation, not a
-     * reason to wait.
-     */
-    @Serializable
-    data object FollowUps : AgendaStartRoute
 }

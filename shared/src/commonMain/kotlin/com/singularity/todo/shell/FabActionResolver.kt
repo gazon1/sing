@@ -232,8 +232,6 @@ private fun fabActionForAgendaStart(
         AgendaStartRoute.Blocked,
         AgendaStartRoute.Stagnant,
         AgendaStartRoute.Overdue,
-        AgendaStartRoute.InProgress,
-        AgendaStartRoute.FollowUps,
         -> {
             FabAction(
                 label = "Add task",
@@ -286,7 +284,6 @@ private fun fabActionForAgendaStart(
         is AgendaStartRoute.SavedAgendaResults,
         is AgendaStartRoute.SavedAgendaEdit,
         AgendaStartRoute.SavedAgendaCreate,
-        AgendaStartRoute.SmartLists,
         -> {
             null
         }

@@ -61,9 +61,6 @@ class DestinationIconsTest {
             AgendaStartRoute.Blocked,
             AgendaStartRoute.Stagnant,
             AgendaStartRoute.Overdue,
-            AgendaStartRoute.InProgress,
-            AgendaStartRoute.FollowUps,
-            AgendaStartRoute.SmartLists,
         ).map { AppDestination.AgendaGraph(it) }
 
     @Test

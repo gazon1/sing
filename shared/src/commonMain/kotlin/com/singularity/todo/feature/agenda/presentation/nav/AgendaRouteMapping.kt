@@ -18,7 +18,6 @@ import com.singularity.todo.feature.agenda.domain.model.Selector
 import com.singularity.todo.feature.agenda.presentation.screen.AgendaScreen
 import com.singularity.todo.feature.agenda.presentation.screen.SavedAgendaListScreen
 import com.singularity.todo.feature.agenda.presentation.screen.SavedAgendaScreen
-import com.singularity.todo.feature.agenda.presentation.screen.SmartListsScreen
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaScreenMode
 import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.tasks.domain.logic.stagnationWindowOf
@@ -130,24 +129,6 @@ fun AgendaNavContent(
                 definition = AgendaPresets.byOverdue(),
                 contextMenuHost = contextMenuHost,
             )
-        }
-
-        AgendaStartRoute.InProgress -> {
-            AgendaScreen(
-                definition = AgendaPresets.byInProgress(),
-                contextMenuHost = contextMenuHost,
-            )
-        }
-
-        AgendaStartRoute.FollowUps -> {
-            AgendaScreen(
-                definition = AgendaPresets.byFollowUp(),
-                contextMenuHost = contextMenuHost,
-            )
-        }
-
-        AgendaStartRoute.SmartLists -> {
-            SmartListsScreen()
         }
     }
 }
@@ -338,13 +319,4 @@ fun AgendaStartRoute.toDefinition(): AgendaDefinition =
         AgendaStartRoute.Stagnant -> AgendaPresets.byStagnant()
 
         AgendaStartRoute.Overdue -> AgendaPresets.byOverdue()
-
-        AgendaStartRoute.InProgress -> AgendaPresets.byInProgress()
-
-        AgendaStartRoute.FollowUps -> AgendaPresets.byFollowUp()
-
-        // The smart lists screen is a list of routes, not a list of tasks, so it has
-        // no agenda of its own. The wide view is what a caller with no route to
-        // offer can honestly name.
-        AgendaStartRoute.SmartLists -> AgendaPresets.All
     }

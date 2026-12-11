@@ -845,21 +845,6 @@ object TestTags {
     const val AGENDA_GROUPING_MONTH = "agenda_grouping_month"
 
     const val SAVED_AGENDA_LIST_BACK = "saved_agenda_list_back"
-
-    /**
-     * The agenda's "smart lists" action.
-     *
-     * It is a row of the top bar's overflow menu, so it exists in the tree only
-     * while the menu is open.
-     */
-    const val AGENDA_SMART_LISTS_BUTTON = "agenda_smart_lists_button"
-
-    /** The smart lists screen's own back arrow. */
-    const val SMART_LISTS_BACK = "smart_lists_back"
-
-    /** One smart list in the smart lists screen, by the list's id. */
-    fun smartListItem(id: String) = "smart_list_item_${slug(id)}"
-
     const val SAVED_AGENDA_CREATE_FAB = "saved_agenda_create_fab"
     const val SAVED_AGENDA_NAME_INPUT = "saved_agenda_name_input"
     const val SAVED_AGENDA_SAVE_BUTTON = "saved_agenda_save_button"

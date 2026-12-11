@@ -252,8 +252,6 @@ class FabActionResolverTest {
             AgendaStartRoute.Blocked,
             AgendaStartRoute.Stagnant,
             AgendaStartRoute.Overdue,
-            AgendaStartRoute.InProgress,
-            AgendaStartRoute.FollowUps,
         )
 
     /**
@@ -265,15 +263,12 @@ class FabActionResolverTest {
      */
     private fun expectedFabFor(route: AgendaStartRoute): ExpectedFab =
         when (route) {
-            // The tabs, the health views and the user's own lists: an unscoped
-            // task, no date.
+            // The tabs and the health views: an unscoped task, no date.
             AgendaStartRoute.Inbox,
             AgendaStartRoute.Upcoming,
             AgendaStartRoute.Blocked,
             AgendaStartRoute.Stagnant,
             AgendaStartRoute.Overdue,
-            AgendaStartRoute.InProgress,
-            AgendaStartRoute.FollowUps,
             -> {
                 ExpectedFab(AppDestination.TasksStartRoute.Create(), dueDate = null)
             }
@@ -309,12 +304,6 @@ class FabActionResolverTest {
             AgendaStartRoute.SavedAgendaCreate,
             -> {
                 ExpectedFab.none("the saved-view screens are not task lists, and the view owns how a task joins it")
-            }
-
-            // The smart lists are a list of views, not a list of tasks: every row
-            // opens another agenda, so there is nothing here to create a task in.
-            AgendaStartRoute.SmartLists -> {
-                ExpectedFab.none("the smart lists are a list of views, and every row opens another agenda")
             }
         }
 
