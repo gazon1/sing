@@ -633,6 +633,29 @@ class SyntheticBackupGeneratorTest {
             }
         }
 
+    @Test
+    fun `subtask inherits parent project including null`() {
+        val params =
+            GenerateParams(
+                seed = 5L,
+                profile = null,
+                tasks = 20,
+                projects = 5,
+                taskHierarchyDepth = 2,
+                subtaskShare = 0.5,
+                tags = 0,
+                dependencyDensity = 0.0,
+                notes = 0,
+                checklistItems = 0,
+            )
+        val payload = SyntheticBackupGenerator.generate(params).payload
+        val byId = payload.tasks.associateBy { it.id }
+        payload.tasks.filter { it.parentTaskId != null }.forEach { child ->
+            val parent = byId[child.parentTaskId!!]!!
+            assertEquals(parent.projectId, child.projectId)
+        }
+    }
+
     private companion object {
         /** The generator's fixed base epoch, `2025-01-01T00:00:00Z`, as a date string. */
         const val BASE_EPOCH_DATE = "2025-01-01"
