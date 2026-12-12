@@ -90,7 +90,7 @@ class TagsOverlayRecreateTest : InstrumentedTestBase() {
             )
             assertFalse(
                 "the ViewModel is still alive after the recreation, so its scope is not released yet",
-                host!!.vmScope.job!!.isCancelled,
+                requireHost(host).vmScope.job!!.isCancelled,
             )
         } finally {
             scenario.close()
@@ -98,9 +98,19 @@ class TagsOverlayRecreateTest : InstrumentedTestBase() {
 
         assertTrue(
             "the finished Activity released the ViewModel, and with it the scope it owned",
-            host!!.vmScope.job!!.isCancelled,
+            requireHost(host).vmScope.job!!.isCancelled,
         )
     }
+
+    /**
+     * The Activity the scenario reported, or the test's own failure.
+     *
+     * The host is a local that the scenario's callback fills, so it is nullable
+     * until the callback ran — and a null here would be a test that measured
+     * nothing, which is worth failing over rather than reading as a pass.
+     */
+    private fun requireHost(host: TagsOverlayHostActivity?): TagsOverlayHostActivity =
+        checkNotNull(host) { "the Activity never reported itself" }
 
     /**
      * How many times the repository was asked for the whole table, once it settled.

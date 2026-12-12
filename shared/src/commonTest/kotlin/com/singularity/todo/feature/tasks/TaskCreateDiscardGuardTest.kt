@@ -510,7 +510,7 @@ private class GuardFailingClearDraftStore : DraftStore {
         serializer: SerializationStrategy<T>,
     ) = delegate.save(key, value, serializer)
 
-    override suspend fun clear(key: String): Unit = throw IllegalStateException("the store is down")
+    override suspend fun clear(key: String): Unit = error("the store is down")
 
     override suspend fun clearPrefix(prefix: String) = delegate.clearPrefix(prefix)
 }
@@ -536,7 +536,7 @@ private class GuardFlakyClearDraftStore(private val failuresBeforeSuccess: Int) 
     override suspend fun clear(key: String) {
         if (remainingFailures > 0) {
             remainingFailures--
-            throw IllegalStateException("the store is down")
+            error("the store is down")
         }
         delegate.clear(key)
     }

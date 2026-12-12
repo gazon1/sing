@@ -26,7 +26,7 @@ import kotlinx.coroutines.Deferred
  */
 class TaskDraftWriter(
     /** The scope the writes run on. It belongs to the writer, and it is never cancelled. */
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
 ) {
     private val queue = KeyedWriteQueue(scope)
 

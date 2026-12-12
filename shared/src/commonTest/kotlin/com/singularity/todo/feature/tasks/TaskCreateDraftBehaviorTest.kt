@@ -848,7 +848,7 @@ private class FailingClearDraftStore : DraftStore {
         serializer: SerializationStrategy<T>,
     ) = delegate.save(key, value, serializer)
 
-    override suspend fun clear(key: String): Unit = throw IllegalStateException("the store is down")
+    override suspend fun clear(key: String): Unit = error("the store is down")
 
     override suspend fun clearPrefix(prefix: String) = delegate.clearPrefix(prefix)
 }

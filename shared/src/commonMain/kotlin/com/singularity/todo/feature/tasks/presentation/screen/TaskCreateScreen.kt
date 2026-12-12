@@ -293,7 +293,10 @@ private fun TaskCreateDiscardPanel(
             text =
                 when (discardState) {
                     is TaskCreateDiscardState.Failed -> discardState.message
-                    else -> DISCARD_IN_PROGRESS_MESSAGE
+
+                    TaskCreateDiscardState.Discarding,
+                    TaskCreateDiscardState.Idle,
+                    -> DISCARD_IN_PROGRESS_MESSAGE
                 },
             style = MaterialTheme.typography.bodyLarge,
         )
