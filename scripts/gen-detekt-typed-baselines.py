@@ -54,7 +54,7 @@ tasks — the Gradle tasks `mergeDetektTypedBaselines` and
 from __future__ import annotations
 
 import pathlib
-import xml.etree.ElementTree as ElementTree
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 import click
@@ -87,7 +87,7 @@ def read_ids(path: pathlib.Path) -> list[str]:
     stripped entry does not match it, and the finding the baseline was written
     for comes back as a new one.
     """
-    root = ElementTree.parse(path).getroot()
+    root = ET.parse(path).getroot()
     return [element.text or "" for element in root.iter("ID")]
 
 

@@ -16,7 +16,7 @@
 
 **Pre-commit через hk.** Локальные проверки гонятся через `hk` (закреплён в `mise.toml`): `ktlint` → `compile-changed`.
 Файлы для ktlint выбирает hk (`glob` + `{{files}}` в `hk.pkl`), модули для компиляции — `scripts/compile-changed.py`. Изоляция unstaged-изменений — `stash = "git"` (untracked-файлы хук не прячет). ADR — `docs/decisions/2026-11-05-the-commit-runs-hk-steps-over-staged-files.md`.
-Установка: `mise install` (либо `mise exec -- git commit ...`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.py`), равенство генератора и файла держит `scripts/tests/test_hk_config.py`. `just setup-hooks` остаётся источником установки хуков (`core.hooksPath`), без `hk install`.
+Установка: `just setup` (либо `mise exec -- just setup`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.py`) и проверяется запуском `hk` в pre-commit. `just setup-hooks` остаётся источником установки хуков (`core.hooksPath`), без `hk install`.
 
 **`./check.sh` — тот же декларатор.** Шаги локального цикла — `check` hook в `hk.pkl`; полосы `full` / `affected` / `fast` — профили, обёртка только выбирает профиль, пишет стоимость цикла и гоняет шаги с устройством. CI умеет тот же набор: `hk check --all`. ADR — `docs/decisions/2026-11-05-check-sh-is-an-hk-pipeline.md`.
 
@@ -119,7 +119,7 @@ KOIN-W003 (graph unverifiable). Используй list composition:
 версии Gradle — приватный на worktree), карта команд
 (`just gate`, `./check.sh`, `hk check --all`), порядок detekt,
 компиляция сразу после связной правки, долгий запуск как одна фоновая задача,
-загрузка хоста (`./sg host-load`), вердикт CI, причина упавшего теста в артефакте,
+загрузка хоста (`just sgate host-load`), вердикт CI, причина упавшего теста в артефакте,
 вердикт ревью. Иди туда перед запуском гейтов.
 
 **Живой стек — `docs/architecture/local-stack.md`:** рецепт подъёма Supabase
@@ -217,7 +217,7 @@ policy — `docs/doc-maintenance.md`.
 
 ## Knowledge (OKF)
 
-- Current architecture lives in `knowledge/`. Before relying on a concept, run `python3 scripts/documentation/check.py status <name>` (or `show`); if stale, re-check sources. Do not edit generated/verified state fields by hand; use `stamp` / `stamp --verified --by human:...`.
+- Current architecture lives in `knowledge/`. Before relying on a concept, run `uv run --project scripts/src --group docs python scripts/documentation/check.py status <name>` (or `show`); if stale, re-check sources. Do not edit generated/verified state fields by hand; use `stamp` / `stamp --verified --by human:...`.
 
 ## 🗂 Skills
 

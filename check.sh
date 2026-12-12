@@ -35,6 +35,15 @@ if command -v mise >/dev/null 2>&1; then
     mise install --quiet || true
 fi
 
+# Python tools come from the checkout-local uv project. Put its bin first so
+# every hk step and the scripts they spawn use this checkout's environment.
+if ! command -v uv >/dev/null 2>&1; then
+    echo "uv is required; run 'mise install' first." >&2
+    exit 1
+fi
+uv sync --project scripts/src --group docs --locked
+export PATH="$ROOT/scripts/src/.venv/bin:$PATH"
+
 YELLOW='\033[1;33m'
 GREEN='\033[0;32m'
 RED='\033[0;31m'
@@ -88,9 +97,8 @@ hk check --all --profile "$LANE" || {
 echo ""
 echo -e "${YELLOW}=== what the loop cost ===${NC}"
 # The report, not a verdict: it names what got slower than the recorded
-# baseline and exits zero either way. `./sg`, not `sgate`: the console script
-# belongs to whichever checkout was installed last.
-./sg gate-costs
+# baseline and exits zero either way.
+uv run --project scripts/src --group docs sgate gate-costs
 
 echo ""
 echo -e "${GREEN}=== ALL CHECKS PASSED ===${NC}"

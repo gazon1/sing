@@ -119,7 +119,6 @@ if _SCRIPTS_DIR not in sys.path:
 
 from gitenv_loader import load_gitenv  # noqa: E402
 
-
 #: How a path that is not valid UTF-8 is read.
 #:
 #: A filename is a byte string, and git will store a filename whose bytes are
@@ -505,7 +504,10 @@ def detekt_tasks_for_change(tree: pathlib.Path, base: str | None, sha: str) -> t
     if wide:
         return every, f"{wide[0]} changed — the rules or the build moved, so every module is judged"
 
-    tasks, _reasons = graph.plan(paths)
+    try:
+        tasks, _reasons = graph.plan(paths)
+    except graph.ModuleGraphError as exc:
+        raise VerdictUnavailable(f"the module graph cannot produce a plan — {exc}") from exc
     # The plan is the LOCAL plan: it names the gate scripts as well as the
     # Gradle tasks, because a change to the gates is a change that has to be
     # checked by the gates. The verdict is a Gradle verdict, so only the

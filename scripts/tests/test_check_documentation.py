@@ -21,7 +21,8 @@ class Smoke(unittest.TestCase):
         cls.mod = _load()
 
     def test_body_state_changes_on_body_edit(self):
-        import tempfile, os
+        import os
+        import tempfile
         # use existing pilot concept
         p = REPO_ROOT / "knowledge" / "architecture" / "sync.md"
         fm, body, _ = self.mod.parse_concept(p)

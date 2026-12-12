@@ -33,7 +33,7 @@ import pathlib
 import shutil
 import subprocess
 import unittest
-import xml.etree.ElementTree as ElementTree
+import xml.etree.ElementTree as ET
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
 ROOT = SCRIPTS.parent
@@ -81,7 +81,7 @@ def _gradle(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 def _entries(path: pathlib.Path) -> list[str]:
     """The findings of a detekt baseline file."""
-    root = ElementTree.parse(path).getroot()
+    root = ET.parse(path).getroot()
     return [element.text or '' for element in root.iter('ID')]
 
 

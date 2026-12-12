@@ -57,10 +57,10 @@ The second version read the chain properly and still read only `.size(...)`.
 A chain that fixed its width or its height — `.width(24.dp)`,
 `.height(24.dp)` — was invisible to it, and the codebase writes those shapes: a
 control that fixes one dimension is as small as a control that fixes both. The
-gate reads all three now, and `scripts/tests/test_check_touch_targets.py`
-plants each of them: a width below the minimum and a height below the minimum
-are both reported, and the chain that expands the target before the size is
-not.
+gate reads all six forms now: `size`, `width`, `height` and their required
+variants. `scripts/tests/test_check_touch_targets.py` plants every one below the
+minimum, and plants the matching chain that expands the target before the size
+to prove the correct shape stays green.
 
 ## What this gate reads
 
@@ -89,10 +89,9 @@ planted against is a filter that can rot unnoticed.
 * A size that is not a literal (`size(iconSize)`, `width(iconSize)`, a size
   carried by a constant). The gate reads literals; a computed size is a
   reviewer's job, not a regex's.
-* A size in a form the gate does not read (`requiredSize(40.dp)`,
-  `requiredWidth(24.dp)`). Those cap the node as hard as the three forms
-  above; the gate reads the three the codebase writes, and the rest is a
-  reviewer's job.
+* A size in a custom layout modifier the gate does not read, or a size applied
+  through a helper. The six standard size modifiers are read; another form is
+  a reviewer's job.
 * `IconButton` and the other Material controls, which enforce their own
   minimum. A size on one of them constrains the icon, not the target.
 
@@ -115,7 +114,6 @@ import sys
 
 import click
 
-
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.
 _SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / "src")
@@ -134,12 +132,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 #: expansion applied *before* it.
 MIN_DP = 48.0
 
-#: A fixed size, in every form the gate reads: `.size(N.dp)`, `.width(N.dp)`
-#: and `.height(N.dp)`. All three fix the hit area of the node. The modifier
-#: is captured as well as the value, so a finding can name the call that made
-#: the target too small.
+#: A fixed size, in every form the gate reads: `.size(N.dp)`, `.width(N.dp)`,
+#: `.height(N.dp)` and their `required*` variants. All of them fix the hit area
+#: of the node. The modifier is captured as well as the value, so a finding
+#: can name the call that made the target too small.
 SIZE_RE = re.compile(
-    r"\.(size|width|height)\(\s*(\d+(?:\.\d+)?)\s*\.dp\s*\)"
+    r"\.(requiredSize|size|requiredWidth|width|requiredHeight|height)"
+    r"\(\s*(\d+(?:\.\d+)?)\s*\.dp\s*\)"
 )
 
 #: The interactive modifiers: a node with one of these is a target a finger

@@ -51,7 +51,7 @@ ADR: `docs/decisions/2026-12-04-the-pre-push-hook-is-python.md`.
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import importlib.util
 import os
 import pathlib
@@ -873,7 +873,7 @@ class Hook:
         suite_log = self.temp_file('pre-push-gate-suite-', suffix='.log')
         kept = os.path.join(
             self.repo_root, 'build', 'diagnostics',
-            f'pre-push-gate-suite-{datetime.datetime.now().strftime("%Y%m%d-%H%M%S")}-{index}.log',
+            f'pre-push-gate-suite-{dt.datetime.now().strftime("%Y%m%d-%H%M%S")}-{index}.log',
         )
         modules = self.suite_modules(tree, touched)
         if not os.path.isdir(os.path.join(tree, 'scripts', 'tests')):

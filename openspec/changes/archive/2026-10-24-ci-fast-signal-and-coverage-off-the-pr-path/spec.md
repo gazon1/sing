@@ -417,17 +417,17 @@ run of the same pull request.
 
 - [ ] AC-01: When a pull request runs, the system must run its test tasks without
   the coverage agent attached, and must name no coverage task on its path.
-  Verification: `scripts/tests/test_ci_pr_path.py::PrPathHasNoCoverage::test_no_pr_path_job_names_a_coverage_task` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_no_pr_path_job_names_a_coverage_task'`
-  Also verified by: `scripts/tests/test_ci_pr_path.py::PrPathHasNoCoverage::test_the_pull_request_path_runs_without_the_coverage_agent` — the same command; the agent is attached by the build's configuration, so naming no coverage task is not enough
+  Verification: scripts/tests/test_ci_pr_path.py::PrPathHasNoCoverage::test_no_pr_path_job_names_a_coverage_task — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_no_pr_path_job_names_a_coverage_task'`
+  Also verified by: scripts/tests/test_ci_pr_path.py::PrPathHasNoCoverage::test_the_pull_request_path_runs_without_the_coverage_agent — the same command; the agent is attached by the build's configuration, so naming no coverage task is not enough
 
 - [ ] AC-02: When the suite job runs, the system must name every test task it runs
   in its own Gradle invocation.
-  Verification: `scripts/tests/test_ci_pr_path.py::PrPathRunsTheWholeSuite::test_the_tests_job_names_every_test_task_it_runs` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_tests_job_names_every_test_task_it_runs'`
+  Verification: scripts/tests/test_ci_pr_path.py::PrPathRunsTheWholeSuite::test_the_tests_job_names_every_test_task_it_runs — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_tests_job_names_every_test_task_it_runs'`
   Also verified by: `scripts/tests/test_check_gate_wiring.py::PartITest::test_a_covered_task_must_still_be_named_locally` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_a_covered_task_must_still_be_named_locally'` (existing test — it pins that a task CI reaches only through a covered entry point must still be named locally)
 
 - [ ] AC-03: When a pull request runs, the system must judge detekt in exactly one
   job and name a detekt task in no other pull-request job.
-  Verification: `scripts/tests/test_ci_pr_path.py::DetektIsJudgedOnce::test_exactly_one_pr_path_job_judges_detekt` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_exactly_one_pr_path_job_judges_detekt'`
+  Verification: scripts/tests/test_ci_pr_path.py::DetektIsJudgedOnce::test_exactly_one_pr_path_job_judges_detekt — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_exactly_one_pr_path_job_judges_detekt'`
 
 - [ ] AC-04: When the affected-test map emits its command, the system must name the
   fast population and must not spell the tags.
@@ -440,19 +440,19 @@ run of the same pull request.
 - [ ] AC-06: When the affected-test job runs, the system must report which of its
   three outcomes happened: the selection ran, the change selected nothing, or the
   selection could not be computed.
-  Verification: `scripts/tests/test_ci_pr_path.py::QuickJobReportsItsOwnOutcome::test_the_quick_job_names_which_of_its_three_outcomes_happened` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_quick_job_names_which_of_its_three_outcomes_happened'`
+  Verification: scripts/tests/test_ci_pr_path.py::QuickJobReportsItsOwnOutcome::test_the_quick_job_names_which_of_its_three_outcomes_happened — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_quick_job_names_which_of_its_three_outcomes_happened'`
 
 - [ ] AC-07: When a pull request runs, the system must run the affected-test job
   alongside the full suite job, not after it, and the merge gate must wait for both.
-  Verification: `scripts/tests/test_ci_pr_path.py::QuickJobRunsTheAffectedSubset::test_the_quick_job_runs_beside_the_full_suite` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_quick_job_runs_beside_the_full_suite'`
+  Verification: scripts/tests/test_ci_pr_path.py::QuickJobRunsTheAffectedSubset::test_the_quick_job_runs_beside_the_full_suite — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_quick_job_runs_beside_the_full_suite'`
 
 - [ ] AC-08: When the affected-test job runs, the system must select one population
   in one spelling.
-  Verification: `scripts/tests/test_ci_pr_path.py::OnePopulationPerJob::test_the_quick_job_names_one_population_in_one_spelling` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_quick_job_names_one_population_in_one_spelling'`
+  Verification: scripts/tests/test_ci_pr_path.py::OnePopulationPerJob::test_the_quick_job_names_one_population_in_one_spelling — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_quick_job_names_one_population_in_one_spelling'`
 
 - [ ] AC-09: When the merge gate evaluates a pull request, the system must require
   the affected-test job and the detekt job.
-  Verification: `scripts/tests/test_ci_pr_path.py::MergeGateRequiresTheNewJobs::test_the_merge_gate_needs_the_quick_and_detekt_jobs` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_merge_gate_needs_the_quick_and_detekt_jobs'`
+  Verification: scripts/tests/test_ci_pr_path.py::MergeGateRequiresTheNewJobs::test_the_merge_gate_needs_the_quick_and_detekt_jobs — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_merge_gate_needs_the_quick_and_detekt_jobs'`
 
 - [ ] AC-10: When the coverage job is declared, the system must declare a timeout
   that covers the larger published population doubled.
@@ -460,7 +460,7 @@ run of the same pull request.
 
 - [ ] AC-11: When a pull request changes the gate corpus, the system must run the
   control phase; when it does not, the system must run the cheap gate pass.
-  Verification: `scripts/tests/test_ci_pr_path.py::ControlHarnessPlacement::test_the_control_phase_runs_on_a_gate_change_and_not_otherwise` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_control_phase_runs_on_a_gate_change_and_not_otherwise'`
+  Verification: scripts/tests/test_ci_pr_path.py::ControlHarnessPlacement::test_the_control_phase_runs_on_a_gate_change_and_not_otherwise — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_the_control_phase_runs_on_a_gate_change_and_not_otherwise'`
 
 - [ ] AC-12: When the control phase runs, the system must hit the line each control
   claims to prove.
@@ -486,7 +486,7 @@ run of the same pull request.
   it, and must not fail it for a coverage breach — unless the pull request asks for
   the full population, in which case it reports a coverage verdict and a measurement
   below the floor fails it.
-  Verification: `scripts/tests/test_ci_pr_path.py::PrPathHasNoCoverage::test_a_pull_request_reports_no_coverage_verdict` — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_a_pull_request_reports_no_coverage_verdict'`
+  Verification: scripts/tests/test_ci_pr_path.py::PrPathHasNoCoverage::test_a_pull_request_reports_no_coverage_verdict — `PYTHONPATH=scripts/src python3 -m unittest discover -s scripts/tests -k 'test_a_pull_request_reports_no_coverage_verdict'`
 
 Each criterion is backed by an invariant: AC-01/AC-17 by INV-10, AC-02 by INV-01,
 AC-03 by INV-10 and INV-07, AC-04/AC-08 by INV-02, AC-05/AC-06 by INV-05, AC-07 by

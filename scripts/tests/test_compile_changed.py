@@ -172,6 +172,23 @@ class TheGraphCannotFallBehindTest(unittest.TestCase):
         self.assertEqual(1, len(errors), 'the module the graph forgot is an error')
         self.assertIn('shared', errors[0])
 
+    def test_conflicting_ownership_is_an_error_not_an_empty_plan(self):
+        conflicted = types.SimpleNamespace(
+            BUILD_AREAS=graph.BUILD_AREAS,
+            GATE_AREAS=graph.GATE_AREAS,
+            PATH_MODULES=graph.PATH_MODULES,
+            COMPILE_TASKS=graph.COMPILE_TASKS,
+            NOT_COMPILED_LOCALLY=graph.NOT_COMPILED_LOCALLY,
+            consistency_errors=lambda: ['the generated and committed owners disagree'],
+        )
+
+        modules, tasks, _reasons, errors = mod.plan(
+            conflicted, ['shared/src/commonMain/kotlin/A.kt'])
+
+        self.assertEqual([], modules)
+        self.assertEqual([], tasks)
+        self.assertIn('owners disagree', errors[0])
+
     def test_a_broken_graph_stops_the_gate(self):
         """The last line of defence: the plan error stops the commit.
 

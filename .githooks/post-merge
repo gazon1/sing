@@ -2,6 +2,8 @@
 # post-merge hook: run via hk (lifecycle wrapper)
 set -euo pipefail
 
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 

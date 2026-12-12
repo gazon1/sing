@@ -110,6 +110,30 @@ class ColumnDeclarationTest(unittest.TestCase):
             found = entities(pathlib.Path(tmp), "commonMain")
             self.assertEqual(found["t"].columns, ("id", "title"))
 
+    def test_a_parenthesis_inside_a_default_string_does_not_end_the_constructor(self):
+        """A string literal is data; it cannot close the constructor it sits in."""
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(val label: String = ")", val title: String = "")\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("label", "title"))
+
+    def test_nested_generic_commas_do_not_split_constructor_properties(self):
+        """A comma in `Map<String, List<Int>>` belongs to the type."""
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(\n'
+            '    val id: String,\n'
+            '    val index: Map<String, List<Pair<Int, String>>>,\n'
+            '    val title: String,\n'
+            ')\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("id", "index", "title"))
+
 
 class EmbeddedTest(unittest.TestCase):
     """An `@Embedded` property is not a column — Room flattens it."""

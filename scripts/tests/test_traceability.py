@@ -1552,10 +1552,9 @@ class CarrierRefusesUnreachableTest(unittest.TestCase):
             capture_output=True,
             text=True,
             cwd=REPO_ROOT,
-            # PYTHONPATH mirrors what `pip install -e scripts/src/` provides, so
-            # the suite does not depend on whether the editable install has been
-            # run on this machine. CI installs it; a fresh clone that has not
-            # still exercises the CLI.
+            # PYTHONPATH mirrors what the uv project environment provides, so
+            # the suite does not depend on whether the environment has been
+            # synchronized on this machine.
             env={**os.environ, "PYTHONPATH": str(_SRC)},
             check=False,
         )

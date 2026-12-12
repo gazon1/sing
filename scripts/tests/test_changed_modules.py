@@ -250,6 +250,99 @@ class SettingsParsingTest(unittest.TestCase):
 
         self.assertEqual([], modules)
 
+    def test_the_source_root_inventory_supplies_a_custom_project_directory(self):
+        """A `projectDir` the include path does not spell is still owned."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'config').mkdir()
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'config' / 'source-roots.tsv').write_text(
+                ':foo\tcommonMain\tsrc/foo/src/commonMain\tcommonMain\n',
+                encoding='utf-8',
+            )
+
+            modules = changed.load_modules(root / 'settings.gradle.kts')
+
+        self.assertEqual('src/foo', modules['foo'].directory)
+        self.assertEqual('foo', changed.path_modules(modules)['src/foo/'])
+
+    def test_the_generated_model_supplies_a_custom_project_directory(self):
+        """The build's generated model is the first source for `projectDir`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tmodules/foo\tmain\tyes\tmodules/foo/src/main/kotlin\n',
+                encoding='utf-8',
+            )
+
+            modules = changed.load_modules(root / 'settings.gradle.kts')
+
+        self.assertEqual('modules/foo', modules['foo'].directory)
+        self.assertEqual('foo', changed.path_modules(modules)['modules/foo/'])
+
+    def test_a_stale_generated_model_cannot_hide_the_committed_owner(self):
+        """A surviving build model may be older than the committed inventory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'config').mkdir()
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tmodules/stale\tmain\tyes\tmodules/stale/src/main/kotlin\n',
+                encoding='utf-8',
+            )
+            (root / 'config' / 'source-roots.tsv').write_text(
+                ':foo\tmain\tmodules/current/src/main\t-\n',
+                encoding='utf-8',
+            )
+
+            modules = changed.load_modules(root / 'settings.gradle.kts')
+
+        prefixes = changed.path_modules(modules)
+        self.assertEqual('foo', prefixes['modules/current/'])
+        self.assertNotIn('modules/stale/', prefixes)
+        self.assertIn('modules/stale', modules['foo'].ownership_problem)
+        self.assertIn('modules/current', modules['foo'].ownership_problem)
+
+    def test_conflicting_ownership_refuses_the_plan_with_a_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'config').mkdir()
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tmodules/stale\tmain\tyes\tmodules/stale/src/main/kotlin\n',
+                encoding='utf-8',
+            )
+            (root / 'config' / 'source-roots.tsv').write_text(
+                ':foo\tmain\tmodules/current/src/main\t-\n',
+                encoding='utf-8',
+            )
+            modules = changed.load_modules(root / 'settings.gradle.kts')
+
+        errors = changed.consistency_errors(
+            modules,
+            changed.ModuleChecks({'foo': [':foo:test']}),
+        )
+        self.assertTrue(any('ownership sources disagree' in error for error in errors), errors)
+
+    def test_missing_settings_uses_the_inventory_beside_the_fixture(self):
+        """A hook fixture has no settings file, but its ownership is still local."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'config').mkdir()
+            (root / 'config' / 'source-roots.tsv').write_text(
+                ':shared\tcommonMain\tfixture/shared/src/commonMain\tcommonMain\n',
+                encoding='utf-8',
+            )
+
+            modules = changed.load_modules(root / 'settings.gradle.kts')
+
+        self.assertEqual('fixture/shared', modules['shared'].directory)
+        self.assertEqual('shared', changed.path_modules(modules)['fixture/shared/'])
+
 
 class GraphConsistencyTest(unittest.TestCase):
     """The graph and the build have to agree.
@@ -290,6 +383,21 @@ class GraphConsistencyTest(unittest.TestCase):
         )
 
         self.assertTrue(any('does not declare it' in error for error in errors), errors)
+
+    def test_every_plan_refuses_conflicting_ownership(self):
+        original = changed.MODULES
+        shared = original['shared']._replace(
+            ownership_problem='the generated and committed directories disagree',
+        )
+        changed.MODULES = {**original, 'shared': shared}
+        self.addCleanup(self._restore_modules, original)
+
+        with self.assertRaisesRegex(changed.ModuleGraphError, 'ownership sources disagree'):
+            changed.plan(['shared/src/commonMain/kotlin/Foo.kt'])
+
+    @staticmethod
+    def _restore_modules(original) -> None:
+        changed.MODULES = original
 
 
 class NestedModulePlanTest(unittest.TestCase):
@@ -806,8 +914,8 @@ class DetektTasksTest(unittest.TestCase):
     """
 
     def test_the_list_is_the_modules_that_have_a_detekt_verdict(self):
-        import io
         import contextlib
+        import io
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
@@ -815,8 +923,8 @@ class DetektTasksTest(unittest.TestCase):
         self.assertEqual(0, tasks)
 
     def test_it_names_a_detekt_task_per_module_that_has_one(self):
-        import io
         import contextlib
+        import io
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
@@ -832,8 +940,8 @@ class DetektTasksTest(unittest.TestCase):
         Its verdict is its test suite. A list that named a detekt task for it
         would be a task the build does not have, and CI would fail on it.
         """
-        import io
         import contextlib
+        import io
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
@@ -844,8 +952,8 @@ class DetektTasksTest(unittest.TestCase):
 
     def test_nothing_but_the_tasks_reaches_stdout(self):
         """The caller puts this list into a Gradle invocation."""
-        import io
         import contextlib
+        import io
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):

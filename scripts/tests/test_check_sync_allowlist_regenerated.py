@@ -14,10 +14,11 @@ The gate checks two things:
 * the server's table names no field outside the derived server list. Such a name is a
   field the server may write and nothing ever writes, and it reads like a rule.
 
-The rows of the table are read out of the migrations statement by statement: the reader
-takes the column list the statement names and maps the values onto it. A row is read the
-same way however it was written — the columns in any order, the flag as `true`, as
-`'t'`, as `'yes'`, as `TRUE::boolean`, the name as `'task'`, as `'task'::text`, as `$$task$$`.
+The rows of the table are read out of the migrations statement by statement: pglast
+parses PostgreSQL syntax, the reader takes the column list the statement names and maps
+the values onto it. A row is read the same way however it was written — the columns in
+any order, the flag as `true`, as `'t'`, as `'yes'`, as `TRUE::boolean`, the name as
+`'task'`, as `'task'::text`, as `$$task$$`.
 
 What the reader cannot read, it REPORTS. It does not pass over it: a row it did not see is
 a field nobody sends, which is the direction the gate exists for. Twenty-nine review rounds
@@ -39,7 +40,7 @@ The properties asserted here:
 * a row is a row however it was written: a schema-qualified table, an `only`,
   a row inside a function body, the columns in any order, the flag spelled
   twelve ways — the reader reads the values, not the shape;
-* a row the reader cannot read is REPORTED, not passed over: a row from a query, a row
+* a row the reader cannot read is REPORTED, not passed over: a computed row, a row
   without a column list, a row whose values do not match its columns;
 * a statement that renames a row, empties the table or merges into it is REPORTED,
   because the reader cannot see what such a statement does — and such a statement
@@ -596,10 +597,19 @@ class UnreadableRowTest(AllowlistTreeTest):
         code, output = self.run_gate()
         return code, output
 
-    def test_a_row_that_comes_from_a_query_is_reported(self):
+    def test_a_row_that_comes_from_a_static_query_is_read(self):
         code, output = self._rows(
             "insert into sync_field_allowlist (entity_type, field, writable)\n"
             "select 'task', 'ghostField', true;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.ghostField", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_a_row_that_comes_from_a_computed_query_is_reported(self):
+        code, output = self._rows(
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "select entity_type, field, writable from sync_events;\n"
         )
         self.assertEqual(1, code, output)
         self.assertIn("cannot read", output)
@@ -627,6 +637,122 @@ class UnreadableRowTest(AllowlistTreeTest):
         )
         self.assertEqual(1, code, output)
         self.assertIn("cannot read", output)
+
+
+class PostgresStatementBoundaryTest(AllowlistTreeTest):
+    """The PostgreSQL parser receives the statement that holds this INSERT.
+
+    A migration file can hold several statements, a PL/pgSQL body, statements
+    constructed as text and more than one insert in one body. Passing the whole
+    file to pglast turns every one of those into a parse with several roots and
+    silently disables the AST path. The cases below keep the reader on it.
+    """
+
+    def _rows(self, statement: str):
+        self.write_seed(GENERATED)
+        self.migration.write_text(SERVER_MIGRATION + statement, encoding="utf-8")
+        code, output = self.run_gate()
+        return code, output
+
+    def test_several_inserts_in_one_migration_are_each_read(self):
+        code, output = self._rows(
+            "insert into sync_field_allowlist (entity_type, field, writable) values\n"
+            "    ('task', 'firstGhost', true);\n"
+            "insert into sync_field_allowlist (entity_type, field, writable) values\n"
+            "    ('note', 'secondGhost', true);\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.firstGhost", output)
+        self.assertIn("note.secondGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_an_insert_after_another_sql_operator_is_read(self):
+        code, output = self._rows(
+            "insert into sync_events (entity_type, field) values ('task', 'ignored');\n"
+            "insert into sync_field_allowlist (entity_type, field, writable) values\n"
+            "    ('task', 'afterOtherGhost', true);\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.afterOtherGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_an_insert_inside_a_plpgsql_body_is_read(self):
+        code, output = self._rows(
+            "create function public.__p() returns void language plpgsql as $fn$\n"
+            "begin\n"
+            "  insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "  values ('task', 'plpgsqlGhost', true);\n"
+            "end;\n"
+            "$fn$;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.plpgsqlGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_an_insert_select_with_constants_is_read(self):
+        code, output = self._rows(
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "select 'task', 'selectGhost', true;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.selectGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_an_insert_select_with_computed_values_is_reported_not_skipped(self):
+        code, output = self._rows(
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "select lower('TASK'), 'computedGhost', now() is not null;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("cannot read", output)
+
+    def test_values_with_postgresql_casts_are_read(self):
+        code, output = self._rows(
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "select 'task'::text, 'castGhost'::text, 'yes'::boolean;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.castGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_several_inserts_in_one_do_block_are_each_read(self):
+        code, output = self._rows(
+            "do $fn$\n"
+            "begin\n"
+            "  insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "  values ('task', 'doFirstGhost', true);\n"
+            "  insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "  select 'note', 'doSecondGhost', true;\n"
+            "end\n"
+            "$fn$;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.doFirstGhost", output)
+        self.assertIn("note.doSecondGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_data_modifying_ctes_select_their_own_insert_nodes(self):
+        code, output = self._rows(
+            "with first as (\n"
+            "  insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "  values ('task', 'cteGhost', true) returning *\n"
+            ")\n"
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "select 'note', 'outerGhost', true;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.cteGhost", output)
+        self.assertIn("note.outerGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_an_unknown_expression_is_still_a_diagnostic(self):
+        code, output = self._rows(
+            "insert into sync_field_allowlist (entity_type, field, writable) values\n"
+            "    ('task', 'unknownGhost', public.next_flag());\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("cannot read", output)
+        self.assertNotIn("task.unknownGhost", output)
 
 
 class UnknownTypeTest(AllowlistTreeTest):

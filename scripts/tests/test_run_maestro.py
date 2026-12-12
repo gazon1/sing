@@ -9,11 +9,11 @@ filter_flows_by_tag, as well as FakeMaestro integration tests.
 from __future__ import annotations
 
 import dataclasses
+import os
 import pathlib
 import tempfile
 import unittest
 import unittest.mock
-import os
 
 from loguru import logger as _loguru
 
@@ -566,6 +566,7 @@ class RunMaestroIntegrationTest(unittest.TestCase):
             _cli._default_device_deps = lambda: fake_deps
 
             from click.testing import CliRunner
+
             from emulator.maestro import EXIT_PASS
             runner = CliRunner()
             result = runner.invoke(_cli.main, [

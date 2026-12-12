@@ -116,6 +116,12 @@ class TheStripperHandlesTheAwkwardForms(unittest.TestCase):
         out = strip_code('val b = """x"""')
         self.assertIn('"""', out)
 
+    def test_a_quote_inside_a_raw_string_does_not_close_it(self):
+        source = 'val b = """He said "{"."""\nval after = 1'
+        out = strip_code(source)
+        self.assertNotIn("{", out)
+        self.assertIn("val after = 1", out)
+
 
 class TheStripperDoesNotHang(unittest.TestCase):
     """A gate that wedges on one unbalanced quote is a gate nobody runs."""
@@ -187,6 +193,10 @@ class TheBlockEndIsFound(unittest.TestCase):
     def test_matching_brace_reports_the_index(self):
         source = "{\n    val s = \"}\"\n}"
         self.assertEqual(source.rindex("}"), matching_brace(source, 0))
+
+    def test_blanking_comments_keeps_the_original_offsets(self):
+        source = 'val before = 1\n/* { */\nval after = 2'
+        self.assertEqual(source.index("after"), strip_code(source).index("after"))
 
 
 class TheDepthIsCountedPerLine(unittest.TestCase):

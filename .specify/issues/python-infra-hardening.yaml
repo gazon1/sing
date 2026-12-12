@@ -1,0 +1,28 @@
+# spec-kit issue record - hand-written at change creation.
+---
+version: '1.0'
+type: openspec-change
+slug: python-infra-hardening
+date: '2026-12-12'
+title: Python infrastructure hardening
+status: accepted
+change_type: active
+speckit_imported: false
+adr_refs:
+- sequence: '20261212'
+  slug: python-infra-uses-standard-parsers-and-uv
+  title: Python infrastructure uses standard parsers and the uv project boundary
+  status: accepted
+  notes: Establishes the shared Kotlin lexical boundary, pglast, Ruff and mise-owned tool resolution.
+tags:
+- tooling
+- python
+- gates
+- quality
+documents:
+  proposal: openspec/changes/python-infra-hardening/proposal.md
+  design: openspec/changes/python-infra-hardening/design.md
+  tasks: openspec/changes/python-infra-hardening/tasks.md
+specs_dir: openspec/changes/python-infra-hardening/specs
+is_stub: false
+openspec_path: openspec/changes/python-infra-hardening

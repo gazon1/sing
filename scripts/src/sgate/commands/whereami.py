@@ -11,7 +11,7 @@ while reporting it as this checkout's result (ADR
 
 The answer is one line long and it is not guessable from the outside: the
 package does not know where it was installed from, it only knows where its own
-files are. So it says it, and the preflight asks it.
+files are. So it says it, and the origin check asks it.
 
 Usage:
     sgate whereami            # prints the absolute path of the checkout

@@ -8,15 +8,14 @@ starter), `scanners` and `traceability` all sit next to `sgate` under
 `scripts/src/`, so they are all installed from the same place and all resolve to
 whichever checkout was installed last.
 
-Three surfaces bind the package, and they used to bind it three ways:
+The remaining safety surfaces bind the package, and they used to bind it three ways:
 
   - the scripts that import it put their own tree's `scripts/src` at the front
     of `sys.path` (the idiom R2.5 asks for);
   - the gate scripts put the same directory first in `PYTHONPATH` for
     themselves;
-  - the entry points — `./sg` and `./rm` through `scripts/checkout-entry.py`,
-    and `scripts/run-gate-tests.py` by itself — additionally drop the editable
-    finders from `sys.meta_path`.
+  - `scripts/run-gate-tests.py` and the pre-push ratchet additionally drop the
+    editable finders from `sys.meta_path` when they measure a base tree.
 
 The first two are the same move in two spellings. The third is the defensive
 one: an editable install registers a meta-path finder, and while it is

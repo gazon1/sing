@@ -125,6 +125,19 @@ class CleanTreeTest(DeadSettingsTree):
         code, output = self.run_gate()
         self.assertEqual(0, code, output)
 
+    def test_a_url_string_does_not_hide_a_read_on_the_same_line(self):
+        """`//` inside a string is URL data, not the start of a comment."""
+        self.feature_file(
+            body='val url = "https://example.com"; val sound = notifications.sound',
+        )
+        self.feature_file(
+            name="TaskEditViewModel.kt",
+            body="val vibration = notifications.vibration",
+        )
+        code, output = self.run_gate()
+        self.assertEqual(0, code, output)
+        self.assertNotIn("[dead-setting] Notifications.sound", output)
+
 
 class DeadFieldTest(DeadSettingsTree):
     """A field nothing outside the plumbing names is reported."""

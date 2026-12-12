@@ -21,7 +21,6 @@ sys.path.insert(0, str(REPO / "scripts" / "src"))
 
 from sgate.gatekit.scenarios import (  # noqa: E402
     MAX_FUNCTIONS_PER_CLASS,
-    _chunks,
     Expect,
     RowSeed,
     Scenario,
@@ -29,6 +28,7 @@ from sgate.gatekit.scenarios import (  # noqa: E402
     ScenarioFormatError,
     SqlSeed,
     TaskSeed,
+    _chunks,
     kotlin_convention_findings,
     kotlin_escape,
     load_scenario_file,

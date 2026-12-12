@@ -143,11 +143,12 @@ class stopped being selected, which is the defect.
 """
 from __future__ import annotations
 
-import click
 import pathlib
 import re
 import sys
 import time
+
+import click
 
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.
@@ -160,10 +161,9 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw  # noqa: E402
-
-from sgate.commands.base import run  # noqa: PLC0415 — scripts are not a package
 import arch_suite  # noqa: PLC0415 — scripts are not a package
+from sgate.commands.base import run  # noqa: PLC0415 — scripts are not a package
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "config" / "docs" / "test-runs-baseline.txt"

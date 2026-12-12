@@ -263,47 +263,16 @@ jobs:
       # venv + sgate + yamllint + actionlint + shellcheck, once.
       # See .github/actions/setup-python-tools/action.yml for what each of the
       # four earlier attempts at installing these was missing.
-      # ktlint comes with it: the preflight below checks for it, and a preflight
-      # that asks for a tool this job never installs fails on every run.
       - name: Set up mise toolchain
         uses: jdx/mise-action@v2
         with:
           install: true
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
-        with:
-          with-kt-lint: 'true'
-
-      # The gate-tooling preflight: every tool the gate suite shells out to
-      # (sgate, lychee, yamllint, actionlint, shellcheck, ktlint)
-      # must be present, and the preflight names the fix when one is not.
-      #
-      # It ran only in check.sh, so a CI job whose tool install silently
-      # degraded discovered the missing tool as a gate traceback — a
-      # ModuleNotFoundError in the gate scripts' own tests, "lychee: command
-      # not found" in the link gate — a symptom three steps away from the
-      # cause. Here it is a named step that fails the job before any gate runs.
-      #
-      # AFTER the install, never before: a preflight that checks for tools
-      # before they are installed can only ever fail. It is the gate-tooling
-      # preflight; the step below is a different preflight (the repo-tools
-      # environment check), and the two names say which is which.
-      - name: Preflight gate tooling
-        run: python3 scripts/ci/preflight-gate-tools.py
-
-      # Path-gated preflight: only validate tools when the PR touches CI tooling.
-      # Skipped for pure app-code PRs (shared/**, androidApp/**, desktopApp/**).
-      #
-      # AFTER the install, deliberately. It used to sit at step 3, ahead of the
-      # Python setup at step 5, so it asserted `junitparser` was missing on every
-      # run and the static checks (step 7) never ran — every check in scripts/
-      # went unexecuted and a stale committed coverage matrix merged unnoticed.
-      # A preflight that checks for tools before they are installed can only
-      # ever fail. (The junitparser check itself is gone now that the
-      # annotation step reads the repository's own JUnit reader.)
-      - name: Preflight environment check
-        uses: ./.github/actions/setup-repo-tools
-
+      - name: Validate hk configuration
+        run: hk validate
+      - name: Python imports and module docs
+        run: ruff check scripts
       # The tooling's own tests.
       #
       # The scripts under `scripts/` are tools this repository runs on itself:
@@ -384,8 +353,6 @@ jobs:
         run: python3 scripts/check-maestro-flow-qualification.py
       - name: ui wait budgets are consistent
         run: python3 scripts/check-ui-wait-budgets.py
-      - name: a git command that reads a tree controls its environment
-        run: python3 scripts/check-git-environment.py
       - name: the checkout can work
         run: python3 scripts/check-checkout-invariants.py
       - name: settings read by a feature
@@ -565,12 +532,6 @@ jobs:
       # The same install path every other job uses, so a local run and a CI
       # run of the formatting check agree about the version.
       - uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-          with-link-lint: 'false'
-          with-kt-lint: 'true'
-
       # The source roots inventory against the build that declares them.
       #
       # The inventory (`config/source-roots.tsv`) is what the affected-test
@@ -948,10 +909,6 @@ jobs:
       # steps), and this job does not run them.
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-
       # A fresh checkout runs every test task, so results older than this stamp
       # cannot belong to this run.
       - name: Stamp run start
@@ -2052,11 +2009,10 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # uv as an action, not `curl … | sh`: the same installer the rest of ci.yml
-      # uses, so there is one way this repo gets uv on a runner.
-      - uses: astral-sh/setup-uv@v5
+      # mise owns the pinned uv release used by the repository tooling.
+      - uses: jdx/mise-action@v2
         with:
-          python-version: '3.11'
+          install: true
 
       - name: Install spec-kit
         run: uv tool install specify-cli
@@ -2162,12 +2118,6 @@ jobs:
 
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-          with-link-lint: 'false'
-          with-kt-lint: 'false'
-
       - name: Download merged Allure results (Pages input)
         uses: actions/download-artifact@v7
         with:

@@ -18,6 +18,7 @@ The properties:
   - a clean tree and a clean run make the verdict green.
 """
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -27,8 +28,6 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-
-import importlib.util
 
 #: The loader the script uses, imported the way the script imports it — the
 #: loader is one file for the whole repository, and a test that wrote its own
@@ -314,6 +313,20 @@ class ModuleSelectionTest(unittest.TestCase):
         tasks, reason = self._tasks({'docs/notes.md': 'a note\n'})
         self.assertEqual([], tasks)
         self.assertIn('no detekt run', reason)
+
+    def test_a_module_graph_conflict_makes_the_verdict_unavailable(self):
+        sha = self._commit('change', {'shared/src/main/kotlin/Main.kt': 'class Main\n'})
+        graph = mod.load_module_graph()
+        with (
+            unittest.mock.patch.object(mod, 'load_module_graph', return_value=graph),
+            unittest.mock.patch.object(
+                graph,
+                'plan',
+                side_effect=graph.ModuleGraphError('ownership sources disagree'),
+            ),
+            self.assertRaisesRegex(mod.VerdictUnavailable, 'ownership sources disagree'),
+        ):
+            mod.detekt_tasks_for_change(self.repo, self.base, sha)
 
     def test_the_digest_is_of_the_tree_and_not_of_the_git_environment(self):
         """Git exports GIT_DIR for the hook; a digest of the wrong tree is a false green."""

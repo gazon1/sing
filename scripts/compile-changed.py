@@ -133,6 +133,10 @@ def plan(graph, paths: list[str]) -> tuple[list[str], list[str], list[str], list
     owners: set[str] = set()
     wide = False
 
+    consistency = getattr(graph, 'consistency_errors', lambda: [])()
+    if consistency:
+        return [], [], reasons, consistency
+
     for path in paths:
         if path.startswith(graph.BUILD_AREAS):
             wide = True

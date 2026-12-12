@@ -22,6 +22,7 @@ import unittest
 import unittest.mock
 
 import click
+
 import emulator as ee
 import emulator._cli as _cli
 import emulator._device as _device
@@ -828,6 +829,7 @@ class DevicePreparationTest(unittest.TestCase):
             path.relative_to(root).as_posix()
             for path in sorted(root.rglob("*.py"))
             if "tests" not in path.parts
+            and ".venv" not in path.parts
             and "show_ime_with_hard_keyboard" in path.read_text(encoding="utf-8", errors="replace")
         ]
         self.assertEqual(
@@ -978,6 +980,7 @@ class DevicePreparationTest(unittest.TestCase):
             path.relative_to(root).as_posix()
             for path in sorted(root.rglob("*.py"))
             if "tests" not in path.parts
+            and ".venv" not in path.parts
             and _startup.SCREEN_OFF_TIMEOUT_MS in path.read_text(encoding="utf-8", errors="replace")
         ]
         self.assertEqual(

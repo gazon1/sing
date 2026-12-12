@@ -69,8 +69,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 #: What a checkout of this repository must be able to do. The declaration is
 #: a file, so the gate compares the live checkout against a written promise
-#: instead of against constants buried in the code — and so the doctor and the
-#: gate read the same promise.
+#: instead of against constants buried in the code.
 DECLARATION = ROOT / 'config' / 'checkout-invariants.json'
 
 #: The environment git exports to a hook. A gate that reads the config must
@@ -126,8 +125,7 @@ def problems() -> list[str]:
         found.append(
             f"this checkout is {'bare' if is_bare() else 'not bare'}, and the declaration "
             f'says it must not be — every command in a bare checkout refuses to run. '
-            "Repair it with 'scripts/doctor.py --fix', which writes this worktree's own "
-            "config and leaves the shared one alone.",
+            "Repair it with 'git config core.bare false' in this worktree.",
         )
 
     # The shape of the value is this gate's business: that the path

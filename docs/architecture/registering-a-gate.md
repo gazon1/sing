@@ -87,5 +87,4 @@ the snapshot.
   (`scripts/src/sgate/gatekit/pre_push.py`); the hook runs those steps with
   `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR`,
   so a rule that reads a tree of its own must build its own environment — see
-  `scripts/src/sgate/gatekit/gitenv.py` (`tree_env()`, the owner of that answer)
-  and `scripts/check-git-environment.py`.
+  `scripts/src/sgate/gatekit/gitenv.py` (`tree_env()`, the owner of that answer).

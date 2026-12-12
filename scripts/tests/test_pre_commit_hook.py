@@ -1,9 +1,8 @@
 """Tests for `.githooks/pre-commit` — the wrapper hands the commit to hk.
 
-The checks themselves live in `hk.pkl` and are held by
-`scripts/tests/test_hk_config.py`; the compile set has its own tests in
-`test_compile_changed.py`. What is left for this file is the seam between git
-and hk:
+The checks themselves live in `hk.pkl` and run through the real `hk` in the
+pre-commit hook; the compile set has its own tests in `test_compile_changed.py`.
+What is left for this file is the seam between git and hk:
 
   - the hook runs `hk run pre-commit` (not some other hook, not nothing);
   - hk's exit code is the commit's: a verdict of "failed" must keep the commit

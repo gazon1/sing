@@ -464,7 +464,7 @@ The strategy is in `verification.md`. In short:
 - Twenty-two scenarios, each bound to a transition or a declaration, each with a
   deterministic reproduction command.
 - The unit-level evidence is the Python gate suite; a new file
-  `scripts/tests/test_ci_pr_path.py` pins the pull-request path's shape.
+  scripts/tests/test_ci_pr_path.py pins the pull-request path's shape.
 - The regression net is the nine gates that already read the workflow, each of which
   already has a control that proves it can fail.
 - The timing is **not** a criterion. It is a measurement, taken from the API after the

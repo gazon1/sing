@@ -56,6 +56,16 @@ if _added:
 ANNOTATION_MESSAGE_LIMIT = 500
 
 
+def escape_command_data(value: str) -> str:
+    """Escape a GitHub workflow-command payload."""
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def escape_command_property(value: str) -> str:
+    """Escape a GitHub workflow-command property value."""
+    return escape_command_data(value).replace(":", "%3A").replace(",", "%2C")
+
+
 def annotation_title(classname: str, methodname: str, max_len: int = 64) -> str:
     """Build a GitHub-annotation title from class + method, truncated to max_len."""
     raw = f"{classname}.{methodname}"
@@ -71,12 +81,16 @@ def emit_error(classname: str, methodname: str, message: str, file_path: str = "
     truncated_msg = message[:ANNOTATION_MESSAGE_LIMIT] + (
         "…" if len(message) > ANNOTATION_MESSAGE_LIMIT else ""
     )
-    print(f"::error file={file_path},line=1::title={title}::{truncated_msg}", flush=True)
+    print(
+        f"::error file={escape_command_property(file_path)},line=1::"
+        f"title={escape_command_property(title)}::{escape_command_data(truncated_msg)}",
+        flush=True,
+    )
 
 
 def emit_notice(message: str):
     """Emit a ::notice annotation for a test that passed on retry (flaky pass)."""
-    print(f"::notice title=Passed on retry::{message}", flush=True)
+    print(f"::notice title=Passed on retry::{escape_command_data(message)}", flush=True)
 
 
 def process_xml_file(xml_path: Path) -> tuple[int, int, int, int]:

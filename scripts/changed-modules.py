@@ -130,6 +130,15 @@ class Module(NamedTuple):
     #: True when the build includes the module only behind a condition.
     conditional: bool
 
+    #: Why the generated and committed ownership data disagree, when they do.
+    #: A conflict is reported by the graph consistency check; the committed
+    #: directory is still used so a changed file keeps an owner.
+    ownership_problem: str | None = None
+
+
+class ModuleGraphError(RuntimeError):
+    """The ownership data cannot produce a trustworthy plan."""
+
 
 # ── reading the build file ───────────────────────────────────────────────────
 
@@ -310,6 +319,78 @@ def parse_modules(text: str) -> list[Module]:
     return modules
 
 
+def _module_directory_hints_and_problems(
+    root: pathlib.Path,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Project directories and the conflicts between the two ownership sources.
+
+    `settings.gradle.kts` maps `:foo` to `foo` unless the build says otherwise.
+    The generated source-roots model carries the build's actual `projectDir` for
+    every module; the committed inventory is the fast fallback available before
+    Gradle has run. The latter derives the directory from the root path
+    (`src/foo/src/commonMain` -> `src/foo`).
+
+    A generated model can survive a build whose project directory has since
+    moved. When both sources name a module and disagree, the committed owner is
+    used so a changed file still has a module, and the disagreement is returned
+    as a problem for the command to refuse the plan. Generated-only modules are
+    still read from the model: the inventory does not contain every local-only
+    or fixture module.
+    """
+    generated: dict[str, str] = {}
+    model = root / 'build' / 'source-roots' / 'model.tsv'
+    if model.is_file():
+        for line in model.read_text(encoding='utf-8').splitlines():
+            if not line or line.startswith('#'):
+                continue
+            fields = line.split('\t')
+            if len(fields) < 2 or not fields[0].startswith(':'):
+                continue
+            name = fields[0].lstrip(':')
+            if fields[1] and fields[1] != '.':
+                generated[name] = fields[1]
+
+    committed: dict[str, str] = {}
+    inventory = root / 'config' / 'source-roots.tsv'
+    if inventory.is_file():
+        for line in inventory.read_text(encoding='utf-8').splitlines():
+            if not line or line.startswith('#'):
+                continue
+            fields = line.split('\t')
+            if len(fields) != 4 or not fields[0].startswith(':'):
+                continue
+            name = fields[0].lstrip(':')
+            source_root = fields[2]
+            marker = '/src/'
+            if marker in source_root:
+                directory = source_root.split(marker, 1)[0]
+                if directory:
+                    committed.setdefault(name, directory)
+
+    hints: dict[str, str] = {}
+    problems: dict[str, str] = {}
+    for name, generated_directory in generated.items():
+        committed_directory = committed.get(name)
+        if committed_directory and committed_directory != generated_directory:
+            problems[name] = (
+                f'the generated source-root model puts :{name} in '
+                f'{generated_directory!r}, while the committed inventory puts it '
+                f'in {committed_directory!r}'
+            )
+            hints[name] = committed_directory
+        else:
+            hints[name] = generated_directory
+    for name, committed_directory in committed.items():
+        hints.setdefault(name, committed_directory)
+    return hints, problems
+
+
+def module_directory_hints(root: pathlib.Path) -> dict[str, str]:
+    """Project directories from the generated model or committed inventory."""
+    hints, _problems = _module_directory_hints_and_problems(root)
+    return hints
+
+
 @lru_cache(maxsize=8)
 def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
     """The modules the build declares, keyed by their name.
@@ -324,7 +405,7 @@ def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
     try:
         text = source.read_text(encoding='utf-8')
     except OSError:
-        return {
+        fallback = {
             name: Module(
                 name=name,
                 gradle_path=f':{name}',
@@ -333,7 +414,26 @@ def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
             )
             for name in TASKS.keys()
         }
-    return {module.name: module for module in parse_modules(text)}
+        # The inventory belongs beside the settings file the caller named. A
+        # fixture without settings still has a fixture root; falling back to the
+        # process-wide ROOT would borrow another checkout's ownership data.
+        hints, problems = _module_directory_hints_and_problems(source.parent)
+        return {
+            name: module._replace(
+                directory=hints.get(name, module.directory),
+                ownership_problem=problems.get(name),
+            )
+            for name, module in fallback.items()
+        }
+    modules = {module.name: module for module in parse_modules(text)}
+    hints, problems = _module_directory_hints_and_problems(source.parent)
+    return {
+        name: module._replace(
+            directory=hints.get(name, module.directory),
+            ownership_problem=problems.get(name),
+        )
+        for name, module in modules.items()
+    }
 
 
 def path_modules(modules: dict[str, Module]) -> dict[str, str]:
@@ -640,6 +740,8 @@ def consistency_errors(
     owed = TASKS if checks is None else checks
     errors: list[str] = []
     for name, module in sorted(declared.items()):
+        if module.ownership_problem:
+            errors.append(f'the ownership sources disagree for :{name} — {module.ownership_problem}')
         if module.conditional:
             # A conditional module is judged by the configuration that has it;
             # `CONDITIONAL_POLICY` says which plan that is.
@@ -771,6 +873,9 @@ def changed_paths(base: str) -> list[str]:
 
 def plan(paths: list[str]) -> tuple[list[str], list[str]]:
     """The tasks to run, and the reasons for them."""
+    errors = consistency_errors()
+    if errors:
+        raise ModuleGraphError('; '.join(errors))
     tasks: list[str] = []
     reasons: list[str] = []
     modules: set[str] = set()

@@ -31,12 +31,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-#: A block comment, replaced by as many newlines as it had, so the line numbers
-#: of the text around it do not move.
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-
-#: A full-line `//` comment.
-_LINE_COMMENT_RE = re.compile(r"^\s*//.*$", re.MULTILINE)
+from scanners.source_text import strip_code
+from scanners.source_text import strip_comments as blank_comments
 
 #: `tableName = "tasks"` inside an `@Entity` annotation.
 _TABLE_NAME_RE = re.compile(r'tableName\s*=\s*"([^"]+)"')
@@ -66,17 +62,15 @@ class RoomEntity:
 
 def strip_comments(text: str) -> str:
     """The text with its comments removed, keeping the line numbering intact."""
-    without_block = _BLOCK_COMMENT_RE.sub(
-        lambda m: "\n" * m.group(0).count("\n"), text
-    )
-    return _LINE_COMMENT_RE.sub("", without_block)
+    return blank_comments(text)
 
 
 def _balanced(text: str, start: int) -> tuple[str, int]:
     """The text inside the parentheses at `start`, and the index after them."""
+    masked = strip_code(text)
     depth = 0
     for index in range(start, len(text)):
-        char = text[index]
+        char = masked[index]
         if char == "(":
             depth += 1
         elif char == ")":
@@ -88,10 +82,11 @@ def _balanced(text: str, start: int) -> tuple[str, int]:
 
 def _split_top_level(body: str) -> list[str]:
     """The comma-separated parts of a parameter list, ignoring nested commas."""
+    masked = strip_code(body)
     parts: list[str] = []
     current: list[str] = []
     depth = 0
-    for char in body:
+    for index, char in enumerate(masked):
         if char in "([<{":
             depth += 1
         elif char in ")]>}":
@@ -100,7 +95,7 @@ def _split_top_level(body: str) -> list[str]:
             parts.append("".join(current))
             current = []
         else:
-            current.append(char)
+            current.append(body[index])
     if "".join(current).strip():
         parts.append("".join(current))
     return parts

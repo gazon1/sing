@@ -164,6 +164,13 @@ just detekt        # the semantics — minutes
 
 ADR `2026-11-02-ktlint-cli-replaces-the-detekt-formatting-layer.md`.
 
+## Python tooling
+
+`ruff check scripts` is the Python import and module-docstring gate. It is declared
+in both `hk.pkl` and the CI static job, and Ruff is pinned in `mise.toml`; the
+checkout's `.venv` is put on PATH by `mise.toml`, so the same command runs locally
+and on a runner. The `scripts/pyproject.toml` file carries only Ruff configuration.
+
 ## The rules this repository wrote for itself
 
 `detekt-rules/` — 25 rules, each about a mistake that the compiler cannot catch and

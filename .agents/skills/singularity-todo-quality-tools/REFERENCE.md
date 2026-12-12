@@ -37,26 +37,16 @@ the actionlint and yamllint steps in `hk.pkl` and the `static` job) and
 `PATH`, and a missing one is a **loud failure, not a skip** — a gate that cannot
 run looks exactly like a gate that has nothing to report.
 
-Locally the whole gate toolchain comes from **mise plus one uv bootstrap**, the
-same shape CI uses:
+Locally the whole toolchain comes from **mise plus the uv project**, the same
+shape CI uses:
 
 ```bash
-mise install                                                 # the pinned binaries
-python3 scripts/ci/setup-local-tools.py                   # uv venv + the gate suite
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"   # the venv's bin
-python3 scripts/ci/preflight-gate-tools.py                # what is still missing
+just setup
 ```
 
-`mise.toml` is the one place the versions are written down: mise installs the
-binaries from it, on this machine and on a runner, so the local run and the CI
-run of a gate use the same bytes. `scripts/ci/setup-local-tools.py` creates
-`$HOME/.venvs/singularity-todo-$(basename "$PWD")` (one venv per checkout —
-override with `SINGULARITY_TOOLS_VENV`), installs the local `scripts/src`
-package **editable** into it, and links the mise-installed binaries into the
-venv's `bin`, so one PATH serves both the gate suite and the tools it shells out
-to. The binaries are shared by mise across checkouts — they are identical
-everywhere and expensive (`lychee` alone is 303 MB) — while the checkout's own
-code is not shared, and never is.
+`mise.toml` owns external tool versions. `scripts/src/pyproject.toml` and
+`scripts/src/uv.lock` own Python dependencies and entry points. `just setup`
+installs the first and synchronizes the second into `scripts/src/.venv`.
 
 Two details that are not negotiable:
 
@@ -74,9 +64,9 @@ Two details that are not negotiable:
   installing something the interpreter could not import). A venv on `PATH`
   answers all four.
 
-`hk.pkl` runs `scripts/ci/preflight-gate-tools.py` as its first step, so a missing
-tool is named — with the fix command — instead of surfacing as a traceback from
-inside a gate.
+Missing external tools fail in the command that needs them. The fix is always
+`mise install`; missing Python dependencies fail in `uv run` and the fix is
+`just setup`.
 
 **Three workflows, one required check.**
 
