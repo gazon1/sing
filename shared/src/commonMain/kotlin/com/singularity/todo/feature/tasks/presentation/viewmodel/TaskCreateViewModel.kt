@@ -17,12 +17,18 @@ import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.state.DraftAttachment
 import com.singularity.todo.feature.tasks.domain.state.DraftChecklistItem
 import com.singularity.todo.feature.tasks.domain.state.DueDateOption
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateDiscardState
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraft
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 
 data class TaskCreateDeps(
@@ -88,6 +94,20 @@ class TaskCreateViewModel(
      */
     private var isDiscarded = false
 
+    /**
+     * The state of the discard cleanup.
+     *
+     * A flow of its own, beside the MVI state: the cleanup is not a property of
+     * the draft — it is a write in flight that the screen has to know about, and
+     * the editor's state type is the base class's to decide. The screen reads it
+     * the way it reads the ViewModel's other side channels (the tags screen reads
+     * its pending delete the same way).
+     */
+    private val discardStateFlow = MutableStateFlow<TaskCreateDiscardState>(TaskCreateDiscardState.Idle)
+
+    /** The state of the discard cleanup — read-only, for the screen. */
+    val discardState: StateFlow<TaskCreateDiscardState> = discardStateFlow.asStateFlow()
+
     override fun validate(draft: TaskDraft): String? = TaskTitleValidation.error(draft.title.text)
 
     override suspend fun persist(draft: TaskDraft): Either<AppError, Unit> =
@@ -98,7 +118,9 @@ class TaskCreateViewModel(
 
     override suspend fun onSaved(saved: TaskDraft): TaskDraft? {
         deps.logger.i(tag = "TaskCreateViewModel") { "task created, clearing draft" }
-        clearDrafts()
+        clearDrafts().forEach { failure ->
+            deps.logger.e(failure, tag = "TaskCreate") { "draft clear failed after the save" }
+        }
         emit(TaskCreateUiEvent.Saved)
         // The create editor does not adjust the draft: the stored task is what was
         // submitted, and the screen navigates away.
@@ -253,31 +275,93 @@ class TaskCreateViewModel(
             }
 
             TaskCreateIntent.Discard -> {
-                // The draft is closed from here: an edit that arrives after the discard
-                // is a delivery that was already on its way — the field's push of the
-                // text the person threw away — and accepting it would write that text
-                // back into the store, so the next editor would open it.
-                isDiscarded = true
-                // Captured before the launch: the value the pending autosave carries is the
-                // one the person threw away, not whatever the editor holds by the time the
-                // coroutine runs.
-                val discarded = draft
-                val key = storageKey
-                deps.writer.async(key) {
-                    // Under the same lock as the autosave: the write the debounce still
-                    // holds for this draft would otherwise land after the clear and bring
-                    // the thrown-away task back (#3256).
-                    forgetPendingAutosave(discarded) { clearDrafts() }
-                }
+                startDiscard()
+            }
+
+            TaskCreateIntent.RetryDiscard -> {
+                startDiscard()
             }
         }
     }
 
-    private suspend fun clearDrafts() {
+    /**
+     * Runs the discard cleanup, or runs it again after a failure.
+     *
+     * The cleanup lives on the writer, so it outlives this editor (#3380): the
+     * entry's teardown cannot cancel a clear that is already running. But the
+     * screen does not leave on the request either: it leaves on the event that
+     * says the cleanup finished. A cleanup that failed leaves the discarded draft
+     * in the store, and an editor that closed over it would let the next editor
+     * restore the text the person threw away.
+     */
+    private fun startDiscard() {
+        if (discardStateFlow.value is TaskCreateDiscardState.Discarding) return
+        // The draft is closed from here: an edit that arrives after the discard
+        // is a delivery that was already on its way — the field's push of the
+        // text the person threw away — and accepting it would write that text
+        // back into the store, so the next editor would open it.
+        isDiscarded = true
+        // Captured before the launch: the value the pending autosave carries is the
+        // one the person threw away, not whatever the editor holds by the time the
+        // coroutine runs.
+        val discarded = draft
+        val key = storageKey
+        discardStateFlow.value = TaskCreateDiscardState.Discarding
+        val cleanup =
+            deps.writer.async(key) {
+                var failures = emptyList<Throwable>()
+                // Under the same lock as the autosave: the write the debounce still
+                // holds for this draft would otherwise land after the clear and bring
+                // the thrown-away task back (#3256).
+                forgetPendingAutosave(discarded) {
+                    failures = clearDrafts()
+                }
+                failures
+            }
+        vmScope.launch {
+            val failures =
+                try {
+                    cleanup.await()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") failure: Exception,
+                ) {
+                    // The cleanup reports its own failures; this arm is the
+                    // unexpected one — the writer's own machinery gave up. It is
+                    // still a failed discard: the editor stays open and the
+                    // person is told.
+                    listOf(failure)
+                }
+            if (failures.isEmpty()) {
+                discardStateFlow.value = TaskCreateDiscardState.Idle
+                emit(TaskCreateUiEvent.DiscardCompleted)
+            } else {
+                deps.logger.e(failures.first(), tag = "TaskCreate") { "discard cleanup failed" }
+                discardStateFlow.value = TaskCreateDiscardState.Failed(DISCARD_FAILED_MESSAGE)
+            }
+        }
+    }
+
+    /**
+     * Clears every key the discarded draft could be stored under.
+     *
+     * All of them are tried, even when one of them fails: the keys are the scoped
+     * one, the explicit draft key and the generic one, and a failure of one of
+     * them says nothing about the others. The failures are returned, not
+     * swallowed: the caller has to know that the discard did not happen, because
+     * a swallowed failure is a discarded draft that comes back (#3380).
+     */
+    private suspend fun clearDrafts(): List<Throwable> {
+        val failures = mutableListOf<Throwable>()
         listOfNotNull(storageKey, draftKey, TaskCreateDeps.DRAFT_KEY).distinct().forEach { key ->
             runCatchingCancellable { deps.draftStore.clear(key) }
-                .onFailure { deps.logger.e(it, tag = "TaskCreate") { "draft clear failed for $key" } }
+                .onFailure { failure ->
+                    failures += failure
+                    deps.logger.e(failure, tag = "TaskCreate") { "draft clear failed for $key" }
+                }
         }
+        return failures
     }
 
     private fun setDueDates(dates: Set<LocalDate>) {
@@ -303,6 +387,7 @@ class TaskCreateViewModel(
 
     private companion object {
         const val RECURRENCE_DROPPED_MESSAGE = "Повтор отменён: выбрано несколько дат"
+        const val DISCARD_FAILED_MESSAGE = "Could not delete the draft"
     }
 }
 

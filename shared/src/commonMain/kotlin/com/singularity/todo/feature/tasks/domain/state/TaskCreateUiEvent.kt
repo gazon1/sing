@@ -13,4 +13,13 @@ import com.singularity.todo.core.ui.MviEvent
 sealed interface TaskCreateUiEvent : MviEvent {
     /** Save succeeded — navigate back. */
     data object Saved : TaskCreateUiEvent
+
+    /**
+     * The discard cleanup finished and every key was cleared — navigate back.
+     *
+     * The screen leaves on this event and not on the discard request: a request
+     * that fails leaves the discarded draft in the store, and the next editor
+     * would restore it (#3380).
+     */
+    data object DiscardCompleted : TaskCreateUiEvent
 }

@@ -2,6 +2,7 @@ package com.singularity.todo.feature.tasks.presentation.screen
 
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,8 +19,10 @@ import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tags.TagId
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateDiscardState
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateSeed
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskCreateEditorContent
@@ -72,6 +75,7 @@ fun TaskCreateScreen(
     val navigator = LocalTasksNavigator.current
 
     val state by vm.stateFlow.collectAsStateWithLifecycle()
+    val discardState by vm.discardState.collectAsStateWithLifecycle()
     val projectsRepo: ProjectsRepository = koinInject()
     val internalLinkRepo: InternalLinkRepository = koinInject()
     val projects by projectsRepo.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -90,9 +94,29 @@ fun TaskCreateScreen(
     val sheets = rememberOverlayState<TaskEditorSheet>()
 
     CollectEvents(vm.events) { event ->
-        if (event is com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent.Saved) {
-            isNavigatingBack = true
-            navigator.back()
+        when (event) {
+            TaskCreateUiEvent.Saved,
+            TaskCreateUiEvent.DiscardCompleted,
+            -> {
+                isNavigatingBack = true
+                navigator.back()
+            }
+        }
+    }
+
+    // A failed discard keeps the editor open: the discarded draft is still in the
+    // store, and an editor that closed over it would let the next editor restore
+    // the text the person threw away (#3380). The snackbar offers the retry that
+    // clears the keys once more — the clears are idempotent.
+    LaunchedEffect(discardState) {
+        val failed = discardState as? TaskCreateDiscardState.Failed ?: return@LaunchedEffect
+        val result =
+            snackbarHostState.showSnackbar(
+                message = failed.message,
+                actionLabel = DISCARD_RETRY_LABEL,
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            vm.onIntent(TaskCreateIntent.RetryDiscard)
         }
     }
 
@@ -115,11 +139,17 @@ fun TaskCreateScreen(
     }
 
     val guardedBack: () -> Unit = {
-        when {
-            isNavigatingBack -> Unit
-            state.isSaving -> Unit
-            state.isDirty -> showDiscard = true
-            else -> navigator.back()
+        when (
+            taskCreateBackAction(
+                isNavigatingBack = isNavigatingBack,
+                isSaving = state.isSaving,
+                isDiscarding = discardState is TaskCreateDiscardState.Discarding,
+                isDirty = state.isDirty,
+            )
+        ) {
+            TaskCreateBackAction.Ignore -> Unit
+            TaskCreateBackAction.ConfirmDiscard -> showDiscard = true
+            TaskCreateBackAction.NavigateBack -> navigator.back()
         }
     }
 
@@ -139,7 +169,6 @@ fun TaskCreateScreen(
         onDiscard = {
             showDiscard = false
             vm.onIntent(TaskCreateIntent.Discard)
-            navigator.back()
         },
         onKeepEditing = { showDiscard = false },
     )
@@ -207,3 +236,50 @@ private fun DiscardChangesDialogHost(
         )
     }
 }
+
+/**
+ * The label of the snackbar action that runs the discard cleanup again.
+ *
+ * The cleanup can fail — the store was down, the write was refused — and the
+ * discarded draft is still in the store while it did. The editor stays open and
+ * offers the retry, because the alternative is a discarded draft that the next
+ * editor restores (#3380).
+ */
+private const val DISCARD_RETRY_LABEL = "Retry"
+
+/**
+ * What a Back press does on the create editor.
+ */
+internal enum class TaskCreateBackAction {
+    /** The editor stays: the press asks for nothing and does nothing. */
+    Ignore,
+
+    /** The press asks whether the changes are thrown away. */
+    ConfirmDiscard,
+
+    /** The press leaves the editor. */
+    NavigateBack,
+}
+
+/**
+ * What a Back press does, given what the editor is doing.
+ *
+ * A Back press is ignored while the editor is on its way out ([isNavigatingBack]),
+ * while a save is in flight ([isSaving]) and while the discard cleanup runs
+ * ([isDiscarding]).
+ *
+ * The cleanup is the case that matters: the discarded draft is still in the
+ * store while the clear runs, and an editor that closed over it would let the
+ * next editor restore the text the person threw away (#3380).
+ */
+internal fun taskCreateBackAction(
+    isNavigatingBack: Boolean,
+    isSaving: Boolean,
+    isDiscarding: Boolean,
+    isDirty: Boolean,
+): TaskCreateBackAction =
+    when {
+        isNavigatingBack || isSaving || isDiscarding -> TaskCreateBackAction.Ignore
+        isDirty -> TaskCreateBackAction.ConfirmDiscard
+        else -> TaskCreateBackAction.NavigateBack
+    }
