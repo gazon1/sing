@@ -31,7 +31,7 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeDateGroupingSettingsRepository
 import com.singularity.todo.test.fakes.FakeSettingsRepository
@@ -566,7 +566,7 @@ private class JourneyScreens(private val scope: TestScope) {
                         deps = fakes.deps(),
                         taskId = TaskId(taskId),
                         scope = vmScope,
-                        writer = TaskDetailDraftWriter(vmScope),
+                        writer = TaskDraftWriter(vmScope),
                     )
                 }.vm
         return TaskDetailScreenIntrospection(vm)
@@ -578,7 +578,7 @@ private class JourneyScreens(private val scope: TestScope) {
                 stateAccessor = { vm: TaskCreateViewModel -> vm.state },
                 vmScope = VmScope.Background,
             ) { vmScope ->
-                val writer = TaskDetailDraftWriter(vmScope)
+                val writer = TaskDraftWriter(vmScope)
                 TaskCreateViewModel(
                     deps =
                         TaskCreateDeps(

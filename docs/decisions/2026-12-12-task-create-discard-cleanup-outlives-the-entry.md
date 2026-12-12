@@ -27,7 +27,7 @@ the marker. A second, independent writer would break that ordering.
 
 ## Decision
 
-Run the discard cleanup through the tasks feature's `TaskDetailDraftWriter`.
+Run the discard cleanup through the tasks feature's `TaskDraftWriter`.
 The writer owns the coroutine; the ViewModel still owns the ordering through
 `forgetPendingAutosave` and `writeLock`. The clear still removes the scoped key,
 the explicit `draftKey`, and `TaskCreateDeps.DRAFT_KEY`.
@@ -56,7 +56,7 @@ resurrection.
 ## Links
 
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/TaskCreateViewModel.kt`
-- `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/slot/TaskDetailDraftWriter.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/slot/TaskDraftWriter.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/DraftMviViewModel.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/TaskCreateDraftBehaviorTest.kt`
 - gazon1/sing#3380

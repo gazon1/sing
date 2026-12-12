@@ -12,7 +12,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskUseCase
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.VmScope
@@ -537,7 +537,7 @@ class TaskDetailScreenIntrospectionTest {
                     deps = deps,
                     taskId = TaskId("t1"),
                     scope = scope,
-                    writer = TaskDetailDraftWriter(scope),
+                    writer = TaskDraftWriter(scope),
                 )
             }
         return TaskDetailScreenIntrospection(ctx.vm)

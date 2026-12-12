@@ -21,7 +21,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseC
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.taskDraftStorageKey
 import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
@@ -108,7 +108,7 @@ class TaskCreateDraftBehaviorTest {
             vmScope = VmScope.Background,
         ) { scope ->
             val effectiveVmScope = vmScope ?: scope
-            val writer = TaskDetailDraftWriter(writerScope ?: scope)
+            val writer = TaskDraftWriter(writerScope ?: scope)
             TaskCreateViewModel(
                 deps =
                     TaskCreateDeps(

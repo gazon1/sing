@@ -22,14 +22,14 @@ import com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraft
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import kotlinx.datetime.LocalDate
 
 data class TaskCreateDeps(
     val createFromDraft: CreateTaskFromDraft,
     val logger: Logger,
     val draftStore: DraftStore,
-    val writer: TaskDetailDraftWriter,
+    val writer: TaskDraftWriter,
 ) {
     companion object {
         const val DRAFT_KEY = TaskDraftKeys.TASK_CREATE

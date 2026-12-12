@@ -13,7 +13,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseC
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeChecklistRepository
 import com.singularity.todo.test.fakes.FakeClock
@@ -67,7 +67,7 @@ class TaskCreateDebounceTest {
     private val fakeAttachmentRepository = FakeAttachmentRepository()
 
     private fun createVm(scope: CoroutineScope): TaskCreateViewModel {
-        val writer = TaskDetailDraftWriter(scope)
+        val writer = TaskDraftWriter(scope)
         val deps =
             TaskCreateDeps(
                 createFromDraft =

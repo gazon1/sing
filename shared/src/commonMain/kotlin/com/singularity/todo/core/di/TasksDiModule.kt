@@ -61,7 +61,7 @@ import com.singularity.todo.feature.tasks.presentation.nav.TaskDeepLink
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
@@ -188,12 +188,14 @@ fun tasksModule(): org.koin.core.module.Module =
         // The writer that owns task draft writes that may outlive an entry.
         //
         // A single, and narrowly scoped: it is the only long-lived thing the task
-        // detail's draft knows about. Its scope owns the write that an entry's
-        // disposal asks for — that write outlives the entry, so it cannot ride on
-        // the entry's ViewModel scope (#3292) — and its queues keep a delayed write
-        // from landing after the newer edit of a detail opened in the meantime.
+        // drafts know about. Its scope owns the write that an entry's disposal asks
+        // for — that write outlives the entry, so it cannot ride on the entry's
+        // ViewModel scope (#3292) — and its queues keep a delayed write from landing
+        // after the newer edit of a detail opened in the meantime. Task Create uses
+        // the same writer for the discard clear, which has to survive the navigation
+        // the discard asks for (#3380).
         single {
-            TaskDetailDraftWriter(
+            TaskDraftWriter(
                 createBackgroundScope(crashReportingFailureHandler(get())),
             )
         }

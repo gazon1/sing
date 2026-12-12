@@ -24,7 +24,7 @@ import kotlinx.coroutines.Deferred
  * write is not its owner, and a caller that is cancelled while it waits does not cancel
  * the write.
  */
-class TaskDetailDraftWriter(
+class TaskDraftWriter(
     /** The scope the writes run on. It belongs to the writer, and it is never cancelled. */
     private val scope: CoroutineScope,
 ) {
