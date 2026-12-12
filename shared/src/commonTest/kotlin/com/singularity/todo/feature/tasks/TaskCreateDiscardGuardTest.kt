@@ -9,6 +9,7 @@ import com.singularity.todo.core.draft.FakeDraftStore
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
+import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateDiscardState
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
@@ -36,7 +37,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationStrategy
 import org.junit.jupiter.api.Tag
@@ -109,8 +112,13 @@ class TaskCreateDiscardGuardTest {
      * No edit of any field reaches the draft after the discard.
      *
      * The rows a per-branch guard would have missed are the point: the priority,
-     * the date, the tags, the checklist and the attachment all write into the
-     * draft, and the draft is what the autosave stores.
+     * the dates, the project, the tags, the recurrence, the checklist, the
+     * attachment, the estimate and the pin all write into the draft, and the
+     * draft is what the autosave stores.
+     *
+     * The checklist item and the attachment exist before the discard, so the
+     * removal intents have something to remove: a guard that let the removal
+     * through would change the draft that the next editor reads.
      */
     @Test
     fun `no edit reaches the draft after the discard`() =
@@ -120,21 +128,53 @@ class TaskCreateDiscardGuardTest {
             runCurrent()
 
             vm.onIntent(TaskCreateIntent.TitleChanged("Thrown away"))
+            vm.onIntent(TaskCreateIntent.AddChecklistItem("a step"))
+            vm.onIntent(TaskCreateIntent.AddAttachmentUrl("https://example.com/file", null))
             advanceTimeBy(1_000)
             runCurrent()
             val discarded = vm.state.value.draft
+            assertTrue(
+                discarded.checklist.isNotEmpty() && discarded.attachments.isNotEmpty(),
+                "the draft really holds a checklist item and an attachment: the removal " +
+                    "intents below have something to remove",
+            )
 
             vm.onIntent(TaskCreateIntent.Discard)
             runCurrent()
 
+            // The text.
+            vm.onIntent(TaskCreateIntent.TitleChanged("Late"))
+            vm.onIntent(TaskCreateIntent.DescriptionChanged("Late description"))
+            // The priority.
             vm.onIntent(TaskCreateIntent.SetPriority(TaskPriority.High))
+            // The dates.
             vm.onIntent(TaskCreateIntent.SetDueDate(LocalDate(2026, 9, 20)))
-            vm.onIntent(TaskCreateIntent.SetTags(listOf(TagId.fromString("tag-1"))))
-            vm.onIntent(TaskCreateIntent.AddChecklistItem("a step"))
-            vm.onIntent(TaskCreateIntent.AddAttachmentUrl("https://example.com/file", null))
-            vm.onIntent(TaskCreateIntent.PinToggled)
-            vm.onIntent(TaskCreateIntent.SetEstimate(30))
+            vm.onIntent(TaskCreateIntent.SetDueDates(setOf(LocalDate(2026, 9, 20))))
+            vm.onIntent(TaskCreateIntent.SetDueTime(LocalTime(9, 30)))
+            vm.onIntent(TaskCreateIntent.DueDateCleared)
+            vm.onIntent(TaskCreateIntent.SetStartDate(LocalDate(2026, 9, 19)))
+            vm.onIntent(TaskCreateIntent.SetStartTime(LocalTime(8, 0)))
+            vm.onIntent(TaskCreateIntent.SetEndDate(LocalDate(2026, 9, 21)))
+            vm.onIntent(TaskCreateIntent.SetEndTime(LocalTime(18, 0)))
+            // The project and the tags.
             vm.onIntent(TaskCreateIntent.SetProject(ProjectId("project-1")))
+            vm.onIntent(TaskCreateIntent.SetTags(listOf(TagId.fromString("tag-1"))))
+            // The recurrence.
+            vm.onIntent(
+                TaskCreateIntent.SetRecurrence(
+                    RecurrenceSpec.Interval(RecurrenceSpec.RecurrenceBase.FROM_DUE, 1, DateTimeUnit.WEEK),
+                ),
+            )
+            // The checklist: the item that was there before the discard.
+            vm.onIntent(TaskCreateIntent.AddChecklistItem("a step"))
+            vm.onIntent(TaskCreateIntent.ToggleChecklistItem("step-1"))
+            vm.onIntent(TaskCreateIntent.RemoveChecklistItem("step-1"))
+            // The attachment: the one that was there before the discard.
+            vm.onIntent(TaskCreateIntent.AddAttachmentUrl("https://example.com/file", null))
+            vm.onIntent(TaskCreateIntent.RemoveAttachmentUrl("https://example.com/file"))
+            // The estimate and the pin.
+            vm.onIntent(TaskCreateIntent.SetEstimate(30))
+            vm.onIntent(TaskCreateIntent.PinToggled)
             advanceTimeBy(1_000)
             runCurrent()
 
@@ -275,6 +315,83 @@ class TaskCreateDiscardGuardTest {
         }
 
     /**
+     * A retry while the cleanup is running starts nothing.
+     *
+     * The cleanup is in flight and the draft is still in the store. A second
+     * cleanup would clear the keys a second time — and the person has not
+     * been asked for it, because nothing failed yet.
+     */
+    @Test
+    fun `a retry while the cleanup is running starts no second cleanup`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val store = GuardGatedClearDraftStore(gate)
+            val vm = createVm(draftStore = store)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(TaskCreateIntent.TitleChanged("Thrown away"))
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(TaskCreateIntent.Discard)
+            runCurrent()
+            val clearsWhileRunning = store.clearCount
+
+            vm.onIntent(TaskCreateIntent.RetryDiscard)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(
+                TaskCreateDiscardState.Discarding,
+                vm.discardState.value,
+                "a retry while the cleanup runs changes nothing",
+            )
+            assertEquals(
+                clearsWhileRunning,
+                store.clearCount,
+                "a retry while the cleanup runs starts no second cleanup",
+            )
+
+            gate.complete(Unit)
+            advanceTimeBy(1_000)
+            runCurrent()
+        }
+
+    /**
+     * Before the discard, the editor is an editor.
+     *
+     * The guard closes the editor to every edit — and it must close it to
+     * nobody before the discard: the edits land, the save creates the task,
+     * and the task is in the repository afterwards.
+     */
+    @Test
+    fun `editing and saving still work before the discard`() =
+        runTest {
+            val vm = createVm()
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            vm.onIntent(TaskCreateIntent.TitleChanged("Kept"))
+            vm.onIntent(TaskCreateIntent.SetPriority(TaskPriority.High))
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals("Kept", vm.state.value.draft.title.text, "the title landed")
+            assertEquals(TaskPriority.High, vm.state.value.draft.priority, "the priority landed")
+
+            vm.onIntent(TaskCreateIntent.SaveClicked)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(
+                1,
+                fakeTaskRepo.tasks.value.size,
+                "the save before the discard created the task",
+            )
+        }
+
+    /**
      * The late edit of another field, while the cleanup is blocked.
      *
      * This is the whole defect in one row: the edit lands while the clear waits,
@@ -305,6 +422,9 @@ class TaskCreateDiscardGuardTest {
                 vm.discardState.value,
                 "the cleanup waits for the store",
             )
+            // What the store was written to from here on: the late edit must add
+            // nothing to it.
+            val savesAtDiscard = store.saveCount
 
             // The late edit of another field, while the clear is blocked.
             vm.onIntent(TaskCreateIntent.SetTags(listOf(TagId.fromString("tag-1"))))
@@ -325,14 +445,30 @@ class TaskCreateDiscardGuardTest {
                 store.load(scopedKey, TaskDraft.serializer()),
                 "no autosave brought the discarded draft back after the cleanup",
             )
+            assertEquals(
+                savesAtDiscard,
+                store.saveCount,
+                "the store was written to after the discard: the autosave of the late edit went through",
+            )
         }
 }
 
 /**
  * A draft store whose clear waits for a gate.
+ *
+ * The writes are counted: the point of the guard is not only that the draft in
+ * the ViewModel does not change, but that nothing reaches the store either.
  */
 private class GuardGatedClearDraftStore(private val gate: CompletableDeferred<Unit>) : DraftStore {
     private val delegate = FakeDraftStore()
+
+    /** How many times something was written to the store. */
+    var saveCount = 0
+        private set
+
+    /** How many times a key was cleared. */
+    var clearCount = 0
+        private set
 
     override suspend fun <T> load(
         key: String,
@@ -343,9 +479,13 @@ private class GuardGatedClearDraftStore(private val gate: CompletableDeferred<Un
         key: String,
         value: T,
         serializer: SerializationStrategy<T>,
-    ) = delegate.save(key, value, serializer)
+    ) {
+        saveCount++
+        delegate.save(key, value, serializer)
+    }
 
     override suspend fun clear(key: String) {
+        clearCount++
         gate.await()
         delegate.clear(key)
     }
