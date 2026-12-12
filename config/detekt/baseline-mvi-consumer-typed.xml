@@ -1,0 +1,9 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>UseOrEmpty:ApiSurfaceScan.kt:ApiSurfaceScan$lines.firstNotNullOfOrNull { line -&gt; PACKAGE.find(line)?.groupValues?.get(1) } ?: ""</ID>
+    <ID>UseOrEmpty:ConsumerApiVisibilityTest.kt:ConsumerApiVisibilityTest$sourceRoot .listFiles() ?.filter { it.isDirectory &amp;&amp; it.name.endsWith("Main") } ?.sortedBy { it.name } ?: emptyList()</ID>
+    <ID>UseOrEmpty:CounterViewModelTest.kt:CounterViewModelTest$thrown.message ?: ""</ID>
+  </CurrentIssues>
+</SmellBaseline>

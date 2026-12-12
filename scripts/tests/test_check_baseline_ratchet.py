@@ -26,6 +26,8 @@ import pathlib
 import tempfile
 import unittest
 
+from click.testing import CliRunner
+
 SCRIPT = (
     pathlib.Path(__file__).resolve().parent.parent / 'check-baseline-ratchet.py'
 )
@@ -294,6 +296,78 @@ class MergeBaseComparisonTest(unittest.TestCase):
         comparison_ref, label = ratchet.resolve_comparison_ref(None)
         self.assertEqual('HEAD', comparison_ref)
         self.assertIn('no base branch found', label)
+
+
+class TypedBaselineTest(unittest.TestCase):
+    """The typed baselines are baselines, and the ratchet watches them.
+
+    The type-resolution run writes its findings into a baseline of its own
+    (`config/detekt/baseline-<module>-typed.xml`). A file nobody names in the
+    ratchet is a file nobody ratchets, and a baseline that can grow without
+    being seen is a dumping ground with a different name.
+
+    The second test is about the CONFIG, not the file list: `:mvi-consumer`
+    and `:detekt-rules` are held to their own detekt config, so a baseline of
+    theirs must be read against THAT config. Read against `detekt.yml`, a rule
+    that is off in the default config and on in the minimal one is called a
+    phantom — and the phantom invariant then fails on a real finding.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = pathlib.Path(self._tmp.name) / 'repo'
+        (self.repo / 'config' / 'detekt').mkdir(parents=True)
+        self.env = sandbox_env(self.repo)
+        _git('init', '-b', 'main', cwd=self.repo, env=self.env)
+        (self.repo / 'config' / 'detekt' / 'detekt.yml').write_text(
+            'style:\n  MagicNumber:\n    active: false\n', encoding='utf-8'
+        )
+        self.typed = self.repo / 'config' / 'detekt' / 'baseline-shared-typed.xml'
+        self.typed.write_text(self._baseline(1), encoding='utf-8')
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the base', cwd=self.repo, env=self.env)
+
+    @staticmethod
+    def _baseline(entries: int) -> str:
+        body = '\n'.join(
+            f'    <ID>Rule{i}:File.kt:Fqcn$member{i}</ID>' for i in range(entries)
+        )
+        return (
+            '<?xml version="1.0" ?>\n'
+            '<SmellBaseline>\n'
+            '  <ManuallySuppressedIssues/>\n'
+            '  <CurrentIssues>\n'
+            f'{body}\n'
+            '  </CurrentIssues>\n'
+            '</SmellBaseline>\n'
+        )
+
+    def test_a_branch_that_grows_the_typed_baseline_is_caught(self):
+        _git('checkout', '-b', 'feature', cwd=self.repo, env=self.env)
+        self.typed.write_text(self._baseline(2), encoding='utf-8')
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the branch grows the typed baseline', cwd=self.repo, env=self.env)
+
+        result = CliRunner().invoke(ratchet.cli, ['--root', str(self.repo)])
+        self.assertNotEqual(0, result.exit_code, result.output)
+        self.assertIn('baseline-shared-typed.xml grew by 1', result.output)
+
+    def test_a_module_on_another_config_is_read_against_that_config(self):
+        original_root = ratchet.ROOT
+        ratchet.ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+        self.addCleanup(lambda: setattr(ratchet, 'ROOT', original_root))
+
+        typed = ratchet.config_for_baseline(
+            pathlib.Path('config/detekt/baseline-mvi-consumer-typed.xml')
+        )
+        self.assertIsNotNone(typed, 'the typed baseline of a module on its own config must say so')
+        self.assertTrue(str(typed).endswith('detekt-minimal.yml'), str(typed))
+
+        default = ratchet.config_for_baseline(
+            pathlib.Path('config/detekt/baseline-shared-typed.xml')
+        )
+        self.assertIsNone(default, 'a module on the default config keeps the default set')
 
 
 if __name__ == '__main__':

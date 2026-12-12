@@ -1,0 +1,19 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CastNullableToNonNullableType:DesktopFrameTimeBaselineTest.kt:DesktopFrameTimeBaselineTest$as</ID>
+    <ID>CastNullableToNonNullableType:NoteEditorPickerRestorationUiTest.kt:NoteEditorPickerRestorationUiTest$as</ID>
+    <ID>Deprecation:AgendaFabClearanceTest.kt:Instant</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ProjectHeroFlushTest.kt:ProjectHeroFlushTest.RecordingUpstream$when (intent) { is ProjectDetailIntent.Domain.UpdateName -&gt; { names += intent.name } is ProjectDetailIntent.Domain.UpdateDescription -&gt; { descriptions += intent.description.orEmpty() } else -&gt; { Unit } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ToolSurfaceWiringTest.kt:ToolSurfaceWiringTest$when (entry.writeBehavior) { WriteBehavior.DIRECT_WRITE_EXCEPTION -&gt; { assertTrue( !entry.exceptionReason.isNullOrBlank(), "${entry.name} writes directly and says nothing about why it sits " + "outside the proposal pipeline; an exception without a reason is " + "not an exception, it is a hole", ) } else -&gt; { assertTrue( entry.exceptionReason == null, "${entry.name} is ${entry.writeBehavior} and still carries an " + "exception reason; a reason that does not apply is a reason " + "nobody will read", ) } }</ID>
+    <ID>LongParameterList:DesktopFrameTimeBaselineTest.kt:DesktopFrameTimeBaselineTest.Scenario</ID>
+    <ID>LongParameterList:DesktopFrameTimeDataset.kt:FrameTimeDataset</ID>
+    <ID>LongParameterList:TasksRobot.kt:TasksRobot$private suspend fun seed</ID>
+    <ID>LongParameterList:TasksRobot.kt:TasksRobot$suspend fun given: TasksRobot</ID>
+    <ID>SpreadOperator:DomainGraphResolutionTest.kt:DomainGraphResolutionTest$(*parameters.toTypedArray())</ID>
+    <ID>SpreadOperator:ProjectPickerSemanticsTest.kt:ProjectPickerSemanticsTest$(*projects.toTypedArray())</ID>
+    <ID>SpreadOperator:TagsUndoFabClearanceTest.kt:TagsUndoFabClearanceTest$(*manyTags())</ID>
+    <ID>SpreadOperator:TestLogging.kt:(*kermitWriters.toTypedArray())</ID>
+  </CurrentIssues>
+</SmellBaseline>

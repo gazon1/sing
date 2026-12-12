@@ -305,6 +305,38 @@ def rule_of_entry(entry: str) -> str:
     return body.split(":", 1)[0]
 
 
+#: The config of the modules that do NOT use `config/detekt/detekt.yml`.
+#:
+#: `:mvi-consumer` is held to the minimal configuration — the custom rule sets
+#: are application policies, and a consumer outside the application has no
+#: crash reporter to report to — and `:detekt-rules` cannot apply the rules it
+#: defines to itself. A baseline of either module is read against ITS config,
+#: or the phantom invariant calls its real findings phantoms.
+MODULE_CONFIGS = {
+    "mvi-consumer": "config/detekt/detekt-minimal.yml",
+    "detekt-rules": "config/detekt/detekt-rules-module.yml",
+}
+
+
+def config_for_baseline(baseline: Path) -> Path | None:
+    """The config file the module of [baseline] is analysed with.
+
+    `None` when the module uses the default config — the caller keeps the
+    default set then.
+    """
+    name = baseline.name
+    if not name.startswith("baseline-") or not name.endswith(".xml"):
+        return None
+    module = name[len("baseline-") : -len(".xml")]
+    if module.endswith("-typed"):
+        module = module[: -len("-typed")]
+    relative = MODULE_CONFIGS.get(module)
+    if relative is None:
+        return None
+    path = ROOT / relative
+    return path if path.is_file() else None
+
+
 def suppressed_for_disabled(text: str, disabled: dict[str, int]) -> list[str]:
     """Entries in `text` whose rule is declared `active: false`."""
     return sorted(
@@ -376,24 +408,38 @@ def cli(
     global ROOT  # noqa: PLW0603 — the root is the gate's subject, set once here
     if root is not None:
         ROOT = Path(root).resolve()
-    # Both module baselines are ratcheted. This originally watched only
+    # Every baseline of the repository is ratcheted. This originally watched only
     # `baseline-shared.xml`, which left `baseline-desktopApp.xml` free to grow
     # unchecked — and it had already drifted from 3 entries to 32 before anyone
     # noticed. A ratchet that watches one of the two files is a half-ratchet.
+    #
+    # The list is a GLOB, not a hand-written one: a baseline nobody named is a
+    # baseline nobody ratchets, and a new module's baseline would start out
+    # unwatched. The typed baselines (`baseline-<module>-typed.xml`) are watched
+    # by the same glob — they are baselines, and they carry the same debt.
     baselines = (
         [Path(p) for p in baseline]
         if baseline
-        else [
-            ROOT / "config" / "detekt" / "baseline-shared.xml",
-            ROOT / "config" / "detekt" / "baseline-desktopApp.xml",
-            ROOT / "mcp-server" / "detekt-baseline.xml",
-        ]
+        else sorted(
+            list((ROOT / "config" / "detekt").glob("baseline-*.xml"))
+            + list((ROOT / "mcp-server").glob("detekt-baseline*.xml")),
+        )
     )
-    config_path = ROOT / config
-    if not config_path.is_file():
-        click.echo(f"ERROR: detekt config not found: {config_path}", err=True)
+    if not baselines:
+        click.echo("ERROR: no detekt baseline found to ratchet", err=True)
         raise ctx.exit(VALIDATION_FAILURE)
-    disabled = disabled_rules(config_path.read_text(encoding="utf-8"))
+
+    # The disabled-rule set is read from the config of the MODULE the baseline
+    # belongs to, not from one config for the whole repository. A rule that is
+    # off in `detekt.yml` can be on in `detekt-minimal.yml`, and the phantom
+    # invariant below would then call a real finding a phantom — the rule is
+    # active in the module the finding is in, and the check reads a config the
+    # module does not use.
+    default_config = ROOT / config
+    if not default_config.is_file():
+        click.echo(f"ERROR: detekt config not found: {default_config}", err=True)
+        raise ctx.exit(VALIDATION_FAILURE)
+    default_disabled = disabled_rules(default_config.read_text(encoding="utf-8"))
 
     try:
         comparison_ref, comparison_label = resolve_comparison_ref(base)
@@ -413,6 +459,11 @@ def cli(
     failed = False
     try:
         for bp in baselines:
+            disabled = default_disabled
+            if not baseline:
+                module_config = config_for_baseline(bp)
+                if module_config is not None:
+                    disabled = disabled_rules(module_config.read_text(encoding="utf-8"))
             if not _check_one(bp, max_growth, disabled, comparison_ref, comparison_label):
                 failed = True
     except GitUnavailable as exc:

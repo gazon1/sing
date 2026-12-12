@@ -1,0 +1,10 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>AbstractClassCanBeInterface:MviViewModelTest.kt:TestState$TestState</ID>
+    <ID>InjectDispatcher:MviViewModelTest.kt:MviViewModelTest.&lt;no name provided&gt;$Default</ID>
+    <ID>UseOrEmpty:MviViewModelTest.kt:MviViewModelTest$thrown.message ?: ""</ID>
+    <ID>VarCouldBeVal:EventBusTest.kt:EventBusAfterCloseTest$var propagated: CancellationException? = null</ID>
+  </CurrentIssues>
+</SmellBaseline>
