@@ -246,6 +246,20 @@ def correct_module(module: str, root: pathlib.Path, runner: Runner) -> bool:
     nothing" unless the files are read afterwards. See
     docs/decisions/2026-10-17-detekt-auto-correct-works-use-it.md.
 
+    `--continue` is there for the same reason the invocation is per module:
+    the module's `detekt` task now runs the per-compilation tasks that
+    analyse with a classpath (ADR
+    docs/decisions/2026-12-12-detekt-runs-with-type-resolution.md), and a
+    task that reports a finding would otherwise abort the invocation BEFORE
+    the correcting task ran. The correction is what this step is for; a
+    finding nobody could correct anyway must not cost the correction of the
+    finding that could be corrected.
+
+    `-Pdetekt.autoCorrect=true`, not `--auto-correct`: the command-line
+    option is a TASK option, so it reaches the task it is written next to and
+    no other task — the typed tasks are other tasks. The property reaches
+    EVERY detekt task of the module, the aggregate and the typed ones alike.
+
     @param module the module to correct.
     @param root the checkout to correct it in.
     @param runner the command runner.
@@ -253,7 +267,7 @@ def correct_module(module: str, root: pathlib.Path, runner: Runner) -> bool:
     """
     task = f':{module}:detekt'
     result = runner(
-        ['./gw', *GRADLE_ARGS, task, '--auto-correct'],
+        ['./gw', *GRADLE_ARGS, task, '-Pdetekt.autoCorrect=true', '--continue'],
         cwd=root,
     )
     log = (result.stdout or '') + (result.stderr or '')

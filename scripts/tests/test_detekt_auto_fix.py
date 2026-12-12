@@ -106,14 +106,22 @@ class MainTest(unittest.TestCase):
         runner = FakeRunner({'python3': (0, ':shared:detekt\n'), 'git diff': 1, 'git push': 1})
         self.assertEqual(1, detekt_auto_fix.main(['detekt', '42'], runner))
 
-    def test_the_correction_runs_every_module_in_one_invocation(self):
+    def test_the_correction_runs_one_invocation_per_module(self):
+        # A command-line option reaches only the LAST matching task, so one
+        # invocation over many modules silently skips every module but the
+        # last (ADR 2026-10-17-detekt-auto-correct-works-use-it.md). One
+        # invocation per module is the shape that corrects them all.
         runner = FakeRunner({'python3': (0, ':shared:detekt\n:desktopApp:detekt\n'), 'git diff': 0})
         detekt_auto_fix.main(['detekt', '42'], runner)
         gradle = [call for call in runner.calls if call[:1] == ['./gradlew']]
-        self.assertEqual(1, len(gradle))
+        self.assertEqual(2, len(gradle))
         self.assertIn(':shared:detekt', gradle[0])
-        self.assertIn(':desktopApp:detekt', gradle[0])
-        self.assertIn('--auto-correct', gradle[0])
+        self.assertIn(':desktopApp:detekt', gradle[1])
+        for call in gradle:
+            # The PROPERTY, not `--auto-correct`: the command-line option is a
+            # task option, so it reaches the task it is written next to and no
+            # other task - the per-compilation ones are other tasks.
+            self.assertIn('-Pdetekt.autoCorrect=true', call)
 
 
 if __name__ == '__main__':

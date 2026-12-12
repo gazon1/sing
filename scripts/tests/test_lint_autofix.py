@@ -121,7 +121,10 @@ class ModuleListTest(unittest.TestCase):
         tasks = [call[3] for call in runner.gradle_calls()]
         self.assertEqual([':shared:detekt', ':desktopApp:detekt'], tasks)
         for call in runner.gradle_calls():
-            self.assertIn('--auto-correct', call)
+            # The PROPERTY, not `--auto-correct`: the command-line option is a
+            # task option, so it reaches the task it is written next to and no
+            # other task -- the typed tasks are other tasks.
+            self.assertIn('-Pdetekt.autoCorrect=true', call)
 
     def test_an_empty_module_list_is_a_refusal(self):
         runner = build_runner(python3=(0, ''))

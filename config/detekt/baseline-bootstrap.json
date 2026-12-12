@@ -1,0 +1,90 @@
+{
+  "comment": [
+    "The baselines that are NEW in a branch, and the debt they bring with them.",
+    "",
+    "A baseline that did not exist at the merge-base was accepted by the ratchet",
+    "without a word: the ratchet only ever fails on GROWTH, and a file that is",
+    "not there yet cannot have grown. That is right for a file that has been in the",
+    "repository for years, and it is a hole for a file that arrives with a branch:",
+    "the next module could add a baseline of hundreds of findings and the gate",
+    "would call it a fresh start.",
+    "",
+    "So a new baseline has to be REGISTERED here, with the size of the debt it",
+    "starts with and the reason it starts at all. `entries` is a CEILING: the file",
+    "may shrink from it, and it may never grow past it. Once the baseline is in the",
+    "base branch, the ordinary shrink-only ratchet applies to it and this file",
+    "says nothing about it any more.",
+    "",
+    "The typed baselines are here because the type-resolution analysis of a module",
+    "reports findings the light analysis never reported - the rules that need a",
+    "resolved symbol. The debt is MEASURED, not paid: this change wires the",
+    "analysis, and paying 1144 findings is a change of its own."
+  ],
+  "baselines": [
+    {
+      "path": "config/detekt/baseline-shared-typed.xml",
+      "entries": 1050,
+      "reason": "The typed analysis of :shared. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-androidApp-typed.xml",
+      "entries": 31,
+      "reason": "The typed analysis of :androidApp. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-detekt-rules-typed.xml",
+      "entries": 19,
+      "reason": "The typed analysis of :detekt-rules. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-core-database-typed.xml",
+      "entries": 16,
+      "reason": "The typed analysis of :core-database. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-desktopApp-typed.xml",
+      "entries": 13,
+      "reason": "The typed analysis of :desktopApp. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-core-domain-typed.xml",
+      "entries": 4,
+      "reason": "The typed analysis of :core-domain. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-mvi-typed.xml",
+      "entries": 4,
+      "reason": "The typed analysis of :mvi. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-import-cli-typed.xml",
+      "entries": 3,
+      "reason": "The typed analysis of :import-cli. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-mvi-consumer-typed.xml",
+      "entries": 3,
+      "reason": "The typed analysis of :mvi-consumer. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-mcp-server-typed.xml",
+      "entries": 1,
+      "reason": "The typed analysis of :mcp-server. Measured, not paid: see the ADR."
+    },
+    {
+      "path": "config/detekt/baseline-adr-cli-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :adr-cli. No findings, and the file says so."
+    },
+    {
+      "path": "config/detekt/baseline-adr-core-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :adr-core. No findings, and the file says so."
+    },
+    {
+      "path": "config/detekt/baseline-core-base-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :core-base. No findings, and the file says so."
+    }
+  ]
+}
