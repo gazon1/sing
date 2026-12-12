@@ -108,7 +108,7 @@ if str(_SRC) not in sys.path:
 
 from emulator.maestro._flow import select_suite_flows  # noqa: E402
 from sgate.commands.base import run  # noqa: E402
-from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file  # noqa: E402
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_strict  # noqa: E402
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -514,7 +514,7 @@ def read_reports(results_dir: pathlib.Path) -> tuple[list[Report], list[Finding]
     findings: list[Finding] = []
     for xml in sorted(results_dir.glob("*.xml")):
         try:
-            results = parse_junit_file(xml)
+            results = parse_junit_file_strict(xml)
         except JUNIT_READ_ERRORS as exc:
             why = (
                 f"the report could not be read ({exc})"

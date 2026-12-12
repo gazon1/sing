@@ -310,6 +310,26 @@ class SuiteAndRawStatusTest(unittest.TestCase):
         with self.assertRaises(ET.ParseError):
             parse_junit_file_raw(path)
 
+    def test_raw_reader_raises_on_a_missing_file(self):
+        from traceability.junit_xml import parse_junit_file_raw
+        with self.assertRaises(FileNotFoundError):
+            parse_junit_file_raw(self.dir / "absent.xml")
+
+    def test_the_three_readers_differ_only_in_their_failure_contract(self):
+        """Tolerant skips, strict and raw raise, raw keeps the document."""
+        from traceability.junit_xml import parse_junit_file_raw
+        good = _write(self.dir, '<testsuite name="S"><testcase classname="C" name="a()"/></testsuite>',
+                      name="TEST-good.xml")
+        bad = _write(self.dir, "<testsuite><testcase></testsuite>", name="TEST-bad.xml")
+        self.assertEqual([r.name for r in parse_junit_file(good)], ["a()"])
+        self.assertEqual([r.name for r in parse_junit_file_strict(good)], ["a()"])
+        self.assertEqual(parse_junit_file_raw(good).get("name"), "S")
+        self.assertEqual(parse_junit_file(bad), [])
+        with self.assertRaises(ET.ParseError):
+            parse_junit_file_strict(bad)
+        with self.assertRaises(ET.ParseError):
+            parse_junit_file_raw(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

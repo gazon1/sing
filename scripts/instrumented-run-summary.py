@@ -56,7 +56,7 @@ _SRC = ROOT / "scripts" / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file  # noqa: E402
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_strict  # noqa: E402
 
 #: The instrumented runner names its classes `com.singularity.todo.…`; the
 #: summary prints the simple name, because the package is the same for every
@@ -86,7 +86,7 @@ def measure(report_dir: pathlib.Path) -> dict:
 
     for path in report_files(report_dir):
         try:
-            results = parse_junit_file(path)
+            results = parse_junit_file_strict(path)
         except JUNIT_READ_ERRORS:
             unreadable += 1
             continue

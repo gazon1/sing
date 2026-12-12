@@ -465,15 +465,21 @@ it are `parse_junit_file_raw` (the document, for callers that judge suite
 attributes) and `JUNIT_READ_ERRORS` (the errors a read can raise, so no caller
 imports ElementTree). The gates kept their policies, which the tests pin:
 
-| Script | Policy kept | Test |
-|---|---|---|
-| `check-test-runs.py` | `<testsuite>` attributes `tests`, `skipped`, `failures`; `[jvm]` suffix stripped | existing suite |
-| `check-slow-tests-ran.py` | per-suite `skipped` counts keyed by class, target suffix stripped | existing suite |
-| `check-instrumented-test-floor.py`, `instrumented-run-summary.py` | `classname` → `class` fallback; the `skipped` child as names; unreadable reports counted, not zeroed | existing suites |
-| `ci/check-maestro-results.py` | `file` as the flow identity; a finding for an unreadable report | existing suite |
-| `maestro-flow-timings.py` | per-case `time`; a non-positive time is skipped, not recorded as a free flow | existing suite |
-| `maestro-qualify-flows.py` | `failure`/`error` children and the raw `status`; unreadable report is an infra failure | existing suite |
-| `pre-push-ratchet.py` | failure/error ids with the setUp/tearDown special case; strict read, so an unreadable report says so | existing suite |
+| Script | Reader | Policy kept | Test |
+|---|---|---|---|
+| `check-test-runs.py` | raw | `<testsuite>` attributes `tests`, `skipped`, `failures`; `[jvm]` suffix stripped | existing suite |
+| `check-slow-tests-ran.py` | raw | per-suite `skipped` counts keyed by class, target suffix stripped | existing suite |
+| `check-instrumented-test-floor.py` | tolerant | `classname` → `class` fallback; the `skipped` child as names | existing suite |
+| `instrumented-run-summary.py` | strict | unreadable reports counted, not zeroed | existing suite |
+| `ci/check-maestro-results.py` | strict | `file` as the flow identity; a finding for an unreadable report | existing suite |
+| `maestro-flow-timings.py` | tolerant | per-case `time`; a non-positive time is skipped, not recorded as a free flow | existing suite |
+| `maestro-qualify-flows.py` | strict | `failure`/`error` children and the raw `status`; unreadable report is an infra failure | existing suite |
+| `pre-push-ratchet.py` | strict | failure/error ids with the setUp/tearDown special case; an unreadable report says so | existing suite |
+
+The reader is chosen by what the caller does with a malformed report: the
+tolerant one skips it (a measurement), the strict one raises (a verdict), and
+the raw one hands back the document for callers that judge suite attributes.
+`test_junit_xml.py` pins that difference directly.
 
 The full tooling suite is green with these changes (see *Verification* at the
 end).

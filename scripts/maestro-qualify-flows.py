@@ -51,7 +51,7 @@ SRC = ROOT / "scripts" / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file  # noqa: E402
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_strict  # noqa: E402
 
 # Reuse gate logic for scope/admission/fingerprint.
 import importlib.util
@@ -101,7 +101,7 @@ def flow_report_outcome(report_path: pathlib.Path) -> tuple[str, str]:
     if not report_path.is_file():
         return "infra_failure", "no JUnit report produced for the flow"
     try:
-        results = parse_junit_file(report_path)
+        results = parse_junit_file_strict(report_path)
     except JUNIT_READ_ERRORS as exc:
         return "infra_failure", f"JUnit report unreadable: {exc}"
     if not results:
