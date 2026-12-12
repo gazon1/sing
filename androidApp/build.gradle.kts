@@ -87,6 +87,13 @@ dependencies {
     androidTestImplementation(libs.androidx.uiautomator)
     androidTestImplementation(libs.compose.foundation)
     androidTestImplementation(libs.compose.ui.test.junit4)
+    // The Compose Multiplatform resources API. `:shared` declares it as
+    // `implementation`, so the app does not see the types of the resource
+    // environment on its own compile classpath — and the locale test names
+    // them: it asks the platform for an environment and reads the bundle in
+    // it. The artifact is already on the runtime classpath through `:shared`;
+    // this declaration is about seeing it from the test.
+    androidTestImplementation(libs.compose.components.resources)
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.koin.test)
 

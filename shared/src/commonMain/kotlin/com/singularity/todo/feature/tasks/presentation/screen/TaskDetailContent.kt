@@ -43,10 +43,10 @@ import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
 import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.OverlayState
-import com.singularity.todo.core.ui.components.formatDateCount
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.detail.SavedPillState
 import com.singularity.todo.core.ui.detail.rememberSavedPillState
+import com.singularity.todo.core.ui.rememberCurrentResourceEnvironment
 import com.singularity.todo.feature.tasks.domain.state.FirstRun
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailExtras
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
@@ -63,6 +63,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.ResourceEnvironment
 import kotlin.time.Instant
 
 /**
@@ -256,6 +257,18 @@ private fun TaskDetailEventHost(
     scope: CoroutineScope,
     onNavigateBack: () -> Unit,
 ) {
+    // The environment the title is read in. The event arrives outside any
+    // composition, so the words are read with the environment this screen
+    // composes in — the language the rest of the screen is drawn in.
+    //
+    // The collector below is keyed on the event flow and does not restart when
+    // the language changes, so the environment it uses has to be the current
+    // one: a value captured when the collector started would say the next
+    // offer in the language the screen was in when it started. The state is
+    // written on every recomposition and read on every event, so the
+    // collector keeps running and still reads the language that is in force
+    // now.
+    val environment = rememberCurrentResourceEnvironment()
     LaunchedEffect(coordinator.events) {
         coordinator.events.collect { event ->
             handleTaskDetailEvent(
@@ -265,6 +278,7 @@ private fun TaskDetailEventHost(
                 snackbarHostState = snackbarHostState,
                 savedPill = savedPill,
                 scope = scope,
+                environment = environment.value,
                 onNavigateBack = onNavigateBack,
             )
         }
@@ -284,6 +298,7 @@ private suspend fun handleTaskDetailEvent(
     snackbarHostState: SnackbarHostState,
     savedPill: SavedPillState,
     scope: CoroutineScope,
+    environment: ResourceEnvironment,
     onNavigateBack: () -> Unit,
 ) {
     when (event) {
@@ -311,90 +326,18 @@ private suspend fun handleTaskDetailEvent(
         }
 
         else -> {
-            val undo = event.toUndoNotification(coordinator, onNavigateBack)
+            val undo =
+                event.toUndoNotification(
+                    environment = environment,
+                    onRestore = { coordinator.onIntent(it) },
+                    onDeclined = onNavigateBack,
+                )
             if (undo != null) {
                 notifications.send(undo)
             }
         }
     }
 }
-
-/**
- * The undo offer an event means, or null when the event means no such offer.
- *
- * Every undo is the same shape — a title, the word "Undo" and what the undo
- * does — so the offer is built here and the screen only carries it to the
- * notification host.
- */
-private fun TaskDetailUiEvent.toUndoNotification(
-    coordinator: TaskDetailCoordinator,
-    onDeclined: () -> Unit,
-): Notification.Undo? =
-    when (this) {
-        is TaskDetailUiEvent.UndoDelete -> {
-            Notification.Undo(
-                title = "Task deleted",
-                actionLabel = "Undo",
-                onAction = { coordinator.onIntent(TaskDetailIntent.Domain.Restore) },
-            )
-        }
-
-        is TaskDetailUiEvent.UndoArchive -> {
-            Notification.Undo(
-                title = "Task archived",
-                actionLabel = "Undo",
-                onAction = { coordinator.onIntent(TaskDetailIntent.Domain.Restore) },
-                onDeclined = onDeclined,
-            )
-        }
-
-        is TaskDetailUiEvent.UndoRemoveTag -> {
-            Notification.Undo(
-                title = "Tag \"$tagName\" removed",
-                actionLabel = "Undo",
-                onAction = { coordinator.onIntent(TaskDetailIntent.Domain.RestoreTag(tagId)) },
-            )
-        }
-
-        is TaskDetailUiEvent.UndoDeleteChecklistItem -> {
-            Notification.Undo(
-                title = "Item deleted",
-                actionLabel = "Undo",
-                onAction = {
-                    coordinator.onIntent(TaskDetailIntent.Domain.RestoreChecklistItem(item))
-                },
-            )
-        }
-
-        is TaskDetailUiEvent.UndoDeleteSubtask -> {
-            Notification.Undo(
-                title = "Subtask \"$title\" deleted",
-                actionLabel = "Undo",
-                onAction = {
-                    coordinator.onIntent(TaskDetailIntent.Domain.RestoreSubtask(taskId))
-                },
-            )
-        }
-
-        // The screen leaves when the offer is declined — not before it is made.
-        // The toast lives in this screen's composition, so a navigation that
-        // came first would destroy the very offer it was supposed to accompany:
-        // the user would see the series archived and no way back.
-        is TaskDetailUiEvent.UndoDeleteSeries -> {
-            Notification.Undo(
-                title = "Series deleted · ${formatDateCount(dates)}",
-                actionLabel = "Undo",
-                onAction = {
-                    coordinator.onIntent(TaskDetailIntent.Domain.RestoreSeries(taskIds))
-                },
-                onDeclined = onDeclined,
-            )
-        }
-
-        else -> {
-            null
-        }
-    }
 
 // ─── The loaded task ─────────────────────────────────────────────────────────
 

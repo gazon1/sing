@@ -10,11 +10,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.singularity.todo.core.ui.Greeting
+import com.singularity.todo.core.ui.GreetingLocalizer
 import com.singularity.todo.core.ui.components.BlockedBulkCompletionDialog
 import com.singularity.todo.core.ui.components.BlockedCompletionDialog
 import com.singularity.todo.core.ui.components.CollectEvents
@@ -23,6 +26,7 @@ import com.singularity.todo.core.ui.components.sheet.MultiDatePickerSheet
 import com.singularity.todo.core.ui.onboarding.SpotlightContent
 import com.singularity.todo.core.ui.onboarding.SpotlightOverlay
 import com.singularity.todo.core.ui.onboarding.rememberSpotlightTour
+import com.singularity.todo.core.ui.rememberAppResourceEnvironment
 import com.singularity.todo.feature.agenda.domain.model.AgendaDefinition
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
@@ -94,6 +98,8 @@ fun AgendaScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    val greeting = rememberGreetingText((state as? AgendaUiState.Loaded)?.greeting)
+
     // The date picker lives here rather than in `AgendaContent`: the content is
     // a previewable body, and the sheet is an interaction that ends in a
     // navigation — the screen's job, not the body's.
@@ -127,7 +133,7 @@ fun AgendaScreen(
             AgendaContent(
                 state = state,
                 title = vm.title,
-                greeting = (state as? AgendaUiState.Loaded)?.greeting ?: "",
+                greeting = greeting,
                 onIntent = vm::onIntent,
                 onSavedViewsClick = { navigator.openSavedAgendaList() },
                 onMultiDateCreate = { showMultiDatePicker = true },
@@ -177,6 +183,26 @@ fun AgendaScreen(
             }
         }
     }
+}
+
+/**
+ * The greeting's words, said in the composition's own resource environment.
+ *
+ * The ViewModel picks the hour; the words are said here, because the language
+ * the screen is drawn in is the composition's, and a read outside a composition
+ * would read the process's locale instead. The words follow the language: a
+ * screen that is still up when the language changes says the new ones.
+ *
+ * Its own composable so that [AgendaScreen] stays inside the complexity budget.
+ */
+@Composable
+private fun rememberGreetingText(greeting: Greeting?): String {
+    val localizer = koinInject<GreetingLocalizer>()
+    val environment = rememberAppResourceEnvironment()
+    val words by produceState("", greeting, environment) {
+        value = greeting?.let { localizer.localize(it, environment) } ?: ""
+    }
+    return words
 }
 
 /**

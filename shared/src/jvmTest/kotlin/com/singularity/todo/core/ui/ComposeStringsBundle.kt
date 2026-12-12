@@ -1,5 +1,6 @@
 package com.singularity.todo.core.ui
 
+import com.singularity.todo.core.ui.components.DateLabels
 import java.io.File
 import kotlin.test.assertTrue
 
@@ -74,6 +75,66 @@ fun bundlePlural(
         ?.replace("%1\$d", count.toString())
         .orEmpty()
 }
+
+/**
+ * The entries of a Compose resource bundle's string array, in one language.
+ *
+ * The month and weekday names are arrays rather than separate keys because
+ * their order is part of what they mean: the formatter reads them by position,
+ * so a bundle that lists them in another order is a bundle that means another
+ * thing. Reading the array keeps the order in the test's hands.
+ *
+ * @param language The bundle directory under `composeResources` — `values`,
+ *   `values-ru`, and so on.
+ * @param key The resource key, e.g. `month_short`.
+ */
+fun bundleArray(
+    language: String,
+    key: String,
+): List<String> {
+    val bundle = File(repositoryRoot(), "shared/src/commonMain/composeResources/$language/strings.xml")
+    assertTrue(bundle.isFile, "expected the resource bundle at ${bundle.path}")
+    val array =
+        Regex("""<string-array\s+name="$key"\s*>(.*?)</string-array>""", RegexOption.DOT_MATCHES_ALL)
+            .find(bundle.readText())
+            ?.groupValues
+            ?.get(1)
+            .orEmpty()
+    return Regex("""<item\s*>(.*?)</item>""", RegexOption.DOT_MATCHES_ALL)
+        .findAll(array)
+        .map { it.groupValues[1].trim() }
+        .toList()
+}
+
+/**
+ * The date labels a bundle holds, in one language.
+ *
+ * The production labels are read from the bundle by a composable, so a test
+ * that wants to know what a Russian device reads has to read the bundle the
+ * way the production code reads it — through the same names, in the same
+ * order, with the same patterns. This is that read, without a composition.
+ *
+ * @param language The bundle directory under `composeResources` — `values`,
+ *   `values-ru`, and so on.
+ */
+fun bundleDateLabels(language: String): DateLabels =
+    DateLabels(
+        shortMonths = bundleArray(language, "month_short"),
+        fullMonths = bundleArray(language, "month_full"),
+        shortWeekdays = bundleArray(language, "weekday_short"),
+        today = bundleString(language, "date_today"),
+        tomorrow = bundleString(language, "date_tomorrow"),
+        yesterday = bundleString(language, "date_yesterday"),
+        dueDatePattern = bundleString(language, "date_pattern_due"),
+        dueDateTimePattern = bundleString(language, "date_pattern_due_time"),
+        shortDatePattern = bundleString(language, "date_pattern_short"),
+        shortDateYearPattern = bundleString(language, "date_pattern_short_year"),
+        monthYearPattern = bundleString(language, "date_pattern_month_year"),
+        chipTimePattern = bundleString(language, "date_pattern_chip_time"),
+        // Untrimmed: the space after the comma is the point of the separator,
+        // the same way the recurrence separator keeps its trailing space.
+        listSeparator = bundleString(language, "date_list_separator", trim = false),
+    )
 
 /**
  * The checkout root, found by walking up from the working directory.

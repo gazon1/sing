@@ -18,13 +18,27 @@ name: Android device tests
 #   push v*        -> full instrumented suite
 #   manual         -> full instrumented suite
 #   PR labelled `run-device-tests` -> full instrumented suite
-#   PR opened / updated        -> smoke tier: one class, advisory, never blocks a merge
+#   PR opened / updated        -> smoke tier: two classes, one of them advisory
 #
-# The smoke tier is `AppStartupTest`: it asserts the bypass reached the build, that the
-# app is not on the sign-in screen, and that the shell's tags reach the accessibility
-# tree. Three tests, one activity launch each — cheap *after* the emulator is up, and
-# the emulator is the cost either way, which is why the smoke tier is advisory and the
-# full tier is the one a human asks for by adding a label.
+# The smoke tier is two classes: `AppStartupTest`, which asserts the bypass reached the
+# build, that the app is not on the sign-in screen, and that the shell's tags reach the
+# accessibility tree, and `AndroidLocaleResourceTest`, which asserts the phone resolves
+# the app's bundle in the language the phone is set to. Six tests between them, one
+# activity launch each — cheap *after* the emulator is up, and the emulator is the cost
+# either way, which is why the smoke tier is advisory and the full tier is the one a
+# human asks for by adding a label.
+#
+# The two classes are not verdiced alike. The smoke is advisory and never blocks a
+# merge, because its question is about the machine; the locale class is blocking,
+# because its question is about the app — a phone that reads the bundle in the wrong
+# language is a defect, and a defect must not merge. The verdict comes from
+# `scripts/check-instrumented-class.py`.
+#
+# That verdict is not "the class ran": it is the class and the run read together.
+# A class that is missing from the report of a run that succeeded is a failure too
+# — the run was green and the check did not happen — and a device that never
+# finished the run is inconclusive, which is a warning about the machine and not
+# about the app.
 #
 # ADR `2026-10-20-android-instrumented-smoke-on-every-pr.md` records the trade-off.
 #
@@ -87,6 +101,7 @@ jobs:
       flavors: ${{ steps.p.outputs.flavors }}
       tier: ${{ steps.p.outputs.tier }}
       smoke_class: ${{ steps.p.outputs.smoke_class }}
+      locale_class: ${{ steps.p.outputs.locale_class }}
     steps:
       - id: p
         run: |
@@ -118,11 +133,22 @@ jobs:
           fi
           echo "tier=$tier" >> "$GITHUB_OUTPUT"
 
-          # The one class the smoke tier runs, named here so that the definition of
-          # the smoke lives in one place. A second copy of the class name in the
+          # The classes the smoke tier runs, named here so that the definition of
+          # the smoke lives in one place. A second copy of a class name in the
           # step below would be a second place to change it, and the two would
           # disagree the first time somebody widened the smoke.
-          echo "smoke_class=com.singularity.todo.ui.AppStartupTest" >> "$GITHUB_OUTPUT"
+          #
+          # The first is the app-start smoke: advisory, and it never blocks a
+          # merge. The second reads the app's words on the device. It runs in the
+          # same emulator session as the smoke — the device is the cost, and
+          # the second class is free once it is up — and it is given a verdict
+          # of its own below, because the smoke is advisory and this one is
+          # not: a bundle the phone reads in the wrong language is a defect in
+          # the app, and a flaky emulator must not be the reason it merges.
+          {
+            echo "smoke_class=com.singularity.todo.ui.AppStartupTest"
+            echo "locale_class=com.singularity.todo.i18n.AndroidLocaleResourceTest"
+          } >> "$GITHUB_OUTPUT"
 
   # Job-level `uses:`, not a step: a reusable workflow is invoked from
   # `jobs.<id>.uses`, and a step-level one is resolved as a local action and
@@ -292,7 +318,8 @@ jobs:
       # full run is not, and that difference has to be visible in the step itself
       # — in its name, and in whether it can fail the job.
 
-      # The smoke tier: one class, and it never blocks a merge.
+      # The smoke tier: the app-start class and the locale class, and it never
+      # blocks a merge — the locale class gets a verdict of its own, below.
       #
       # `continue-on-error: true` is what makes it advisory, and the name says so
       # where a reader looks.
@@ -302,23 +329,105 @@ jobs:
       # future AGP stopped honouring it, the smoke would quietly become the full
       # suite: slower, still correct, and the floor check below would still
       # notice that the tier grew.
-      - name: Instrumented smoke (advisory — one class, never blocks a merge)
+      - name: Instrumented smoke (advisory — never blocks a merge)
         id: smoke
         if: needs.plan.outputs.tier == 'smoke'
         continue-on-error: true
         env:
           GRADLE_ARGS: >-
             -PTEST_AUTH_BYPASS=true
-            -Pandroid.testInstrumentationRunnerArguments.class=${{ needs.plan.outputs.smoke_class }}
+            -Pandroid.testInstrumentationRunnerArguments.class=${{ needs.plan.outputs.smoke_class }},${{ needs.plan.outputs.locale_class }}
         run: python3 scripts/run-android-ui-tests.py
 
       # The full tier: the whole instrumented suite, and it fails the job.
+      #
+      # It is declared before the verdict below because the verdict reads the
+      # outcome of the step that ran the tests, and the tier decides which of
+      # the two that is.
       - name: Instrumented tests
         id: instrumented
         if: needs.plan.outputs.tier == 'full'
         env:
           GRADLE_ARGS: -PTEST_AUTH_BYPASS=true
         run: python3 scripts/run-android-ui-tests.py
+
+      # The verdict on the one class that reads the app's words on the device.
+      #
+      # The smoke above is advisory because its question is about the machine:
+      # "does the app still start on a device?" An emulator that answers badly
+      # is a flake, and a flake must not hold a merge. The locale class asks a
+      # different question — "does the phone resolve the bundle in the language
+      # the phone is set to?" — and a phone that resolves it in the wrong
+      # language is a defect in the app. A defect in the app must hold a merge.
+      #
+      # So the class runs in the same emulator session as the smoke (the device
+      # is the cost, the second class is free) and gets a verdict of its own.
+      # The verdict is read from the report the run left on disk, which is why
+      # this step runs even when the smoke step failed: a failing assertion is
+      # exactly the case this gate exists for, and the smoke's
+      # `continue-on-error` is what hid it from the job's own verdict.
+      #
+      # The verdict is about the class *and* about the run, and it needs both:
+      # a class that is absent from a green report is a check that did not
+      # happen, and a class that is absent from a report the device never
+      # finished writing is a device that said nothing. The run's outcome is
+      # what tells the two apart, so it is passed to the checker rather than
+      # left to be guessed from the report alone.
+      #
+      # Three verdicts, and they are not the same thing:
+      #
+      #   0 — the class ran and every test in it passed. The check passed.
+      #   1 — the class ran with a failed, errored or skipped test, or the
+      #       class did not run and no device failure explains it. The check
+      #       failed, and the pull request does not merge.
+      #   2 — the class did not run and the device did not finish the run. The
+      #       check is inconclusive: the machine said nothing about the app, and
+      #       a flaky emulator must not hold a merge hostage (ADR
+      #       `2026-10-20-android-instrumented-smoke-on-every-pr.md`). It is a
+      #       warning, and it is not a pass either — the floor check
+      #       (`scripts/check-instrumented-test-floor.py`) is what catches a
+      #       class that stopped running for good.
+      #
+      # A green X that means "nothing happened" is the failure this step
+      # exists to prevent: the check that guarantees the locale test ran must
+      # not be green when the locale test did not run.
+      - name: The locale class passed (blocking)
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: |
+          # The tier decides which step ran the tests: the smoke tier runs the
+          # smoke step and the full tier runs the instrumented one. The smoke
+          # step is soft (`continue-on-error`), so its OUTCOME is the honest
+          # one — a smoke that failed did fail, even though it does not block
+          # the merge.
+          ran="${{ steps.instrumented.outcome }}"
+          if [ "$ran" = "skipped" ]; then
+            ran="${{ steps.smoke.outcome }}"
+          fi
+          case "$ran" in
+            success) outcome=success ;;
+            failure) outcome=failed ;;
+            cancelled) outcome=cancelled ;;
+            skipped) outcome=not_run ;;
+            *) outcome=unknown ;;
+          esac
+
+          verdict=0
+          python3 scripts/check-instrumented-class.py check \
+            --class "${{ needs.plan.outputs.locale_class }}" \
+            --run-outcome "$outcome" || verdict=$?
+
+          case "$verdict" in
+            0)
+              echo "the locale class ran and passed"
+              ;;
+            2)
+              echo "::warning::the locale class did not run — the device did not finish the run ($outcome)"
+              ;;
+            *)
+              echo "::error::the locale class did not pass ($outcome)"
+              exit 1
+              ;;
+          esac
 
       # The index of what this run produced: the failing testcases, the
       # diagnostics bundle of each one, and the environment they ran in.
@@ -379,9 +488,9 @@ jobs:
       # when the tests failed, because a failed run is exactly the run whose
       # size is worth checking.
       #
-      # Only in the full tier. The smoke tier ran one class on purpose, so its
-      # report is below the floor by construction, and asking the floor about it
-      # would report the smoke as a regression of the suite.
+      # Only in the full tier. The smoke tier ran two classes on purpose, so
+      # its report is below the floor by construction, and asking the floor about
+      # it would report the smoke as a regression of the suite.
       - name: Check the instrumented suite's floor
         if: ${{ needs.plan.outputs.tier == 'full' && !cancelled() }}
         run: python3 scripts/check-instrumented-test-floor.py

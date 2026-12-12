@@ -15,7 +15,7 @@ test author.
 
 | Tier | What runs | Cost | What it can see |
 |---|---|---|---|
-| **device** | `:androidApp:connectedDebugAndroidTest` — one class (`AppStartupTest`) as an advisory smoke on every pull request, the whole instrumented suite nightly | ~10 minutes and an emulator | the real Android runtime |
+| **device** | `:androidApp:connectedDebugAndroidTest` — two classes on every pull request: `AppStartupTest` as an advisory smoke and `AndroidLocaleResourceTest` with a blocking verdict of its own, the whole instrumented suite nightly | ~10 minutes and an emulator | the real Android runtime |
 | **android host** | `:shared:testAndroidHostTest` — the Android source set's own tests, on the JVM: under Robolectric where the Android framework is involved, on a plain JUnit 4 runner where it is not | seconds | Android *framework* code, with no device attached: `ContentResolver`, `NotificationManager`, `LifecycleRegistry`, the Android Koin graph |
 | **shared JVM** | `:shared:jvmTest` — the shared rules, plus `commonTest` (pure Kotlin) and the arch gates, which run in their own task | seconds | the shared rules: repositories, use cases, ViewModels, the Room schema |
 | **Desktop Compose** | `:desktopApp:test` — the Compose Multiplatform suite, mounted through `runDesktopAppTest` | seconds to a minute | the shared UI's *semantics tree* as the desktop shell renders it — no Android shell chrome, no device |

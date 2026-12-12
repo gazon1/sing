@@ -1,5 +1,7 @@
 package com.singularity.todo.feature.genui.function
 
+import com.singularity.todo.core.ui.components.englishDateLabels
+import com.singularity.todo.core.ui.components.russianDateLabels
 import com.singularity.todo.feature.genui.schema.DataModel
 import com.singularity.todo.feature.genui.schema.UiPath
 import kotlinx.datetime.LocalDate
@@ -134,6 +136,29 @@ class BuiltinFunctionsTest {
         assertEquals("Tomorrow", call("formatRelative", listOf(JsonPrimitive("2026-10-06"))))
     }
 
+    /**
+     * The registry is not a composable, so the words a date is written with are
+     * handed to it rather than read inside it. That is the whole locale
+     * contract: what the registry formats with is what the caller gives it.
+     */
+    @Test
+    fun theDateFunctionsUseTheWordsTheyAreGiven() {
+        val russian = A2uiFunctionContext(today, DataModel(), russianDateLabels())
+        val result = registry.call("formatRelative", listOf(JsonPrimitive("2026-10-05")), russian)
+        assertEquals("Сегодня", (result as JsonPrimitive).content)
+    }
+
+    /**
+     * The same for the absolute shape: the date is written in the language the
+     * labels carry, not in the language the machine happens to be set to.
+     */
+    @Test
+    fun theAbsoluteDateIsWrittenInTheLanguageOfTheLabels() {
+        val russian = A2uiFunctionContext(today, DataModel(), russianDateLabels())
+        val result = registry.call("formatDate", listOf(JsonPrimitive("2026-10-30")), russian)
+        assertEquals("Пт, 30 окт 2026", (result as JsonPrimitive).content)
+    }
+
     @Test
     fun aDateThatCannotBeParsedYieldsNothingRatherThanAWrongDate() {
         assertNull(registry.call("formatDate", listOf(JsonPrimitive("not a date")), context()))
@@ -169,7 +194,7 @@ class BuiltinFunctionsTest {
             A2uiFunctionRegistry(
                 mapOf("whoami" to A2uiFunction { _, ctx -> ctx.dataModel.get(UiPath.parse("/user/name")) }),
             )
-        val result = reads.call("whoami", emptyList(), A2uiFunctionContext(today, model))
+        val result = reads.call("whoami", emptyList(), A2uiFunctionContext(today, model, englishDateLabels()))
         assertEquals("Ada", assertNotNull(result).jsonPrimitive.content)
     }
 
@@ -178,5 +203,5 @@ class BuiltinFunctionsTest {
         args: List<kotlinx.serialization.json.JsonElement>,
     ): String? = registry.call(name, args, context())?.let { (it as JsonPrimitive).content }
 
-    private fun context(): A2uiFunctionContext = A2uiFunctionContext(today, DataModel())
+    private fun context(): A2uiFunctionContext = A2uiFunctionContext(today, DataModel(), englishDateLabels())
 }
