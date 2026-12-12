@@ -1,0 +1,9 @@
+# runs of the 50k-zip measurement, one line per run
+# the merged report takes the minimum of the runs for the times and the
+# maximum for the peaks: a run that reached 2.4 GB is what the generator
+# costs, and the fastest run is what it takes
+generate=276 validate=397 prepare=349 publish=1401 total=2425 heap=1981 rss=2145
+generate=357 validate=447 prepare=415 publish=2124 total=3345 heap=1456 rss=1830
+generate=306 validate=428 prepare=307 publish=1466 total=2509 heap=1904 rss=2158
+generate=205 validate=285 prepare=342 publish=1278 total=2112 heap=1616 rss=1943
+generate=304 validate=498 prepare=444 publish=1777 total=3024 heap=1526 rss=1896

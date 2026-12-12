@@ -1,0 +1,11 @@
+date=2026-12-12T12:07:32+03:00
+uname=Linux 7.2.10-200.fc44.x86_64 x86_64
+cpu= AMD Ryzen 7 5700G with Radeon Graphics
+cores=16
+memoryKb=65178312
+loadAverage=14.81 19.04 16.22
+gitCommit=211b66209ed19cd19854161d93b18ae646825656
+gitDirty=22
+runs=5
+seed=4242
+heap=8g
