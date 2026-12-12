@@ -328,6 +328,33 @@ class ModuleSelectionTest(unittest.TestCase):
         ):
             mod.detekt_tasks_for_change(self.repo, self.base, sha)
 
+    def test_a_graph_conflict_is_rejected_before_the_no_base_shortcut(self):
+        graph = mod.load_module_graph()
+        with (
+            unittest.mock.patch.object(mod, 'load_module_graph', return_value=graph),
+            unittest.mock.patch.object(
+                graph,
+                'consistency_errors',
+                return_value=['the build declares :ghost, and the graph judges nothing'],
+            ),
+            self.assertRaisesRegex(mod.VerdictUnavailable, ':ghost'),
+        ):
+            mod.detekt_tasks_for_change(self.repo, None, self.base)
+
+    def test_a_graph_conflict_is_rejected_before_the_wide_change_shortcut(self):
+        sha = self._commit('wide', {'settings.gradle.kts': 'include(":ghost")\n'})
+        graph = mod.load_module_graph()
+        with (
+            unittest.mock.patch.object(mod, 'load_module_graph', return_value=graph),
+            unittest.mock.patch.object(
+                graph,
+                'consistency_errors',
+                return_value=['the build declares :ghost, and the graph judges nothing'],
+            ),
+            self.assertRaisesRegex(mod.VerdictUnavailable, ':ghost'),
+        ):
+            mod.detekt_tasks_for_change(self.repo, self.base, sha)
+
     def test_the_digest_is_of_the_tree_and_not_of_the_git_environment(self):
         """Git exports GIT_DIR for the hook; a digest of the wrong tree is a false green."""
         tree = self.tmp / 'tree'

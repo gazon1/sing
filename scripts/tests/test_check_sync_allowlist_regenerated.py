@@ -666,6 +666,17 @@ class PostgresStatementBoundaryTest(AllowlistTreeTest):
         self.assertIn("note.secondGhost", output)
         self.assertNotIn("cannot read", output)
 
+    def test_non_ascii_text_before_an_insert_does_not_shift_its_boundary(self):
+        code, output = self._rows(
+            "-- комментарий перед INSERT\n"
+            "select 'данные';\n"
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "select 'task', 'unicodeGhost', true;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.unicodeGhost", output)
+        self.assertNotIn("cannot read", output)
+
     def test_an_insert_after_another_sql_operator_is_read(self):
         code, output = self._rows(
             "insert into sync_events (entity_type, field) values ('task', 'ignored');\n"

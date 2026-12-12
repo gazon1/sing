@@ -494,6 +494,11 @@ def detekt_tasks_for_change(tree: pathlib.Path, base: str | None, sha: str) -> t
     A range with no known base is judged in full: the safe direction.
     """
     graph = load_module_graph()
+    errors = graph.consistency_errors()
+    if errors:
+        raise VerdictUnavailable(
+            f"the module graph cannot produce a plan — {'; '.join(errors)}"
+        )
     every = [f":{module}:detekt" for module in graph.TASKS.detekt_modules()]
 
     if base is None:
