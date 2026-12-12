@@ -87,7 +87,7 @@ import json
 import pathlib
 import re
 import sys
-import xml.etree.ElementTree as ET
+import yaml
 from dataclasses import dataclass, field
 
 import click
@@ -108,6 +108,7 @@ if str(_SRC) not in sys.path:
 
 from emulator.maestro._flow import select_suite_flows  # noqa: E402
 from sgate.commands.base import run  # noqa: E402
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file  # noqa: E402
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -513,28 +514,24 @@ def read_reports(results_dir: pathlib.Path) -> tuple[list[Report], list[Finding]
     findings: list[Finding] = []
     for xml in sorted(results_dir.glob("*.xml")):
         try:
-            root = ET.parse(xml).getroot()
-        except ET.ParseError as exc:
-            findings.append(
-                Finding("unreadable report", f"{xml.name}: the report is not valid XML ({exc})")
+            results = parse_junit_file(xml)
+        except JUNIT_READ_ERRORS as exc:
+            why = (
+                f"the report could not be read ({exc})"
+                if isinstance(exc, OSError)
+                else f"the report is not valid XML ({exc})"
             )
-            continue
-        except OSError as exc:
-            findings.append(
-                Finding("unreadable report", f"{xml.name}: the report could not be read ({exc})")
-            )
+            findings.append(Finding("unreadable report", f"{xml.name}: {why}"))
             continue
         flow: str | None = None
         messages: list[str] = []
-        for case in root.iter("testcase"):
+        for result in results:
             if flow is None:
-                flow = case.get("file")
-            failure = case.find("failure")
-            text = (failure.text or "").strip() if failure is not None else ""
-            if text:
-                messages.append(text)
+                flow = result.file or None
+            if result.status == "failed" and result.stacktrace:
+                messages.append(result.stacktrace)
                 continue
-            status = (case.get("status") or "").upper()
+            status = result.raw_status.upper()
             if status in {"ERROR", "FAILURE", "FAILED"}:
                 messages.append(
                     f"the flow ended with status {status} and carried no failure message"

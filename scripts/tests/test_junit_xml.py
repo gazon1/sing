@@ -268,5 +268,48 @@ class DtoTest(unittest.TestCase):
             r.status = "failed"
 
 
+class SuiteAndRawStatusTest(unittest.TestCase):
+    """The fields the gates that judge a suite (not just a case) need.
+
+    They used to parse the XML themselves; these pin what the shared reader
+    must carry for them to keep their behaviour.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = pathlib.Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_suite_name_is_carried_per_case(self):
+        path = _write(self.dir, '<testsuite name="AgendaDslTest[jvm]">'
+                                '<testcase classname="C" name="a()"/></testsuite>')
+        self.assertEqual(parse_junit_file(path)[0].suite, "AgendaDslTest[jvm]")
+
+    def test_raw_status_is_carried(self):
+        """Some reporters say FAILED in the attribute and put no child element."""
+        path = _write(self.dir, '<testsuite><testcase classname="C" name="a()" '
+                                'status="FAILED"/></testsuite>')
+        self.assertEqual(parse_junit_file(path)[0].raw_status, "FAILED")
+
+    def test_class_attribute_is_a_classname_fallback(self):
+        path = _write(self.dir, '<testsuite><testcase class="com.x.C" name="a()"/></testsuite>')
+        self.assertEqual(parse_junit_file(path)[0].classname, "com.x.C")
+
+    def test_raw_reader_returns_the_root_and_keeps_suite_attributes(self):
+        from traceability.junit_xml import parse_junit_file_raw
+        path = _write(self.dir, '<testsuite name="S" tests="3" skipped="1"/>')
+        root = parse_junit_file_raw(path)
+        self.assertEqual((root.tag, root.get("tests"), root.get("skipped")),
+                         ("testsuite", "3", "1"))
+
+    def test_raw_reader_raises_on_malformed_input(self):
+        from traceability.junit_xml import parse_junit_file_raw
+        path = _write(self.dir, "<testsuite><testcase></testsuite>")
+        with self.assertRaises(ET.ParseError):
+            parse_junit_file_raw(path)
+
+
 if __name__ == "__main__":
     unittest.main()

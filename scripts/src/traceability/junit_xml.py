@@ -56,12 +56,18 @@ from pathlib import Path
 
 __all__ = [
     "TestCaseResult",
+    "JUNIT_READ_ERRORS",
     "parse_junit_file",
+    "parse_junit_file_raw",
     "parse_junit_file_strict",
     "parse_junit_text",
     "iter_result_files",
     "MESSAGE_LIMIT",
 ]
+
+#: What reading a report can raise. A caller that decides what a malformed
+#: report means catches this instead of importing ElementTree itself.
+JUNIT_READ_ERRORS = (ET.ParseError, OSError)
 
 #: Failure messages are truncated before they reach a report. Kept as a bound
 #: on the *summary* line only — the stack trace is carried separately and in
@@ -103,6 +109,13 @@ class TestCaseResult:
     #: caller's concern, and a reporter that needs "when did this run" cannot
     #: answer it from a file's mtime once the artifact has been downloaded.
     timestamp: str = field(default="")
+    #: ``<testsuite name=…>`` of the suite the case came from. A caller that
+    #: keys by class needs the suite's own attributes (``skipped`` counts), not
+    #: just the case.
+    suite: str = field(default="")
+    #: ``<testcase status=…>`` as written. Most reporters put the outcome in a
+    #: child element, but some put ``FAILED`` here with no child at all.
+    raw_status: str = field(default="")
 
     @property
     def failed_like(self) -> bool:
@@ -188,6 +201,19 @@ def parse_junit_file_strict(path: Path) -> list[TestCaseResult]:
     return _results_from_root(root)
 
 
+def parse_junit_file_raw(path: Path) -> ET.Element:
+    """The parsed document, for a caller that needs the suite attributes too.
+
+    :func:`parse_junit_file_strict` flattens away the ``<testsuite>`` element,
+    but some gates judge the suite itself: how many cases the run counted, how
+    many it skipped, which class a suite belongs to. They used to parse the XML
+    themselves; this keeps them on one reader while letting them see the whole
+    document. Raises ``ET.ParseError``/``OSError`` like the strict twin: a raw
+    reader cannot pretend a malformed report was empty.
+    """
+    return ET.parse(path).getroot()
+
+
 def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     results: list[TestCaseResult] = []
@@ -205,7 +231,7 @@ def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
                 elapsed = 0.0
             results.append(
                 TestCaseResult(
-                    classname=case.get("classname") or "",
+                    classname=case.get("classname") or case.get("class") or "",
                     name=case.get("name") or "",
                     status=status,
                     time=elapsed,
@@ -214,6 +240,8 @@ def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
                     flaky_attempts=len(case.findall("flakyFailure")),
                     stacktrace=stacktrace,
                     timestamp=case.get("timestamp") or "",
+                    suite=suite.get("name") or "",
+                    raw_status=case.get("status") or "",
                 )
             )
     return results

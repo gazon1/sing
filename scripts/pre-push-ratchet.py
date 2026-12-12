@@ -61,7 +61,6 @@ import pathlib
 import re
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 
 #: The scripts directory — the loader below lives beside this file, and a
 #: script run by path has it on the path already, but a test that loads this
@@ -69,8 +68,14 @@ import xml.etree.ElementTree as ET
 _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+# The JUnit reader is a package module, and `traceability` imports only the
+# standard library, so the ambient interpreter can reach it too.
+_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / "src")
+if _SCRIPTS_SRC not in sys.path:
+    sys.path.insert(0, _SCRIPTS_SRC)
 
 from gitenv_loader import load_gitenv  # noqa: E402
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_strict  # noqa: E402
 
 #: The environment a git command runs in when its caller is a hook. It is the
 #: answer the repository owns (scripts/src/sgate/gatekit/gitenv.py), loaded by
@@ -276,16 +281,16 @@ def failing_test_ids(report: str) -> list[str]:
     lines in it are not only the failures of that run.
     """
     try:
-        root = ET.parse(report).getroot()
-    except (OSError, ET.ParseError) as exc:
+        results = parse_junit_file_strict(report)
+    except JUNIT_READ_ERRORS as exc:
         raise ValueError(f"could not read the report {report}: {exc}") from exc
 
     ids: list[str] = []
-    for case in root.iter("testcase"):
-        if not [child for child in case if child.tag in ("failure", "error")]:
+    for result in results:
+        if result.status not in ("failed", "error"):
             continue
-        classname = case.attrib.get("classname", "")
-        name = case.attrib.get("name", "")
+        classname = result.classname
+        name = result.name
         if name in ("setUpClass", "tearDownClass", "setUpModule", "tearDownModule"):
             ids.append(classname)
         else:

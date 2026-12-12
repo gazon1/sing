@@ -23,6 +23,18 @@ bench pid="":
     fi
 
 [group('scripts')]
+[doc('Backtest the docs index: which concepts a commit range affects (CSV)')]
+[working-directory(justfile_directory())]
+docs-backtest range="HEAD~30..HEAD":
+    #!/bin/bash
+    set -euo pipefail
+    # The consumer is whoever asks "would the docs index have flagged the right
+    # concepts for the last N commits?" — the harness existed with no way to
+    # reach it, which is not a tool. The range is an argument so the question
+    # stays reproducible: the same range gives the same CSV.
+    python3 scripts/documentation/backtest.py {{range}}
+
+[group('scripts')]
 [doc('Rebuild docs/decisions/DIGEST.md from dated entries')]
 [working-directory(justfile_directory())]
 refresh-decisions:

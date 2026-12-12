@@ -46,12 +46,17 @@ import json
 import pathlib
 import re
 import sys
-import xml.etree.ElementTree as ET
 
 import click
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPORT_DIR = ROOT / "androidApp" / "build" / "outputs" / "androidTest-results" / "connected"
+
+_SRC = ROOT / "scripts" / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file  # noqa: E402
 
 #: The instrumented runner names its classes `com.singularity.todo.…`; the
 #: summary prints the simple name, because the package is the same for every
@@ -81,18 +86,18 @@ def measure(report_dir: pathlib.Path) -> dict:
 
     for path in report_files(report_dir):
         try:
-            tree = ET.parse(path)  # noqa: S314 — the report is written by AGP, not by a user
-        except (ET.ParseError, OSError):
+            results = parse_junit_file(path)
+        except JUNIT_READ_ERRORS:
             unreadable += 1
             continue
-        for case in tree.getroot().iter("testcase"):
-            name = case.get("classname") or case.get("class") or "unknown"
+        for result in results:
+            name = result.classname or "unknown"
             classes.add(name)
             tests += 1
-            label = f"{_FQN.sub('', name)}.{case.get('name')}"
-            if case.find("failure") is not None or case.find("error") is not None:
+            label = f"{_FQN.sub('', name)}.{result.name}"
+            if result.failed_like:
                 failures.append(label)
-            elif case.find("skipped") is not None:
+            elif result.status == "skipped":
                 skipped.append(label)
 
     return {

@@ -148,8 +148,6 @@ import pathlib
 import re
 import sys
 import time
-import xml.etree.ElementTree as ET
-
 
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.
@@ -161,6 +159,8 @@ if _SCRIPTS_SRC not in sys.path:
 _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw  # noqa: E402
 
 from sgate.commands.base import run  # noqa: PLC0415 — scripts are not a package
 import arch_suite  # noqa: PLC0415 — scripts are not a package
@@ -486,8 +486,8 @@ def executed_classes(detail_dir: pathlib.Path) -> set[str]:
         return executed
     for xml in detail_dir.glob("**/*.xml"):
         try:
-            root = ET.parse(xml).getroot()
-        except (ET.ParseError, OSError):
+            root = parse_junit_file_raw(xml)
+        except JUNIT_READ_ERRORS:
             continue
         if root.tag != "testsuite":
             continue
@@ -555,8 +555,8 @@ def count(detail_dir: pathlib.Path, since: float | None = None, max_age: float |
     classes = tests = skipped = 0
     for xml in detail_dir.glob("**/*.xml"):
         try:
-            root = ET.parse(xml).getroot()
-        except (ET.ParseError, OSError):
+            root = parse_junit_file_raw(xml)
+        except JUNIT_READ_ERRORS:
             continue
         if root.tag != "testsuite":
             continue

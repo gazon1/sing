@@ -41,7 +41,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 
@@ -51,6 +50,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "scripts" / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file  # noqa: E402
 
 # Reuse gate logic for scope/admission/fingerprint.
 import importlib.util
@@ -100,21 +101,15 @@ def flow_report_outcome(report_path: pathlib.Path) -> tuple[str, str]:
     if not report_path.is_file():
         return "infra_failure", "no JUnit report produced for the flow"
     try:
-        root = ET.parse(report_path).getroot()
-    except ET.ParseError as exc:
+        results = parse_junit_file(report_path)
+    except JUNIT_READ_ERRORS as exc:
         return "infra_failure", f"JUnit report unreadable: {exc}"
-    cases = list(root.iter("testcase"))
-    if not cases:
+    if not results:
         return "infra_failure", "JUnit report contains no testcase"
-    for case in cases:
-        failure = case.find("failure")
-        error = case.find("error")
-        status = (case.get("status") or "").upper()
-        if failure is not None or error is not None or status in {"ERROR", "FAILURE", "FAILED"}:
-            msg = ""
-            node = failure if failure is not None else error
-            if node is not None:
-                msg = " ".join(((node.get("message") or "") + " " + (node.text or "")).split())[:240]
+    for result in results:
+        status = result.raw_status.upper()
+        if result.failed_like or status in {"ERROR", "FAILURE", "FAILED"}:
+            msg = " ".join((result.message + " " + result.stacktrace).split())[:240]
             return "test_failure", msg or f"testcase status {status or 'failed'}"
     return "pass", "test passed"
 

@@ -107,7 +107,6 @@ import json
 import pathlib
 import re
 import sys
-import xml.etree.ElementTree as ET
 
 import click
 
@@ -118,6 +117,7 @@ if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
 from sgate.commands.base import run
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -183,15 +183,15 @@ def measure(report_dir: pathlib.Path) -> dict:
     skipped: list[str] = []
     for path in report_files(report_dir):
         try:
-            tree = ET.parse(path)  # noqa: S314 — the report is written by AGP, not by a user
-        except (ET.ParseError, OSError):
+            results = parse_junit_file(path)
+        except JUNIT_READ_ERRORS:
             continue
-        for case in tree.getroot().iter("testcase"):
-            name = case.get("classname") or case.get("class") or "unknown"
+        for result in results:
+            name = result.classname or "unknown"
             classes.add(name)
             tests += 1
-            if case.find("skipped") is not None:
-                skipped.append(f"{name}.{case.get('name')}")
+            if result.status == "skipped":
+                skipped.append(f"{name}.{result.name}")
     return {
         "classes": len(classes),
         "tests": tests,
