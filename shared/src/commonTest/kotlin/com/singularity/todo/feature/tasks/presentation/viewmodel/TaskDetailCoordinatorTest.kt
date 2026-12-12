@@ -30,7 +30,7 @@ import com.singularity.todo.feature.tasks.domain.state.TaskDetailUiEvent
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TEST_USER
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProposalRepository
@@ -71,7 +71,7 @@ class TaskDetailCoordinatorTest {
         taskId = TaskId("t1"),
         crashReporter = crashReporter,
         scope = testScope(scope),
-        writer = TaskDetailDraftWriter(scope),
+        writer = TaskDraftWriter(scope),
     )
 
     @Test

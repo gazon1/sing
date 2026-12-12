@@ -111,7 +111,7 @@ class TaskDraftSlot(
      * The writer also orders the writes: a write that is delayed must not land after
      * the newer edit of a detail that was opened in the meantime.
      */
-    private val writer: TaskDetailDraftWriter,
+    private val writer: TaskDraftWriter,
     private val taskFlow: StateFlow<Task?>,
     private val onError: (String) -> Unit,
     /**

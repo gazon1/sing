@@ -68,4 +68,12 @@ sealed interface TaskCreateIntent : MviIntent {
 
     /** Discard the draft: clear the autosaved draft store entries. */
     data object Discard : TaskCreateIntent
+
+    /**
+     * Run the discard cleanup again, after it failed.
+     *
+     * Every key is cleared once more: the clears are idempotent, so a retry
+     * after a partial failure is safe.
+     */
+    data object RetryDiscard : TaskCreateIntent
 }

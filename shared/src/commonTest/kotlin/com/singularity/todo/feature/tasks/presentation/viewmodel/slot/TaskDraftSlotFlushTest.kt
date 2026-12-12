@@ -547,7 +547,7 @@ private class Harness(
             core = fakes.core(),
             context = fakes.context(),
             scope = testSlotScope(screenScope),
-            writer = TaskDetailDraftWriter(writerScope),
+            writer = TaskDraftWriter(writerScope),
             taskFlow = source.state,
             onError = { errors += it },
             onSaved = { saves += Unit },
