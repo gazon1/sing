@@ -56,18 +56,33 @@ The tooling suite at this commit: **4732 tests, OK, 19 skipped** (416 s),
 
 657 tracked files under `scripts/`, 177 530 lines. They are not 657 scripts:
 
-| Class | Files | Rule | Reproduce |
-|---|---|---|---|
-| tests | 205 | `scripts/tests/test_*.py` + `git_sandbox.py` | `git ls-files scripts/tests \| grep -E '^(scripts/tests/test_.*\.py\|scripts/tests/git_sandbox\.py)$' \| wc -l` |
-| executable entry points | 171 | `*.py`/`*.sh`/`*.ps1` outside `tests/` and `src/` | `git ls-files scripts \| grep -E '\.(py\|sh\|ps1)$' \| grep -vE '^scripts/(tests\|src)/' \| wc -l` |
-| scenario data | 141 | `scripts/src/traceability/scenarios/**/*.yaml` | `git ls-files scripts/src/traceability/scenarios \| wc -l` |
-| package Python | 67 | `scripts/src/**/*.py` (63 modules + 4 `__main__.py`) | `git ls-files scripts/src \| grep '\.py$' \| wc -l` |
-| fixtures | 35 | `scripts/source-roots-fixtures/**` | `git ls-files scripts/source-roots-fixtures \| wc -l` |
-| test fixtures | 28 | `scripts/tests/fixtures/**` | `git ls-files scripts/tests/fixtures \| wc -l` |
-| other | 6 | 4 `verify-large-restore/*.yaml`, `documentation/requirements.txt`, `scripts/pyproject.toml` | listed below |
-| declarative data | 2 | the two gate baselines at `scripts/*.txt` | `git ls-files scripts/check-dead-settings-baseline.txt scripts/find-unwired-surfaces-baseline.txt \| wc -l` |
-| package config + lockfile | 2 | `scripts/src/pyproject.toml`, `scripts/src/uv.lock` | `git ls-files scripts/src/pyproject.toml scripts/src/uv.lock \| wc -l` |
-| **total** | **657** | | `git ls-files scripts \| wc -l` |
+| Class | Files | Rule |
+|---|---|---|
+| tests | 205 | `scripts/tests/test_*.py` + `git_sandbox.py` |
+| executable entry points | 171 | `*.py`/`*.sh`/`*.ps1` outside `tests/` and `src/` |
+| scenario data | 141 | `scripts/src/traceability/scenarios/**/*.yaml` |
+| package Python | 67 | `scripts/src/**/*.py` (63 modules + 4 `__main__.py`) |
+| fixtures | 35 | `scripts/source-roots-fixtures/**` |
+| test fixtures | 28 | `scripts/tests/fixtures/**` |
+| other | 6 | 4 `verify-large-restore/*.yaml`, `documentation/requirements.txt`, `scripts/pyproject.toml` |
+| declarative data | 2 | the two gate baselines at `scripts/*.txt` |
+| package config + lockfile | 2 | `scripts/src/pyproject.toml`, `scripts/src/uv.lock` |
+| **total** | **657** | |
+
+The commands, copy-pasteable (each count is the output of one of these):
+
+```bash
+git ls-files scripts | wc -l                                                        # 657
+git ls-files scripts | grep -E '\.(py|sh|ps1)$' | grep -vE '^scripts/(tests|src)/' | wc -l   # 171
+git ls-files scripts/tests | grep -E '^(scripts/tests/test_.*\.py|scripts/tests/git_sandbox\.py)$' | wc -l  # 205
+git ls-files scripts/tests/fixtures | wc -l                                         # 28
+git ls-files scripts/source-roots-fixtures | wc -l                                  # 35
+git ls-files scripts/src/traceability/scenarios | wc -l                             # 141
+git ls-files scripts/src | grep '\.py$' | wc -l                                     # 67
+git ls-files scripts/src/pyproject.toml scripts/src/uv.lock | wc -l                 # 2
+git ls-files scripts/check-dead-settings-baseline.txt scripts/find-unwired-surfaces-baseline.txt | wc -l  # 2
+git ls-files scripts/documentation/requirements.txt scripts/pyproject.toml 'scripts/verify-large-restore/*.yaml' | wc -l  # 6
+```
 
 The "other" six, named because a bucket called *other* hides things:
 `scripts/documentation/requirements.txt` (the documentation checker's

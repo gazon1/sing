@@ -215,36 +215,56 @@ def parse_junit_file_raw(path: Path) -> ET.Element:
 
 
 def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
-    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    if root.tag == "testsuite":
+        suites = [root]
+    elif root.tag == "testsuites":
+        suites = root.findall("testsuite")
+    else:
+        # A well-formed document that is not JUnit is not an empty report: a
+        # truncated download parses as XML too, and reading it as "no tests"
+        # is the silent-success direction every gate in this repository is
+        # written against.
+        raise ET.ParseError(f"not a JUnit document: root element is <{root.tag}>")
     results: list[TestCaseResult] = []
     for suite in suites:
+        # A <testsuite> may nest inside another, and the callers this reader
+        # replaced walked the whole tree. The walk descends through suites
+        # only: a <testcase> inside an arbitrary wrapper is not a testcase,
+        # and one gate asserts exactly that.
+        for nested in suite.iter("testsuite"):
+            if nested is suite:
+                continue
+            for case in nested.findall("testcase"):
+                results.append(_case_result(case, nested.get("name") or ""))
         for case in suite.findall("testcase"):
-            status, node = _classify(case)
-            message = ""
-            stacktrace = ""
-            if node is not None:
-                message = (node.get("message") or "")[:MESSAGE_LIMIT]
-                stacktrace = (node.text or "").strip()
-            try:
-                elapsed = float(case.get("time") or 0.0)
-            except ValueError:
-                elapsed = 0.0
-            results.append(
-                TestCaseResult(
-                    classname=case.get("classname") or case.get("class") or "",
-                    name=case.get("name") or "",
-                    status=status,
-                    time=elapsed,
-                    message=message,
-                    file=case.get("file") or "",
-                    flaky_attempts=len(case.findall("flakyFailure")),
-                    stacktrace=stacktrace,
-                    timestamp=case.get("timestamp") or "",
-                    suite=suite.get("name") or "",
-                    raw_status=case.get("status") or "",
-                )
-            )
+            results.append(_case_result(case, suite.get("name") or ""))
     return results
+
+
+def _case_result(case: ET.Element, suite_name: str) -> TestCaseResult:
+    status, node = _classify(case)
+    message = ""
+    stacktrace = ""
+    if node is not None:
+        message = (node.get("message") or "")[:MESSAGE_LIMIT]
+        stacktrace = (node.text or "").strip()
+    try:
+        elapsed = float(case.get("time") or 0.0)
+    except ValueError:
+        elapsed = 0.0
+    return TestCaseResult(
+        classname=case.get("classname") or case.get("class") or "",
+        name=case.get("name") or "",
+        status=status,
+        time=elapsed,
+        message=message,
+        file=case.get("file") or "",
+        flaky_attempts=len(case.findall("flakyFailure")),
+        stacktrace=stacktrace,
+        timestamp=case.get("timestamp") or "",
+        suite=suite_name,
+        raw_status=case.get("status") or "",
+    )
 
 
 def parse_junit_file(path: Path) -> list[TestCaseResult]:

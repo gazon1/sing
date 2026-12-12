@@ -330,6 +330,39 @@ class SuiteAndRawStatusTest(unittest.TestCase):
         with self.assertRaises(ET.ParseError):
             parse_junit_file_raw(bad)
 
+    def test_a_nested_testsuite_is_read_recursively(self):
+        """A suite may nest; the migrated gates used to walk the whole tree."""
+        path = _write(self.dir, """
+        <testsuites>
+          <testsuite name="outer">
+            <testcase classname="A" name="x"/>
+            <testsuite name="inner"><testcase classname="B" name="y"/></testsuite>
+          </testsuite>
+        </testsuites>
+        """)
+        self.assertEqual(sorted(r.name for r in parse_junit_file(path)), ["x", "y"])
+
+    def test_an_unexpected_root_is_not_an_empty_report(self):
+        """Valid XML that is not JUnit must be refused, not read as zero tests.
+
+        The raw reader is the exception by design: it hands the document back
+        unvalidated, because its callers inspect the root tag themselves.
+        """
+        from traceability.junit_xml import parse_junit_file_raw
+        path = _write(self.dir, "<report><testcase name='not junit'/></report>")
+        with self.assertRaises(ET.ParseError):
+            parse_junit_file_strict(path)
+        self.assertEqual(parse_junit_file_raw(path).tag, "report")
+
+    def test_the_in_memory_reader_matches_the_strict_file_reader(self):
+        document = ('<testsuite name="S"><testcase classname="C" name="a()" time="1.5">'
+                    '<failure message="boom">trace</failure></testcase></testsuite>')
+        from traceability.junit_xml import parse_junit_text
+        expected = parse_junit_file_strict(_write(self.dir, document))
+        self.assertEqual(parse_junit_text(document), expected)
+        with self.assertRaises(ET.ParseError):
+            parse_junit_text("<testsuite><testcase></testsuite>")
+
 
 if __name__ == "__main__":
     unittest.main()
