@@ -258,7 +258,9 @@ in `EXEMPT_RAW_TAGS`; exemptions without actual raw calls are caught as stale.
 ## Reading a failure bundle
 
 When a flow test fails, a bundle is written to
-`build/diagnostics/<TestClass>/attempt-N/`. Read it in this order:
+`build/diagnostics/<TestClass>/<invocationId>/attempt-N/`. The invocation id is
+one per harness invocation, so two methods of one class never share a directory
+and nothing deletes what an earlier attempt wrote. Read it in this order:
 
 ```
 steps.txt        → what the test was doing (step name, detail, duration, OK/FAIL)
@@ -323,7 +325,7 @@ one it was written in.
 ## Debugging
 
 **When a test fails**, the harness bundles diagnostics automatically into
-`desktopApp/build/diagnostics/<TestClass>/attempt-N/`:
+`desktopApp/build/diagnostics/<TestClass>/<invocationId>/attempt-N/`:
 
 | Artifact | What it contains |
 |---|---|
@@ -385,7 +387,7 @@ test worker while it is stuck and follow the hang protocol in
 `debugging-investigation` (step 4): test thread in `EventQueue.invokeAndWait` plus a
 100%-busy `AWT-EventQueue-0` in `RenderNode_nDrawInto` means a never-idle
 composition; for silent coroutine death (VM stuck on its initial state, no events),
-read `build/diagnostics/<TestClass>/coroutines.txt` — the coroutine snapshot shows
+read `build/diagnostics/<TestClass>/<invocationId>/attempt-N/coroutines.txt` — the coroutine snapshot shows
 the last observed stack trace of every active coroutine and flags the one that died.
 The headless probe pattern — build `domainModule()` + `testPlatformModule()` in a plain
 `runTest`, construct the VM directly, wait for `Loaded` — splits "VM never resolves"

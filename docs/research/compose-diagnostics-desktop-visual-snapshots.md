@@ -4,6 +4,26 @@ Status: solution sketch, 2026-12-10. The tracker item for this feature is not fi
 closest existing work is [#2887 "spike(test): evaluate maintainable screenshot regression testing
 for Task Detail"](https://github.com/gazon1/sing/issues/2887).
 
+**Update — 2026-12-11.** The three defects this sketch depends on have landed, and they
+changed the premises of the "Facts" table below:
+
+- [#3431](https://github.com/gazon1/sing/issues/3431) — the failure bundle's attempt directory
+  is now **invocation-scoped**: `build/diagnostics/<TestClass>/<invocationId>/attempt-N/`.
+  Nothing deletes a directory any more, and the bundle's consumers (the skill,
+  `docs/architecture/tests.md`) follow the new path.
+- [#3432](https://github.com/gazon1/sing/issues/3432) — the bundle collects its artifacts one by
+  one: an ordinary failure is reported, a cancellation and an `Error` propagate, and the
+  directory preparation no longer runs outside the guarded collection.
+- [#3430](https://github.com/gazon1/sing/issues/3430) and
+  [#3433](https://github.com/gazon1/sing/issues/3433) — the frame clock is restored after the
+  capture, and one classification decides the retry (the JUnit extension is gone).
+
+The decisions of the sketch stand; the reasons that named the bundle's directory lifecycle
+have to be read with the new one: the bundle's directory is no longer deleted, so the
+snapshots' own subtree is no longer needed to *keep the bundle's artifacts safe* — it is
+needed because a snapshot is a **named artifact of a chosen point in the flow**, which the
+failure bundle is not.
+
 ## Question
 
 How should the Desktop target produce **visual UI snapshots** — pixel images of what Compose
@@ -101,8 +121,10 @@ keep their own behaviour.
 ```
 build/diagnostics/
   <TestClass>/
-    attempt-1/                    # the failure bundle, unchanged
-    attempt-2/
+    <invocationId>/              # the failure bundle, invocation-scoped since #3431
+      attempt-1/
+        screenshot.png
+      attempt-2/
     snapshots/                    # the snapshots, in a subtree of their own
       <invocationId>/
         attempt-1/
@@ -616,13 +638,17 @@ Rejected alternatives:
   PNG of every passing run doubles the artifact volume.
 - **reuse the baseline machinery (`writeBaseline`) for checkpoints** — rejected. One end-of-test picture,
   no name, no chosen point in the flow, and it lands in a class-scoped `baseline/` directory.
-- **keep the class-scoped `attempt-N/` directory** — rejected. The failure bundle **deletes** the content
-  of that directory before it writes its own artifacts, so a PNG written there earlier in the attempt
-  would be destroyed by the failure capture. The snapshots therefore get a subtree of their own.
-- **move every attempt-scoped artifact onto the invocation-scoped path** — rejected. Moving the failure
-  bundle, `a11y.txt`, `steps.txt` and the Allure attachments as well would touch every consumer of
-  `build/diagnostics` — the skill, the Allure wiring, the CI steps, the structure tests — for no benefit
-  to the snapshot feature; the bundle's directory lifecycle is [#3431](https://github.com/gazon1/sing/issues/3431).
+- **keep the class-scoped `attempt-N/` directory** — rejected. The reason has changed since
+  [#3431](https://github.com/gazon1/sing/issues/3431) landed: the bundle no longer **deletes** that
+  directory, so a PNG written there would survive the failure capture. The snapshots still get a
+  subtree of their own — a snapshot is a **named artifact of a chosen point in the flow**, and the
+  failure bundle is a bundle of a failure; one directory cannot be both without the bundle's files
+  and the snapshot's files arguing about who owns it.
+- **move every attempt-scoped artifact onto the invocation-scoped path** — done, for the bundle.
+  `#3431` moved the failure bundle, `a11y.txt`, `steps.txt` and the Allure attachments onto
+  `build/diagnostics/<TestClass>/<invocationId>/attempt-N/`, and its consumers — the skill, the
+  Allure wiring, the CI upload glob, `docs/architecture/tests.md` — follow it. The snapshots follow
+  the same convention rather than introducing a second one.
 - **derive the invocation id from the test method, a JUnit identifier, a run token or a counter** —
   rejected. The id only has to keep the artifacts of different invocations apart, and a UUID does that
   without a lookup, a counter, a run token, an explicit name or a test for each of them.

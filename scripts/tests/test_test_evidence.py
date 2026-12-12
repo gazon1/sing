@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -169,6 +170,115 @@ class DiagnosticsAssociationTest(TreeTestCase):
         self.assertEqual(
             evidence.failures[0].diagnostics,
             ["shared/build/diagnostics/OuterTest"],
+        )
+
+    def test_the_invocation_scoped_bundle_is_named(self):
+        # #3431 — the attempt directory belongs to an invocation, so it sits
+        # one level below the class directory.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/9f2c/attempt-1/tree.txt", "tree")
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/9f2c/attempt-1"],
+        )
+
+    def test_the_latest_attempt_of_the_newest_invocation_wins(self):
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-1/tree.txt", "old")
+        self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-2/tree.txt", "new")
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/new/attempt-2"],
+        )
+
+    def test_two_invocations_of_one_attempt_number_are_told_apart(self):
+        # Two methods of one class wrote an `attempt-1` each. The newer one is
+        # the run the reader is looking at, and the link says which. The age
+        # of a run is the age of its invocation directory — that is what tells
+        # two invocations of one class apart.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        old = self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-1/tree.txt", "old")
+        new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        os.utime(old.parent.parent, (1000, 1000))
+        os.utime(new.parent.parent, (2000, 2000))
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/new/attempt-1"],
+        )
+
+    def test_the_newest_invocation_wins_when_the_attempt_numbers_are_equal(self):
+        # The attempt number is not the age of the run: two invocations of one
+        # class both wrote an `attempt-1`, and the newer one is the run the
+        # reader is looking at.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        old = self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-1/tree.txt", "old")
+        new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        os.utime(old.parent.parent, (1000, 1000))
+        os.utime(new.parent.parent, (2000, 2000))
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/new/attempt-1"],
+        )
+
+    def test_the_newest_invocation_wins_even_when_its_attempt_number_is_lower(self):
+        # The old run failed twice and the new one failed once. The attempt
+        # number belongs to the attempt, not to the run: sorting by it first
+        # pointed the report at the diagnostics of the old run.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        old = self.write("desktopApp/build/diagnostics/MenuBarTest/old/attempt-2/tree.txt", "old")
+        new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        os.utime(old.parent.parent, (1000, 1000))
+        os.utime(new.parent.parent, (2000, 2000))
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/new/attempt-1"],
+        )
+
+    def test_the_highest_attempt_of_one_invocation_wins(self):
+        # One invocation, two attempts: the last attempt of the run is the one
+        # the report talks about.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        self.write("desktopApp/build/diagnostics/MenuBarTest/only/attempt-1/tree.txt", "one")
+        self.write("desktopApp/build/diagnostics/MenuBarTest/only/attempt-2/tree.txt", "two")
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/only/attempt-2"],
+        )
+
+    def test_the_new_invocation_wins_over_a_newer_legacy_attempt(self):
+        # The legacy layout (the attempt directory directly under the class
+        # directory) still has to be read — a report can travel from a run of
+        # either layout — but the invocation-scoped bundle of the newer run is
+        # the one the reader is looking at.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        legacy = self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "legacy")
+        new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        os.utime(legacy.parent, (1000, 1000))
+        os.utime(new.parent.parent, (2000, 2000))
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/new/attempt-1"],
+        )
+
+    def test_a_newer_legacy_attempt_wins_over_an_older_invocation(self):
+        # The other direction of the same question: the legacy bundle is the
+        # newer one, so it is the one the report points at.
+        self.write("desktopApp/build/test-results/test/TEST-x.xml", _xml(FAILURE, cls="com.example.MenuBarTest"))
+        legacy = self.write("desktopApp/build/diagnostics/MenuBarTest/attempt-2/tree.txt", "legacy")
+        new = self.write("desktopApp/build/diagnostics/MenuBarTest/new/attempt-1/tree.txt", "new")
+        os.utime(legacy.parent, (2000, 2000))
+        os.utime(new.parent.parent, (1000, 1000))
+        evidence = self.collect()
+        self.assertEqual(
+            evidence.failures[0].diagnostics,
+            ["desktopApp/build/diagnostics/MenuBarTest/attempt-2"],
         )
 
 

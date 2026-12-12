@@ -14,9 +14,9 @@ import kotlin.test.fail
  *
  * `runDesktopAppTest` (DesktopAppHarness) captures FailureBundle on every test
  * failure: screenshot + FakeAppDatabase state + Kermit ring-buffer log, all written
- * to `build/diagnostics/<TestClass>/`. The bundle path rides the JUnit XML report
- * as a suppressed exception, so a CI failure includes the diagnostics without
- * re-running with a flag.
+ * to `build/diagnostics/<TestClass>/<invocationId>/attempt-N/`. The bundle path
+ * rides the JUnit XML report as a suppressed exception, so a CI failure includes
+ * the diagnostics without re-running with a flag.
  *
  * A test that calls `runDesktopComposeUiTest` directly bypasses the harness and
  * loses this capture. Its assertion failures produce only the stack trace and the

@@ -7,8 +7,8 @@ A failing CI run leaves evidence scattered across three places, and nothing
 ties them together:
 
 * the **JUnit XML** says *what* failed and *why*;
-* the **diagnostics bundle** (`build/diagnostics/<Class>/attempt-N/`) says *what
-  the screen looked like* — but only for the tests that produced one;
+* the **diagnostics bundle** (`build/diagnostics/<Class>/<invocation>/attempt-N/`)
+  says *what the screen looked like* — but only for the tests that produced one;
 * the **artifacts** (`ci-evidence-<run_id>`, `maestro-junit-…`) say *where the
   bytes are* — but not *which failure they belong to*.
 
@@ -337,16 +337,31 @@ def diagnostics_dirs(
     cross-linking between concurrent tests:
 
     * a Gradle tier writes `<module>/build/diagnostics/<Class>/`, and the
-      desktop suite adds an `attempt-N/` directory per attempt;
+      desktop suite adds an `attempt-N/` directory per attempt — one level
+      below the class directory, under the invocation the attempt belongs to;
     * Maestro writes `build/maestro-results/<flow>/` next to the flow's own
       JUnit file.
 
-    The latest `attempt-N` wins: a retried test's last attempt is the one the
-    report talks about. The number is compared as a NUMBER — `attempt-10` is
-    later than `attempt-2`, and a string comparison says the opposite, which
-    would link a failed test to the bundle of a run nine attempts older. A
-    directory that is not a numbered attempt is not an attempt at all, and is
-    ignored rather than guessed at.
+    The choice is made in **two levels**, because an invocation and an attempt
+    are two different things:
+
+    1. the newest **invocation** wins — the run that wrote last is the run the
+       reader is looking at;
+    2. inside that invocation, the highest **attempt number** wins — the last
+       attempt of a retried test is the one the report talks about. The number
+       is compared as a NUMBER: `attempt-10` is later than `attempt-2`, and a
+       string comparison says the opposite, which would link a failed test to
+       the bundle of a run nine attempts older.
+
+    The two used to be one number, and the attempt number came first: an old
+    run that failed twice beat a newer run that failed once, and the report
+    pointed at the diagnostics of another run.
+
+    Two layouts are read, because a report can travel from a run of either:
+    the attempt directory directly under the class directory (the layout
+    before #3431) and the attempt directory under the invocation directory
+    (the layout after it). A directory that is not a numbered attempt is not
+    an attempt at all, and is ignored rather than guessed at.
     """
     found: list[pathlib.Path] = []
     if module == "maestro":
@@ -358,17 +373,98 @@ def diagnostics_dirs(
         base = root / module_path(module) / "build" / "diagnostics" / name
         if not base.is_dir():
             continue
-        attempts = sorted(
-            (
-                child
-                for child in base.iterdir()
-                if child.is_dir() and _ATTEMPT.match(child.name)
-            ),
-            key=lambda child: int(_ATTEMPT.match(child.name).group(1)),  # type: ignore[union-attr]
-        )
-        found.append(attempts[-1] if attempts else base)
+        attempt = _latest_attempt(base)
+        found.append(attempt if attempt is not None else base)
         break
     return found
+
+
+@dataclass
+class _AttemptGroup:
+    """The attempt directories of one invocation.
+
+    `invocation` is None for the legacy layout, where the attempt
+    directories sit directly under the class directory: there is no
+    invocation to speak of, and the group is timed by its attempts.
+    """
+
+    invocation: pathlib.Path | None
+    attempts: list[pathlib.Path]
+    modified: float
+
+
+def _attempt_groups(base: pathlib.Path) -> list[_AttemptGroup]:
+    """The attempt directories under a class directory, grouped by invocation.
+
+    The desktop bundle's attempt directory belongs to an invocation
+    (`<Class>/<invocationId>/attempt-N/`), so the attempts sit one level
+    below the class directory; the layout before #3431 put them directly
+    under it. Both are read, and the legacy ones form a group of their own.
+    """
+    groups: list[_AttemptGroup] = []
+    if not base.is_dir():
+        return groups
+    legacy: list[pathlib.Path] = []
+    for child in sorted(base.iterdir()):
+        if not child.is_dir():
+            continue
+        if _ATTEMPT.match(child.name):
+            legacy.append(child)
+            continue
+        attempts = [g for g in sorted(child.iterdir()) if g.is_dir() and _ATTEMPT.match(g.name)]
+        if attempts:
+            groups.append(_AttemptGroup(invocation=child, attempts=attempts, modified=_modified(child)))
+    if legacy:
+        groups.append(
+            _AttemptGroup(
+                invocation=None,
+                attempts=legacy,
+                modified=max(_modified(attempt) for attempt in legacy),
+            )
+        )
+    return groups
+
+
+def _latest_attempt(base: pathlib.Path) -> pathlib.Path | None:
+    """The attempt directory the report should point at.
+
+    The newest invocation wins, and inside it the highest attempt number
+    wins. The two are separate questions: an invocation is a run of a test
+    method, and an attempt is a retry inside that run.
+    """
+    groups = _attempt_groups(base)
+    if not groups:
+        return None
+    group = max(groups, key=_group_order)
+    return max(group.attempts, key=_attempt_number)
+
+
+def _group_order(group: _AttemptGroup) -> tuple[float, int]:
+    """The order of the invocation groups: the age first, then the layout.
+
+    The age of an invocation is the age of its directory: that is what says
+    which run wrote last. The layout breaks a tie — the invocation-scoped one
+    is the current format, so it wins a draw against the legacy layout.
+    """
+    return group.modified, 1 if group.invocation is not None else 0
+
+
+def _attempt_number(path: pathlib.Path) -> int:
+    """The number of an attempt directory.
+
+    The number is compared as a NUMBER — `attempt-10` is later than
+    `attempt-2`, and a string comparison says the opposite.
+    """
+    match = _ATTEMPT.match(path.name)
+    return int(match.group(1)) if match else 0
+
+
+def _modified(path: pathlib.Path) -> float:
+    """The modification time of a path, or zero when it cannot be read."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 # ── reading ───────────────────────────────────────────────────────────────────
