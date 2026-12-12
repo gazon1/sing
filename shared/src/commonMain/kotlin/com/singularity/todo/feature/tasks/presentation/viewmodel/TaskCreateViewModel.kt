@@ -22,10 +22,15 @@ import com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.tasks.domain.state.TaskTitleValidation
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraft
-import kotlinx.coroutines.launch
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import kotlinx.datetime.LocalDate
 
-data class TaskCreateDeps(val createFromDraft: CreateTaskFromDraft, val logger: Logger, val draftStore: DraftStore) {
+data class TaskCreateDeps(
+    val createFromDraft: CreateTaskFromDraft,
+    val logger: Logger,
+    val draftStore: DraftStore,
+    val writer: TaskDetailDraftWriter,
+) {
     companion object {
         const val DRAFT_KEY = TaskDraftKeys.TASK_CREATE
     }
@@ -257,7 +262,8 @@ class TaskCreateViewModel(
                 // one the person threw away, not whatever the editor holds by the time the
                 // coroutine runs.
                 val discarded = draft
-                vmScope.launch {
+                val key = storageKey
+                deps.writer.async(key) {
                     // Under the same lock as the autosave: the write the debounce still
                     // holds for this draft would otherwise land after the clear and bring
                     // the thrown-away task back (#3256).
@@ -270,7 +276,7 @@ class TaskCreateViewModel(
     private suspend fun clearDrafts() {
         listOfNotNull(storageKey, draftKey, TaskCreateDeps.DRAFT_KEY).distinct().forEach { key ->
             runCatchingCancellable { deps.draftStore.clear(key) }
-                .onFailure { deps.logger.e(it, tag = "TaskCreate") { "draft clear failed" } }
+                .onFailure { deps.logger.e(it, tag = "TaskCreate") { "draft clear failed for $key" } }
         }
     }
 

@@ -4,11 +4,14 @@ package com.singularity.todo.feature.tasks
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
+import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
+import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.draft.DraftStore
 import com.singularity.todo.core.draft.FakeDraftStore
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
@@ -18,6 +21,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseC
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.taskDraftStorageKey
 import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
@@ -29,12 +33,18 @@ import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.fakes.TEST_TZ
 import com.singularity.todo.test.helpers.VmScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerializationStrategy
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -86,13 +96,19 @@ class TaskCreateDraftBehaviorTest {
      */
     private fun TestScope.createVm(
         initialProjectId: ProjectId? = null,
+        draftKey: String? = null,
         draftStore: DraftStore = fakeDraftStore,
         taskRepository: TaskRepository = fakeTaskRepo,
+        initialTagIds: Set<TagId> = emptySet(),
+        vmScope: AutoCloseableCoroutineScope? = null,
+        writerScope: CoroutineScope? = null,
     ): TaskCreateViewModel =
         harnessTestVm(
             stateAccessor = { vm: TaskCreateViewModel -> vm.state },
             vmScope = VmScope.Background,
         ) { scope ->
+            val effectiveVmScope = vmScope ?: scope
+            val writer = TaskDetailDraftWriter(writerScope ?: scope)
             TaskCreateViewModel(
                 deps =
                     TaskCreateDeps(
@@ -109,12 +125,13 @@ class TaskCreateDraftBehaviorTest {
                             ),
                         logger = Logger.withTag("TaskCreateDraftBehaviorTest"),
                         draftStore = draftStore,
+                        writer = writer,
                     ),
                 initialDueDate = null,
-                draftKey = null,
+                draftKey = draftKey,
                 initialProjectId = initialProjectId,
-                initialTagIds = emptySet(),
-                scope = scope,
+                initialTagIds = initialTagIds,
+                scope = effectiveVmScope,
             )
         }.vm
 
@@ -257,6 +274,200 @@ class TaskCreateDraftBehaviorTest {
             assertNull(
                 fakeDraftStore.load(scopedKey, TaskDraft.serializer()),
                 "the discarded draft is gone from the store",
+            )
+        }
+
+    @Test
+    fun `discard clears the scoped explicit and generic draft keys`() =
+        runTest {
+            val explicitKey = "explicit-task-create"
+            val projectId = ProjectId("project-1")
+            val vm = createVm(initialProjectId = projectId, draftKey = explicitKey)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            val scopedKey = taskDraftStorageKey(explicitKey, projectId, emptySet())
+            val keys = listOf(scopedKey, explicitKey, TaskCreateDeps.DRAFT_KEY).distinct()
+            val draft = vm.state.value.draft
+            keys.forEach { key ->
+                fakeDraftStore.save(key, draft, TaskDraft.serializer())
+            }
+
+            vm.onIntent(TaskCreateIntent.Discard)
+            advanceTimeBy(1_000)
+            runCurrent()
+            runCurrent()
+
+            keys.forEach { key ->
+                assertNull(
+                    fakeDraftStore.load(key, TaskDraft.serializer()),
+                    "discard clears $key",
+                )
+            }
+        }
+
+    /**
+     * Cancelling the editor's own scope before the discard cleanup starts must not
+     * cancel the writer-scoped cleanup: the writer owns the write, so the clear
+     * still has to run.
+     */
+    @Test
+    fun `a vm scope cancellation before the discard cleanup starts does not prevent the writer-scoped cleanup`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val store = GatedClearDraftStore(gate)
+            val projectId = ProjectId("project-1")
+            val vmScope = testScope(this)
+            val vm = createVm(initialProjectId = projectId, draftStore = store, vmScope = vmScope)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            val scopedKey = taskDraftStorageKey(null, projectId, emptySet())
+            vm.onIntent(TaskCreateIntent.TitleChanged("Thrown away"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertNotNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the autosave stored the draft",
+            )
+
+            vm.onIntent(TaskCreateIntent.Discard)
+            vmScope.close()
+            runCurrent()
+
+            assertNotNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the gated clear has not run yet",
+            )
+
+            gate.complete(Unit)
+            runCurrent()
+            runCurrent()
+
+            assertNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the writer-scoped cleanup completed after the VM scope was cancelled",
+            )
+        }
+
+    /**
+     * Cancelling the editor's own scope while the discard cleanup is already
+     * blocked in the clear must not cancel that clear.
+     */
+    @Test
+    fun `a vm scope cancellation during the discard cleanup does not prevent the writer-scoped cleanup`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val store = GatedClearDraftStore(gate)
+            val projectId = ProjectId("project-1")
+            val vmScope = testScope(this)
+            val vm = createVm(initialProjectId = projectId, draftStore = store, vmScope = vmScope)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            val scopedKey = taskDraftStorageKey(null, projectId, emptySet())
+            vm.onIntent(TaskCreateIntent.TitleChanged("Thrown away"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertNotNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the autosave stored the draft",
+            )
+
+            vm.onIntent(TaskCreateIntent.Discard)
+            runCurrent()
+
+            assertNotNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the gated clear has not run yet",
+            )
+
+            vmScope.close()
+            gate.complete(Unit)
+            runCurrent()
+            runCurrent()
+
+            assertNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the writer-scoped cleanup completed after the VM scope was cancelled",
+            )
+        }
+
+    /**
+     * The VM can leave while its debounce still holds an edit. The clear must
+     * outlive the VM and remove the previous autosave; the cancelled debounce
+     * must not land afterwards.
+     */
+    @Test
+    fun `a pending autosave and vm teardown do not outlive the discard cleanup`() =
+        runTest {
+            val projectId = ProjectId("project-1")
+            val vmScope = testScope(this)
+            val vm = createVm(initialProjectId = projectId, vmScope = vmScope)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            val scopedKey = taskDraftStorageKey(null, projectId, emptySet())
+            vm.onIntent(TaskCreateIntent.TitleChanged("Stored"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertNotNull(
+                fakeDraftStore.load(scopedKey, TaskDraft.serializer()),
+                "the first edit was autosaved",
+            )
+
+            vm.onIntent(TaskCreateIntent.TitleChanged("Pending"))
+            runCurrent()
+            vm.onIntent(TaskCreateIntent.Discard)
+            vmScope.close()
+
+            advanceTimeBy(1_000)
+            runCurrent()
+            runCurrent()
+
+            assertNull(
+                fakeDraftStore.load(scopedKey, TaskDraft.serializer()),
+                "neither the stored draft nor the cancelled debounce came back",
+            )
+        }
+
+    /**
+     * A store may have committed an autosave and still be inside `save` when the
+     * screen leaves. The clear waits on the same write lock and must run after
+     * that write, even though the VM scope was cancelled in the meantime.
+     */
+    @Test
+    fun `an autosave that committed before vm teardown cannot outlive the discard cleanup`() =
+        runTest {
+            val saveStarted = CompletableDeferred<Unit>()
+            val releaseSave = CompletableDeferred<Unit>()
+            val store = GatedSaveDraftStore(saveStarted, releaseSave)
+            val projectId = ProjectId("project-1")
+            val vmScope = testScope(this)
+            val vm = createVm(initialProjectId = projectId, draftStore = store, vmScope = vmScope)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            val scopedKey = taskDraftStorageKey(null, projectId, emptySet())
+            vm.onIntent(TaskCreateIntent.TitleChanged("Committed"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue(saveStarted.isCompleted, "the autosave reached the store")
+            assertNotNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the store committed the draft and is still inside save",
+            )
+
+            vm.onIntent(TaskCreateIntent.Discard)
+            runCurrent()
+            vmScope.close()
+            releaseSave.complete(Unit)
+            runCurrent()
+            runCurrent()
+
+            assertNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the writer cleared the committed draft after the VM scope was cancelled",
             )
         }
 
@@ -556,11 +767,16 @@ class TaskCreateDraftBehaviorTest {
                 events.isEmpty(),
                 "a failed autosave is logged, not reported to the user: $events",
             )
-
             vm.onIntent(TaskCreateIntent.SaveClicked)
             advanceTimeBy(1_000)
             runCurrent()
+            runCurrent()
 
+            assertEquals(
+                1,
+                fakeTaskRepo.tasks.value.size,
+                "the task is created from the editor's copy, not from the store's",
+            )
             val created =
                 fakeTaskRepo.tasks.value.values
                     .single()
@@ -571,6 +787,39 @@ class TaskCreateDraftBehaviorTest {
             )
             job.cancel()
         }
+
+    /**
+     * A clear that fails is observable: the discarded draft stays in the store,
+     * so the next editor would restore it. The editor logs the failure but does
+     * not claim a successful discard.
+     */
+    @Test
+    fun `a failed clear leaves the discarded draft in the store`() =
+        runTest {
+            val store = FailingClearDraftStore()
+            val projectId = ProjectId("project-1")
+            val vm = createVm(initialProjectId = projectId, draftStore = store)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            val scopedKey = taskDraftStorageKey(null, projectId, emptySet())
+            vm.onIntent(TaskCreateIntent.TitleChanged("Thrown away"))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertNotNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the autosave stored the discarded draft",
+            )
+
+            vm.onIntent(TaskCreateIntent.Discard)
+            advanceTimeBy(1_000)
+            runCurrent()
+
+            assertNotNull(
+                store.load(scopedKey, TaskDraft.serializer()),
+                "the failed clear leaves the discarded draft restorable",
+            )
+        }
 }
 
 /**
@@ -580,4 +829,80 @@ class TaskCreateDraftBehaviorTest {
 private class FailingTaskRepository : FakeTaskRepository() {
     override suspend fun createSeries(tasks: List<Task>): Result<List<Task>> =
         Result.failure(IllegalStateException("storage is full"))
+}
+
+/**
+ * A draft store whose clear refuses to remove anything.
+ */
+private class FailingClearDraftStore : DraftStore {
+    private val delegate = FakeDraftStore()
+
+    override suspend fun <T> load(
+        key: String,
+        deserializer: DeserializationStrategy<T>,
+    ): T? = delegate.load(key, deserializer)
+
+    override suspend fun <T> save(
+        key: String,
+        value: T,
+        serializer: SerializationStrategy<T>,
+    ) = delegate.save(key, value, serializer)
+
+    override suspend fun clear(key: String): Unit = throw IllegalStateException("the store is down")
+
+    override suspend fun clearPrefix(prefix: String) = delegate.clearPrefix(prefix)
+}
+
+/**
+ * A draft store whose clear waits for a gate.
+ */
+private class GatedClearDraftStore(private val gate: CompletableDeferred<Unit>) : DraftStore {
+    private val delegate = FakeDraftStore()
+
+    override suspend fun <T> load(
+        key: String,
+        deserializer: DeserializationStrategy<T>,
+    ): T? = delegate.load(key, deserializer)
+
+    override suspend fun <T> save(
+        key: String,
+        value: T,
+        serializer: SerializationStrategy<T>,
+    ) = delegate.save(key, value, serializer)
+
+    override suspend fun clear(key: String) {
+        gate.await()
+        delegate.clear(key)
+    }
+
+    override suspend fun clearPrefix(prefix: String) = delegate.clearPrefix(prefix)
+}
+
+/**
+ * A draft store whose save commits and then waits without listening to cancellation.
+ */
+private class GatedSaveDraftStore(
+    private val saveStarted: CompletableDeferred<Unit>,
+    private val releaseSave: CompletableDeferred<Unit>,
+) : DraftStore {
+    private val delegate = FakeDraftStore()
+
+    override suspend fun <T> load(
+        key: String,
+        deserializer: DeserializationStrategy<T>,
+    ): T? = delegate.load(key, deserializer)
+
+    override suspend fun <T> save(
+        key: String,
+        value: T,
+        serializer: SerializationStrategy<T>,
+    ) {
+        delegate.save(key, value, serializer)
+        saveStarted.complete(Unit)
+        withContext(NonCancellable) { releaseSave.await() }
+    }
+
+    override suspend fun clear(key: String) = delegate.clear(key)
+
+    override suspend fun clearPrefix(prefix: String) = delegate.clearPrefix(prefix)
 }

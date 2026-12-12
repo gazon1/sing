@@ -14,6 +14,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseC
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.taskDraftStorageKey
 import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
@@ -84,6 +85,7 @@ class TaskCreateTagScopeTest {
             stateAccessor = { vm: TaskCreateViewModel -> vm.state },
             vmScope = VmScope.Background,
         ) { scope ->
+            val writer = TaskDetailDraftWriter(scope)
             TaskCreateViewModel(
                 deps =
                     TaskCreateDeps(
@@ -100,6 +102,7 @@ class TaskCreateTagScopeTest {
                             ),
                         logger = Logger.withTag("TaskCreateTagScopeTest"),
                         draftStore = draftStore,
+                        writer = writer,
                     ),
                 initialDueDate = null,
                 draftKey = null,

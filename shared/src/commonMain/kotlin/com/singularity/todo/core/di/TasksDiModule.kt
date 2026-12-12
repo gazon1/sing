@@ -185,7 +185,7 @@ fun tasksModule(): org.koin.core.module.Module =
         factory { RepairRecurringSeriesUseCase(get(), get(), get(), get(), get()) }
         factoryOf(::TaskMutationsUseCase)
 
-        // The writer that owns the task detail's draft writes.
+        // The writer that owns task draft writes that may outlive an entry.
         //
         // A single, and narrowly scoped: it is the only long-lived thing the task
         // detail's draft knows about. Its scope owns the write that an entry's
@@ -319,6 +319,7 @@ fun tasksModule(): org.koin.core.module.Module =
                         createFromDraft = get(),
                         logger = Logger.withTag("TaskCreate"),
                         draftStore = get(),
+                        writer = get(),
                     ),
                 initialDueDate = seed.initialDueDate,
                 draftKey = seed.draftKey,
