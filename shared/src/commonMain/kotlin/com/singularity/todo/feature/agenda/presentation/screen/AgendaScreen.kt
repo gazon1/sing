@@ -200,7 +200,7 @@ private fun rememberGreetingText(greeting: Greeting?): String {
     val localizer = koinInject<GreetingLocalizer>()
     val environment = rememberAppResourceEnvironment()
     val words by produceState("", greeting, environment) {
-        value = greeting?.let { localizer.localize(it, environment) } ?: ""
+        value = greeting?.let { localizer.localize(it, environment) }.orEmpty()
     }
     return words
 }

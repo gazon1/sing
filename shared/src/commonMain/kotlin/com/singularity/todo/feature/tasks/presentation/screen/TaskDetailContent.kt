@@ -325,7 +325,16 @@ private suspend fun handleTaskDetailEvent(
             notifications.send(Notification.NavigateBack)
         }
 
-        else -> {
+        // The undo events: the screen shows the offer they mean, and nothing
+        // else. The list is spelled out rather than caught by an `else`, so a
+        // new event has to say what the screen does with it.
+        is TaskDetailUiEvent.UndoDelete,
+        is TaskDetailUiEvent.UndoArchive,
+        is TaskDetailUiEvent.UndoRemoveTag,
+        is TaskDetailUiEvent.UndoDeleteChecklistItem,
+        is TaskDetailUiEvent.UndoDeleteSubtask,
+        is TaskDetailUiEvent.UndoDeleteSeries,
+        -> {
             val undo =
                 event.toUndoNotification(
                     environment = environment,

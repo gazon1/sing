@@ -98,7 +98,14 @@ suspend fun TaskDetailUiEvent.toUndoNotification(
             )
         }
 
-        else -> {
+        // The events that mean no undo offer. They are spelled out rather
+        // than caught by an `else`, so a new event has to say what the offer
+        // it means is.
+        is TaskDetailUiEvent.Error,
+        is TaskDetailUiEvent.Saved,
+        TaskDetailUiEvent.SavedPulse,
+        TaskDetailUiEvent.NavigateBack,
+        -> {
             null
         }
     }

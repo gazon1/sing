@@ -145,7 +145,7 @@ class BuiltinFunctionsTest {
     fun theDateFunctionsUseTheWordsTheyAreGiven() {
         val russian = A2uiFunctionContext(today, DataModel(), russianDateLabels())
         val result = registry.call("formatRelative", listOf(JsonPrimitive("2026-10-05")), russian)
-        assertEquals("Сегодня", (result as JsonPrimitive).content)
+        assertEquals("Сегодня", (result ?: error("formatRelative returned nothing")).jsonPrimitive.content)
     }
 
     /**
@@ -156,7 +156,7 @@ class BuiltinFunctionsTest {
     fun theAbsoluteDateIsWrittenInTheLanguageOfTheLabels() {
         val russian = A2uiFunctionContext(today, DataModel(), russianDateLabels())
         val result = registry.call("formatDate", listOf(JsonPrimitive("2026-10-30")), russian)
-        assertEquals("Пт, 30 окт 2026", (result as JsonPrimitive).content)
+        assertEquals("Пт, 30 окт 2026", (result ?: error("formatDate returned nothing")).jsonPrimitive.content)
     }
 
     @Test
