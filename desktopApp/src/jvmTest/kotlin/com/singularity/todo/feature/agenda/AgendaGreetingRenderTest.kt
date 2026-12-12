@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.agenda
 
 import androidx.compose.runtime.CompositionLocalProvider
+import com.singularity.todo.core.ui.Greeting
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.LocalScreenActions
 import com.singularity.todo.core.ui.components.ScreenActionsHolder
@@ -35,11 +36,20 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class AgendaGreetingRenderTest {
+    /**
+     * The greeting's words, as the screen says them.
+     *
+     * The state carries the *hour* (`Greeting.Afternoon`); the words are read from
+     * the bundle in the composition, in the language the screen is drawn in. The
+     * body takes the words, so that is what this test hands it.
+     */
+    private val greetingWords = "Good afternoon"
+
     private val loaded =
         AgendaUiState.Loaded(
             sections = persistentListOf(),
             today = LocalDate(2026, 9, 16),
-            greeting = "Good afternoon",
+            greeting = Greeting.Afternoon,
         )
 
     @Test
@@ -52,7 +62,7 @@ class AgendaGreetingRenderTest {
                 AgendaContent(
                     state = loaded,
                     title = "Today",
-                    greeting = loaded.greeting,
+                    greeting = greetingWords,
                     onIntent = { intents += it },
                 )
             }
@@ -76,7 +86,7 @@ class AgendaGreetingRenderTest {
                     AgendaContent(
                         state = loaded,
                         title = "Today",
-                        greeting = loaded.greeting,
+                        greeting = greetingWords,
                         onIntent = { intents += it },
                     )
                 }

@@ -7,6 +7,7 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.draft.FakeDraftStore
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.schedule.GreetingSettingsRepository
+import com.singularity.todo.core.ui.Greeting
 import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
@@ -146,9 +147,9 @@ class AgendaViewModelTest {
      *
      * The list of them grew with the feature — the merge of two series is one of
      * them now — and six copies of the same fourteen lines is how a test file
-     * grows past the size a class is allowed to be. One builder, four knobs:
+     * grows past the size a class is allowed to be. One builder, a few knobs:
      * what the clock says, which drafts are kept, which reminders are
-     * cancelled, and which greeting the hour produces.
+     * cancelled, and which hours the greeting is cut at.
      */
     private fun agendaDeps(
         clock: kotlin.time.Clock = FakeClock(now),
@@ -885,7 +886,7 @@ class AgendaViewModelTest {
      */
     private fun TestScope.awaitGreeting(
         vm: AgendaViewModel,
-        greeting: String,
+        greeting: Greeting?,
     ): AgendaUiState.Loaded {
         awaitState { (vm.stateFlow.value as? AgendaUiState.Loaded)?.greeting == greeting }
         return assertIs<AgendaUiState.Loaded>(vm.stateFlow.value)
@@ -920,24 +921,24 @@ class AgendaViewModelTest {
     }
 
     @Test
-    fun `greeting is Good morning before noon`() =
+    fun `greeting is the morning greeting before noon`() =
         runTest {
             // fakeSettings default: morningEndHour=12, afternoonEndHour=18
-            // fakeClock default: 09:00 UTC → local hour < 12 → "Good morning"
+            // fakeClock default: 09:00 UTC → local hour < 12 → the morning greeting
             fakeRepo.seed(task("t1", "Morning task"))
             val vm = createVm()
             assertEquals(
-                "Good morning",
-                awaitGreeting(vm, "Good morning").greeting,
-                "9am UTC should produce Good morning",
+                Greeting.Morning,
+                awaitGreeting(vm, Greeting.Morning).greeting,
+                "9am UTC should produce the morning greeting",
             )
         }
 
     @Test
-    fun `greeting is Good afternoon between noon and 6pm`() =
+    fun `greeting is the afternoon greeting between noon and 6pm`() =
         runTest {
             // A settings that ends morning at 10 and afternoon at 14 (10am–2pm = afternoon).
-            // A clock at 11:00 UTC → local hour 11 is between 10 and 14 → "Good afternoon".
+            // A clock at 11:00 UTC → local hour 11 is between 10 and 14 → the afternoon greeting.
             val customGreeting =
                 object : GreetingSettingsRepository {
                     override val morningEndHour: kotlinx.coroutines.flow.Flow<Int> = kotlinx.coroutines.flow.flowOf(10)
@@ -964,14 +965,14 @@ class AgendaViewModelTest {
                     )
                 }
             assertEquals(
-                "Good afternoon",
-                awaitGreeting(vm, "Good afternoon").greeting,
-                "11am UTC with morningEnd=10 should produce Good afternoon",
+                Greeting.Afternoon,
+                awaitGreeting(vm, Greeting.Afternoon).greeting,
+                "11am UTC with morningEnd=10 should produce the afternoon greeting",
             )
         }
 
     @Test
-    fun `greeting is Good evening after 6pm`() =
+    fun `greeting is the evening greeting after 6pm`() =
         runTest {
             fakeRepo.seed(task("t1", "Evening task"))
             val vm =
@@ -986,9 +987,9 @@ class AgendaViewModelTest {
                     )
                 }
             assertEquals(
-                "Good evening",
-                awaitGreeting(vm, "Good evening").greeting,
-                "20:00 UTC should produce Good evening",
+                Greeting.Evening,
+                awaitGreeting(vm, Greeting.Evening).greeting,
+                "20:00 UTC should produce the evening greeting",
             )
         }
 
@@ -1004,16 +1005,16 @@ class AgendaViewModelTest {
             val clock = FakeClock(Instant.parse("2026-09-16T11:59:00Z"))
             val vm = createVmAt(clock)
             assertEquals(
-                "Good morning",
-                awaitGreeting(vm, "Good morning").greeting,
+                Greeting.Morning,
+                awaitGreeting(vm, Greeting.Morning).greeting,
                 "11:59 is before the 12:00 morning boundary",
             )
 
             crossHourBoundaryTo(clock, Instant.parse("2026-09-16T12:01:00Z"))
-            assertEquals("Good afternoon", awaitGreeting(vm, "Good afternoon").greeting)
+            assertEquals(Greeting.Afternoon, awaitGreeting(vm, Greeting.Afternoon).greeting)
 
             crossHourBoundaryTo(clock, Instant.parse("2026-09-16T18:01:00Z"))
-            assertEquals("Good evening", awaitGreeting(vm, "Good evening").greeting)
+            assertEquals(Greeting.Evening, awaitGreeting(vm, Greeting.Evening).greeting)
         }
 
     /**
@@ -1027,13 +1028,13 @@ class AgendaViewModelTest {
             fakeRepo.seed(task("t1", "Settings change"))
             // fakeClock: 09:00 UTC; the fake settings end the morning at 12.
             val vm = createVm()
-            assertEquals("Good morning", awaitGreeting(vm, "Good morning").greeting)
+            assertEquals(Greeting.Morning, awaitGreeting(vm, Greeting.Morning).greeting)
 
             // The user moves the morning boundary below the current hour: 09:00 is now
             // afternoon, and the observed settings flow is what carries the new value.
             fakeSettings.greeting.setMorningEndHour(8)
 
-            assertEquals("Good afternoon", awaitGreeting(vm, "Good afternoon").greeting)
+            assertEquals(Greeting.Afternoon, awaitGreeting(vm, Greeting.Afternoon).greeting)
         }
 
     /**
@@ -1078,11 +1079,11 @@ class AgendaViewModelTest {
 
             // 11:00 with morningEnd=10 is a real greeting, and it is what the user sees
             // before the settings become unreadable.
-            assertEquals("Good afternoon", awaitGreeting(vm, "Good afternoon").greeting)
+            assertEquals(Greeting.Afternoon, awaitGreeting(vm, Greeting.Afternoon).greeting)
 
             releaseFailure.complete(Unit)
 
-            assertEquals("", awaitGreeting(vm, "").greeting, "a failed read must degrade to no greeting")
+            assertEquals(null, awaitGreeting(vm, null).greeting, "a failed read must degrade to no greeting")
             assertIs<AgendaUiState.Loaded>(
                 vm.stateFlow.value,
                 "the failure is the greeting's, not the agenda's: the task list must still be the state",
@@ -1099,7 +1100,7 @@ class AgendaViewModelTest {
             fakeRepo.seed(task("t1", "Kept"))
             val clock = FakeClock(Instant.parse("2026-09-16T11:59:00Z"))
             val vm = createVmAt(clock)
-            val before = awaitGreeting(vm, "Good morning")
+            val before = awaitGreeting(vm, Greeting.Morning)
 
             vm.onIntent(AgendaIntent.ToggleSelection(TaskId("t1")))
             awaitState {
@@ -1108,7 +1109,7 @@ class AgendaViewModelTest {
             val selected = assertIs<AgendaUiState.Loaded>(vm.stateFlow.value)
 
             crossHourBoundaryTo(clock, Instant.parse("2026-09-16T12:01:00Z"))
-            val after = awaitGreeting(vm, "Good afternoon")
+            val after = awaitGreeting(vm, Greeting.Afternoon)
 
             assertEquals(before.sections, after.sections, "a greeting change must not rebuild the task list")
             assertEquals(
@@ -1134,8 +1135,12 @@ class AgendaViewModelTest {
         runTest {
             fakeRepo.seed(task("t1", "Wired"))
             val vm = createVm()
-            val state = awaitGreeting(vm, "Good morning")
-            assertEquals("Good morning", state.greeting, "9am UTC with default fakeSettings must produce Good morning")
+            val state = awaitGreeting(vm, Greeting.Morning)
+            assertEquals(
+                Greeting.Morning,
+                state.greeting,
+                "9am UTC with default fakeSettings must produce the morning greeting",
+            )
         }
 
     private fun loadedSelection(vm: AgendaViewModel): Set<TaskId> =

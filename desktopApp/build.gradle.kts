@@ -113,6 +113,11 @@ sourceSets {
         dependencies {
             implementation(libs.compose.ui.test)
             implementation(libs.compose.ui.tooling.preview)
+            // The resource environment the app reads its words in. `:shared`
+            // declares components-resources as `implementation`, so the type is
+            // not visible transitively — and the test that switches the language
+            // under a screen has to name it.
+            implementation(libs.compose.components.resources)
             // NavDisplay — the nested-entry ViewModel scope test renders one.
             // :shared declares nav3 as `implementation`, so it is not visible
             // transitively here.

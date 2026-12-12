@@ -5,10 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import com.singularity.todo.core.ui.monthAbbreviation
-import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.minus
-import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
@@ -59,45 +55,10 @@ internal enum class DueVisualState {
 }
 
 /**
- * Result of [formatDueChip]. Contains the display text and the visual state
- * for the chip background / tint.
+ * Result of [DateLabels.dueChip]. Contains the display text and the visual
+ * state for the chip background / tint.
  */
 internal data class DueChipModel(val text: String, val state: DueVisualState)
-
-/**
- * Formats a due-date and optional time into the chip label shown on the
- * task detail screen, e.g. `"Today, 09:00"` or `"Tomorrow"`.
- * Returns `null` when [date] is `null` (no due date set).
- *
- * [today] must be the current local date (passed in to avoid hardcoding `Clock` here —
- * pure functions must not call `Clock` directly).
- */
-internal fun formatDueChip(
-    date: LocalDate?,
-    time: String?,
-    today: LocalDate,
-): DueChipModel? {
-    if (date == null) return null
-
-    val datePart =
-        when (date) {
-            today -> "Today"
-            today.plus(1, DateTimeUnit.DAY) -> "Tomorrow"
-            today.minus(1, DateTimeUnit.DAY) -> "Yesterday"
-            else -> date.toString() // "YYYY-MM-DD" — Composable layer can re-format
-        }
-
-    val fullText = if (time.isNullOrBlank()) datePart else "$datePart, $time"
-
-    val state =
-        when {
-            date < today -> DueVisualState.Overdue
-            date == today -> DueVisualState.Today
-            else -> DueVisualState.Future
-        }
-
-    return DueChipModel(text = fullText, state = state)
-}
 
 /**
  * Formats `createdAt` and `updatedAt` timestamps for display in the task detail footer.

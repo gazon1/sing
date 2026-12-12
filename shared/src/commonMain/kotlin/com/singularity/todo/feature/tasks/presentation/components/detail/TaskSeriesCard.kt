@@ -19,7 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.formatRussianShortDate
+import com.singularity.todo.core.ui.components.localizedShortDate
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -85,7 +85,7 @@ fun TaskSeriesCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = date?.let { formatRussianShortDate(it) } ?: "—",
+                            text = date?.let { localizedShortDate(it) } ?: "—",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )

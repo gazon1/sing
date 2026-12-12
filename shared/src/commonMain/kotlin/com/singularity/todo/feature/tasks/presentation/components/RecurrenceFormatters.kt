@@ -2,6 +2,7 @@ package com.singularity.todo.feature.tasks.presentation.components
 
 import androidx.compose.runtime.Composable
 import com.singularity.todo.core.ui.components.localizedShortDateWithYear
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.feature.tasks.domain.logic.RecurrenceCalculator
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec.Interval
@@ -12,24 +13,11 @@ import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec.Yearly
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.Month
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import singularity_todo.shared.generated.resources.Res
-import singularity_todo.shared.generated.resources.month_short_apr
-import singularity_todo.shared.generated.resources.month_short_aug
-import singularity_todo.shared.generated.resources.month_short_dec
-import singularity_todo.shared.generated.resources.month_short_feb
-import singularity_todo.shared.generated.resources.month_short_jan
-import singularity_todo.shared.generated.resources.month_short_jul
-import singularity_todo.shared.generated.resources.month_short_jun
-import singularity_todo.shared.generated.resources.month_short_mar
-import singularity_todo.shared.generated.resources.month_short_may
-import singularity_todo.shared.generated.resources.month_short_nov
-import singularity_todo.shared.generated.resources.month_short_oct
-import singularity_todo.shared.generated.resources.month_short_sep
 import singularity_todo.shared.generated.resources.recurrence_catch_up
 import singularity_todo.shared.generated.resources.recurrence_every_day
 import singularity_todo.shared.generated.resources.recurrence_every_days
@@ -267,7 +255,7 @@ private fun weeklyPhrase(weekly: Weekly): String {
 private fun yearlyPhrase(yearly: Yearly): String =
     stringResource(
         Res.string.recurrence_yearly,
-        stringResource(monthResource(yearly.month)),
+        rememberDateLabels().monthName(yearly.month),
         yearly.day,
     )
 
@@ -297,20 +285,4 @@ internal fun weekdayResource(isoDayOfWeek: Int): StringResource =
         DayOfWeek.FRIDAY -> Res.string.recurrence_weekday_short_fri
         DayOfWeek.SATURDAY -> Res.string.recurrence_weekday_short_sat
         DayOfWeek.SUNDAY -> Res.string.recurrence_weekday_short_sun
-    }
-
-internal fun monthResource(month: Int): StringResource =
-    when (Month(month)) {
-        Month.JANUARY -> Res.string.month_short_jan
-        Month.FEBRUARY -> Res.string.month_short_feb
-        Month.MARCH -> Res.string.month_short_mar
-        Month.APRIL -> Res.string.month_short_apr
-        Month.MAY -> Res.string.month_short_may
-        Month.JUNE -> Res.string.month_short_jun
-        Month.JULY -> Res.string.month_short_jul
-        Month.AUGUST -> Res.string.month_short_aug
-        Month.SEPTEMBER -> Res.string.month_short_sep
-        Month.OCTOBER -> Res.string.month_short_oct
-        Month.NOVEMBER -> Res.string.month_short_nov
-        Month.DECEMBER -> Res.string.month_short_dec
     }
