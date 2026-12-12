@@ -55,6 +55,7 @@ import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.LocalFabBottomSpace
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.menu.onSecondaryClick
 import com.singularity.todo.core.ui.onboarding.SpotlightAnchorId
@@ -618,9 +619,10 @@ private fun AgendaTaskRow(
 ) {
     val task = rowItem.task
     val isSelected = task.id in selectedTaskIds
+    val labels = rememberDateLabels()
     val taskUi =
-        remember(task, rowItem, isSelected) {
-            rowItem.toTaskUi(isSelected)
+        remember(task, rowItem, isSelected, labels) {
+            rowItem.toTaskUi(isSelected, labels)
         }
     val rightClickModifier =
         if (!isSelectionMode) {

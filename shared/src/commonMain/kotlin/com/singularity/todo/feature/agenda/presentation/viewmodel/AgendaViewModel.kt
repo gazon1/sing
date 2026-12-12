@@ -13,6 +13,7 @@ import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.core.platform.todayFlow
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.AppMviDiagnostics
+import com.singularity.todo.core.ui.Greeting
 import com.singularity.todo.core.ui.MviViewModel
 import com.singularity.todo.core.ui.components.CountdownStateMachine
 import com.singularity.todo.feature.agenda.domain.logic.AgendaEvaluator
@@ -180,29 +181,39 @@ class AgendaViewModel(
      * boundary. Nothing repairs that until the next hour or the next settings change,
      * which is the defect this whole change exists to remove, made intermittent.
      *
-     * A failed read degrades to the empty greeting. That is the promise the one-shot
+     * A failed read degrades to no greeting. That is the promise the one-shot
      * computation made, kept: no greeting, never a stale one, and never an exception
      * escaping a collector nobody is watching.
+     *
+     * ## Why the flow carries the hour and not the words
+     * The words come from the bundle, and the bundle is read in the composition's
+     * resource environment — the language the app is actually in. A ViewModel that
+     * read the bundle itself would read it in the process's locale, which is not
+     * always the language the rest of the screen is drawn in, and the greeting would
+     * be the one word on the screen said in the wrong language. So the ViewModel
+     * picks the hour, and the screen says it. See `core/ui/Greeting.kt`.
      */
-    private val greetingFlow: Flow<String> =
+    private val greetingFlow: Flow<Greeting?> =
         combine(
             deps.greetingSettings.morningEndHour,
             deps.greetingSettings.afternoonEndHour,
             localHourFlow(deps.clock, deps.timeZone.current()),
         ) { morningEnd, afternoonEnd, hour ->
-            when {
-                hour < morningEnd -> "Good morning"
-                hour < afternoonEnd -> "Good afternoon"
-                else -> "Good evening"
-            }
+            val greeting: Greeting? =
+                when {
+                    hour < morningEnd -> Greeting.Morning
+                    hour < afternoonEnd -> Greeting.Afternoon
+                    else -> Greeting.Evening
+                }
+            greeting
         }.catch {
-            // A failed read degrades to the empty greeting and ends the observation, as
+            // A failed read degrades to no greeting and ends the observation, as
             // the one-shot computation did: no greeting, never a stale one, never an
             // exception escaping a collector nobody is watching. Ending the flow is safe
             // here because it is an *input* of the combine that builds every `Loaded`:
             // `combine` keeps the last value of an input that has completed, so the
             // agenda's list keeps updating with "no greeting" attached.
-            emit("")
+            emit(null)
         }
 
     /**
@@ -298,7 +309,7 @@ class AgendaViewModel(
                                             ).toImmutableList(),
                                     today = today,
                                     isTodayAgenda = isTodayTab,
-                                    greeting = "",
+                                    greeting = null,
                                     dateGrouping = grouping.takeIf { grouped },
                                 )
                             }.combine(greetingFlow) { loaded, greeting -> loaded.copy(greeting = greeting) }

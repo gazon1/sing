@@ -252,6 +252,62 @@ class OrientationLayerTest(unittest.TestCase):
                          mod.render_doc_tree(5, 5, 5))
 
 
+class TheTagParagraphIsBoundedByLines(unittest.TestCase):
+    """A new tag cannot grow the layer that every session reads.
+
+    The tag paragraph is wrapped, so the names it holds decide how many lines it
+    costs, and the names are the corpus's. Bounded by entries alone, a tag that
+    entered the vocabulary pushed the paragraph from ten lines to eleven and the
+    always-loaded layer with it — over the budget, and over it again with the next
+    tag. The layer is bounded by kind, so the paragraph is bounded by lines: the
+    least-used tag is dropped until the paragraph fits.
+    """
+
+    def _corpus(self, tag_counts):
+        return mod.Corpus(
+            order=[], titles={}, tags={}, statuses={}, superseded={},
+            self_superseded=set(), critical=[], tag_counts=tag_counts,
+        )
+
+    def _layer(self, tag_counts):
+        return mod.render_orientation(self._corpus(tag_counts), [])
+
+    def test_a_new_tag_does_not_grow_the_layer(self):
+        counts = {f'tag-{i:03d}': 200 - i for i in range(200)}
+        before = len(self._layer(counts))
+        counts['a-new-tag-that-the-corpus-has-never-seen'] = 999
+        after = len(self._layer(counts))
+        self.assertEqual(before, after,
+                         'a new tag grew the always-loaded layer')
+
+    def test_the_paragraph_fits_its_line_budget(self):
+        counts = {f'tag-{i:03d}': 200 - i for i in range(200)}
+        counts['a-very-long-tag-name-that-the-corpus-has-never-seen'] = 999
+        lines = self._layer(counts)
+        self.assertLessEqual(len(lines), mod.MAX_ORIENTATION_LINES)
+
+    def test_the_tag_paragraph_never_costs_more_than_its_budget(self):
+        counts = {f'tag-{i:03d}': 200 - i for i in range(200)}
+        counts['a-very-long-tag-name-that-the-corpus-has-never-seen'] = 999
+        rendered = self._layer(counts)
+        start = rendered.index('## Decision tags')
+        paragraph = []
+        for line in rendered[start + 2:]:
+            if not line.startswith('`'):
+                break
+            paragraph.append(line)
+        self.assertLessEqual(len(paragraph), mod.ORIENTATION_TAG_LINES)
+
+    def test_the_layer_fits_its_budget_for_the_real_corpus(self):
+        """The corpus of today fits, measured rather than asserted."""
+        entries = mod.CORPUS.decisions(include_archived=False) + mod.CORPUS.deferred()
+        corpus = mod.read_corpus(entries)
+        lines = mod.render_orientation(corpus, mod.CORPUS.decisions(include_archived=False))
+        self.assertLessEqual(len(lines), mod.MAX_ORIENTATION_LINES,
+                             f'{len(lines)} lines do not fit the budget of '
+                             f'{mod.MAX_ORIENTATION_LINES}')
+
+
 def fake_adr(directory: pathlib.Path, index: int, *, title: str | None = '',
              heading: str = 'A fake decision',
              tags: str = 'testing', consequences=()) -> pathlib.Path:

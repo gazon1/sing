@@ -185,13 +185,13 @@ device is 9:16 because the listing is built around 9:16, not because the other
 one would be refused.)
 
 **The capture is in Russian, and the app is half English.** With the app
-locale set to `ru-RU` the resource strings read Russian, but the bottom
-navigation, the day-group headers ("Tomorrow", "Thu, 19 Nov"), the calendar's
-weekday names ("Mon" … "Sun") and the month title are English — they are
-built from the enum names or hardcoded, not from the resources. The date
-labels *on the tasks* are always Russian (`RussianDateFormatter`). A capture
-therefore shows Russian text next to English headings. That is the app's real
-look, not a fault of the capture — the same caveat is written down in
+locale set to `ru-RU` the resource strings read Russian, and so do the dates:
+the calendar's weekday names, its month title and the date labels on the tasks
+are read from the bundle. The bottom navigation and the day-group headers
+("Tomorrow", "Thu, 19 Nov") are still English — they are built from the enum
+names or hardcoded, not from the resources. A capture therefore shows Russian
+text next to English headings. That is the app's real look, not a fault of the
+capture — the same caveat is written down in
 [`docs/how-to/rustore-release.md`](../../docs/how-to/rustore-release.md).
 
 ## The capture device

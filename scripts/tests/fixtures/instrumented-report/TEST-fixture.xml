@@ -19,7 +19,7 @@
 
   When the floor moves, this fixture has to move with it.
 -->
-<testsuite name="Fixture" tests="70" failures="0" errors="0" skipped="0">
+<testsuite name="Fixture" tests="73" failures="0" errors="0" skipped="0">
   <testcase classname="com.singularity.todo.core.database.AndroidConcurrentWriteTest" name="fixture_case_1"/>
   <testcase classname="com.singularity.todo.core.database.AndroidConcurrentWriteTest" name="fixture_case_2"/>
   <testcase classname="com.singularity.todo.core.database.AndroidConcurrentWriteTest" name="fixture_case_3"/>
@@ -34,6 +34,9 @@
   <testcase classname="com.singularity.todo.core.security.AndroidSecureStorageRecoveryTest" name="fixture_case_4"/>
   <testcase classname="com.singularity.todo.debug.DebugSeedOrderTest" name="fixture_case_1"/>
   <testcase classname="com.singularity.todo.debug.DebugSeedOrderTest" name="fixture_case_2"/>
+  <testcase classname="com.singularity.todo.i18n.AndroidLocaleResourceTest" name="fixture_case_1"/>
+  <testcase classname="com.singularity.todo.i18n.AndroidLocaleResourceTest" name="fixture_case_2"/>
+  <testcase classname="com.singularity.todo.i18n.AndroidLocaleResourceTest" name="fixture_case_3"/>
   <testcase classname="com.singularity.todo.observability.AppTracerInstrumentedTest" name="fixture_case_1"/>
   <testcase classname="com.singularity.todo.observability.AppTracerInstrumentedTest" name="fixture_case_2"/>
   <testcase classname="com.singularity.todo.observability.AppTracerInstrumentedTest" name="fixture_case_3"/>

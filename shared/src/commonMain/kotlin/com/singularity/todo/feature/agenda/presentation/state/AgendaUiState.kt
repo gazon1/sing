@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.agenda.presentation.state
-import com.singularity.todo.core.ui.components.formatRussianDueDateOrNull
+import com.singularity.todo.core.ui.Greeting
+import com.singularity.todo.core.ui.components.DateLabels
 import com.singularity.todo.feature.agenda.domain.model.AgendaRowItem
 import com.singularity.todo.feature.agenda.domain.model.DateGrouping
 import com.singularity.todo.feature.agenda.domain.model.RenderedSection
@@ -51,7 +52,15 @@ sealed interface AgendaUiState {
     data class Loaded(
         val sections: ImmutableList<RenderedSection>,
         val today: LocalDate,
-        val greeting: String = "",
+        /**
+         * Which time of day the agenda greets the user by, or null when there is
+         * no greeting to show.
+         *
+         * The words are not here: the ViewModel picks the hour, and the words
+         * are read from the bundle where the language is known — the
+         * composition. See `core/ui/Greeting.kt`.
+         */
+        val greeting: Greeting? = null,
         val isSelectionMode: Boolean = false,
         val selectedTaskIds: ImmutableSet<TaskId> = persistentSetOf(),
         val pendingBlockedClose: BlockedCloseRequest? = null,
@@ -64,13 +73,16 @@ sealed interface AgendaUiState {
     data class Error(val message: String) : AgendaUiState
 }
 
-fun AgendaRowItem.toTaskUi(isSelected: Boolean): TaskUi =
+fun AgendaRowItem.toTaskUi(
+    isSelected: Boolean,
+    labels: DateLabels,
+): TaskUi =
     TaskUi(
         id = task.id,
         title = task.title,
         project = project,
         projectColor = projectColor,
-        dueLabel = formatRussianDueDateOrNull(task.dueDate),
+        dueLabel = task.dueDate?.let { labels.dueDate(it) },
         parentId = task.parentTaskId?.value,
         indentLevel = if (task.parentTaskId != null) 1 else 0,
         isPinned = task.isPinned,

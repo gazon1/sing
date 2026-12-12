@@ -29,12 +29,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.formatRussianMonthYear
-import com.singularity.todo.core.ui.components.russianWeekdayHeaders
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.datetime.LocalDate
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.calendar_next_month
+import singularity_todo.shared.generated.resources.calendar_previous_month
 
 /**
  * The month calendar every month-shaped date picker in the app draws.
@@ -63,6 +66,7 @@ fun MonthCalendarHeader(
     previousMonthTag: String = TestTags.MultiDatePicker.PREV_MONTH,
     nextMonthTag: String = TestTags.MultiDatePicker.NEXT_MONTH,
 ) {
+    val labels = rememberDateLabels()
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -75,10 +79,13 @@ fun MonthCalendarHeader(
                     .testTag(previousMonthTag)
                     .mapTestTagsAsResourceIds(),
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Предыдущий месяц")
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = stringResource(Res.string.calendar_previous_month),
+            )
         }
         Text(
-            text = formatRussianMonthYear(monthAnchor),
+            text = labels.monthYear(monthAnchor),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.testTag(monthTitleTag),
         )
@@ -89,7 +96,10 @@ fun MonthCalendarHeader(
                     .testTag(nextMonthTag)
                     .mapTestTagsAsResourceIds(),
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Следующий месяц")
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = stringResource(Res.string.calendar_next_month),
+            )
         }
     }
 }
@@ -142,8 +152,9 @@ fun MonthCalendarGrid(
 /** The weekday names above the grid. */
 @Composable
 internal fun WeekdayHeaderRow(modifier: Modifier = Modifier) {
+    val labels = rememberDateLabels()
     Row(modifier = modifier.fillMaxWidth()) {
-        russianWeekdayHeaders.forEach { label ->
+        labels.weekdayHeaders.forEach { label ->
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,

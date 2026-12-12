@@ -136,8 +136,22 @@
 # The floor records what the suite *delivered*, not what passed: the run the
 # numbers below come from delivered them with those failures in it.
 #
+#
+# `AndroidLocaleResourceTest` — the words the app says, resolved by the phone
+# (#3483) — is the twenty-fifth class and three more tests, and the floor moved
+# with it: twenty-four classes and seventy tests became twenty-five classes and
+# seventy-three tests. The fixture moved with the floor, for the same reason it
+# moved the last time.
+#
+# The class is the answer to a question the other lanes cannot answer: the
+# bundle is read through the platform on Android — the strings live in the
+# app's assets and the language is the one the resource environment names — and
+# a desktop test reads the same bundle through a different reader. It is also
+# the one class of the tier that runs on every pull request as a *blocking*
+# step of the device workflow, next to the advisory app-start smoke.
+#
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
-classes 24
-tests 70
+classes 25
+tests 73
 skipped 0
 # GENERATED:END

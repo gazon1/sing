@@ -149,11 +149,10 @@ private fun dueDateRowLabelTag(
  * tap — an English placeholder that became "30 окт 2026" once a date was set.
  *
  * The shape is the agenda list's — weekday, day, month, year, and the time next
- * to it. The agenda itself still renders through `formatRussianDueDate`, whose
- * weekday and month names take no locale; localising that is a separate job
- * (#1634, ADR `2026-11-02-app-numbers-are-not-the-device-locale`). Until it
- * lands the two surfaces agree in Russian and differ in English, and the
- * difference is that formatter's, not this row's.
+ * to it — and both surfaces read it from the same policy: the agenda's row and
+ * this one ask `DateLabels` for a label, so a date reads the same in both
+ * languages and in both places (#1634, ADR
+ * `2026-11-02-app-numbers-are-not-the-device-locale`).
  *
  * Several dates read as a list, because a row that showed only the first of them
  * would hide the fact that there are others.
