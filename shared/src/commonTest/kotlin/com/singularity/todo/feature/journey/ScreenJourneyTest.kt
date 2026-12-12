@@ -578,6 +578,7 @@ private class JourneyScreens(private val scope: TestScope) {
                 stateAccessor = { vm: TaskCreateViewModel -> vm.state },
                 vmScope = VmScope.Background,
             ) { vmScope ->
+                val writer = TaskDetailDraftWriter(vmScope)
                 TaskCreateViewModel(
                     deps =
                         TaskCreateDeps(
@@ -594,6 +595,7 @@ private class JourneyScreens(private val scope: TestScope) {
                                 ),
                             logger = Logger,
                             draftStore = draftStore,
+                            writer = writer,
                         ),
                     initialDueDate = seed.initialDueDate,
                     draftKey = seed.draftKey,
