@@ -1,0 +1,9 @@
+# runs of the 200k-dir measurement, one line per run
+# the merged report takes the minimum of the runs for the times and the
+# maximum for the peaks: a run that reached 2.4 GB is what the generator
+# costs, and the fastest run is what it takes
+generate=385 validate=599 prepare=862 publish=2193 total=4040 heap=3989 rss=4655
+generate=371 validate=706 prepare=768 publish=2563 total=4410 heap=3453 rss=4155
+generate=313 validate=766 prepare=1011 publish=2070 total=4161 heap=3020 rss=3451
+generate=448 validate=537 prepare=791 publish=1509 total=3287 heap=4335 rss=4822
+generate=356 validate=664 prepare=737 publish=1649 total=3544 heap=3874 rss=4737
