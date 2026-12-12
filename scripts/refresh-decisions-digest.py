@@ -57,6 +57,21 @@ ORIENTATION_RECENT = 20
 # the full index for the whole vocabulary. Fixed count, like the recent list above.
 ORIENTATION_TAGS = 120
 
+# How many lines the tag paragraph may cost. The count of tags above is a bound on
+# *entries*, and an entry is not a line: the paragraph is wrapped, so its lines depend
+# on the names it holds, and the names are the corpus's. A tag that entered the
+# vocabulary pushed the paragraph from thirteen lines to fourteen, and the
+# always-loaded layer grew a line with it — the wall the budget must not be,
+# reached by a name rather than by a decision.
+#
+# So the paragraph is bounded by lines as well: the least-used tag is dropped until
+# the paragraph fits, and the layer keeps the size it had whatever the vocabulary
+# does. Thirteen is the measured size of the paragraph, not a number tuned to today's
+# corpus — and the number of tags the layer names shrinks as the vocabulary grows,
+# which is the trade the layer makes: the vocabulary it names is the most-used slice
+# of a slice, and the whole of it is one line away in `DIGEST-full.md`.
+ORIENTATION_TAG_LINES = 13
+
 # ── The fold (2026-10-23, `2026-10-23-the-full-digest-does-not-grow`) ──────────
 #
 # The split above bounded the layer that every session reads. The on-demand index
@@ -776,7 +791,22 @@ def render_orientation(corpus: Corpus, live_decisions: list[Path]) -> list[str]:
     # corpus (421 tags) would be paid for in every session. The layer is bounded by
     # kind, like its other sections: a fixed number of the most-used tags.
     ranked_tags = sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    light_tags = sorted(tag for tag, _ in ranked_tags[:ORIENTATION_TAGS])
+    kept_tags = [tag for tag, _ in ranked_tags[:ORIENTATION_TAGS]]
+    # Bounded by lines as well as by entries: the paragraph is wrapped, so the tags
+    # it holds decide how many lines it costs, and the names are the corpus's. The
+    # least-used tag is dropped until the paragraph fits its line budget, so a new
+    # tag cannot grow the layer that every session reads.
+    #
+    # The order of the drops is the order of the paragraph: the tags are dropped
+    # least-used first, and among the equally used the alphabetically last first —
+    # the paragraph is alphabetical, so the tag at its end is the one whose removal
+    # lets the rest of it move up. Dropping a tag from the middle instead would free
+    # a few characters, and the paragraph would keep its line count for a dozen tags.
+    for victim in sorted(kept_tags, key=lambda tag: (tag_counts[tag], tag[::-1])):
+        if len(wrap_tags(sorted(kept_tags))) <= ORIENTATION_TAG_LINES:
+            break
+        kept_tags.remove(victim)
+    light_tags = sorted(kept_tags)
     if light_tags:
         light.append("## Decision tags")
         light.append("")
