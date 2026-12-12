@@ -8,29 +8,37 @@ import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.emoji.Emoji
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.projects.domain.ProjectsDomain
+import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.projects.domain.state.ProjectEditorIntent
+import com.singularity.todo.feature.projects.domain.state.ProjectEditorUiEvent
 import com.singularity.todo.feature.projects.domain.usecase.CreateProjectUseCase
 import com.singularity.todo.feature.projects.domain.usecase.ProjectWriteCoordinator
 import com.singularity.todo.feature.projects.domain.usecase.UpdateProjectUseCase
 import com.singularity.todo.feature.projects.presentation.FakePreferencesDataStore
 import com.singularity.todo.feature.projects.presentation.RecentEmojiStore
+import com.singularity.todo.feature.projects.presentation.screen.ProjectEditorBackAction
+import com.singularity.todo.feature.projects.presentation.screen.projectEditorBackAction
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectEditorViewModel
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -53,18 +61,19 @@ class ProjectEditorViewModelTest {
         scope: CoroutineScope,
         projectId: ProjectId? = null,
         recentEmojiStore: RecentEmojiStore = newRecentEmojiStore(scope),
+        projectsRepo: ProjectsRepository = fakeProjectsRepo,
     ) = ProjectEditorViewModel(
         projectId = projectId,
-        createProject = CreateProjectUseCase(fakeProjectsRepo, Clock.System, fakeCurrentUser),
+        createProject = CreateProjectUseCase(projectsRepo, Clock.System, fakeCurrentUser),
         updateProject =
             UpdateProjectUseCase(
-                fakeProjectsRepo,
+                projectsRepo,
                 Clock.System,
                 ProjectWriteCoordinator(
                     CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
                 ),
             ),
-        projectsRepo = fakeProjectsRepo,
+        projectsRepo = projectsRepo,
         recentEmojiStore = recentEmojiStore,
         scope = testScope(scope),
     )
@@ -80,6 +89,20 @@ class ProjectEditorViewModelTest {
         dataStore: FakePreferencesDataStore = FakePreferencesDataStore(),
     ): RecentEmojiStore = RecentEmojiStore(dataStore = dataStore, scope = scope)
 
+    private fun project(id: ProjectId): Project =
+        Project(
+            id = id,
+            name = "Project",
+            color = 0xFF2196F3.toInt(),
+            description = null,
+            icon = null,
+            parentId = null,
+            isDeleted = false,
+            createdAt = Clock.System.now(),
+            updatedAt = Clock.System.now(),
+            userId = testUserId,
+        )
+
     @Test
     fun `initial state has empty name for new project`() =
         runTest {
@@ -94,6 +117,95 @@ class ProjectEditorViewModelTest {
             vm.onIntent(ProjectEditorIntent.NameChanged("My project"))
             assertEquals("My project", vm.stateFlow.value.name.text)
         }
+
+    @Test
+    fun `a successful create emits NavigateBack once the write completes`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val repo = BlockingCreateProjectsRepository(gate)
+            val vm = createVm(backgroundScope, projectsRepo = repo)
+            vm.onIntent(ProjectEditorIntent.NameChanged("Created"))
+            vm.onIntent(ProjectEditorIntent.Save)
+
+            val events = mutableListOf<ProjectEditorUiEvent>()
+            val job = launch { vm.events.collect { events += it } }
+            runCurrent()
+
+            assertTrue(vm.stateFlow.value.saving, "the editor is saving while the create is suspended")
+            gate.complete(Unit)
+            runCurrent()
+            runCurrent()
+
+            assertEquals(
+                1,
+                events.filterIsInstance<ProjectEditorUiEvent.NavigateBack>().size,
+                "the successful save emits one NavigateBack",
+            )
+            job.cancel()
+        }
+
+    @Test
+    fun `a failed create leaves the editor open and does not emit NavigateBack`() =
+        runTest {
+            fakeProjectsRepo.createOverride = Result.failure(IllegalStateException("the repo is down"))
+            val vm = createVm(backgroundScope)
+            vm.onIntent(ProjectEditorIntent.NameChanged("Failed"))
+            vm.onIntent(ProjectEditorIntent.Save)
+            runCurrent()
+
+            assertFalse(vm.stateFlow.value.saving, "a failed save is not saving")
+            assertNotNull(vm.stateFlow.value.errorMessage, "the failure is visible")
+            assertEquals("Failed", vm.stateFlow.value.name.text, "the edit is not lost")
+        }
+
+    @Test
+    fun `a successful update emits NavigateBack once the write completes`() =
+        runTest {
+            val projectId = ProjectId("project-1")
+            fakeProjectsRepo.seed(project(projectId))
+            val vm = createVm(backgroundScope, projectId = projectId)
+            runCurrent()
+
+            val events = mutableListOf<ProjectEditorUiEvent>()
+            val job = launch { vm.events.collect { events += it } }
+            runCurrent()
+
+            vm.onIntent(ProjectEditorIntent.NameChanged("Updated"))
+            vm.onIntent(ProjectEditorIntent.Save)
+            runCurrent()
+            runCurrent()
+
+            assertEquals(
+                1,
+                events.filterIsInstance<ProjectEditorUiEvent.NavigateBack>().size,
+                "the successful update emits one NavigateBack",
+            )
+            job.cancel()
+        }
+
+    @Test
+    fun `user back is ignored while saving and keeps the dirty guard after failure`() {
+        assertEquals(
+            ProjectEditorBackAction.Ignore,
+            projectEditorBackAction(isSaving = true, isDirty = true),
+            "a user Back during save does not leave the entry",
+        )
+        assertEquals(
+            ProjectEditorBackAction.Ignore,
+            projectEditorBackAction(isSaving = true, isDirty = false),
+            "a clean entry is still owned by the save until it settles",
+        )
+        assertEquals(
+            ProjectEditorBackAction.ConfirmDiscard,
+            projectEditorBackAction(isSaving = false, isDirty = true),
+            "after a failed save the edits are still there and Back asks before dropping them",
+        )
+        assertEquals(
+            ProjectEditorBackAction.NavigateBack,
+            projectEditorBackAction(isSaving = false, isDirty = false),
+            "a clean editor leaves without a prompt",
+        )
+    }
 
     // ─── W4: the editor must not keep a private copy of the name rule ──────────
 
@@ -261,4 +373,19 @@ class ProjectEditorViewModelTest {
             // No waiting: the pick is applied before the write even starts.
             assertEquals(Emoji("🎯"), vm.stateFlow.value.icon, "the icon was applied without the write")
         }
+}
+
+/**
+ * A projects repository whose create blocks on a gate.
+ */
+private class BlockingCreateProjectsRepository(
+    private val delegate: ProjectsRepository,
+    private val gate: CompletableDeferred<Unit>,
+) : ProjectsRepository by delegate {
+    constructor(gate: CompletableDeferred<Unit>) : this(FakeProjectsRepository(), gate)
+
+    override suspend fun create(item: Project): Result<Project> {
+        gate.await()
+        return delegate.create(item)
+    }
 }

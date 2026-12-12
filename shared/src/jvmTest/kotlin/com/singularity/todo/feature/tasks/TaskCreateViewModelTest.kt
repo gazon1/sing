@@ -18,6 +18,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseC
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateDeps
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskCreateViewModel
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeChecklistRepository
@@ -92,6 +93,7 @@ class TaskCreateViewModelTest {
         initialProjectId: ProjectId? = null,
         initialTagIds: Set<TagId> = emptySet(),
     ): TaskCreateViewModel {
+        val writer = TaskDetailDraftWriter(scope)
         val deps =
             TaskCreateDeps(
                 createFromDraft =
@@ -107,6 +109,7 @@ class TaskCreateViewModelTest {
                     ),
                 logger = Logger.withTag("TaskCreateTest"),
                 draftStore = fakeDraftStore,
+                writer = writer,
             )
         return TaskCreateViewModel(
             deps = deps,

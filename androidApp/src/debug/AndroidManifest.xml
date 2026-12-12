@@ -72,6 +72,11 @@
                     android:host="seed" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".debug.TagsOverlayHostActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 
 </manifest>
