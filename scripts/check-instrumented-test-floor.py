@@ -117,7 +117,7 @@ if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
 from sgate.commands.base import run
-from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file
+from traceability.junit_xml import parse_junit_file
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -182,11 +182,9 @@ def measure(report_dir: pathlib.Path) -> dict:
     tests = 0
     skipped: list[str] = []
     for path in report_files(report_dir):
-        try:
-            results = parse_junit_file(path)
-        except JUNIT_READ_ERRORS:
-            continue
-        for result in results:
+        # parse_junit_file is tolerant: it reports an unreadable report and
+        # yields nothing, so there is no exception to catch here.
+        for result in parse_junit_file(path):
             name = result.classname or "unknown"
             classes.add(name)
             tests += 1

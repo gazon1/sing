@@ -81,11 +81,9 @@ def _measured(results_dir: pathlib.Path) -> dict[str, float]:
     if not results_dir.is_dir():
         return measured
     for xml in sorted(results_dir.glob("**/*.xml")):
-        try:
-            results = parse_junit_file(xml)
-        except OSError:
-            continue
-        for result in results:
+        # parse_junit_file is tolerant: an unreadable report is skipped with a
+        # warning, so there is no exception to catch here.
+        for result in parse_junit_file(xml):
             flow = result.file or result.classname
             if not flow:
                 continue
