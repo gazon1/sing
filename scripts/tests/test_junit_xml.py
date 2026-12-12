@@ -282,11 +282,6 @@ class SuiteAndRawStatusTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_suite_name_is_carried_per_case(self):
-        path = _write(self.dir, '<testsuite name="AgendaDslTest[jvm]">'
-                                '<testcase classname="C" name="a()"/></testsuite>')
-        self.assertEqual(parse_junit_file(path)[0].suite, "AgendaDslTest[jvm]")
-
     def test_raw_status_is_carried(self):
         """Some reporters say FAILED in the attribute and put no child element."""
         path = _write(self.dir, '<testsuite><testcase classname="C" name="a()" '

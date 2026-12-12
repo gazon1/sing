@@ -526,11 +526,17 @@ def read_reports(results_dir: pathlib.Path) -> tuple[list[Report], list[Finding]
         messages: list[str] = []
         for result in results:
             if flow is None:
+                # `file` is the flow's identity; classname is reporter-derived.
                 flow = result.file or None
-            if result.status == "failed" and result.stacktrace:
-                messages.append(result.stacktrace)
-                continue
-            status = result.raw_status.upper()
+            # Both <failure> and <error> are failing outcomes. The message may
+            # live in the attribute only (no element text), so every carrier of
+            # it is tried before falling back to the status.
+            if result.failed_like:
+                text = (result.message or result.stacktrace).strip()
+                if text:
+                    messages.append(text)
+                    continue
+            status = result.raw_status.upper() or result.status.upper()
             if status in {"ERROR", "FAILURE", "FAILED"}:
                 messages.append(
                     f"the flow ended with status {status} and carried no failure message"

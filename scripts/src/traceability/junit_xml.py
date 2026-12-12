@@ -109,10 +109,6 @@ class TestCaseResult:
     #: caller's concern, and a reporter that needs "when did this run" cannot
     #: answer it from a file's mtime once the artifact has been downloaded.
     timestamp: str = field(default="")
-    #: ``<testsuite name=…>`` of the suite the case came from. A caller that
-    #: keys by class needs the suite's own attributes (``skipped`` counts), not
-    #: just the case.
-    suite: str = field(default="")
     #: ``<testcase status=…>`` as written. Most reporters put the outcome in a
     #: child element, but some put ``FAILED`` here with no child at all.
     raw_status: str = field(default="")
@@ -228,7 +224,7 @@ def _suite_cases(suite: ET.Element):
         if child.tag == "testsuite":
             yield from _suite_cases(child)
         elif child.tag == "testcase":
-            yield child, suite.get("name") or ""
+            yield child
 
 
 def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
@@ -244,12 +240,12 @@ def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
         raise ET.ParseError(f"not a JUnit document: root element is <{root.tag}>")
     results: list[TestCaseResult] = []
     for suite in suites:
-        for case, suite_name in _suite_cases(suite):
-            results.append(_case_result(case, suite_name))
+        for case in _suite_cases(suite):
+            results.append(_case_result(case))
     return results
 
 
-def _case_result(case: ET.Element, suite_name: str) -> TestCaseResult:
+def _case_result(case: ET.Element) -> TestCaseResult:
     status, node = _classify(case)
     message = ""
     stacktrace = ""
@@ -270,7 +266,6 @@ def _case_result(case: ET.Element, suite_name: str) -> TestCaseResult:
         flaky_attempts=len(case.findall("flakyFailure")),
         stacktrace=stacktrace,
         timestamp=case.get("timestamp") or "",
-        suite=suite_name,
         raw_status=case.get("status") or "",
     )
 

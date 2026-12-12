@@ -32,7 +32,7 @@ docs-backtest range="HEAD~30..HEAD":
     # concepts for the last N commits?" — the harness existed with no way to
     # reach it, which is not a tool. The range is an argument so the question
     # stays reproducible: the same range gives the same CSV.
-    python3 scripts/documentation/backtest.py "{{range}}"
+    python3 scripts/documentation/backtest.py {{ quote(range) }}
 
 [group('scripts')]
 [doc('Rebuild docs/decisions/DIGEST.md from dated entries')]
