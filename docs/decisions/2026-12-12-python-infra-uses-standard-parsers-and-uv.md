@@ -19,12 +19,13 @@ reader that rejected static `INSERT ... SELECT` statements.
 
 - Kotlin text gates share `scanners.source_text` for literals and comments. The
   Room, Compose stability, unwired-surface and settings readers use that boundary.
-- Module ownership reads the build-generated source-root model when available and
-  the committed source-root inventory as the pre-build fallback. A `projectDir`
-  is not derived solely from an include path. If the two sources disagree, the
-  committed owner is used so the changed file still schedules checks, and the
-  planner refuses with a named conflict instead of trusting a stale model. The
-  refusal is in the shared planner used by commit and push, not only in one CLI.
+- Module ownership uses `settings.gradle.kts` only for the declared module list.
+  The build-generated source-root model is authoritative when available, and the
+  committed source-root inventory is the pre-build fallback. Both tables are
+  validated before use. Duplicate answers, duplicate directory claims, malformed
+  rows, unsafe relative paths and generated/committed disagreement leave the
+  module unresolved and make every planner refuse. A missing `projectDir` is not
+  replaced by a guessed include path.
 - `mise.toml` puts `scripts/src/.venv/bin` on PATH, and Ruff is a pinned gate in
   both `hk.pkl` and CI. `just setup` remains the only setup command.
 - pglast parses PostgreSQL statements. The sync allowlist gate uses `RawStmt`
@@ -33,13 +34,16 @@ reader that rejected static `INSERT ... SELECT` statements.
   dynamic/computed rows remain explicit policy failures.
 - Wheel verification installs the built artifact into an empty environment,
   lets uv resolve its declared dependencies, and runs imports and console entry
-  points outside the source tree. A system `purelib` is not an input.
+  points outside the source tree. The probe runs from the test virtualenv with
+  safe-path enabled; source, system and user-site paths are not inputs.
 - Declarative CI, hook and tool pins are enforced by the tools that execute
   them (`mise`, `hk`, actionlint, yamllint). Tests that only re-encode the
   current YAML/TOML/Pkl shape were removed rather than retrained; CI validates
   actually executable Pkl with `hk validate`.
 - Tool versions are resolved by `mise current`; gate tool pins live only in
   `mise.toml`.
+- `sgate.gatekit.gitenv` owns the inherited Git variable list. Hook entrypoints
+  ask it to scrub the environment before any child Git command.
 - JUnit annotations escape GitHub workflow-command data and property values.
 
 ## Rationale
@@ -54,8 +58,8 @@ explicit prevents a gate from being green because its parser stopped matching.
 
 - A Kotlin literal cannot end a Room constructor or a preview body.
 - A custom Gradle project directory can still be owned by its module.
-- Conflicting generated and committed module directories are a loud planner
-  failure, not a silently unowned file.
+- Conflicting or ambiguous module ownership is a loud planner failure, never a
+  guessed directory or a silently unowned file.
 - Python commands run with one checkout-local interpreter, and Ruff blocks new
   import and module-docstring drift.
 - Static SQL selects are read instead of rejected; computed SQL remains loud.
@@ -71,6 +75,7 @@ explicit prevents a gate from being green because its parser stopped matching.
 - `scripts/check-sync-allowlist-regenerated.py`
 - `scripts/tests/test_uv_project.py`
 - `scripts/tests/test_lifecycle_hooks.py`
+- `scripts/src/sgate/gatekit/gitenv.py`
 - `.github/workflows/easement.yml`
 - `scripts/tests/test_gatekit_room.py`
 - `scripts/tests/test_check_compose_stability_config.py`

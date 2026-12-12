@@ -9,9 +9,11 @@
 
 set -e
 
-# Git exports the caller's repository state to every hook. Child commands must
-# discover the tree themselves, otherwise tests can write into the real repo.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+# Git exports the caller's repository state to every hook. The owner of that
+# list is `sgate.gatekit.gitenv`; child commands must discover the tree
+# themselves, otherwise tests can write into the real repo.
+HOOK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+eval "$(python3 "$HOOK_ROOT/scripts/src/sgate/gatekit/gitenv.py" --shell)"
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"

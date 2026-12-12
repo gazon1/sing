@@ -700,6 +700,22 @@ class PostgresStatementBoundaryTest(AllowlistTreeTest):
         self.assertIn("task.plpgsqlGhost", output)
         self.assertNotIn("cannot read", output)
 
+    def test_several_inserts_in_one_function_body_are_each_read(self):
+        code, output = self._rows(
+            "create function public.__p() returns void language plpgsql as $fn$\n"
+            "begin\n"
+            "  insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "  values ('task', 'functionFirstGhost', true);\n"
+            "  insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "  select 'note', 'functionSecondGhost', true;\n"
+            "end;\n"
+            "$fn$;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.functionFirstGhost", output)
+        self.assertIn("note.functionSecondGhost", output)
+        self.assertNotIn("cannot read", output)
+
     def test_an_insert_select_with_constants_is_read(self):
         code, output = self._rows(
             "insert into sync_field_allowlist (entity_type, field, writable)\n"
@@ -754,6 +770,25 @@ class PostgresStatementBoundaryTest(AllowlistTreeTest):
         self.assertEqual(1, code, output)
         self.assertIn("task.cteGhost", output)
         self.assertIn("note.outerGhost", output)
+        self.assertNotIn("cannot read", output)
+
+    def test_nested_data_modifying_ctes_keep_the_outer_and_inner_insert_apart(self):
+        code, output = self._rows(
+            "with outer_cte as (\n"
+            "  with inner_cte as (\n"
+            "    insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "    values ('task', 'innerCteGhost', true) returning *\n"
+            "  )\n"
+            "  insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "  select 'task', 'middleCteGhost', true from inner_cte returning *\n"
+            ")\n"
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "select 'note', 'outerCteGhost', true from outer_cte;\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.innerCteGhost", output)
+        self.assertIn("task.middleCteGhost", output)
+        self.assertIn("note.outerCteGhost", output)
         self.assertNotIn("cannot read", output)
 
     def test_an_unknown_expression_is_still_a_diagnostic(self):
@@ -980,6 +1015,17 @@ class DynamicSqlTest(AllowlistTreeTest):
         )
         self.assertEqual(1, code, output)
         self.assertIn("task.ghostField", output)
+
+    def test_several_operators_after_do_do_not_hide_the_later_insert(self):
+        code, output = self._rows(
+            "do $$ begin perform 1; end $$;\n"
+            "select 'between';\n"
+            "insert into sync_field_allowlist (entity_type, field, writable)\n"
+            "values ('task', 'afterDoOperatorsGhost', true);\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.afterDoOperatorsGhost", output)
+        self.assertNotIn("cannot read", output)
 
     def test_an_insert_written_with_the_name_in_a_variable_is_reported(self):
         """The name is held in a variable, and the variable is in the same body."""
@@ -1392,6 +1438,14 @@ class PrefixedLiteralTest(AllowlistTreeTest):
         )
         self.assertEqual(1, code, output)
         self.assertIn("task.ghostField", output)
+
+    def test_a_plain_prepared_statement_is_read(self):
+        code, output = self._rows(
+            "prepare p as 'insert into sync_field_allowlist (entity_type, field, "
+            "writable) values (''task'', ''preparedGhost'', true)';\n"
+        )
+        self.assertEqual(1, code, output)
+        self.assertIn("task.preparedGhost", output)
 
     def test_a_row_written_by_an_escaped_string_is_read(self):
         """An E-string's quotes are backslash-escaped, and the reader reads them.

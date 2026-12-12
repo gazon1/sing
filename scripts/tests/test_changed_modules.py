@@ -19,6 +19,7 @@ deep) and `:pro` (included only behind `-PwithPro`). A module the graph does
 not know is a module nothing runs, and nothing says so.
 """
 
+import contextlib
 import importlib.util
 import os
 import pathlib
@@ -40,6 +41,23 @@ def _load(name: str, filename: str):
 
 
 changed = _load('changed_modules', 'changed-modules.py')
+
+
+@contextlib.contextmanager
+def _modules_with(directories: dict[str, str]):
+    """A graph whose stated modules have an explicit ownership directory."""
+    original_modules = changed.MODULES
+    original_errors = changed.MODULE_GRAPH_ERRORS
+    modules = dict(original_modules)
+    for name, directory in directories.items():
+        modules[name] = modules[name]._replace(directory=directory)
+    changed.MODULES = modules
+    changed.MODULE_GRAPH_ERRORS = ()
+    try:
+        yield
+    finally:
+        changed.MODULES = original_modules
+        changed.MODULE_GRAPH_ERRORS = original_errors
 
 
 class PlanTest(unittest.TestCase):
@@ -98,7 +116,8 @@ class PlanTest(unittest.TestCase):
 
     def test_a_change_in_the_rules_repeats_the_detekt_of_their_consumers(self):
         """:detekt-rules changes what the other modules report, not what they do."""
-        tasks, _reasons = changed.plan(['detekt-rules/src/main/kotlin/Foo.kt'])
+        with _modules_with({'detekt-rules': 'detekt-rules'}):
+            tasks, _reasons = changed.plan(['detekt-rules/src/main/kotlin/Foo.kt'])
 
         self.assertIn(':detekt-rules:test', tasks)
         self.assertIn(':shared:detekt', tasks)
@@ -189,7 +208,19 @@ class SettingsParsingTest(unittest.TestCase):
         Two segments, which is the whole reason the CI annotation glob
         `*/build/test-results/**/*.xml` skipped its JUnit XML.
         """
-        module = changed.load_modules(changed.SETTINGS)['tools:unwritten-properties']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text(
+                'include(":tools:unwritten-properties")\n',
+                encoding='utf-8',
+            )
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':tools:unwritten-properties\ttools/unwritten-properties\tmain\tyes\t'
+                'tools/unwritten-properties/src/main/kotlin\n',
+                encoding='utf-8',
+            )
+            module = changed.load_modules(root / 'settings.gradle.kts')['tools:unwritten-properties']
 
         self.assertEqual('tools/unwritten-properties', module.directory)
         self.assertEqual(':tools:unwritten-properties', module.gradle_path)
@@ -282,7 +313,7 @@ class SettingsParsingTest(unittest.TestCase):
         self.assertEqual('modules/foo', modules['foo'].directory)
         self.assertEqual('foo', changed.path_modules(modules)['modules/foo/'])
 
-    def test_a_stale_generated_model_cannot_hide_the_committed_owner(self):
+    def test_a_stale_generated_model_is_a_conflict_not_a_chosen_owner(self):
         """A surviving build model may be older than the committed inventory."""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -298,13 +329,11 @@ class SettingsParsingTest(unittest.TestCase):
                 encoding='utf-8',
             )
 
-            modules = changed.load_modules(root / 'settings.gradle.kts')
+            graph = changed.load_module_graph(root / 'settings.gradle.kts')
 
-        prefixes = changed.path_modules(modules)
-        self.assertEqual('foo', prefixes['modules/current/'])
-        self.assertNotIn('modules/stale/', prefixes)
-        self.assertIn('modules/stale', modules['foo'].ownership_problem)
-        self.assertIn('modules/current', modules['foo'].ownership_problem)
+        self.assertEqual('', graph.modules['foo'].directory)
+        self.assertEqual({}, changed.path_modules(graph.modules))
+        self.assertTrue(any('ownership disagrees' in error for error in graph.errors), graph.errors)
 
     def test_conflicting_ownership_refuses_the_plan_with_a_diagnostic(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -326,7 +355,7 @@ class SettingsParsingTest(unittest.TestCase):
             modules,
             changed.ModuleChecks({'foo': [':foo:test']}),
         )
-        self.assertTrue(any('ownership sources disagree' in error for error in errors), errors)
+        self.assertTrue(any('no trustworthy project directory' in error for error in errors), errors)
 
     def test_missing_settings_uses_the_inventory_beside_the_fixture(self):
         """A hook fixture has no settings file, but its ownership is still local."""
@@ -342,6 +371,151 @@ class SettingsParsingTest(unittest.TestCase):
 
         self.assertEqual('fixture/shared', modules['shared'].directory)
         self.assertEqual('shared', changed.path_modules(modules)['fixture/shared/'])
+
+    def test_a_malformed_generated_row_is_an_ownership_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tfoo\n',
+                encoding='utf-8',
+            )
+
+            graph = changed.load_module_graph(root / 'settings.gradle.kts')
+
+        self.assertEqual('', graph.modules['foo'].directory)
+        self.assertTrue(any('expected 5 tab-separated fields' in error for error in graph.errors), graph.errors)
+
+    def test_a_malformed_committed_row_is_an_ownership_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'config').mkdir()
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'config' / 'source-roots.tsv').write_text(':foo\tmain\tfoo/src/main\n', encoding='utf-8')
+
+            graph = changed.load_module_graph(root / 'settings.gradle.kts')
+
+        self.assertEqual('', graph.modules['foo'].directory)
+        self.assertTrue(any('expected 4 tab-separated fields' in error for error in graph.errors), graph.errors)
+
+    def test_one_module_with_two_generated_directories_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tone\tmain\tyes\tone/src/main/kotlin\n'
+                ':foo\ttwo\ttest\tno\ttwo/src/test/kotlin\n',
+                encoding='utf-8',
+            )
+
+            graph = changed.load_module_graph(root / 'settings.gradle.kts')
+
+        self.assertEqual('', graph.modules['foo'].directory)
+        self.assertTrue(any('one answer' in error for error in graph.errors), graph.errors)
+
+    def test_a_conflict_cannot_be_cleared_by_a_later_matching_record(self):
+        """`A, B, A` is still two answers; the last row must not win."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tone\tmain\tyes\tone/src/main/kotlin\n'
+                ':foo\ttwo\ttest\tno\ttwo/src/test/kotlin\n'
+                ':foo\tone\tandroidMain\tyes\tone/src/androidMain/kotlin\n',
+                encoding='utf-8',
+            )
+
+            graph = changed.load_module_graph(root / 'settings.gradle.kts')
+
+        self.assertEqual('', graph.modules['foo'].directory)
+        self.assertEqual({}, changed.path_modules(graph.modules))
+        self.assertTrue(any('one answer' in error for error in graph.errors), graph.errors)
+
+    def test_two_modules_claiming_one_directory_are_ambiguous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text('include(":foo")\ninclude(":bar")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tshared-dir\tmain\tyes\tshared-dir/src/main/kotlin\n'
+                ':bar\tshared-dir\tmain\tyes\tshared-dir/src/main/kotlin\n',
+                encoding='utf-8',
+            )
+
+            graph = changed.load_module_graph(root / 'settings.gradle.kts')
+
+        self.assertEqual({}, changed.path_modules(graph.modules))
+        self.assertTrue(any('claimed by several modules' in error for error in graph.errors), graph.errors)
+
+    def test_project_directories_must_be_relative_normalized_and_inside_the_checkout(self):
+        for directory in (
+            '/outside/foo',
+            'C:/outside/foo',
+            '../foo',
+            'foo/../bar',
+            'foo//bar',
+            'foo/./bar',
+            'foo\\bar',
+        ):
+            with self.subTest(directory=directory), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                (root / 'build' / 'source-roots').mkdir(parents=True)
+                (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+                (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                    f':foo\t{directory}\tmain\tyes\tfoo/src/main/kotlin\n',
+                    encoding='utf-8',
+                )
+
+                graph = changed.load_module_graph(root / 'settings.gradle.kts')
+
+            self.assertEqual('', graph.modules['foo'].directory)
+            self.assertTrue(graph.errors, directory)
+
+    def test_a_custom_project_directory_is_read_from_the_generated_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text('include(":foo")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':foo\tmodules/foo\tmain\tyes\tmodules/foo/src/main/kotlin\n',
+                encoding='utf-8',
+            )
+
+            graph = changed.load_module_graph(root / 'settings.gradle.kts')
+
+        self.assertEqual('modules/foo', graph.modules['foo'].directory)
+        self.assertEqual('foo', changed.path_owner(graph.modules, 'modules/foo/src/main/kotlin/A.kt'))
+
+    def test_the_longest_nested_module_prefix_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'build' / 'source-roots').mkdir(parents=True)
+            (root / 'settings.gradle.kts').write_text('include(":tools:child")\n', encoding='utf-8')
+            (root / 'build' / 'source-roots' / 'model.tsv').write_text(
+                ':tools\ttools\t-\t-\t-\n'
+                ':tools:child\ttools/child\tmain\tyes\ttools/child/src/main/kotlin\n',
+                encoding='utf-8',
+            )
+
+            modules = changed.load_modules(root / 'settings.gradle.kts')
+
+        self.assertEqual('tools:child', changed.path_owner(modules, 'tools/child/src/main/kotlin/A.kt'))
+
+    def test_absence_of_both_ownership_sources_refuses_a_path_under_the_include_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            settings = root / 'settings.gradle.kts'
+            settings.write_text('include(":foo")\n', encoding='utf-8')
+            graph = changed.load_module_graph(settings)
+
+        self.assertEqual('', graph.modules['foo'].directory)
+        self.assertIn(
+            'no generated or committed ownership directory',
+            changed.ownership_gap_for_path(graph.modules, 'foo/src/main/kotlin/A.kt'),
+        )
 
 
 class GraphConsistencyTest(unittest.TestCase):
@@ -410,12 +584,14 @@ class NestedModulePlanTest(unittest.TestCase):
     """
 
     def test_a_change_in_the_nested_module_runs_its_tests(self):
-        tasks, _reasons = changed.plan(['tools/unwritten-properties/src/main/kotlin/Foo.kt'])
+        with _modules_with({'tools:unwritten-properties': 'tools/unwritten-properties'}):
+            tasks, _reasons = changed.plan(['tools/unwritten-properties/src/main/kotlin/Foo.kt'])
 
         self.assertEqual([':tools:unwritten-properties:test'], tasks)
 
     def test_a_change_in_the_nested_module_reaches_nothing_else(self):
-        tasks, _reasons = changed.plan(['tools/unwritten-properties/src/main/kotlin/Foo.kt'])
+        with _modules_with({'tools:unwritten-properties': 'tools/unwritten-properties'}):
+            tasks, _reasons = changed.plan(['tools/unwritten-properties/src/main/kotlin/Foo.kt'])
 
         self.assertNotIn(':shared:jvmTest', tasks)
         self.assertNotIn(':shared:detekt', tasks)
@@ -445,19 +621,16 @@ class ConditionalModulePlanTest(unittest.TestCase):
     the plan says why it schedules nothing.
     """
 
-    def test_a_change_in_a_conditional_module_is_recognized_as_a_module(self):
-        tasks, reasons = changed.plan(['pro/src/main/kotlin/Foo.kt'])
+    def test_a_conditional_module_without_ownership_refuses_guessing(self):
+        module = changed.MODULES['pro']
 
-        self.assertEqual([], tasks)
-        self.assertFalse(
-            any('no module owns it' in reason for reason in reasons),
-            reasons,
-        )
+        self.assertTrue(module.conditional)
+        self.assertEqual('', module.directory)
+        self.assertEqual('pro', module.candidate_directory)
 
-    def test_a_change_in_a_conditional_module_says_why_it_runs_nothing(self):
-        _tasks, reasons = changed.plan(['pro/src/main/kotlin/Foo.kt'])
-
-        self.assertTrue(any('pro' in reason for reason in reasons), reasons)
+    def test_a_conditional_module_without_ownership_raises_a_gate_error(self):
+        with self.assertRaisesRegex(changed.ModuleGraphError, ':pro'):
+            changed.plan(['pro/src/main/kotlin/Foo.kt'])
 
 
 class FallbackTest(unittest.TestCase):
@@ -475,11 +648,13 @@ class FallbackTest(unittest.TestCase):
         self.assertIn('shared', modules)
         self.assertIn('tools:unwritten-properties', modules)
 
-    def test_a_tree_without_a_build_file_still_maps_a_path_to_its_module(self):
+    def test_a_tree_without_ownership_does_not_invent_a_module_directory(self):
         modules = changed.load_modules(pathlib.Path('/nonexistent/settings.gradle.kts'))
         prefixes = changed.path_modules(modules)
 
-        self.assertEqual('shared', prefixes['shared/'])
+        self.assertNotIn('shared/', prefixes)
+        self.assertEqual('shared', modules['shared'].candidate_directory)
+        self.assertEqual('', modules['shared'].directory)
 class TheGraphIsCompleteTest(unittest.TestCase):
     """The graph cannot be allowed to fall behind the build.
 
@@ -512,10 +687,9 @@ class TheGraphIsCompleteTest(unittest.TestCase):
 
     def test_every_compile_task_belongs_to_a_module_of_the_graph(self):
         """A compile task for a module nobody owns is a typo waiting to happen."""
-        owners = set(changed.PATH_MODULES.values())
         orphans = sorted(
             module for module in changed.COMPILE_TASKS
-            if module not in owners
+            if module not in changed.MODULES
         )
 
         self.assertEqual([], orphans, f'these modules are compiled but own no path: {orphans}')

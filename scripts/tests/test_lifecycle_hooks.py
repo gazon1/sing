@@ -48,6 +48,9 @@ class LifecycleHookTest(unittest.TestCase):
             target = self.repo / '.githooks' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(HOOKS / name, target)
+        gitenv = self.repo / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py'
+        gitenv.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py', gitenv)
         (self.repo / 'README.md').write_text('fixture\n', encoding='utf-8')
         self._git('add', '-A', cwd=self.repo)
         self._git('commit', '-q', '-m', 'seed', cwd=self.repo)

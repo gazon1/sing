@@ -25,10 +25,11 @@ the minimum and the order is correct".
 So the rule is one sentence: **a chain that fixes a size below 48 dp and
 carries an interactive modifier has to expand the target before that size.**
 
-The gate reads the three forms a chain fixes its size in: `.size(N.dp)` sets
-both dimensions, `.width(N.dp)` and `.height(N.dp)` set one of them each. Each
-of them caps the node, and a node capped below the minimum is a target a
-finger cannot hit.
+The gate reads the six forms a chain fixes its size in: `.size(N.dp)` and
+`.requiredSize(N.dp)` set both dimensions; `.width(N.dp)`,
+`.requiredWidth(N.dp)`, `.height(N.dp)` and `.requiredHeight(N.dp)` set one of
+them each. Each of them caps the node, and a node capped below the minimum is
+a target a finger cannot hit.
 
 ## What the first version of this gate could not see
 

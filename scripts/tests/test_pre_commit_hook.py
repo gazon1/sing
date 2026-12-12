@@ -32,12 +32,16 @@ sys.path.insert(0, str(REPO_ROOT / 'scripts' / 'src'))
 from sgate.gatekit.gitenv import sandbox_env  # noqa: E402
 
 HOOK = REPO_ROOT / '.githooks' / 'pre-commit'
+GITENV = REPO_ROOT / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py'
 
 #: The stand-in for hk. It writes down its arguments and decides the verdict
 #: from a marker file, so a test can make the checks fail without hk.
 FAKE_HK = """#!/usr/bin/env bash
 here="$(dirname "$0")"
 echo "$@" >> "$here/hk-calls.txt"
+if [ -n "${HK_TREE_LOG:-}" ]; then
+    git rev-parse --show-toplevel > "$HK_TREE_LOG"
+fi
 if [ -f "$here/hk-fails" ]; then
     echo "fake hk: the checks failed"
     exit 1
@@ -76,6 +80,10 @@ class PreCommitHookTest(unittest.TestCase):
         _git('config', 'commit.gpgsign', 'false', cwd=self.repo)
         _git('config', 'core.hooksPath', '.githooks', cwd=self.repo)
         self._write('.githooks/pre-commit', HOOK.read_text(encoding='utf-8'), executable=True)
+        self._write(
+            'scripts/src/sgate/gatekit/gitenv.py',
+            GITENV.read_text(encoding='utf-8'),
+        )
         # The stand-in hk lives outside the repository: a file in the tree
         # would be committed by the fixture and would show up in `git status`
         # the way an untracked tool does in a developer's checkout.
@@ -161,7 +169,7 @@ class PreCommitHookTest(unittest.TestCase):
     def test_a_missing_hk_stops_the_commit_and_says_how_to_install_it(self):
         no_hk = self.tmp / 'no-hk'
         no_hk.mkdir()
-        for program in ('bash', 'git'):
+        for program in ('bash', 'git', 'python3'):
             (no_hk / program).symlink_to(shutil.which(program))
 
         result = self._commit(self.repo, path=str(no_hk))
@@ -169,6 +177,34 @@ class PreCommitHookTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(_committed(self.repo), 'the commit happened without any check')
         self.assertIn('mise install', result.stdout + result.stderr)
+
+    def test_a_foreign_git_environment_is_cleared_at_the_hook_boundary(self):
+        outer = self.tmp / 'outer'
+        outer.mkdir()
+        _git('init', '-q', '-b', 'main', cwd=outer)
+        tree_log = self.tmp / 'hook-tree.txt'
+        env = sandbox_env(self.repo)
+        env.update({
+            'PATH': f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
+            'HK_TREE_LOG': str(tree_log),
+            'GIT_DIR': str(outer / '.git'),
+            'GIT_WORK_TREE': str(outer),
+            'GIT_INDEX_FILE': str(outer / '.git' / 'index'),
+            'GIT_COMMON_DIR': str(outer / '.git'),
+        })
+
+        result = subprocess.run(
+            [str(self.repo / '.githooks' / 'pre-commit')],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(self.repo.resolve(), pathlib.Path(tree_log.read_text().strip()).resolve())
+        self.assertEqual('', _git('status', '--short', cwd=outer).stdout)
 
 
 def _committed(where: pathlib.Path) -> bool:

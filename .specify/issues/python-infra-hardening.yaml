@@ -13,7 +13,7 @@ adr_refs:
   slug: python-infra-uses-standard-parsers-and-uv
   title: Python infrastructure uses standard parsers and the uv project boundary
   status: accepted
-  notes: Establishes the shared Kotlin lexical boundary, pglast, Ruff and mise-owned tool resolution.
+  notes: Establishes the shared Kotlin lexical boundary, pglast, strict module ownership, one Git hook environment source, Ruff and mise-owned tool resolution.
 tags:
 - tooling
 - python

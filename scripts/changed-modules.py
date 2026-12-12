@@ -130,14 +130,33 @@ class Module(NamedTuple):
     #: True when the build includes the module only behind a condition.
     conditional: bool
 
-    #: Why the generated and committed ownership data disagree, when they do.
-    #: A conflict is reported by the graph consistency check; the committed
-    #: directory is still used so a changed file keeps an owner.
+    #: Why this module has no trustworthy project directory, when ownership is
+    #: ambiguous or the two sources disagree. A conflicted module owns no path.
     ownership_problem: str | None = None
+
+    #: The include-path directory, kept only to notice a path that MIGHT belong
+    #: to a module whose trustworthy directory is missing. It is never used as
+    #: ownership and never schedules a check.
+    candidate_directory: str = ''
 
 
 class ModuleGraphError(RuntimeError):
     """The ownership data cannot produce a trustworthy plan."""
+
+
+class LoadedModuleGraph(NamedTuple):
+    """The modules a settings file declares, and ownership-read failures."""
+
+    modules: dict[str, Module]
+    errors: tuple[str, ...]
+
+
+class OwnershipData(NamedTuple):
+    """Project directories from the two supported ownership sources."""
+
+    hints: dict[str, str]
+    errors: tuple[str, ...]
+    ambiguous: frozenset[str]
 
 
 # ── reading the build file ───────────────────────────────────────────────────
@@ -319,132 +338,345 @@ def parse_modules(text: str) -> list[Module]:
     return modules
 
 
-def _module_directory_hints_and_problems(
-    root: pathlib.Path,
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Project directories and the conflicts between the two ownership sources.
+_MODEL_FIELDS = 5
+_INVENTORY_FIELDS = 4
 
-    `settings.gradle.kts` maps `:foo` to `foo` unless the build says otherwise.
-    The generated source-roots model carries the build's actual `projectDir` for
-    every module; the committed inventory is the fast fallback available before
-    Gradle has run. The latter derives the directory from the root path
-    (`src/foo/src/commonMain` -> `src/foo`).
 
-    A generated model can survive a build whose project directory has since
-    moved. When both sources name a module and disagree, the committed owner is
-    used so a changed file still has a module, and the disagreement is returned
-    as a problem for the command to refuse the plan. Generated-only modules are
-    still read from the model: the inventory does not contain every local-only
-    or fixture module.
-    """
-    generated: dict[str, str] = {}
-    model = root / 'build' / 'source-roots' / 'model.tsv'
-    if model.is_file():
-        for line in model.read_text(encoding='utf-8').splitlines():
-            if not line or line.startswith('#'):
-                continue
-            fields = line.split('\t')
-            if len(fields) < 2 or not fields[0].startswith(':'):
-                continue
-            name = fields[0].lstrip(':')
-            if fields[1] and fields[1] != '.':
-                generated[name] = fields[1]
+def _module_path_problem(module: str, *, allow_root: bool) -> str | None:
+    """Why a table field is not a Gradle module path, or None when it is."""
+    if module == ':' and allow_root:
+        return None
+    if not module.startswith(':'):
+        return 'the module must be a Gradle path like `:shared`'
+    if not all(module[1:].split(':')):
+        return 'the module path has an empty segment'
+    if not all(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', part) for part in module[1:].split(':')):
+        return f'{module!r} is not a valid Gradle module path'
+    return None
 
-    committed: dict[str, str] = {}
-    inventory = root / 'config' / 'source-roots.tsv'
-    if inventory.is_file():
-        for line in inventory.read_text(encoding='utf-8').splitlines():
-            if not line or line.startswith('#'):
-                continue
-            fields = line.split('\t')
-            if len(fields) != 4 or not fields[0].startswith(':'):
-                continue
-            name = fields[0].lstrip(':')
-            source_root = fields[2]
-            marker = '/src/'
-            if marker in source_root:
-                directory = source_root.split(marker, 1)[0]
-                if directory:
-                    committed.setdefault(name, directory)
 
-    hints: dict[str, str] = {}
-    problems: dict[str, str] = {}
-    for name, generated_directory in generated.items():
-        committed_directory = committed.get(name)
-        if committed_directory and committed_directory != generated_directory:
-            problems[name] = (
-                f'the generated source-root model puts :{name} in '
-                f'{generated_directory!r}, while the committed inventory puts it '
-                f'in {committed_directory!r}'
+def _declares_or_contains(module: str, declared: set[str]) -> bool:
+    """Whether a model module is declared, or is an automatic parent container."""
+    name = module.lstrip(':')
+    return name in declared or any(candidate.startswith(name + ':') for candidate in declared)
+
+
+def _project_directory_problem(directory: str, *, module: str) -> str | None:
+    """Why a project directory is not a safe normalized checkout-relative path."""
+    if directory == '.':
+        return None if module == ':' else 'only the root Gradle project may use `.` as its directory'
+    if not directory:
+        return 'the project directory is empty'
+    if '\\' in directory:
+        return 'the project directory must use `/`, not `\\`'
+    if directory.startswith('/') or re.match(r'^[A-Za-z]:', directory):
+        return 'the project directory must be relative to the repository root'
+    path = pathlib.PurePosixPath(directory)
+    if path.is_absolute() or '..' in path.parts:
+        return 'the project directory must not leave the repository'
+    if path.as_posix() != directory:
+        return f'the project directory is not normalized; write {path.as_posix()!r}'
+    return None
+
+
+def _record_directory(
+    records: dict[str, str],
+    conflicted: set[str],
+    module: str,
+    directory: str,
+    errors: list[str],
+    source: str,
+    line: int,
+) -> None:
+    """Record one module directory, refusing a conflicting second answer."""
+    if module in conflicted:
+        return
+    previous = records.get(module)
+    if previous is not None and previous != directory:
+        errors.append(
+            f'{source}:{line}: :{module.lstrip(":")} is declared in both '
+            f'{previous!r} and {directory!r}; ownership has one answer'
+        )
+        records.pop(module, None)
+        conflicted.add(module)
+        return
+    records[module] = directory
+
+
+def _read_generated_ownership(
+    path: pathlib.Path,
+    declared: set[str],
+) -> tuple[dict[str, str], list[str]]:
+    """Read and validate the build-generated source-root model."""
+    records: dict[str, str] = {}
+    conflicted: set[str] = set()
+    errors: list[str] = []
+    if not path.is_file():
+        return records, errors
+    seen_source_sets: dict[tuple[str, str], int] = {}
+    for number, raw in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
+        if not raw.strip() or raw.lstrip().startswith('#'):
+            continue
+        fields = raw.split('\t')
+        if len(fields) != _MODEL_FIELDS:
+            errors.append(
+                f'{path}:{number}: expected {_MODEL_FIELDS} tab-separated fields, got {len(fields)}'
             )
-            hints[name] = committed_directory
+            continue
+        module, directory, source_set, production, directories = (f.strip() for f in fields)
+        module_problem = _module_path_problem(module, allow_root=True)
+        if module_problem:
+            errors.append(f'{path}:{number}: {module_problem}, got {module!r}')
+            continue
+        name = module.lstrip(':')
+        if name and not _declares_or_contains(module, declared):
+            errors.append(f'{path}:{number}: :{name} is not declared by settings.gradle.kts')
+        directory_problem = _project_directory_problem(directory, module=module)
+        if directory_problem:
+            errors.append(f'{path}:{number}: :{name}: {directory_problem}')
+            continue
+        if source_set == '-':
+            if production != '-' or directories != '-':
+                errors.append(
+                    f'{path}:{number}: :{name} has no source set, so it has no production flag or directories'
+                )
         else:
+            if not source_set:
+                errors.append(f'{path}:{number}: :{name} names no source set')
+                continue
+            if production not in ('yes', 'no'):
+                errors.append(
+                    f'{path}:{number}: :{name}/{source_set} production must be yes or no'
+                )
+            if directories != '-':
+                parts = directories.split(',')
+                if any(not part for part in parts):
+                    errors.append(f'{path}:{number}: :{name}/{source_set} has an empty directory')
+                for source_directory in parts:
+                    problem = _project_directory_problem(source_directory, module=module)
+                    if problem:
+                        errors.append(
+                            f'{path}:{number}: :{name}/{source_set} directory {source_directory!r}: {problem}'
+                        )
+                    elif directory != '.' and not (
+                        source_directory == directory
+                        or source_directory.startswith(directory + '/')
+                    ):
+                        errors.append(
+                            f'{path}:{number}: :{name}/{source_set} directory {source_directory!r} '
+                            f'is outside the module directory {directory!r}'
+                        )
+        key = (name, source_set)
+        if key in seen_source_sets:
+            errors.append(
+                f'{path}:{number}: :{name}/{source_set} is declared twice '
+                f'(line {seen_source_sets[key]})'
+            )
+            continue
+        seen_source_sets[key] = number
+        if name and directory != '.':
+            _record_directory(records, conflicted, name, directory, errors, str(path), number)
+    return records, errors
+
+
+def _read_committed_ownership(
+    path: pathlib.Path,
+    declared: set[str],
+) -> tuple[dict[str, str], list[str]]:
+    """Read and validate the committed source-root inventory."""
+    records: dict[str, str] = {}
+    conflicted: set[str] = set()
+    errors: list[str] = []
+    if not path.is_file():
+        return records, errors
+    seen_source_sets: dict[tuple[str, str], int] = {}
+    for number, raw in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
+        if not raw.strip() or raw.lstrip().startswith('#'):
+            continue
+        fields = raw.split('\t')
+        if len(fields) != _INVENTORY_FIELDS:
+            errors.append(
+                f'{path}:{number}: expected {_INVENTORY_FIELDS} tab-separated fields, got {len(fields)}'
+            )
+            continue
+        module, source_set, source_root, trees = (field.strip() for field in fields)
+        module_problem = _module_path_problem(module, allow_root=False)
+        if module_problem:
+            errors.append(f'{path}:{number}: {module_problem}, got {module!r}')
+            continue
+        name = module.lstrip(':')
+        if not _declares_or_contains(module, declared):
+            errors.append(f'{path}:{number}: :{name} is not declared by settings.gradle.kts')
+        if not source_set:
+            errors.append(f'{path}:{number}: :{name} names no source set')
+            continue
+        if not trees or (trees != '-' and any(not tree.strip() for tree in trees.split(','))):
+            errors.append(f'{path}:{number}: :{name}/{source_set} has an invalid trees field')
+        root_problem = _project_directory_problem(source_root, module=module)
+        if root_problem:
+            errors.append(f'{path}:{number}: :{name}/{source_set} root {source_root!r}: {root_problem}')
+            continue
+        key = (name, source_set)
+        if key in seen_source_sets:
+            errors.append(
+                f'{path}:{number}: :{name}/{source_set} is declared twice '
+                f'(line {seen_source_sets[key]})'
+            )
+            continue
+        seen_source_sets[key] = number
+        marker = '/src/'
+        if marker not in source_root:
+            errors.append(
+                f'{path}:{number}: :{name}/{source_set} root {source_root!r} does not contain {marker!r}'
+            )
+            continue
+        directory = source_root.split(marker, 1)[0]
+        problem = _project_directory_problem(directory, module=module)
+        if problem:
+            errors.append(f'{path}:{number}: :{name}: derived directory {directory!r}: {problem}')
+            continue
+        _record_directory(records, conflicted, name, directory, errors, str(path), number)
+    return records, errors
+
+
+def _ownership_for(root: pathlib.Path, declared: set[str]) -> OwnershipData:
+    """Merge the generated and committed ownership sources without guessing."""
+    generated, generated_errors = _read_generated_ownership(
+        root / 'build' / 'source-roots' / 'model.tsv', declared
+    )
+    committed, committed_errors = _read_committed_ownership(
+        root / 'config' / 'source-roots.tsv', declared
+    )
+    errors = [*generated_errors, *committed_errors]
+    hints: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for name in sorted(set(generated) | set(committed)):
+        generated_directory = generated.get(name)
+        committed_directory = committed.get(name)
+        if generated_directory and committed_directory:
+            if generated_directory != committed_directory:
+                errors.append(
+                    f':{name} ownership disagrees: generated {generated_directory!r}, '
+                    f'committed {committed_directory!r}'
+                )
+                ambiguous.add(name)
+                continue
             hints[name] = generated_directory
-    for name, committed_directory in committed.items():
-        hints.setdefault(name, committed_directory)
-    return hints, problems
+        elif generated_directory or committed_directory:
+            hints[name] = generated_directory or committed_directory
 
-
-def module_directory_hints(root: pathlib.Path) -> dict[str, str]:
-    """Project directories from the generated model or committed inventory."""
-    hints, _problems = _module_directory_hints_and_problems(root)
-    return hints
+    by_directory: dict[str, list[str]] = {}
+    for name, directory in hints.items():
+        by_directory.setdefault(directory, []).append(name)
+    for directory, names in by_directory.items():
+        if len(names) < 2:
+            continue
+        errors.append(
+            f'{directory!r} is claimed by several modules: '
+            f'{", ".join(":" + name for name in sorted(names))}'
+        )
+        ambiguous.update(names)
+    for name in ambiguous:
+        hints.pop(name, None)
+    return OwnershipData(hints, tuple(errors), frozenset(ambiguous))
 
 
 @lru_cache(maxsize=8)
-def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
-    """The modules the build declares, keyed by their name.
-
-    The build file is the definition. Where it cannot be read — a tree
-    without one, like the hook fixture in `scripts/tests/test_pre_push_hook.py`,
-    which copies this script into an empty repository — the modules the graph
-    already judges are the modules it knows, and that fallback is used
-    knowingly rather than dressed up as a build.
-    """
+def load_module_graph(settings: pathlib.Path | None = None) -> LoadedModuleGraph:
+    """The build's modules and every ownership error found while loading them."""
     source = SETTINGS if settings is None else settings
     try:
         text = source.read_text(encoding='utf-8')
     except OSError:
-        fallback = {
+        modules = {
             name: Module(
                 name=name,
                 gradle_path=f':{name}',
-                directory=name.replace(':', '/'),
+                directory='',
                 conditional=False,
+                candidate_directory=name.replace(':', '/'),
             )
             for name in TASKS.keys()
         }
-        # The inventory belongs beside the settings file the caller named. A
-        # fixture without settings still has a fixture root; falling back to the
-        # process-wide ROOT would borrow another checkout's ownership data.
-        hints, problems = _module_directory_hints_and_problems(source.parent)
-        return {
-            name: module._replace(
-                directory=hints.get(name, module.directory),
-                ownership_problem=problems.get(name),
+    else:
+        modules = {
+            module.name: Module(
+                name=module.name,
+                gradle_path=module.gradle_path,
+                directory='',
+                conditional=module.conditional,
+                candidate_directory=module.directory,
             )
-            for name, module in fallback.items()
+            for module in parse_modules(text)
         }
-    modules = {module.name: module for module in parse_modules(text)}
-    hints, problems = _module_directory_hints_and_problems(source.parent)
-    return {
-        name: module._replace(
-            directory=hints.get(name, module.directory),
-            ownership_problem=problems.get(name),
-        )
-        for name, module in modules.items()
-    }
+
+    ownership = _ownership_for(source.parent, set(modules))
+    errors = list(ownership.errors)
+    for name, module in modules.items():
+        directory = ownership.hints.get(name, '')
+        problem = None
+        if name in ownership.ambiguous:
+            problem = f':{name} has no trustworthy project directory'
+        modules[name] = module._replace(directory=directory, ownership_problem=problem)
+    return LoadedModuleGraph(modules, tuple(errors))
+
+
+def load_modules(settings: pathlib.Path | None = None) -> dict[str, Module]:
+    """The modules the build declares, keyed by their name."""
+    return load_module_graph(settings).modules
 
 
 def path_modules(modules: dict[str, Module]) -> dict[str, str]:
-    """Which module owns which path prefix.
+    """Which module owns which path prefix, longest prefix first.
 
-    The prefix is the module's directory, the way Gradle maps a project path
-    to a directory. The longest prefix wins, so a nested module is not
-    swallowed by a module that owns its parent directory.
+    A module with no trustworthy directory owns no path. Duplicate prefixes
+    are a graph error; one path must never silently belong to the last module
+    a dictionary happened to visit.
     """
-    prefixes = {f'{module.directory}/': name for name, module in modules.items()}
+    prefixes: dict[str, str] = {}
+    for name, module in modules.items():
+        if not module.directory:
+            continue
+        prefix = f'{module.directory}/'
+        previous = prefixes.get(prefix)
+        if previous is not None and previous != name:
+            raise ModuleGraphError(
+                f'{prefix!r} is owned by both :{previous} and :{name}'
+            )
+        prefixes[prefix] = name
     return dict(sorted(prefixes.items(), key=lambda item: len(item[0]), reverse=True))
+
+
+def path_owner(modules: dict[str, Module], path: str) -> str | None:
+    """The module whose trustworthy directory contains `path`."""
+    return next(
+        (
+            module
+            for prefix, module in path_modules(modules).items()
+            if path.startswith(prefix)
+        ),
+        None,
+    )
+
+
+def ownership_gap_for_path(modules: dict[str, Module], path: str) -> str | None:
+    """Why an unowned path cannot be dismissed while ownership is incomplete."""
+    if path_owner(modules, path) is not None:
+        return None
+    possible = sorted(
+        name
+        for name, module in modules.items()
+        if not module.directory
+        and module.candidate_directory
+        and path.startswith(module.candidate_directory + '/')
+    )
+    if not possible:
+        return None
+    names = ', '.join(f':{name}' for name in possible)
+    return (
+        f'{path!r} may belong to {names}, but no generated or committed '
+        f'ownership directory makes that module a trustworthy owner'
+    )
 
 
 # ── what a module owes ───────────────────────────────────────────────────────
@@ -719,13 +951,16 @@ GATE_AREAS = (
 #: Read once, at import, so that a reader of this file sees the module list
 #: the plan works with — and so that the consistency check below has something
 #: to compare the build against.
-MODULES: dict[str, Module] = load_modules()
+MODULE_GRAPH: LoadedModuleGraph = load_module_graph()
+MODULES: dict[str, Module] = MODULE_GRAPH.modules
+MODULE_GRAPH_ERRORS: tuple[str, ...] = MODULE_GRAPH.errors
 PATH_MODULES: dict[str, str] = path_modules(MODULES)
 
 
 def consistency_errors(
     modules: dict[str, Module] | None = None,
     checks: ModuleChecks | None = None,
+    ownership_errors: tuple[str, ...] | None = None,
 ) -> list[str]:
     """Where the graph and the build disagree.
 
@@ -738,7 +973,11 @@ def consistency_errors(
     """
     declared = MODULES if modules is None else modules
     owed = TASKS if checks is None else checks
-    errors: list[str] = []
+    errors: list[str] = list(
+        MODULE_GRAPH_ERRORS
+        if ownership_errors is None and modules is None
+        else ownership_errors or ()
+    )
     for name, module in sorted(declared.items()):
         if module.ownership_problem:
             errors.append(f'the ownership sources disagree for :{name} — {module.ownership_problem}')
@@ -883,8 +1122,10 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
     everything = False
     script_tests = False
 
-    known = load_modules()
-    prefixes = path_modules(known)
+    # Use the graph loaded once for this module. Re-loading here would make the
+    # consistency check and the ownership lookup answer about different graphs
+    # whenever a caller supplies or stages an explicit graph.
+    known = MODULES
 
     for path in paths:
         if path.startswith(BUILD_AREAS):
@@ -899,11 +1140,11 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
                 # change to the checks that check the checks.
                 script_tests = True
             continue
-        owner = next(
-            (module for prefix, module in prefixes.items() if path.startswith(prefix)),
-            None,
-        )
+        owner = path_owner(known, path)
         if owner is None:
+            gap = ownership_gap_for_path(known, path)
+            if gap is not None:
+                raise ModuleGraphError(gap)
             reasons.append(f'{path} — no module owns it')
             continue
         if known[owner].conditional:

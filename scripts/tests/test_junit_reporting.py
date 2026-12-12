@@ -221,6 +221,32 @@ class AnnotationOutcomeTest(unittest.TestCase):
         out = run_annotations(self.dir)
         self.assertIn("::warning", out)
 
+    def test_several_suites_and_testcases_are_all_reported(self):
+        document = """
+        <testsuites>
+          <testsuite name="first">
+            <testcase classname="Example.Pass" name="ok()"/>
+            <testcase classname="Example.One" name="failed()">
+              <failure message="first"/>
+            </testcase>
+          </testsuite>
+          <testsuite name="second">
+            <testcase classname="Example.Two" name="errored()">
+              <error message="second"/>
+            </testcase>
+            <testcase classname="Example.Three" name="retried()">
+              <flakyFailure message="earlier"/><failure message="terminal"/>
+            </testcase>
+          </testsuite>
+        </testsuites>
+        """
+        _write(self.dir, document)
+        out = run_annotations(self.dir)
+        self.assertIn("3 failure(s)", out)
+        self.assertIn("1 clean pass(es)", out)
+        for classname in ("Example.One", "Example.Two", "Example.Three"):
+            self.assertIn(classname, out)
+
 
 class ReporterAgreementTest(unittest.TestCase):
     """One parse, two renderings: the reporters must not disagree."""

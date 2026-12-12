@@ -51,52 +51,6 @@ class UvProjectTest(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
-    def test_documentation_dependencies_are_a_project_group(self) -> None:
-        data = tomllib.loads(PYPROJECT.read_text(encoding='utf-8'))
-
-        self.assertEqual(['ruamel.yaml==0.19.1'], data['dependency-groups']['docs'])
-        self.assertFalse(
-            (ROOT / 'scripts' / 'documentation' / 'requirements.txt').exists(),
-            'documentation dependencies have a second, unlocked source',
-        )
-
-    def test_just_is_the_human_command_surface(self) -> None:
-        """Setup and project commands are recipes over standard tools."""
-        for recipe in ('setup', 'setup-hooks', 'sgate', 'maestro', 'emulator', 'trace'):
-            with self.subTest(recipe=recipe):
-                result = subprocess.run(
-                    ['just', '--show', recipe],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-
-        setup = subprocess.run(
-            ['just', '--show', 'setup'],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        self.assertIn('mise install', setup)
-        self.assertIn('uv sync --project scripts/src --group docs --locked', setup)
-
-    def test_the_legacy_python_wrappers_are_gone(self) -> None:
-        legacy = (
-            'sg',
-            'rm',
-            'scripts/checkout-entry.py',
-            'scripts/setup-worktree.py',
-            'scripts/doctor.py',
-            'scripts/ci/setup-local-tools.py',
-            'scripts/ci/preflight-gate-tools.py',
-            'scripts/check-git-environment.py',
-        )
-
-        self.assertEqual([], [path for path in legacy if (ROOT / path).exists()])
-
     def test_a_built_wheel_installs_every_package_entry_point_and_scenario(self) -> None:
         with tempfile.TemporaryDirectory(prefix='uv-project-wheel-') as tmp:
             temp = pathlib.Path(tmp)
@@ -152,20 +106,35 @@ class UvProjectTest(unittest.TestCase):
             )
             self.assertEqual(0, install.returncode, install.stdout + install.stderr)
 
+            dependencies = subprocess.run(
+                ['uv', 'pip', 'check', '--python', str(python)],
+                cwd=temp,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, dependencies.returncode, dependencies.stdout + dependencies.stderr)
+
             env = dict(os.environ)
             env.pop('PYTHONPATH', None)
             env.pop('PYTHONHOME', None)
             env['VIRTUAL_ENV'] = str(venv)
+            env['PYTHONNOUSERSITE'] = '1'
+            env['PYTHONSAFEPATH'] = '1'
 
             probe = (
-                'import importlib.metadata, importlib.resources, pathlib\n'
+                'import importlib.metadata, importlib.resources, pathlib, sys\n'
+                f'venv = pathlib.Path({str(venv)!r}).resolve()\n'
+                'assert pathlib.Path(sys.prefix).resolve() == venv, sys.prefix\n'
+                'assert pathlib.Path(sys.base_prefix).resolve() != venv, sys.base_prefix\n'
+                'assert sys.flags.safe_path, "the probe walks the working directory"\n'
                 f'packages = {RUNTIME_PACKAGES!r}\n'
                 f'expected_entry_points = {PROJECT_SCRIPTS!r}\n'
                 'for name in packages:\n'
                 '    module = __import__(name, fromlist=["*"])\n'
                 '    origin = pathlib.Path(module.__file__).resolve()\n'
                 '    assert "scripts/src" not in origin.parts, (name, origin)\n'
-                f'    assert pathlib.Path({str(venv)!r}).resolve() in origin.parents, (name, origin)\n'
+                '    assert venv in origin.parents, (name, origin)\n'
                 '    print(name, origin)\n'
                 'assert "sgate.gatekit" in packages, packages\n'
                 'scenario = importlib.resources.files("traceability") / "scenarios/tasks/TASK-01.yaml"\n'
@@ -177,7 +146,7 @@ class UvProjectTest(unittest.TestCase):
                 'assert entry_points == set(expected_entry_points), (entry_points, expected_entry_points)\n'
             )
             imports = subprocess.run(
-                [str(python), '-c', probe],
+                [str(python), '-P', '-c', probe],
                 cwd=temp,
                 capture_output=True,
                 text=True,

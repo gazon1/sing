@@ -64,6 +64,18 @@ HOOK_MODULE = REPO_ROOT / 'scripts' / 'pre-push-hook.py'
 #: script, and the script computes the modules from the graph.
 VERDICT_SCRIPT = REPO_ROOT / 'scripts' / 'pre-push-verdict.py'
 CHANGED_MODULES = REPO_ROOT / 'scripts' / 'changed-modules.py'
+SETTINGS_GRADLE = REPO_ROOT / 'settings.gradle.kts'
+SOURCE_ROOTS = REPO_ROOT / 'config' / 'source-roots.tsv'
+
+#: The committed inventory excludes the KSP tooling module by policy, while a
+#: real build reports its directory. The fixture supplies that generated answer
+#: explicitly instead of letting the planner guess it from the include path.
+TOOLS_SOURCE_ROOTS_MODEL = (
+    ':tools\ttools\t-\t-\t-\n'
+    ':tools:unwritten-properties\ttools/unwritten-properties\tmain\tyes\t'
+    'tools/unwritten-properties/src/main/java,'
+    'tools/unwritten-properties/src/main/kotlin\n'
+)
 # The runner the hook calls for the gate suite's own tests. The fixture tree
 # carries it, because the hook calls it by name: a fixture that does not carry
 # the file the hook runs proves nothing about the hook.
@@ -524,6 +536,12 @@ class PrePushHookTest(unittest.TestCase):
         # verdict is what these tests are about.
         self._write('scripts/pre-push-verdict.py', VERDICT_SCRIPT.read_text(encoding='utf-8'))
         self._write('scripts/changed-modules.py', CHANGED_MODULES.read_text(encoding='utf-8'))
+        # The graph no longer guesses a project directory from an include path.
+        # The fixture carries the same declared-module and ownership data the
+        # real checkout uses, so every path in these tests has a real owner.
+        self._write('settings.gradle.kts', SETTINGS_GRADLE.read_text(encoding='utf-8'))
+        self._write('config/source-roots.tsv', SOURCE_ROOTS.read_text(encoding='utf-8'))
+        self._write('build/source-roots/model.tsv', TOOLS_SOURCE_ROOTS_MODEL)
         # The gate suite's own runner is called by the hook by name, so the
         # fixture tree carries it — the same way it carries the scripts the
         # hook reads. A tree that predates the runner has none, and the hook
@@ -1853,16 +1871,6 @@ class PrePushHookTest(unittest.TestCase):
             judged,
             'the formatting gate was given a source the push does not touch',
         )
-
-
-class HookGitEnvironmentTest(unittest.TestCase):
-    """The hook entrypoint drops the repository Git exports to it."""
-
-    def test_the_entrypoint_clears_the_git_environment_first(self):
-        """The hook boundary owns the four names; its children discover their tree."""
-        source = HOOK.read_text(encoding='utf-8')
-        for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
-            self.assertIn(name, source, f'the entrypoint leaves {name} exported')
 
 
 @unittest.skipIf(

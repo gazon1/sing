@@ -6,20 +6,23 @@ Harden the repository Python tooling around the boundaries that had already been
 identified by the infrastructure audit:
 
 - read Kotlin source without counting braces or parentheses inside string literals;
-- use the build and source-root inventory when a module's directory is not the
-  lowercase form of its Gradle path;
+- validate build-generated and committed module ownership as two answers to the
+  same question, and refuse every affected-check plan when either the data or the
+  answers conflict;
 - make the uv project's interpreter available to the normal `just` command surface;
 - enforce Ruff, with a pinned version, in both hk and CI;
 - use pglast for PostgreSQL syntax instead of treating every valid `INSERT ...
   SELECT` as unreadable;
 - verify the built wheel in an isolated environment, with uv resolving its
   declared dependencies and every runtime package, entry point and packaged
-  traceability scenario executed from the installed artifact;
+  traceability scenario executed from the installed artifact with no source,
+  system or user-site import path;
 - include `requiredSize`, `requiredWidth` and `requiredHeight` in touch-target checks;
 - resolve tool versions through mise, and pin every tool that participates in a gate;
 - escape GitHub workflow-command properties emitted from JUnit reports;
-- keep Git environment cleanup at the hook boundary, including checkout and merge
-  hooks in ordinary and linked worktrees.
+- keep Git environment cleanup at the hook boundary, with one variable list in
+  `sgate.gatekit.gitenv`, including checkout and merge hooks in ordinary and
+  linked worktrees.
 
 ## Why
 

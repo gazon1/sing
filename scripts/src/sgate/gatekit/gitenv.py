@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import os
 import pathlib
+import sys
 from collections.abc import Iterator
 
 #: The variables git exports for a hook. A command that means "this
@@ -47,6 +48,12 @@ def tree_env() -> dict[str, str]:
     for name in INHERITED_FROM_HOOK:
         env.pop(name, None)
     return env
+
+
+def scrub_environment() -> None:
+    """Remove the hook's repository variables from this process."""
+    for name in INHERITED_FROM_HOOK:
+        os.environ.pop(name, None)
 
 
 @contextlib.contextmanager
@@ -90,3 +97,16 @@ def sandbox_env(root: pathlib.Path) -> dict[str, str]:
     env['GIT_CEILING_DIRECTORIES'] = str(root)
     env.update(SANDBOX_IDENTITY)
     return env
+
+
+def main(argv: list[str]) -> int:
+    """Print the shell statement that removes the inherited Git variables."""
+    if argv != ['--shell']:
+        print('usage: gitenv.py --shell', file=sys.stderr)
+        return 2
+    print('unset ' + ' '.join(INHERITED_FROM_HOOK))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1:]))

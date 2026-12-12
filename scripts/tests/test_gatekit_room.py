@@ -134,6 +134,22 @@ class ColumnDeclarationTest(unittest.TestCase):
             found = entities(pathlib.Path(tmp), "commonMain")
             self.assertEqual(found["t"].columns, ("id", "index", "title"))
 
+    def test_complex_defaults_and_nested_generics_stay_one_property_each(self):
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(\n'
+            '    @ColumnInfo(name = "payload")\n'
+            '    val payload: Map<String, List<Pair<Int, String>>> = mapOf(\n'
+            '        ")" to listOf(1 to "a,b"),\n'
+            '    ),\n'
+            '    @ColumnInfo(defaultValue = "none")\n'
+            '    val note: String = "x,y",\n'
+            ')\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("payload", "note"))
+
 
 class EmbeddedTest(unittest.TestCase):
     """An `@Embedded` property is not a column — Room flattens it."""

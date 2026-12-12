@@ -14,7 +14,6 @@ To disable entirely: git config --unset core.hooksPath
 """
 
 import importlib.util
-import os
 import pathlib
 import sys
 
@@ -24,8 +23,10 @@ MODULE = ROOT / 'scripts' / 'pre-push-hook.py'
 
 
 def main() -> int:
-    for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
-        os.environ.pop(name, None)
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    from gitenv_loader import load_gitenv
+
+    load_gitenv().scrub_environment()
     if not MODULE.is_file():
         print('pre-push FAILED — scripts/pre-push-hook.py is missing, and the hook has',
               'nothing to run.', file=sys.stderr)
