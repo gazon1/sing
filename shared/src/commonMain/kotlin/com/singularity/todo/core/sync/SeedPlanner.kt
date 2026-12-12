@@ -1,14 +1,8 @@
 package com.singularity.todo.core.sync
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingResult
-import com.singularity.todo.feature.notes.domain.port.NotesRepository
-import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
-import com.singularity.todo.feature.tags.TagsRepository
-import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
-import com.singularity.todo.feature.tasks.domain.model.Task
-import com.singularity.todo.feature.tasks.domain.port.TaskRepository
-import kotlinx.coroutines.flow.firstOrNull
 
 /**
  * Uploads the data a device already held before the user signed in (REQ-OS-013).
@@ -38,49 +32,30 @@ import kotlinx.coroutines.flow.firstOrNull
  * `SyncEngine.enqueue` called once per entity. Everything downstream is the code
  * that already runs all day.
  *
- * ## Why the repositories come in directly
+ * ## What this class does not know
  *
- * `core` does not depend on `feature` as a rule, and this class breaks it. So does
- * [SyncBootstrapper], and for the same reason: a bootstrapper's whole job is to be
- * the one place that knows every entity type exists. A registry of providers would
- * keep the dependency out and add six registration calls that have to be made in
- * the right order, to a class whose failure mode is "one type silently not
- * seeded".
+ * Which features have data worth uploading is not a property of the sync engine;
+ * it is a property of this application. The planner therefore holds its
+ * [contributors] and knows nothing else — not a repository, not a model. The
+ * contributors are assembled by the application
+ * (`com.singularity.todo.bootstrap.AppSeedComposition`), which is also where the
+ * order the documents are queued in, and the set a profile is incomplete without,
+ * are decided and written down.
+ *
+ * The one thing the planner does check is that a contributor's documents carry
+ * the type the contributor declared: the declaration is the contract the
+ * application states, and a contributor that breaks it is a wiring mistake that
+ * would otherwise upload a document of a type the seed never meant to send.
+ *
+ * The mechanics are unchanged by that move: same order of operations, same marker
+ * semantics, same per-scope isolation.
  */
 internal class SeedPlanner(
     private val stateRepository: SyncStateRepository,
     private val enqueue: suspend (SyncableEntity) -> Result<Unit>,
-    private val taskRepo: TaskRepository,
-    private val noteRepo: NotesRepository,
-    private val projectRepo: ProjectsRepository,
-    private val tagRepo: TagsRepository,
-    private val tagGroupRepo: TagGroupRepository,
+    private val contributors: List<SeedContributor>,
     private val log: Logger = Logger.withTag("SeedPlanner"),
 ) {
-    companion object {
-        /**
-         * The document types this planner can enqueue.
-         *
-         * Declared here, beside the repositories that produce them, and compared by
-         * `SyncBootstrapperDispatchTest` against the registered pull handlers. The test
-         * used to hold its own hand-written list of the same thing, and the two drifted:
-         * the seed grew a sixth type, the list did not, and the result was a client that
-         * uploaded a document it had no way to apply — which stalls the receiving
-         * account's cursor on that event and never advances.
-         *
-         * Adding a repository to the constructor means adding its type here, and the
-         * test then fails until a pull handler is registered in the same change.
-         */
-        val SEEDED_TYPES: Set<DocType> =
-            setOf(
-                DocType.Task,
-                DocType.Note,
-                DocType.Project,
-                DocType.Tag,
-                DocType.TagGroup,
-            )
-    }
-
     /**
      * Queues everything this scope already holds, once.
      *
@@ -119,39 +94,31 @@ internal class SeedPlanner(
         }
 
     /**
-     * Every entity the device already holds.
+     * Every entity the device already holds, in the contributors' order.
      *
-     * `firstOrNull` rather than `first`: these are Flows scoped to a user, and a
-     * scope that has just been signed into may not have produced a value yet. A
-     * missing list is an empty list, and an empty list seeds nothing rather than
-     * throwing — the next sync will find any data that appears later through the
-     * ordinary edit path.
+     * The order is the application's, not this class's: the contributors are
+     * handed over in the order their documents are to be queued, and the queue
+     * order is the order the receiving device applies them in.
+     *
+     * A contributor that returns a document of another type fails the seed here,
+     * before anything is queued: the mismatched document must not reach the
+     * outbox, and the scope must not be marked seeded — a scope marked seeded
+     * with a document left behind is a document that is never uploaded.
      */
-    private suspend fun collect(): List<SyncableEntity> {
-        val tasks: List<Task> = taskRepo.observeAll().firstOrNull().orEmpty()
-        return buildList {
-            addAll(tasks)
-            addAll(noteRepo.observeAll().firstOrNull().orEmpty())
-            addAll(projectRepo.observeAll().firstOrNull().orEmpty())
-            addAll(tagRepo.observeAll().firstOrNull().orEmpty())
-            addAll(tagGroupRepo.observeAll().firstOrNull().orEmpty())
-            // Time entries are deliberately NOT seeded.
-            //
-            // Seeding one enqueues a `time_entry` patch, and the pull side has no
-            // handler for that type — a registered handler that can *delete* an entry
-            // but not create or update one, because `TimeTrackingRepository` models
-            // tracking as a state machine (`startEntry` / `stopEntry`) and has no
-            // upsert to apply a remote document with. So the second device to sync
-            // this account hit an event it could not apply, and an unappliable event
-            // does not advance the cursor: the account's sync stopped there, forever,
-            // for everything and not just time entries.
-            //
-            // Not seeding is not a decision that tracked time is device-local. It is
-            // the smaller change: today a second device receives nothing and its sync
-            // breaks instead, so nobody is worse off. What the right answer is —
-            // an upsert on the port and a sixth handler, or time entries staying on
-            // one device — is a product question, filed as #177. The invariant below
-            // is what stops the two halves drifting apart again in the meantime.
+    private suspend fun collect(): List<SyncableEntity> =
+        buildList {
+            contributors.forEach { contributor ->
+                val entities = contributor.collect()
+                entities.forEach { entity ->
+                    if (entity.docType != contributor.docType) {
+                        throw AppError.Validation(
+                            "A seed contributor for ${contributor.docType.key} returned a " +
+                                "${entity.docType.key} document (${entity.syncId})",
+                            code = "sync.seed.type_mismatch",
+                        )
+                    }
+                }
+                addAll(entities)
+            }
         }
-    }
 }
