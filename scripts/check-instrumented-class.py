@@ -211,14 +211,16 @@ def check(
     elif not quiet:
         if verdict == "inconclusive":
             click.echo(
-                f"instrumented class: {class_name} did not run — "
-                f"the instrumentation run did not complete ({run_outcome}); the check did not answer"
+                f"instrumented class: {class_name} did not run — the device did not finish the run "
+                f"({run_outcome}); the check did not answer"
             )
-        else:
+        elif outcome["ran"]:
             click.echo(
                 f"instrumented class: {class_name} — {outcome['tests']} tests, "
                 f"{len(outcome['failures'])} failed, {len(outcome['skipped'])} skipped"
             )
+        else:
+            click.echo(f"instrumented class: {class_name} did not run — the check did not answer")
     for finding in findings:
         click.echo(f"instrumented class: {finding}")
     if verdict == "passed":
