@@ -8,6 +8,10 @@
     <string name="reset_priority">Reset priority</string>
     <string name="task_title_placeholder">Task title</string>
     <string name="add_date">Add date</string>
+    <!-- The agenda's greeting. The three times of day the greeting knows are the
+         user's own setting; the words are the bundle's. -->
+    <string name="good_morning">Good morning</string>
+    <string name="good_afternoon">Good afternoon</string>
     <string name="good_evening">Good evening</string>
     <string name="error">Error</string>
     <string name="untitled_note">Untitled</string>
@@ -52,27 +56,73 @@
     <string name="agenda_save_current">Save current agenda</string>
     <string name="agenda_multi_date">Task on several dates</string>
     <string name="agenda_more_actions">More actions</string>
-    <!-- Date parts for the task editor's due-date row. Short names: the row is a
-         list line, not a title, and "Wednesday" would not fit next to the time. -->
-    <string name="weekday_short_mon">Mon</string>
-    <string name="weekday_short_tue">Tue</string>
-    <string name="weekday_short_wed">Wed</string>
-    <string name="weekday_short_thu">Thu</string>
-    <string name="weekday_short_fri">Fri</string>
-    <string name="weekday_short_sat">Sat</string>
-    <string name="weekday_short_sun">Sun</string>
-    <string name="month_short_jan">Jan</string>
-    <string name="month_short_feb">Feb</string>
-    <string name="month_short_mar">Mar</string>
-    <string name="month_short_apr">Apr</string>
-    <string name="month_short_may">May</string>
-    <string name="month_short_jun">Jun</string>
-    <string name="month_short_jul">Jul</string>
-    <string name="month_short_aug">Aug</string>
-    <string name="month_short_sep">Sep</string>
-    <string name="month_short_oct">Oct</string>
-    <string name="month_short_nov">Nov</string>
-    <string name="month_short_dec">Dec</string>
+    <!-- The names a date is written with, and the shapes it is written in.
+
+         The names are lists because their order is part of what they mean: the
+         months run January to December and the weekdays Monday to Sunday, and the
+         formatter reads them by position. Short names: a date on a list line is
+         not a title, and "Wednesday" would not fit next to the time. The full
+         month names are for the title of a month, which is the one place where a
+         month is named rather than abbreviated.
+
+         The patterns are the word order. A date is not written the same way in
+         every language, so the order of its parts is a resource and not an
+         assumption: %1$s is the weekday, %2$s the day, %3$s the month, %4$s the
+         year and %5$s the time, and a language that puts the year first writes
+         its own pattern. -->
+    <string-array name="month_short">
+        <item>Jan</item>
+        <item>Feb</item>
+        <item>Mar</item>
+        <item>Apr</item>
+        <item>May</item>
+        <item>Jun</item>
+        <item>Jul</item>
+        <item>Aug</item>
+        <item>Sep</item>
+        <item>Oct</item>
+        <item>Nov</item>
+        <item>Dec</item>
+    </string-array>
+    <string-array name="month_full">
+        <item>January</item>
+        <item>February</item>
+        <item>March</item>
+        <item>April</item>
+        <item>May</item>
+        <item>June</item>
+        <item>July</item>
+        <item>August</item>
+        <item>September</item>
+        <item>October</item>
+        <item>November</item>
+        <item>December</item>
+    </string-array>
+    <string-array name="weekday_short">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
+    <string name="date_pattern_due">%1$s, %2$s %3$s %4$s</string>
+    <string name="date_pattern_due_time">%1$s, %2$s %3$s %4$s %5$s</string>
+    <string name="date_pattern_short">%1$s %2$s</string>
+    <string name="date_pattern_short_year">%1$s %2$s %3$s</string>
+    <string name="date_pattern_month_year">%1$s %2$s</string>
+    <string name="date_pattern_chip_time">%1$s, %2$s</string>
+    <string name="date_list_separator">, </string>
+    <!-- The words for the dates that are not written out: today, tomorrow and
+         the day before. -->
+    <string name="date_today">Today</string>
+    <string name="date_tomorrow">Tomorrow</string>
+    <string name="date_yesterday">Yesterday</string>
+    <!-- The month calendar's arrows say what they do; a screen reader reads the
+         description, not the icon. -->
+    <string name="calendar_previous_month">Previous month</string>
+    <string name="calendar_next_month">Next month</string>
     <!-- The planning surface of the task detail: the due date, its time, the
          deadline and the reminder are four independent facts, and each of them
          says its own name and its own value. -->
@@ -189,6 +239,17 @@
     <string name="recurrence_option_day_of_month">Day of month</string>
     <string name="recurrence_option_yearly_on_date">Yearly on date</string>
     <string name="task_no_start_date">No start date</string>
+
+    <!-- The undo offers. The toast that offers to reverse a deletion says what
+         was deleted and offers the way back — in the language the screen is
+         drawn in, because the toast is part of the screen. -->
+    <string name="undo">Undo</string>
+    <string name="task_deleted">Task deleted</string>
+    <string name="task_archived">Task archived</string>
+    <string name="tag_removed">Tag "%1$s" removed</string>
+    <string name="item_deleted">Item deleted</string>
+    <string name="subtask_deleted">Subtask "%1$s" deleted</string>
+    <string name="series_deleted">Series deleted</string>
 
 </resources>
 

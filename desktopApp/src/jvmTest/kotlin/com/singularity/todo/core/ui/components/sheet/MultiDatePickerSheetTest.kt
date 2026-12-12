@@ -11,6 +11,7 @@ import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.datetime.LocalDate
 import org.junit.jupiter.api.Tag
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -138,7 +139,7 @@ class MultiDatePickerSheetTest {
 
     @Test
     fun `the month arrows page the grid forward and back`() =
-        runIsolatedComposeTest(width = 420, height = 1600) {
+        runIsolatedComposeTest(width = 420, height = 1600, locale = Locale.forLanguageTag("ru")) {
             setContent {
                 MultiDatePickerSheet(
                     initialDates = persistentSetOf(),

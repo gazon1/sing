@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.singularity.todo.core.platform.todayAt
+import com.singularity.todo.core.ui.components.DateLabels
+import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.feature.genui.function.A2uiFunctionContext
 import com.singularity.todo.feature.genui.function.A2uiFunctionRegistry
 import com.singularity.todo.feature.genui.function.FormatString
@@ -47,6 +49,7 @@ val LocalGenuiFunctions = staticCompositionLocalOf { A2uiFunctionRegistry() }
 class TemplateResolver(
     private val functions: A2uiFunctionRegistry,
     private val today: LocalDate,
+    private val dateLabels: DateLabels,
     private val read: (String) -> JsonElement?,
 ) {
     /**
@@ -120,7 +123,7 @@ class TemplateResolver(
             }
         }
 
-    private fun context(): A2uiFunctionContext = A2uiFunctionContext(today, EMPTY_MODEL)
+    private fun context(): A2uiFunctionContext = A2uiFunctionContext(today, EMPTY_MODEL, dateLabels)
 }
 
 /**
@@ -133,8 +136,9 @@ class TemplateResolver(
 fun DataContext.templateResolver(): TemplateResolver {
     val functions: A2uiFunctionRegistry = LocalGenuiFunctions.current
     val today: LocalDate = remember(clock) { todayAt(clock, TimeZone.currentSystemDefault()) }
-    return remember(functions, today, dataModel) {
-        TemplateResolver(functions, today) { path: String -> dataModel?.get(UiPath.parse(path)) }
+    val dateLabels: DateLabels = rememberDateLabels()
+    return remember(functions, today, dataModel, dateLabels) {
+        TemplateResolver(functions, today, dateLabels) { path: String -> dataModel?.get(UiPath.parse(path)) }
     }
 }
 

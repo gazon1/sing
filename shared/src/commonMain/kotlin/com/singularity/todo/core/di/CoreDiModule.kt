@@ -72,6 +72,8 @@ import com.singularity.todo.core.sync.SeedPlanner
 import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.tasks.TasksContributor
+import com.singularity.todo.core.ui.BundleGreetingLocalizer
+import com.singularity.todo.core.ui.GreetingLocalizer
 import com.singularity.todo.core.ui.onboarding.DataStoreOnboardingSettingsRepository
 import com.singularity.todo.core.ui.onboarding.OnboardingSettingsRepository
 import com.singularity.todo.core.wipe.ContentResetter
@@ -414,6 +416,17 @@ fun coreModule(): org.koin.core.module.Module =
         // The password itself is not kept: storing it would remove the property
         // the encryption exists for.
         single<DeviceKeyStore> { SecureStorageDeviceKeyStore(get(), get(), get()) }
+
+        // ─── Words ───────────────────────────────────────────────────────────
+
+        // The agenda's greeting, in the app's language.
+        //
+        // A port rather than a direct call to the resource system, so that the
+        // screen which shows the greeting can hand it the environment to read it
+        // in: the composition's own, which is the language the rest of the screen
+        // is drawn in. The localizer itself holds no state — the words come from
+        // the bundle, and the bundle is read in the environment it is given.
+        single<GreetingLocalizer> { BundleGreetingLocalizer }
 
         // ─── IDs / Clock ────────────────────────────────────────────────────
 
