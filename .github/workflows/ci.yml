@@ -526,10 +526,16 @@ jobs:
   # Two analyses of the same tree, one of them invisible in the verdict. This
   # job holds the auto-correct and the verdict, in that order, so the verdict
   # measures an already-corrected tree.
+  #
+  # 40 minutes, not 25: since ADR
+  # docs/decisions/2026-12-12-detekt-runs-with-type-resolution.md the gate runs
+  # the per-compilation analysis WITH a classpath beside the light one, so the
+  # job does roughly twice the work it did. A timeout that kills the analysis
+  # half-way through is a timeout that reports a verdict nobody asked for.
   detekt:
     name: detekt
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     needs: [changes]
     if: >
       (
@@ -621,6 +627,32 @@ jobs:
         run: |
           SOURCE_ROOTS_FIXTURES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_source_roots_fixtures.py' -t scripts/tests -v
 
+      # The typed detekt wiring against the FIXTURES - the module shapes the
+      # wiring has to work on.
+      #
+      # The wiring finds the type-resolution task of every compilation of a
+      # module, and the names of those tasks are the detekt plugin's convention
+      # and not an API: a JVM module names them after the compilation, a
+      # multiplatform one after the compilation AND the target, an Android one
+      # after the variant. A new version of the plugin can change that, and the
+      # wiring has to notice — by name, and not by analysing less.
+      #
+      # The fixtures are Gradle projects, and a check that cannot run looks
+      # exactly like a check that has nothing to report.
+      - name: The typed detekt wiring covers the module shapes
+        run: |
+          DETEKT_TYPED_FIXTURES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_detekt_typed_fixtures.py' -t scripts/tests -v
+
+      # The typed baseline workflow measures a FRESH run.
+      #
+      # The merge reads the files the create-baseline tasks wrote, and "no
+      # file" is how it learns that a task found nothing — so a file left over
+      # from an earlier run is read as the result of this one. The build removes
+      # those outputs before every run; the check below is what says it does.
+      - name: The typed baseline workflow measures a fresh run
+        run: |
+          DETEKT_TYPED_FIXTURES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_detekt_typed_baselines.py' -t scripts/tests -v
+
       # Correct first, measure second — and do not let the correction hide the debt.
       #
       # `--auto-correct` works; the claim that it was inert is superseded by
@@ -690,6 +722,27 @@ jobs:
             -Pcoverage.enabled=false \
             2>&1 | tee build.log
 
+      # The typed baselines are current. The analysis that runs with a
+      # classpath has a baseline of its own, and a baseline that is not what a
+      # fresh per-compilation run writes is a baseline that stops hiding
+      # anything — silently, because the analysis still passes. The check is
+      # in THIS job on purpose: the typed baseline is part of the detekt
+      # verdict, and a verdict that lives in another job is a verdict nobody
+      # reads.
+      #
+      # The LIST is the build's: every module that has a detekt task adds its
+      # own check to the root task `checkDetektTypedBaselines`, so a module
+      # that joins the build is in this check from the build — there is no
+      # list here to go stale.
+      - name: Gradle (typed detekt baselines)
+        run: |
+          set -o pipefail
+          ./gradlew --continue \
+            --no-parallel \
+            checkDetektTypedBaselines \
+            -Pcoverage.enabled=false \
+            2>&1 | tee build-baselines.log
+
       # The Gradle log of the analysis run. `tee build.log` has been writing it
       # and nothing uploaded it, so a detekt failure kept its evidence only in
       # the run UI — truncated, unsearchable, and gone with the run.
@@ -698,7 +751,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: build-log-detekt-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build.log
+          path: |
+            build.log
+            build-baselines.log
           if-no-files-found: warn
           retention-days: 7
 

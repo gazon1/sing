@@ -1,0 +1,19 @@
+# The detekt config of the JVM fixture.
+#
+# The fixture needs a FINDING the typed analysis reports and the light one
+# does not — an unused private function needs a resolved symbol — so the
+# baseline workflow of the fixture has something to merge, and something to
+# lose when the sources are gone.
+#
+# The repo's own config cannot be used here: it holds the custom rule sets of
+# :detekt-rules, and the fixture does not apply that plugin.
+
+config:
+  validation: true
+  warningsAsErrors: false
+  checkExhaustiveness: false
+
+style:
+  active: true
+  UnusedPrivateFunction:
+    active: true

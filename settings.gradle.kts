@@ -583,3 +583,33 @@ if (sourceRootsFixtures.isNotEmpty()) {
         include(":scripts:source-roots-fixtures:javasonly")
     }
 }
+
+// The FIXTURES of the typed detekt wiring.
+//
+// The wiring reads the Kotlin model of a module and finds the detekt task of
+// every compilation — and the three shapes it has to work on are three
+// different answers: a plain JVM module, a multiplatform one (whose tasks
+// carry the target in their name, and whose source sets belong to more than
+// one compilation), and an Android application (whose tasks are named after
+// the variant, and whose sources do not come from the Kotlin model at all).
+//
+// This build has all three, so a wiring that breaks on one of them breaks
+// HERE. What it does not have is a target the detekt plugin analyses no such
+// task for — a native one — and the build with it in it is a build that is
+// supposed to FAIL, and to fail by name.
+//
+//   -PdetektTypedFixtures=true     the three shapes
+//   -PdetektTypedFixtures=native   the three shapes AND the native target
+val detektTypedFixtures: String =
+    providers
+        .gradleProperty("detektTypedFixtures")
+        .orElse("")
+        .get()
+if (detektTypedFixtures.isNotEmpty()) {
+    include(":scripts:detekt-typed-fixtures:jvm")
+    include(":scripts:detekt-typed-fixtures:kmp")
+    include(":scripts:detekt-typed-fixtures:android")
+    if (detektTypedFixtures == "native") {
+        include(":scripts:detekt-typed-fixtures:native")
+    }
+}

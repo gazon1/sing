@@ -537,6 +537,13 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'scripts:source-roots-fixtures:orphan': [],
     'scripts:source-roots-fixtures:ambiguous': [],
     'scripts:source-roots-fixtures:javasonly': [],
+    # The fixtures of the typed detekt wiring are in the build only behind
+    # -PdetektTypedFixtures=true, so the tasks above do not exist in the free
+    # build the local loop runs.
+    'scripts:detekt-typed-fixtures:android': [],
+    'scripts:detekt-typed-fixtures:kmp': [],
+    'scripts:detekt-typed-fixtures:jvm': [],
+    'scripts:detekt-typed-fixtures:native': [],
 }
 
 #: The modules the local loop does not compile, and why.
@@ -572,6 +579,22 @@ NOT_COMPILED_LOCALLY: dict[str, str] = {
     'scripts:source-roots-fixtures:javasonly': (
         'the fixtures of the source roots collector exist only in the '
         '-PsourceRootsFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:detekt-typed-fixtures:android': (
+        'the fixtures of the typed detekt wiring exist only in the '
+        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:detekt-typed-fixtures:kmp': (
+        'the fixtures of the typed detekt wiring exist only in the '
+        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:detekt-typed-fixtures:jvm': (
+        'the fixtures of the typed detekt wiring exist only in the '
+        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
+    ),
+    'scripts:detekt-typed-fixtures:native': (
+        'the fixtures of the typed detekt wiring exist only in the '
+        '-PdetektTypedFixtures build — the gate that uses them runs them itself'
     ),
 }
 

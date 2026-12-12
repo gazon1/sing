@@ -1,0 +1,22 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>Deprecation:ChatConversationEntities.kt:ChatMessageDao$FAIL</ID>
+    <ID>EndOfSentenceFormat:Daos.kt:DailyUsageRow$ Row type returned by observeByDay </ID>
+    <ID>EndOfSentenceFormat:Daos.kt:ModelUsageRow$ Row type returned by observeByModel </ID>
+    <ID>EndOfSentenceFormat:Daos.kt:ToolUsageRow$ Row type returned by observeByTool </ID>
+    <ID>EndOfSentenceFormat:SyncOutbox.kt:SyncOutboxDao$ Clear the entire outbox </ID>
+    <ID>EndOfSentenceFormat:SyncOutbox.kt:SyncOutboxDao$ Delete a patch by ID </ID>
+    <ID>EndOfSentenceFormat:SyncOutbox.kt:SyncOutboxDao$ Insert a new patch </ID>
+    <ID>EndOfSentenceFormat:SyncOutbox.kt:SyncOutboxDao$ Watch all pending patches ordered by creation time </ID>
+    <ID>LongParameterList:Daos.kt:NoteDao$@Query( """ UPDATE notes SET title = :title, body_markdown = :markdown, body_html = :html, word_count = :wordCount, char_count = :charCount, updated_at = :updatedAt WHERE id = :id AND user_id = :userId AND updated_at = :expectedUpdatedAt """, ) suspend fun updateContentIfVersion: Int</ID>
+    <ID>RedundantSuspendModifier:Migration42To43.kt:Migration42To43$suspend</ID>
+    <ID>SpreadOperator:AppDatabaseFactory.kt:(*AppDatabaseFactory.manualMigrations.toTypedArray())</ID>
+    <ID>TooManyFunctions:AppDatabase.kt:AppDatabase : RoomDatabase</ID>
+    <ID>TooManyFunctions:Daos.kt:NoteDao</ID>
+    <ID>TooManyFunctions:Daos.kt:ProjectDao</ID>
+    <ID>TooManyFunctions:Daos.kt:ReminderDao</ID>
+    <ID>UseOrEmpty:FtsDao.kt:FtsDao$FtsMatchQuery .expression(query) ?.let { match -&gt; searchNoteTitlesByMatch(userId, match, limit) } ?: emptyList()</ID>
+  </CurrentIssues>
+</SmellBaseline>

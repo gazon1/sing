@@ -36,7 +36,12 @@ Contract:
     config and the git history are all read from there. The gate's own
     checkout has the wrong history for the question — a fixture needs a
     branch that really grew the baseline.
-  * A brand-new baseline file (first commit) is allowed once, then ratchets.
+  * A brand-new baseline file (first commit) is allowed only if it is
+    REGISTERED as a bootstrap - with the size of the debt it starts with and
+    the reason it starts at all. See `config/detekt/baseline-bootstrap.json`.
+    Without that registration a branch could add a baseline of hundreds of
+    findings and the ratchet would call it a fresh start: the ratchet only
+    fails on GROWTH, and a file that was not there yet cannot have grown.
 
 ## What this does NOT check — read before trusting it
 
@@ -85,6 +90,7 @@ Exit codes:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -110,6 +116,15 @@ _ID_RE = re.compile(r"<ID>.*?</ID>", re.DOTALL)
 
 # Module-level so the paths do not depend on the caller's working directory.
 ROOT = Path(__file__).resolve().parent.parent
+
+#: The manifest of the baselines that are new in a branch.
+#:
+#: A baseline that did not exist at the merge-base is a baseline that carries
+#: debt nobody has looked at yet. The ratchet cannot see that debt - it only
+#: ever fails on growth, and a file that was not there cannot have grown - so
+#: the debt is declared in the manifest, with a ceiling and a reason, and the
+#: ratchet holds the file to it.
+DEFAULT_BOOTSTRAP_MANIFEST = "config/detekt/baseline-bootstrap.json"
 
 # detekt.yml shape:
 #   style:                       <- ruleset header, indent 0
@@ -156,6 +171,84 @@ def disabled_rules(config_text: str) -> dict[str, int]:
 
 def count_entries(text: str) -> int:
     return len(_ID_RE.findall(text))
+
+
+class BootstrapManifestUnreadable(RuntimeError):
+    """Raised when the manifest of the new baselines cannot be read."""
+
+
+def load_bootstrap_manifest(path: Path) -> dict[str, dict]:
+    """Read the manifest of the baselines that are new in a branch.
+
+    The manifest is a JSON file with one list of baselines:
+
+        {
+          "baselines": [
+            {"path": "config/detekt/baseline-x-typed.xml",
+             "entries": 12,
+             "reason": "why the debt starts at all"}
+          ]
+        }
+
+    `entries` is a CEILING: the file may shrink from it and may never grow past
+    it. The reason is not decoration - it is the answer to the question a
+    reviewer asks when a baseline arrives, and a baseline without one is a
+    baseline nobody agreed to.
+
+    A manifest that is not there is an empty manifest: every new baseline then
+    fails, which is the point - the debt has to be declared to be allowed.
+    A manifest that is there and cannot be read is a failure of the gate
+    itself, and it fails loudly rather than being read as an empty manifest.
+    """
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as failure:
+        raise BootstrapManifestUnreadable(
+            f"the bootstrap manifest {path} cannot be read ({failure}) - a manifest "
+            f"that cannot be read is not an empty manifest, it is a broken gate"
+        ) from None
+    entries = raw.get("baselines") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        raise BootstrapManifestUnreadable(
+            f"the bootstrap manifest {path} has no 'baselines' list - the debt of a "
+            f"new baseline is declared there, and a manifest that declares nothing "
+            f"is a manifest nobody wrote"
+        )
+    out: dict[str, dict] = {}
+    for item in entries:
+        if not isinstance(item, dict) or "path" not in item:
+            raise BootstrapManifestUnreadable(
+                f"the bootstrap manifest {path} has an entry without a 'path'"
+            )
+        path_value = str(item["path"])
+        try:
+            ceiling = int(item["entries"])
+        except (KeyError, TypeError, ValueError):
+            raise BootstrapManifestUnreadable(
+                f"the bootstrap manifest {path} has no integer 'entries' for {path_value}"
+            ) from None
+        if ceiling < 0:
+            raise BootstrapManifestUnreadable(
+                f"the bootstrap manifest {path} has a negative 'entries' for {path_value}"
+            )
+        reason = str(item.get("reason", "")).strip()
+        if not reason:
+            raise BootstrapManifestUnreadable(
+                f"the bootstrap manifest {path} has no 'reason' for {path_value} - a "
+                f"baseline that arrives without a reason is a baseline nobody agreed to"
+            )
+        out[path_value] = {"entries": ceiling, "reason": reason}
+    return out
+
+
+def relative_to_root(path: Path) -> str:
+    """The path of [path] as the manifest writes it: relative to the root."""
+    try:
+        return path.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def entries(text: str) -> set[str]:
@@ -305,6 +398,38 @@ def rule_of_entry(entry: str) -> str:
     return body.split(":", 1)[0]
 
 
+#: The config of the modules that do NOT use `config/detekt/detekt.yml`.
+#:
+#: `:mvi-consumer` is held to the minimal configuration — the custom rule sets
+#: are application policies, and a consumer outside the application has no
+#: crash reporter to report to — and `:detekt-rules` cannot apply the rules it
+#: defines to itself. A baseline of either module is read against ITS config,
+#: or the phantom invariant calls its real findings phantoms.
+MODULE_CONFIGS = {
+    "mvi-consumer": "config/detekt/detekt-minimal.yml",
+    "detekt-rules": "config/detekt/detekt-rules-module.yml",
+}
+
+
+def config_for_baseline(baseline: Path) -> Path | None:
+    """The config file the module of [baseline] is analysed with.
+
+    `None` when the module uses the default config — the caller keeps the
+    default set then.
+    """
+    name = baseline.name
+    if not name.startswith("baseline-") or not name.endswith(".xml"):
+        return None
+    module = name[len("baseline-") : -len(".xml")]
+    if module.endswith("-typed"):
+        module = module[: -len("-typed")]
+    relative = MODULE_CONFIGS.get(module)
+    if relative is None:
+        return None
+    path = ROOT / relative
+    return path if path.is_file() else None
+
+
 def suppressed_for_disabled(text: str, disabled: dict[str, int]) -> list[str]:
     """Entries in `text` whose rule is declared `active: false`."""
     return sorted(
@@ -359,6 +484,15 @@ def suppressed_for_disabled(text: str, disabled: dict[str, int]) -> list[str]:
         "history — the checkout the gate lives in has the wrong one."
     ),
 )
+@click.option(
+    "--bootstrap-manifest",
+    "bootstrap_manifest",
+    default=None,
+    help=(
+        "the manifest of the baselines that are new in a branch. Default: "
+        f"{DEFAULT_BOOTSTRAP_MANIFEST}, relative to the root."
+    ),
+)
 @click.pass_context
 def cli(
     ctx: click.Context,
@@ -367,6 +501,7 @@ def cli(
     max_growth: int,
     base: str | None,
     root: str | None,
+    bootstrap_manifest: str | None,
 ) -> None:
     """Fail when a detekt baseline grows."""
     # The root is a module global on purpose: every function below reads it at
@@ -376,28 +511,57 @@ def cli(
     global ROOT  # noqa: PLW0603 — the root is the gate's subject, set once here
     if root is not None:
         ROOT = Path(root).resolve()
-    # Both module baselines are ratcheted. This originally watched only
+    # Every baseline of the repository is ratcheted. This originally watched only
     # `baseline-shared.xml`, which left `baseline-desktopApp.xml` free to grow
     # unchecked — and it had already drifted from 3 entries to 32 before anyone
     # noticed. A ratchet that watches one of the two files is a half-ratchet.
+    #
+    # The list is a GLOB, not a hand-written one: a baseline nobody named is a
+    # baseline nobody ratchets, and a new module's baseline would start out
+    # unwatched. The typed baselines (`baseline-<module>-typed.xml`) are watched
+    # by the same glob — they are baselines, and they carry the same debt.
     baselines = (
         [Path(p) for p in baseline]
         if baseline
-        else [
-            ROOT / "config" / "detekt" / "baseline-shared.xml",
-            ROOT / "config" / "detekt" / "baseline-desktopApp.xml",
-            ROOT / "mcp-server" / "detekt-baseline.xml",
-        ]
+        else sorted(
+            list((ROOT / "config" / "detekt").glob("baseline-*.xml"))
+            + list((ROOT / "mcp-server").glob("detekt-baseline*.xml")),
+        )
     )
-    config_path = ROOT / config
-    if not config_path.is_file():
-        click.echo(f"ERROR: detekt config not found: {config_path}", err=True)
+    if not baselines:
+        click.echo("ERROR: no detekt baseline found to ratchet", err=True)
         raise ctx.exit(VALIDATION_FAILURE)
-    disabled = disabled_rules(config_path.read_text(encoding="utf-8"))
+
+    # The disabled-rule set is read from the config of the MODULE the baseline
+    # belongs to, not from one config for the whole repository. A rule that is
+    # off in `detekt.yml` can be on in `detekt-minimal.yml`, and the phantom
+    # invariant below would then call a real finding a phantom — the rule is
+    # active in the module the finding is in, and the check reads a config the
+    # module does not use.
+    default_config = ROOT / config
+    if not default_config.is_file():
+        click.echo(f"ERROR: detekt config not found: {default_config}", err=True)
+        raise ctx.exit(VALIDATION_FAILURE)
+    default_disabled = disabled_rules(default_config.read_text(encoding="utf-8"))
 
     try:
         comparison_ref, comparison_label = resolve_comparison_ref(base)
     except GitUnavailable as exc:
+        click.echo(f"ERROR: {exc}", err=True)
+        raise ctx.exit(VALIDATION_FAILURE) from None
+
+    # The manifest of the baselines that are new in this branch. A manifest
+    # that cannot be read is a broken gate, not an empty one: the difference
+    # between "no new baseline" and "the declaration of the new baseline is
+    # unreadable" is the difference between a green gate and a lying one.
+    manifest_path = (
+        ROOT / bootstrap_manifest
+        if bootstrap_manifest
+        else ROOT / DEFAULT_BOOTSTRAP_MANIFEST
+    )
+    try:
+        bootstrap = load_bootstrap_manifest(manifest_path)
+    except BootstrapManifestUnreadable as exc:
         click.echo(f"ERROR: {exc}", err=True)
         raise ctx.exit(VALIDATION_FAILURE) from None
 
@@ -413,7 +577,19 @@ def cli(
     failed = False
     try:
         for bp in baselines:
-            if not _check_one(bp, max_growth, disabled, comparison_ref, comparison_label):
+            disabled = default_disabled
+            if not baseline:
+                module_config = config_for_baseline(bp)
+                if module_config is not None:
+                    disabled = disabled_rules(module_config.read_text(encoding="utf-8"))
+            if not _check_one(
+                bp,
+                max_growth,
+                disabled,
+                comparison_ref,
+                comparison_label,
+                bootstrap,
+            ):
                 failed = True
     except GitUnavailable as exc:
         click.echo(f"ERROR: {exc}", err=True)
@@ -429,6 +605,7 @@ def _check_one(
     disabled: dict[str, int],
     comparison_ref: str = "HEAD",
     comparison_label: str = "HEAD",
+    bootstrap: dict[str, dict] | None = None,
 ) -> bool:
     if not baseline.is_file():
         click.echo(f"ERROR: baseline not found: {baseline}", err=True)
@@ -479,11 +656,7 @@ def _check_one(
         raise
 
     if committed_text is None:
-        click.echo(
-            f"check-baseline-ratchet: {name} is new in this branch "
-            f"({current} entries) — ratcheting from this commit"
-        )
-        return True
+        return _check_new_baseline(baseline, name, current, bootstrap)
 
     committed = count_entries(committed_text)
     growth = current - committed
@@ -516,6 +689,70 @@ def _check_one(
         )
     else:
         click.echo(f"check-baseline-ratchet: OK -- {name} unchanged ({current} entries)")
+    return True
+
+
+def _check_new_baseline(
+    baseline: Path,
+    name: str,
+    current: int,
+    bootstrap: dict[str, dict] | None,
+) -> bool:
+    """The rule for a baseline that did not exist at the merge-base.
+
+    A new baseline brings debt with it, and the ratchet cannot see that debt:
+    it fails on GROWTH, and a file that was not there yet cannot have grown.
+    A branch that added a baseline of five hundred findings therefore passed a
+    gate whose whole job is to keep the debt from growing.
+
+    So a new baseline has to be REGISTERED as a bootstrap - in
+    `config/detekt/baseline-bootstrap.json`, with the size of the debt it
+    starts with and the reason it starts at all - and the file may not hold
+    more than that size. It may hold less: paying the debt down is always
+    allowed.
+    """
+    declared = (bootstrap or {}).get(relative_to_root(baseline))
+    if declared is None:
+        click.echo("")
+        click.echo(
+            f"check-baseline-ratchet: FAIL — {name} is new in this branch "
+            f"({current} entries) and is not registered as a bootstrap"
+        )
+        click.echo("")
+        click.echo("A baseline that arrives with a branch brings debt with it, and the")
+        click.echo("ratchet cannot see that debt: it fails on growth, and a file that")
+        click.echo("was not there yet cannot have grown. So the debt has to be")
+        click.echo("declared, with the size it starts at and the reason it starts at all:")
+        click.echo("")
+        click.echo("  config/detekt/baseline-bootstrap.json")
+        click.echo("")
+        click.echo('  {"path": "config/detekt/%s", "entries": %d, "reason": "..."}' % (name, current))
+        click.echo("")
+        click.echo("`entries` is a ceiling: the file may shrink from it, never grow past")
+        click.echo("it. Once the baseline is in the base branch, the ordinary shrink-only")
+        click.echo("ratchet applies to it and the manifest says nothing about it.")
+        return False
+
+    ceiling = int(declared["entries"])
+    if current > ceiling:
+        click.echo("")
+        click.echo(
+            f"check-baseline-ratchet: FAIL — {name} is new in this branch and holds "
+            f"{current} entries, while its bootstrap registered {ceiling}"
+        )
+        click.echo(f"  reason: {declared['reason']}")
+        click.echo("")
+        click.echo("The bootstrap is the size of the debt the file is allowed to start with.")
+        click.echo("A file that holds more than that is not the debt that was agreed to:")
+        click.echo("either the debt was measured wrong, or the baseline grew on the way")
+        click.echo("in. Fix the baseline, or declare the real size in the manifest and")
+        click.echo("say why in the reason.")
+        return False
+
+    click.echo(
+        f"check-baseline-ratchet: {name} is new in this branch ({current} entries) — "
+        f"registered as a bootstrap with a ceiling of {ceiling}"
+    )
     return True
 
 

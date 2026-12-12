@@ -7,10 +7,12 @@ detekt can rewrite the rules it knows how to fix. The corrections are worth
 more than the report: a finding that the tool can correct should not reach a
 reviewer as a finding.
 
-This runs the correction over every module in one Gradle invocation (a task
-option given on the command line reaches only the LAST matching task, so one
-invocation per module would silently skip the rest), commits what changed
-onto a branch dedicated to this run, and pushes it. The CI verdict is
+This runs the correction over every module, ONE Gradle invocation per
+module (a task option given on the command line reaches only the LAST
+matching task, so one invocation over many modules silently skips every
+module but the last — ADR
+docs/decisions/2026-10-17-detekt-auto-correct-works-use-it.md), commits what
+changed onto a branch dedicated to this run, and pushes it. The CI verdict is
 produced by the separate "git diff" step: this script's job is to materialise
 the fix and make it visible.
 
@@ -114,31 +116,44 @@ def auto_correct(
     root: pathlib.Path,
     runner: Runner = run,
 ) -> None:
-    """Correct every module in one Gradle invocation.
+    """Correct every module, one Gradle invocation per module.
 
     A clean tree is a normal outcome, so a non-zero exit is not fatal here:
     the verdict comes from the "git diff" step, and the corrections that were
     possible are in the tree either way.
 
+    `--continue` because the module `detekt` tasks now run the
+    per-compilation tasks that analyse with a classpath (ADR
+    docs/decisions/2026-12-12-detekt-runs-with-type-resolution.md). Without
+    it, a finding in one of those tasks aborts the invocation before the
+    correcting task runs, and the corrections that were possible are lost.
+
+    `-Pdetekt.autoCorrect=true`, not `--auto-correct`: the command-line
+    option is a TASK option, so it reaches the task it is written next to and
+    no other task. The property reaches every detekt task of the module — the
+    aggregate and the per-compilation ones alike.
+
     @param tasks the detekt tasks to run.
     @param root the checkout to run them in.
     @param runner the command runner.
     """
-    result = runner(
-        [
-            './gradlew',
-            *tasks,
-            '--auto-correct',
-            '--no-build-cache',
-            '--console=plain',
-        ],
-        cwd=root,
-    )
-    # The runner captures the output; the CI log should still show what the
-    # correction did, so it is replayed here.
-    for stream in (result.stdout, result.stderr):
-        if stream:
-            print(stream, end='' if stream.endswith('\n') else '\n')
+    for task in tasks:
+        result = runner(
+            [
+                './gradlew',
+                task,
+                '-Pdetekt.autoCorrect=true',
+                '--continue',
+                '--no-build-cache',
+                '--console=plain',
+            ],
+            cwd=root,
+        )
+        # The runner captures the output; the CI log should still show what the
+        # correction did, so it is replayed here.
+        for stream in (result.stdout, result.stderr):
+            if stream:
+                print(stream, end='' if stream.endswith('\n') else '\n')
 
 
 def has_changes(root: pathlib.Path, runner: Runner = run) -> bool:

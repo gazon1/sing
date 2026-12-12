@@ -1,0 +1,1056 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>AbstractClassCanBeConcreteClass:BaseSettingsRepository.kt:BaseSettingsRepository$BaseSettingsRepository</ID>
+    <ID>AbstractClassCanBeConcreteClass:EntityMapperCompletenessTest.kt:EntityMapperCompletenessTest$EntityMapperCompletenessTest</ID>
+    <ID>AbstractClassCanBeConcreteClass:FileSystemContractTest.kt:FileSystemContract$FileSystemContract</ID>
+    <ID>AbstractClassCanBeConcreteClass:KnowledgeBriefTestBase.kt:KnowledgeBriefTestBase$KnowledgeBriefTestBase</ID>
+    <ID>AbstractClassCanBeConcreteClass:LlmUseCase.kt:LlmUseCase$LlmUseCase</ID>
+    <ID>AbstractClassCanBeInterface:CrashReportingTest.kt:S$S</ID>
+    <ID>AbstractClassCanBeInterface:EntityMapperCompletenessTest.kt:EntityMapperCompletenessTest$EntityMapperCompletenessTest</ID>
+    <ID>AbstractClassCanBeInterface:LocalAccountClaimer.kt:LocalDataDisposition$LocalDataDisposition</ID>
+    <ID>AbstractClassCanBeInterface:MenuNode.kt:MenuNode$MenuNode</ID>
+    <ID>AbstractClassCanBeInterface:NoteEditorSheet.kt:NoteEditorSheet$NoteEditorSheet</ID>
+    <ID>AbstractClassCanBeInterface:ProjectDetailBody.kt:QuickAddSheet$QuickAddSheet</ID>
+    <ID>AbstractClassCanBeInterface:PullPhase.kt:PullPhase.PageResult$PageResult</ID>
+    <ID>AbstractClassCanBeInterface:PushPhase.kt:PushPlan$PushPlan</ID>
+    <ID>CastNullableToNonNullableType:A2uiMessageProcessorTest.kt:A2uiMessageProcessorTest$as</ID>
+    <ID>CastNullableToNonNullableType:A2uiParserTest.kt:A2uiParserTest$as</ID>
+    <ID>CastNullableToNonNullableType:AcpEventAdapterTest.kt:AcpEventAdapterTest$as</ID>
+    <ID>CastNullableToNonNullableType:AgendaNavigatorTest.kt:AgendaNavigatorTest$as</ID>
+    <ID>CastNullableToNonNullableType:CrashReportingTest.kt:AppErrorCauseTest$as</ID>
+    <ID>CastNullableToNonNullableType:CycleDetectorTest.kt:CycleDetectorTest$as</ID>
+    <ID>CastNullableToNonNullableType:DataModelTest.kt:DataModelTest$as</ID>
+    <ID>CastNullableToNonNullableType:LoginFormState.kt:LoginFormState.Companion$as</ID>
+    <ID>CastNullableToNonNullableType:QueryNormalizeTest.kt:QueryNormalizeTest$as</ID>
+    <ID>CastNullableToNonNullableType:ReadToolsProfileAwareTest.kt:ReadToolsProfileAwareTest$as</ID>
+    <ID>CastNullableToNonNullableType:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$as</ID>
+    <ID>CastNullableToNonNullableType:ScreenIntrospectionTest.kt:ScreenIntrospectionTest$as</ID>
+    <ID>CastNullableToNonNullableType:SearchViewModelTest.kt:SearchViewModelTest$as</ID>
+    <ID>CastNullableToNonNullableType:ServerRowAsDocumentTest.kt:ServerRowAsDocumentTest$as</ID>
+    <ID>CastNullableToNonNullableType:SettingsViewModel.kt:SettingsViewModel$as</ID>
+    <ID>CastNullableToNonNullableType:SharedSyncServerMergeTest.kt:as</ID>
+    <ID>CastNullableToNonNullableType:SharedSyncServerSelfCheckTest.kt:as</ID>
+    <ID>CastNullableToNonNullableType:SurfaceReactivityTest.kt:SurfaceReactivityTest$as</ID>
+    <ID>CastNullableToNonNullableType:SyncPhaseReporterTest.kt:SyncPhaseReporterTest$as</ID>
+    <ID>CastNullableToNonNullableType:TaskSeriesInvariants.kt:TaskSeriesInvariants$as</ID>
+    <ID>ComplexCondition:QueryTokenizer.kt:QueryTokenizer$pos &lt; input.length &amp;&amp; !input[pos].isWhitespace() &amp;&amp; input[pos] != '(' &amp;&amp; input[pos] != ')'</ID>
+    <ID>CyclomaticComplexMethod:CalendarSyncWorker.kt:CalendarSyncWorker$override suspend fun doWork: Result</ID>
+    <ID>CyclomaticComplexMethod:EditorToolbar.kt:internal fun RichTextState.apply: RichTextState</ID>
+    <ID>CyclomaticComplexMethod:EditorToolbar.kt:internal fun RichTextState.isActive: Boolean</ID>
+    <ID>CyclomaticComplexMethod:SelectorMatcher.kt:fun Selector.matches: Boolean</ID>
+    <ID>CyclomaticComplexMethod:SettingsDataStoreMigration.kt:SettingsDataStoreMigration$suspend fun run: Boolean</ID>
+    <ID>CyclomaticComplexMethod:SimpleFilterMapper.kt:SimpleFilterMapper$fun toQuery: Result&lt;Query&gt;</ID>
+    <ID>CyclomaticComplexMethod:TaskCreateViewModel.kt:TaskCreateViewModel$override fun onIntent</ID>
+    <ID>CyclomaticComplexMethod:TaskDomain.kt:TaskDomain$fun matchesFilter: Boolean</ID>
+    <ID>CyclomaticComplexMethod:TaskEditorContent.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun TaskEditorContent</ID>
+    <ID>CyclomaticComplexMethod:TestTagsCatalog.kt:TestTagsCatalog$private fun scanDeclarations: List&lt;Pair&lt;String, String&gt;&gt;</ID>
+    <ID>Deprecation:AgendaContent.kt:CallMerge</ID>
+    <ID>Deprecation:AgendaEvaluatorTest.kt:AgendaEvaluatorTest$matches</ID>
+    <ID>Deprecation:AgendaTopBarIcons.kt:AgendaTopBarIcons$ViewList</ID>
+    <ID>Deprecation:AndroidSecureStorage.kt:AndroidSecureStorage$Builder</ID>
+    <ID>Deprecation:AndroidSecureStorage.kt:AndroidSecureStorage$EncryptedSharedPreferences</ID>
+    <ID>Deprecation:AndroidSecureStorage.kt:AndroidSecureStorage$EncryptedSharedPreferences.PrefKeyEncryptionScheme</ID>
+    <ID>Deprecation:AndroidSecureStorage.kt:AndroidSecureStorage$EncryptedSharedPreferences.PrefValueEncryptionScheme</ID>
+    <ID>Deprecation:AndroidSecureStorage.kt:AndroidSecureStorage$MasterKey</ID>
+    <ID>Deprecation:AndroidSecureStorage.kt:AndroidSecureStorage$MasterKey.KeyScheme</ID>
+    <ID>Deprecation:AppDestination.kt:ViewList</ID>
+    <ID>Deprecation:AttentionNudges.kt:dayOfMonth</ID>
+    <ID>Deprecation:DebugInfo.kt:i</ID>
+    <ID>Deprecation:FakeAcpAgent.kt:readLine</ID>
+    <ID>Deprecation:FakeTaskRepositoryWriteBoundaryTest.kt:FakeTaskRepositoryWriteBoundaryTest$launch</ID>
+    <ID>Deprecation:InterfaceSettingsScreen.kt:Slider</ID>
+    <ID>Deprecation:InternalLinkPickerSheet.kt:ListItem</ID>
+    <ID>Deprecation:NoteAiActionSheet.kt:FormatListBulleted</ID>
+    <ID>Deprecation:NoteAiActionSheet.kt:ListItem</ID>
+    <ID>Deprecation:NotePreviewScreen.kt:ListItem</ID>
+    <ID>Deprecation:ProjectDetailBody.kt:ListItem</ID>
+    <ID>Deprecation:SettingsScreen.kt:launch</ID>
+    <ID>Deprecation:TaskContextMenuSheet.kt:ListItem</ID>
+    <ID>Deprecation:TasksSettingsScreen.kt:Slider</ID>
+    <ID>Deprecation:TestFailureDetailsWriter.kt:TestFailureDetailsWriter$id</ID>
+    <ID>Deprecation:WorkScheduleSettingsScreen.kt:Slider</ID>
+    <ID>DoubleMutabilityForCollection:DiFacadeTest.kt:DiFacadeTest$var enclosingFns = mutableListOf&lt;String&gt;()</ID>
+    <ID>DoubleMutabilityForCollection:FakeSupabaseAuth.kt:FakeSupabaseAuth$/** What the plugin is given when it is handed a session. */ var importSessions = mutableListOf&lt;UserSession&gt;()</ID>
+    <ID>DoubleMutabilityForCollection:SimpleFilterBuilder.kt:SimpleFilterBuilder$private var tagNames: MutableSet&lt;String&gt; = mutableSetOf()</ID>
+    <ID>DoubleMutabilityForCollection:TextFieldStateBridgeTest.kt:TextFieldStateBridgeTest$var delivered = mutableListOf&lt;String&gt;()</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:A2uiMessageProcessor.kt:A2uiMessageProcessor$when (event) { is UiEvent.CreateSurface -&gt; controller.snapshot(surfaceId) == null else -&gt; controller.snapshot(surfaceId) != null }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:A2uiParserTest.kt:A2uiParserTest$when (this) { is UiEvent.CreateSurface -&gt; components.size is UiEvent.UpdateComponents -&gt; components.size else -&gt; 0 }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:A2uiValidatorTest.kt:A2uiValidatorTest$when (this) { is UiEvent.CreateSurface -&gt; components is UiEvent.UpdateComponents -&gt; components else -&gt; emptyMap() }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:AccountSettingsScreen.kt:when (session) { is Session.SignedIn -&gt; { "You will be signed out of this account on this device. " + "Your tasks stay on this device." } else -&gt; { "You are not signed in. Signing out returns you to the sign-in screen. " + "Your tasks stay on this device." } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:AgendaScreenIntrospection.kt:AgendaScreenIntrospection$when (event) { is AgendaUiEvent.NavigateToTask -&gt; { buildJsonObject { put("screen", TASK_DETAIL_SCREEN_ID) put("params", buildJsonObject { put(ACTION_TASK_ID, event.taskId.value) }) } } is AgendaUiEvent.NavigateToOverdue, is AgendaUiEvent.CreateInSection, is AgendaUiEvent.OpenCreateWithDates, -&gt; { null } // Not navigation: the status quo stands. else -&gt; { navigation } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:AppMenu.kt:AppMenu$when (destination) { AppDestination.Statistics -&gt; { TestTags.MENU_STATISTICS } AppDestination.Notes -&gt; { TestTags.MENU_NOTES } AppDestination.AiChat -&gt; { TestTags.MENU_AI_CHAT } AppDestination.Search -&gt; { TestTags.MENU_SEARCH } AppDestination.Archive -&gt; { TestTags.MENU_ARCHIVE } AppDestination.Proposals -&gt; { TestTags.MENU_PROPOSALS } AppDestination.Pomodoro -&gt; { TestTags.MENU_POMODORO } AppDestination.AiUsage -&gt; { TestTags.MENU_AI_USAGE } AppDestination.ProfileSwitcher -&gt; { TestTags.MENU_PROFILES } AppDestination.Settings -&gt; { TestTags.MENU_SETTINGS } else -&gt; { error( "The destination '$destination' is in the menu but has no tag of its own. " + "Add a MENU_* tag to TestTags and name it here.", ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:AttachmentAnnotationViewModel.kt:AttachmentAnnotationViewModel$when (current) { is AttachmentAnnotationUiState.Content -&gt; { current.copy( documentText = text, annotations = resolve(current.annotations.map { it.annotation }, text), ) } else -&gt; { AttachmentAnnotationUiState.Content(emptyList(), text, sheetOpen = false, draft = null) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:AuthScreenEffects.kt:when (event) { // A destination is the screen's business, not a notification. AuthUiEvent.NavigateToHome -&gt; onNavigateHome() // Everything else is something to tell the user, and it is told // where it arrives rather than copied into a flag. else -&gt; event.toNotification()?.let { notificationChannel.send(it) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:AuthViewModel.kt:AuthViewModel$when (step) { is ClaimStep.SignOutFailed -&gt; { emit( AuthUiEvent.Message( "The account credentials could not be cleared from this device. " + "Your offline data is restored, but you may need to sign out " + "manually on the next launch.", ), ) } is ClaimStep.Done -&gt; { result = Result.success(Unit) emit(AuthUiEvent.Message(step.disposition.toastMessage)) } is ClaimStep.Refused -&gt; { result = Result.failure(step.reason) } else -&gt; { // SigningIn, MovingData, RemovingData, Restoring — no UI event needed. } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:CalendarContent.kt:when (loadedState.viewMode) { CalendarViewMode.MONTH -&gt; { MonthGridView( monthAnchor = loadedState.anchor, today = loadedState.today, selectedDate = loadedState.selectedDate, tasksByDate = loadedState.tasksByDate, onDayClick = { onIntent(CalendarIntent.DayClicked(it)) }, onTaskClick = { task -&gt; onIntent(CalendarIntent.TaskClicked(task.id)) }, onMonthPageChanged = { month -&gt; onIntent(CalendarIntent.MonthPageChanged(month)) }, onEmptyCellLongPress = { date -&gt; onIntent(CalendarIntent.EmptyCellLongPressed(date)) }, selectedDates = loadedState.selectedDates, onDayLongPress = { date -&gt; onIntent(CalendarIntent.EnterDateSelectionMode(date)) }, modifier = Modifier.fillMaxSize(), pagerState = pagerState ?: rememberPagerState(initialPage = 120) { 240 }, ) } else -&gt; { TimeGridView( dates = loadedState.visibleDates, tasksByDate = loadedState.tasksByDate, today = loadedState.today, selectedTaskId = loadedState.selectedTaskId, onTaskClick = { task -&gt; onIntent(CalendarIntent.TaskClicked(task.id)) }, onDayClick = { date -&gt; onIntent(CalendarIntent.OpenDay(date)) }, modifier = Modifier.fillMaxSize(), ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:CalendarContent.kt:when (state) { is CalendarUiState.Loaded -&gt; { com.singularity.todo.core.ui.components.ContentState .Ready(state) } else -&gt; { com.singularity.todo.core.ui.components.ContentState.Loading } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:CalendarDateMath.kt:when (viewMode) { CalendarViewMode.MONTH -&gt; { "${anchor.month.displayName()} ${anchor.year}" } CalendarViewMode.DAY -&gt; { "${anchor.month.displayName()} ${anchor.day}, ${anchor.year}" } else -&gt; { val start = range.first() val end = range.last() if (start.month == end.month) { "${start.month.displayName()} ${start.day} – ${end.day}, ${end.year}" } else { "${start.month.displayName()} ${start.day} – ${end.month.displayName()} ${end.day}, ${end.year}" } } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ChatScreen.kt:when (outcome) { is AgentTurnOutcome.Failed -&gt; { Text( text = outcome.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, ) } is AgentTurnOutcome.Cancelled -&gt; { Text( text = "Cancelled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, ) } else -&gt; { Unit } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ChatTurn.kt:ChatTurn$when (event) { is AgentEvent.TextDelta -&gt; { surface?.accept(event.text) val shown: String = answer?.accept(event.text) ?: event.text if (shown.isNotEmpty()) emit(AgentEvent.TextDelta(shown)) } is AgentEvent.TurnCompleted -&gt; { completed = true } else -&gt; { emit(event) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ConditionExprParser.kt:ConditionExprParser$when (part) { is Condition.HasTag -&gt; names += part.tagName is Condition.HasAllTags -&gt; names += part.tagNames else -&gt; Unit }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:DependencyQueryPerformanceHarness.kt:when (form) { Form.CandidateJoin -&gt; { """ SELECT d.task_id, d.depends_on_task_id FROM task_dependencies d JOIN tasks b ON b.id = d.depends_on_task_id AND b.user_id = ?1 JOIN tasks t ON t.id = d.task_id AND t.user_id = ?1 WHERE d.verb = 'BLOCKS' AND b.completed_at IS NULL AND b.archived_at IS NULL """.trimIndent() } else -&gt; { """ SELECT d.task_id, d.depends_on_task_id FROM task_dependencies d JOIN tasks t ON t.id = d.task_id AND t.user_id = ?1 JOIN tasks b ON b.id = d.depends_on_task_id WHERE d.verb = 'BLOCKS' AND EXISTS (SELECT 1 FROM tasks ob WHERE ob.id = b.id AND ob.user_id = ?1) AND b.completed_at IS NULL AND b.archived_at IS NULL """.trimIndent() } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:DependencyQueryPerformanceHarness.kt:when (form) { Form.Dao -&gt; daoRows(db.taskDao(), query, taskId, owner) else -&gt; db.rowsOf(query, query.sqlFor(form), taskId, owner) }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:DependencyQueryPerformanceHarness.kt:when (this) { Query.BlockingTasks -&gt; { """ SELECT b.* FROM task_dependencies d JOIN tasks b ON b.id = d.depends_on_task_id AND b.user_id = ?3 JOIN tasks t ON t.id = d.task_id AND t.user_id = ?3 WHERE d.task_id = ?1 AND d.verb = ?2 AND b.completed_at IS NULL AND b.archived_at IS NULL """.trimIndent() } else -&gt; { error("$label has no plain-join candidate") } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:EditorToolbar.kt:when (button.action) { EditorAction.ExternalLink -&gt; onLinkClick != null EditorAction.InternalLink -&gt; onInternalLinkClick != null // A link can only be removed while the selection is on one. EditorAction.RemoveLink -&gt; richTextState.isLink else -&gt; true }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:EditorToolbar.kt:when (button.action) { is EditorAction.ExternalLink -&gt; { overflowExpanded = false onLinkClick?.invoke() } is EditorAction.InternalLink -&gt; { overflowExpanded = false onInternalLinkClick?.invoke() } else -&gt; { richTextState.apply(button.action) onHtmlChange() } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:FakeRepositories.kt:when (it) { is Session.SignedIn -&gt; it.userId is Session.Anonymous -&gt; it.userId else -&gt; UserId.anonymous }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:FakeRepositories.kt:when (session) { is Session.SignedIn -&gt; session.userId is Session.Anonymous -&gt; session.userId else -&gt; UserId.anonymous }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:Formatters.kt:when (state) { DueVisualState.Overdue -&gt; { MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer } DueVisualState.Today -&gt; { MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer } else -&gt; { MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:FtsOrderingPerformanceHarness.kt:when (job.variant) { Variant.FtsMatchCount -&gt; { check(rows &gt;= job.matchCount) { "the FTS index holds $rows row(s), the joined count is ${job.matchCount} — the index cannot be smaller" } } Variant.MatchCount -&gt; { check(rows == job.matchCount) { "count variant disagreed: $rows != ${job.matchCount}" } } // The variants that read the whole matching set: every matched row, and // no limit to cut them short. Variant.MatchAllNoOrder, Variant.MatchAllOrder -&gt; { check(rows == job.matchCount) { "whole-set variant disagreed: $rows != ${job.matchCount}" } } else -&gt; { check(rows &gt; 0) { "variant ${job.variant.label} for ${job.scenario.name} returned no rows" } check(rows &lt;= job.scenario.limit) { "variant ${job.variant.label} returned $rows &gt; limit ${job.scenario.limit}" } } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:FtsOrderingPerformanceHarness.kt:when (variant) { // The two-phase candidates are two statements, and both of // them have to be on the record. Variant.TwoPhase, Variant.TwoPhaseTiebreak -&gt; { listOf("order the ids:") + db.queryPlan(variant, match, userId, scenario.limit) + listOf("read the rows:") + db.planOf("EXPLAIN QUERY PLAN ${rowsByIdsSql(scenario.limit)}") { statement -&gt; repeat(scenario.limit) { index -&gt; statement.bindText(index + 1, "id") } statement.bindText(scenario.limit + 1, userId) } } Variant.TwoPhaseOffsets -&gt; { listOf("order the ids:") + db.queryPlan(variant, match, userId, scenario.limit) + listOf("read the rows with the offsets:") + db.planOf("EXPLAIN QUERY PLAN ${rowsWithOffsetsSql(scenario.limit)}") { statement -&gt; statement.bindText(1, match) statement.bindText(2, userId) repeat(scenario.limit) { index -&gt; statement.bindText(index + 3, "id") } } } // The same two phases, but with the ownership filter written // as a condition on the row: the plan of the second phase is // the thing that differs, and it is on the record. Variant.TwoPhaseFlatFilters -&gt; { listOf("order the ids:") + db.queryPlan(variant, match, userId, scenario.limit) + listOf("read the rows with the filters on the row:") + db.planOf("EXPLAIN QUERY PLAN ${rowsByIdsFlatSql(scenario.limit)}") { statement -&gt; repeat(scenario.limit) { index -&gt; statement.bindText(index + 1, "id") } statement.bindText(scenario.limit + 1, userId) } } else -&gt; { db.queryPlan(variant, match, userId, scenario.limit) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:FtsOrderingPerformanceHarness.kt:when (variant) { Variant.FtsMatchCount, Variant.MatchCount -&gt; { db.countValue(variant.sql, match, userId, limit, variant.parameters) } Variant.TwoPhase -&gt; { db.runTwoPhase(TWO_PHASE_IDS_SQL, ::rowsByIdsSql, match, userId, limit) } Variant.TwoPhaseFlatFilters -&gt; { db.runTwoPhase(TWO_PHASE_IDS_SQL, ::rowsByIdsFlatSql, match, userId, limit) } Variant.TwoPhaseTiebreak -&gt; { db.runTwoPhase(TWO_PHASE_TIEBREAK_IDS_SQL, ::rowsByIdsSql, match, userId, limit) } Variant.TwoPhaseOffsets -&gt; { db.runTwoPhaseWithOffsets(match, userId, limit) } else -&gt; { db.rowCount(variant.sql, match, userId, limit, variant.parameters) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:GenuiText.kt:TemplateResolver$when (element) { is JsonObject -&gt; JsonObject(element.mapValues { (_, value: JsonElement) -&gt; json(value) ?: JsonNull }) is JsonArray -&gt; JsonArray(element.map { json(it) ?: JsonNull }) is JsonPrimitive -&gt; resolvePrimitive(element) else -&gt; element }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:JsonPathWriter.kt:JsonPathWriter$when (container) { is JsonArray -&gt; writeIntoArray(container, head.toIntOrNull(), rest, value) else -&gt; writeIntoObject(container as? JsonObject ?: JsonObject(emptyMap()), head, rest, value) }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:NoteEditor.kt:NoteEditor$when (action) { NoteAiAction.Summarize -&gt; { val summary = (result as? SummarizeResult.Ok)?.summary ?: return@launch val kind = ProposalItemKind.SetNoteField( NoteValue.Summary(summary, expectedUpdatedAt = readAt), ) kind to "Summarize: $summary" } NoteAiAction.ExtractActions -&gt; { val actions = (result as? ExtractActionsResult.Ok)?.actions ?: return@launch if (actions.isEmpty()) return@launch val kind = ProposalItemKind.ExtractActions(actions) kind to "Extract ${actions.size} action(s)" } NoteAiAction.Improve -&gt; { val improved = result as? Improved ?: return@launch val kind = ProposalItemKind.SetNoteField(NoteValue.Body(improved.body)) kind to formatNoteAiResult(improved) } NoteAiAction.RewriteOneLiner, NoteAiAction.RewriteTldr, NoteAiAction.RewriteStructured, -&gt; { val improved = result as? Improved ?: return@launch val tone = when (action) { NoteAiAction.RewriteOneLiner -&gt; "OneLiner" NoteAiAction.RewriteTldr -&gt; "Tldr" NoteAiAction.RewriteStructured -&gt; "Structured" } val kind = ProposalItemKind.SetNoteField(NoteValue.Body(improved.body)) kind to "Rewrite as $tone: ${improved.title}" } else -&gt; { return@launch } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:NotesListScreen.kt:when (event) { is NotesUiEvent.NavigateToEditor -&gt; { navigator.openEditor(event.noteId) } // The affordance itself is driven by `pendingDelete`; this event carries // the same id and title for the same purpose and is not read here. is NotesUiEvent.UndoDelete -&gt; { /* handled by LaunchedEffect above */ } is NotesUiEvent.Error -&gt; { scope.launch { snackbarHostState.showSnackbar(event.message, duration = SnackbarDuration.Short) } } else -&gt; { Unit } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:OverlayVariants.kt:OverlayVariants$when (variant) { is ActiveSheet.PickParent -&gt; { case(variant, "projects/pick-parent", ActiveSheet.PickParent(ProjectId("project-1"))) } else -&gt; { case(variant, null, variant) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:PrimaryTabRoot.kt:when (target) { AppDestination.Calendar -&gt; { true } is AppDestination.AgendaGraph -&gt; { target.start == AgendaStartRoute.Inbox || target.start == AgendaStartRoute.Today } // Every other destination keeps the Back it has: a menu entry, a pushed // screen, a drill-down. Only the three roots above are tab roots. else -&gt; { false } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:PushPhase.kt:PushPhase$when (result) { is PhaseResult.Ok -&gt; { val s = result.getOrThrow() succeeded += s.succeeded failed += s.failed lost += s.lost superseded += s.superseded discarded += s.discarded processed += s.processed } is PhaseResult.Failed -&gt; { phases.setPushStatus(isPushing = false) return result } else -&gt; {} }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:RecurrencePickerSheet.kt:when (type) { SpecType.INTERVAL_DAY -&gt; listOf(DateTimeUnit.DAY to stringResource(Res.string.recurrence_unit_day)) SpecType.INTERVAL_WEEK -&gt; listOf(DateTimeUnit.WEEK to stringResource(Res.string.recurrence_unit_week)) SpecType.INTERVAL_MONTH -&gt; listOf(DateTimeUnit.MONTH to stringResource(Res.string.recurrence_unit_month)) SpecType.INTERVAL_YEAR -&gt; listOf(DateTimeUnit.YEAR to stringResource(Res.string.recurrence_unit_year)) else -&gt; emptyList() }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:RecurrencePickerSheet.kt:when (unit) { DateTimeUnit.DAY -&gt; SpecType.INTERVAL_DAY DateTimeUnit.WEEK -&gt; SpecType.INTERVAL_WEEK DateTimeUnit.MONTH -&gt; SpecType.INTERVAL_MONTH DateTimeUnit.YEAR -&gt; SpecType.INTERVAL_YEAR else -&gt; SpecType.INTERVAL_DAY }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:RelatedTasksSection.kt:when (item.verb) { DependencyVerb.BLOCKS -&gt; { "Blocks this task" } DependencyVerb.FOLLOWS_UP -&gt; { "Follows up" } else -&gt; { item.verb.name .lowercase() .replaceFirstChar { it.uppercase() } } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SavedAgendaScreen.kt:when (template) { is SelectorTemplate.ByRegexp -&gt; { RegexpInputSheet( initialPattern = template.pattern, onConfirm = { pattern -&gt; onConfirmed(SelectorTemplate.ByRegexp(pattern), emptySet(), emptyList()) }, onDismiss = onDismiss, ) } is SelectorTemplate.ByDateRange -&gt; { DateRangePickerSheet( initialFrom = template.from, initialTo = template.to, onConfirm = { from, to -&gt; onConfirmed(SelectorTemplate.ByDateRange(from, to), emptySet(), emptyList()) }, onDismiss = onDismiss, ) } // SelectorParameterSheet reads tag/project options from their // repositories via koinInject. The local MultiSelectTemplateSheet that // used to live here returned emptyList() for ByTags/ByProjects — the // second step rendered a sheet with no options and no way to choose // one, so every parameterized template except priority/status was dead. else -&gt; { SelectorParameterSheet( template = template, onConfirm = { chosen, available, matchAll -&gt; val resolved = (template as? SelectorTemplate.ByTags) ?.copy(matchAll = matchAll) ?: template onConfirmed(resolved, chosen, available) }, onDismiss = onDismiss, ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SavedAgendaViewModel.kt:SavedAgendaViewModel$when (mode) { is SavedAgendaScreenMode.Edit -&gt; mode.viewId else -&gt; return }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ScreenInspectorTools.kt:ScreenInspectorTools$when (inputElement) { null -&gt; { JsonObject(emptyMap()) } is JsonObject -&gt; { inputElement } else -&gt; { throw InspectorException( InspectorErrorCode.INVALID_ARGUMENTS, "Field 'input' must be a JSON object.", ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ScreenInspectorTools.kt:ScreenInspectorTools$when (paramsElement) { null -&gt; { JsonObject(emptyMap()) } is JsonObject -&gt; { paramsElement } else -&gt; { throw InspectorException( InspectorErrorCode.INVALID_ARGUMENTS, "Field 'params' must be a JSON object.", ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ScreenInspectorTools.kt:ScreenInspectorTools$when (timeoutElement) { null -&gt; { 30_000L } is kotlinx.serialization.json.JsonPrimitive -&gt; { if (timeoutElement.isString || timeoutElement.booleanOrNull != null) { throw InspectorException( InspectorErrorCode.INVALID_ARGUMENTS, "timeoutMs must be a non-negative integer.", ) } val value = timeoutElement.longOrNull ?: throw InspectorException( InspectorErrorCode.INVALID_ARGUMENTS, "timeoutMs must be a non-negative integer.", ) value } else -&gt; { throw InspectorException( InspectorErrorCode.INVALID_ARGUMENTS, "timeoutMs must be a non-negative integer.", ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ScreenIntrospection.kt:when (this) { is JsonObject -&gt; JsonObject(mapValues { (_, value) -&gt; value.deepCopy() }) is JsonArray -&gt; JsonArray(map { it.deepCopy() }) else -&gt; this }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SelectorMatcher.kt:when (bucket) { RelativeBucket.Overdue -&gt; { TaskComputed.isOverdue(task, today) } RelativeBucket.NoDate -&gt; { task.dueDate == null } // The open-ended bucket is a strict lower bound, not a range: completed // tasks keep their due date, and "tomorrow or later" is about the date, // not about whether the work is still open. The range's far edge is a // sentinel; this branch is the rule. RelativeBucket.Future -&gt; { val dueDate = task.dueDate dueDate != null &amp;&amp; dueDate &gt; today } else -&gt; { val dueDate = task.dueDate dueDate != null &amp;&amp; dueDate &gt;= range.from &amp;&amp; dueDate &lt;= range.to } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SelectorParameterSheet.kt:when (template) { is SelectorTemplate.ByTags -&gt; { tags.map { SelectorOption(it.id.value, it.name) } } is SelectorTemplate.ByProjects -&gt; { val live = projects.filterNot { it.isDeleted } live.map { SelectorOption(it.id.value, it.name) } } is SelectorTemplate.ByPriority -&gt; { TaskPriority.entries.map { SelectorOption(it.name, it.name) } } is SelectorTemplate.ByStatus -&gt; { TaskStatus.entries.map { SelectorOption(it.name, it.name) } } // Fixed templates never open this sheet; the catalogue is the fallback so a // future parameterized type cannot resolve to a silently empty picker. else -&gt; { emptyList() } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SettingsScreen.kt:when (aiTestResult) { is AiTestResult.Ok -&gt; AiStatusColors.Ok is AiTestResult.Error -&gt; AiStatusColors.Error else -&gt; AiStatusColors.Unknown }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SharedSyncServer.kt:SharedSyncServer.ServerRow$when (current) { null -&gt; emptyList() is JsonArray -&gt; current.toList() else -&gt; return false }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SimpleFilterMapper.kt:SimpleFilterMapper$when (c) { is Condition.And -&gt; c.parts.flatMap { flattenCondition(it) } else -&gt; listOf(c) }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:SyncButton.kt:when (status) { is SyncEngineStatus.Failure -&gt; MaterialTheme.colorScheme.error is SyncEngineStatus.NoConnection -&gt; MaterialTheme.colorScheme.outline else -&gt; MaterialTheme.colorScheme.onSurface }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskDetailContent.kt:when (event) { // A debounced inline edit landed. Pulse the pill without a snackbar: // autosaves on every pause are not operations the user asked for. TaskDetailUiEvent.SavedPulse -&gt; { savedPill.pulse() } is TaskDetailUiEvent.Saved -&gt; { scope.launch { snackbarHostState.showSnackbar( message = event.message, duration = SnackbarDuration.Short, ) } } is TaskDetailUiEvent.Error -&gt; { notifications.send(Notification.Error(event.message)) } TaskDetailUiEvent.NavigateBack -&gt; { notifications.send(Notification.NavigateBack) } else -&gt; { val undo = event.toUndoNotification(coordinator, onNavigateBack) if (undo != null) { notifications.send(undo) } } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskDetailContent.kt:when (this) { is TaskDetailUiEvent.UndoDelete -&gt; { Notification.Undo( title = "Task deleted", actionLabel = "Undo", onAction = { coordinator.onIntent(TaskDetailIntent.Domain.Restore) }, ) } is TaskDetailUiEvent.UndoArchive -&gt; { Notification.Undo( title = "Task archived", actionLabel = "Undo", onAction = { coordinator.onIntent(TaskDetailIntent.Domain.Restore) }, onDeclined = onDeclined, ) } is TaskDetailUiEvent.UndoRemoveTag -&gt; { Notification.Undo( title = "Tag \"$tagName\" removed", actionLabel = "Undo", onAction = { coordinator.onIntent(TaskDetailIntent.Domain.RestoreTag(tagId)) }, ) } is TaskDetailUiEvent.UndoDeleteChecklistItem -&gt; { Notification.Undo( title = "Item deleted", actionLabel = "Undo", onAction = { coordinator.onIntent(TaskDetailIntent.Domain.RestoreChecklistItem(item)) }, ) } is TaskDetailUiEvent.UndoDeleteSubtask -&gt; { Notification.Undo( title = "Subtask \"$title\" deleted", actionLabel = "Undo", onAction = { coordinator.onIntent(TaskDetailIntent.Domain.RestoreSubtask(taskId)) }, ) } // The screen leaves when the offer is declined — not before it is made. // The toast lives in this screen's composition, so a navigation that // came first would destroy the very offer it was supposed to accompany: // the user would see the series archived and no way back. is TaskDetailUiEvent.UndoDeleteSeries -&gt; { Notification.Undo( title = "Series deleted · ${formatDateCount(dates)}", actionLabel = "Undo", onAction = { coordinator.onIntent(TaskDetailIntent.Domain.RestoreSeries(taskIds)) }, onDeclined = onDeclined, ) } else -&gt; { null } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskDetailEditor.kt:when (event) { is AttachmentsUiEvent.UndoDelete -&gt; { notifications.send( Notification.Undo( title = "Attachment deleted", actionLabel = "Undo", onAction = { attachmentsVm.onIntent( AttachmentsIntent.RestoreAttachment(event.attachmentId), ) }, ), ) } else -&gt; {} }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskDomain.kt:TaskDomain$when (filter.bucket) { RelativeBucket.Overdue -&gt; { TaskComputed.isOverdue(task, filter.today) } RelativeBucket.NoDate -&gt; { task.dueDate == null &amp;&amp; !task.isTrashed } else -&gt; { val dueDate = task.dueDate dueDate != null &amp;&amp; dueDate &gt;= range.from &amp;&amp; dueDate &lt;= range.to &amp;&amp; !task.isTrashed } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskEditorSheetsHost.kt:when (activeSheet) { is TaskEditorSheet.Date -&gt; { TaskEditorDateSheet( model = model, callbacks = callbacks, now = now, onSheetDismiss = onSheetDismiss, ) } is TaskEditorSheet.Time -&gt; { TimePickerSheet( initialTime = model.dueTime, onTimeSelected = { time -&gt; callbacks.dueDate.onChangeTime.invoke(time) onSheetDismiss() }, onDismiss = onSheetDismiss, ) } is TaskEditorSheet.StartDate -&gt; { DatePickerSheet( initialDate = model.startDate, onDateSelected = { date -&gt; callbacks.startDate?.onChangeDate?.invoke(date) onSheetDismiss() }, onDismiss = onSheetDismiss, ) } is TaskEditorSheet.StartTime -&gt; { TimePickerSheet( initialTime = model.startTime, onTimeSelected = { time -&gt; callbacks.startDate?.onChangeTime?.invoke(time) onSheetDismiss() }, onDismiss = onSheetDismiss, ) } else -&gt; { // Another sheet: the dispatcher of the host owns it. } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskSharedFieldScope.kt:when (intent) { is TaskDetailIntent.Domain.TitleChanged -&gt; TaskSharedField.Title is TaskDetailIntent.Domain.DescriptionChanged -&gt; TaskSharedField.Description is TaskDetailIntent.Domain.SetPriority -&gt; TaskSharedField.Priority is TaskDetailIntent.Domain.SetProject -&gt; TaskSharedField.Project is TaskDetailIntent.Domain.SetTags -&gt; TaskSharedField.Tags is TaskDetailIntent.Domain.RemoveTag -&gt; TaskSharedField.Tags is TaskDetailIntent.Domain.SetRecurrence -&gt; TaskSharedField.Recurrence is TaskDetailIntent.Domain.SetEstimate -&gt; TaskSharedField.Estimate is TaskDetailIntent.Domain.SetWorkflowState -&gt; TaskSharedField.WorkflowState else -&gt; null }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskTimeSlot.kt:TaskTimeSlot$when (intent) { is TaskTimeSlotIntent.Start -&gt; { start() } is TaskTimeSlotIntent.Stop -&gt; { stop() } is TaskTimeSlotIntent.CreateManual -&gt; { createManual(intent) } is TaskTimeSlotIntent.Tick -&gt; { tick(intent.elapsedMs) } // Not `else -&gt; { /* no-op */ }`, which is what it used to be. That // silence hid a real bug: `TaskDetailIntent.Domain.Start` // implemented the `TaskTimeSlotIntent` *marker* without being // `TaskTimeSlotIntent.Start`, so the coordinator handed the slot an // object this `when` did not match, and the timer's Start button did // nothing at all — no error, no log, no state change. Four intents // crossed the boundary that way, because all four did. // // The coordinator now translates each of them explicitly, so an // unrecognised intent means someone added one and forgot the // mapping. That is a programming error, and the cheapest thing it can // do is say so out loud instead of swallowing the click. // // Removing the `else` entirely would have the compiler enforce it, // but `TaskTimeSlotIntent` and `TaskDetailIntent.Domain` still share // a sealed root (`TaskDetailSlotIntent`), so exhaustiveness here would // demand a branch for every intent in the *task* hierarchy too — // which is the overlap this fix is removing, not something to settle // in the same change. else -&gt; { error( "TaskTimeSlot received an intent it cannot handle: ${intent::class.simpleName}. " + "The coordinator must translate TaskDetailIntent.Domain.* into TaskTimeSlotIntent.*.", ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TaskTimeSlotState.kt:when (this) { is TaskTimeSlotState.Running -&gt; true is TaskTimeSlotState.Loaded -&gt; entries.isNotEmpty() else -&gt; false }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TextRenderer.kt:when (tone) { UiNode.Tone.Error -&gt; GenUiToneColors.Error UiNode.Tone.Warning -&gt; GenUiToneColors.Warning UiNode.Tone.Positive -&gt; GenUiToneColors.Positive else -&gt; Color.Unspecified }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TimeTrackingSection.kt:when (state) { is TaskTimeSlotState.Running -&gt; 1 is TaskTimeSlotState.Loaded -&gt; state.entries.size else -&gt; 0 }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:TimeTrackingSection.kt:when (state) { is TaskTimeSlotState.Running -&gt; { FilterChip( selected = true, onClick = onStop, modifier = Modifier.testTag(TestTags.TimeTracking.STOP), label = { Text("Stop") }, leadingIcon = { Icon( imageVector = Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp), ) }, ) } is TaskTimeSlotState.Error -&gt; { // The refusal is *shown*, not swallowed. Without this the // state exists, the write reports it, and the chip still // reads Start — so the user clicks and the only evidence // is a log nobody reads. Rendering it also makes the // failure assertable, which is what unblocks a desktop // carrier for `TASK-TIME-01`: under the anonymous harness // `startEntry` cannot succeed, and "it was refused // because there is no signed-in user" is a true and // useful thing to assert. SelectableText( text = state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(TestTags.TimeTracking.ERROR), ) } else -&gt; { FilterChip( selected = false, onClick = onStart, modifier = Modifier.testTag(TestTags.TimeTracking.START), label = { Text("Start") }, leadingIcon = { Icon( imageVector = Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp), ) }, ) } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ToolCallLoop.kt:ToolCallLoop$when (frame) { is StreamFrame.TextDelta -&gt; { text.append(frame.text) onText(frame.text) } is StreamFrame.ToolCallComplete -&gt; { // A call without an identifier cannot be answered: the outcome of a call // is matched to the call by identifier, and a generated one would not // match what the model was told it asked for. So the identifier is // settled here, once, and used on both sides. val id = frame.id ?: "${callPrefix}_call_$callSeq" callSeq++ calls += PendingCall( id = id, call = MessagePart.Tool.Call(id = id, tool = frame.name, args = frame.content), ) } else -&gt; { Unit } }</ID>
+    <ID>ElseCaseInsteadOfExhaustiveWhen:ToolSurfaceWiringTest.kt:ToolSurfaceWiringTest$when (entry.writeBehavior) { WriteBehavior.DIRECT_WRITE_EXCEPTION -&gt; { assertTrue( !entry.exceptionReason.isNullOrBlank(), "${entry.name} writes directly and says nothing about why it sits " + "outside the proposal pipeline", ) } else -&gt; { assertTrue( entry.exceptionReason == null, "${entry.name} is ${entry.writeBehavior} and still carries an " + "exception reason", ) } }</ID>
+    <ID>EmptyFunctionBlock:AgendaViewModelTest.kt:AgendaViewModelTest.&lt;no name provided&gt;${}</ID>
+    <ID>EmptyFunctionBlock:NoopCalendarSyncRepositoryImpl.kt:NoopCalendarSyncRepositoryImpl${}</ID>
+    <ID>EndOfSentenceFormat:DraftMviViewModelTest.kt:TestDraft$ Minimal draft for testing </ID>
+    <ID>EndOfSentenceFormat:DraftMviViewModelTest.kt:TestDraftVm$ Concrete implementation under test </ID>
+    <ID>EndOfSentenceFormat:LlmUseCase.kt:ProjectReviewUseCase$ ProjectReviewTool returns raw text — special case, not using the generic factory </ID>
+    <ID>EndOfSentenceFormat:Relation.kt:Relation.EQ$ Equal to </ID>
+    <ID>EndOfSentenceFormat:Relation.kt:Relation.GE$ Greater than or equal </ID>
+    <ID>EndOfSentenceFormat:Relation.kt:Relation.GT$ Greater than </ID>
+    <ID>EndOfSentenceFormat:Relation.kt:Relation.LE$ Less than or equal </ID>
+    <ID>EndOfSentenceFormat:Relation.kt:Relation.LT$ Less than </ID>
+    <ID>EndOfSentenceFormat:Relation.kt:Relation.NE$ Not equal to </ID>
+    <ID>EndOfSentenceFormat:TaskAi.kt:AiActionResult$ One-shot AI action results shown to user </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ AI action button — null means AI button is hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Attachments row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Bottom bar content — null means no bottom bar </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Checklist row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Due date + time row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Overflow menu items — empty list = no menu shown </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Pin/toggle row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Priority row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Project row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Recurrence row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Start date + time row — null = hidden </ID>
+    <ID>EndOfSentenceFormat:TaskEditorCallbacks.kt:TaskEditorCallbacks$ Tags row — null = hidden </ID>
+    <ID>ForbiddenComment:CoreDiModule.kt:// TODO: when a real SDK is connected, replace with RealAnalytics(binding).</ID>
+    <ID>HasPlatformType:AndroidBackgroundWorkScheduler.kt:AndroidBackgroundWorkScheduler.Companion$val BACKOFF = java.time.Duration.ofSeconds(30)</ID>
+    <ID>IgnoredReturnValue:ScreenActionsTitleOwnershipTest.kt:ScreenActionsTitleOwnershipTest$assertNotNull(holder.title, "the screen that published must keep its title")</ID>
+    <ID>IgnoredReturnValue:SearchQueryResolverTest.kt:SearchQueryResolverTest$assertNotNull(resolved.postFilter)</ID>
+    <ID>IgnoredReturnValue:TaskMenuBuilderTest.kt:TaskMenuBuilderTest$assertNotNull(empty.onDismiss)</ID>
+    <ID>ImplicitDefaultLocale:ArchiveCryptoGolden.kt:"%02x".format(byte)</ID>
+    <ID>ImplicitDefaultLocale:LocaleIndependenceTest.kt:LocaleIndependenceTest$"%02d".format(7)</ID>
+    <ID>ImplicitDefaultLocale:RelatedTaskPickerPerformanceHarness.kt:"%.2f".format(run.probe.daoMillis)</ID>
+    <ID>ImplicitDefaultLocale:RelatedTaskPickerPerformanceHarness.kt:"%.2f".format(run.probe.sqlMillis)</ID>
+    <ID>ImplicitDefaultLocale:ToolsetSnapshot.kt:ToolboxIdentityFactory$"%02x".format(byte)</ID>
+    <ID>InjectDispatcher:AcpClient.kt:AcpClient$IO</ID>
+    <ID>InjectDispatcher:AcpClientProcessTest.kt:AcpClientProcessTest$Default</ID>
+    <ID>InjectDispatcher:AcpClientProcessTest.kt:AcpClientProcessTest$IO</ID>
+    <ID>InjectDispatcher:AlarmReceiver.kt:AlarmReceiver$IO</ID>
+    <ID>InjectDispatcher:AndroidCalendarAppQueries.kt:AndroidCalendarAppQueries$IO</ID>
+    <ID>InjectDispatcher:AndroidCalendarProvider.kt:AndroidCalendarProvider$IO</ID>
+    <ID>InjectDispatcher:AndroidNotifierTest.kt:AndroidNotifierTest$Unconfined</ID>
+    <ID>InjectDispatcher:AndroidSecureStorage.kt:AndroidSecureStorage$IO</ID>
+    <ID>InjectDispatcher:AutoCloseableCoroutineScopeTest.kt:AutoCloseableCoroutineScopeTest$Unconfined</ID>
+    <ID>InjectDispatcher:BackgroundScope.kt:Default</ID>
+    <ID>InjectDispatcher:BackupChainTest.kt:BackupChainTest$Unconfined</ID>
+    <ID>InjectDispatcher:BackupRepositoryRemoteTest.kt:BackupRepositoryRemoteTest$Unconfined</ID>
+    <ID>InjectDispatcher:BackupViewModelCreateToTest.kt:BackupViewModelCreateToTest$Unconfined</ID>
+    <ID>InjectDispatcher:ChatConversationRepositoryImplTest.kt:ChatConversationRepositoryImplTest$Default</ID>
+    <ID>InjectDispatcher:CloseProjectUseCaseTest.kt:CloseProjectUseCaseTest$Unconfined</ID>
+    <ID>InjectDispatcher:CrashReportingTest.kt:BackgroundFailureHandlerTest$Default</ID>
+    <ID>InjectDispatcher:FakeHlcFactory.kt:FakeHlcFactory$Unconfined</ID>
+    <ID>InjectDispatcher:FileLogWriter.kt:FileLogWriter$IO</ID>
+    <ID>InjectDispatcher:FileRevealer.jvm.kt:JvmFileRevealer$IO</ID>
+    <ID>InjectDispatcher:HlcFactoryConcurrencyTest.kt:HlcFactoryConcurrencyTest$Unconfined</ID>
+    <ID>InjectDispatcher:HlcFactoryNodeIdFailureTest.kt:HlcFactoryNodeIdFailureTest$Unconfined</ID>
+    <ID>InjectDispatcher:HlcFactoryPersistenceTest.kt:HlcFactoryPersistenceTest$Default</ID>
+    <ID>InjectDispatcher:HlcFactoryPersistenceTest.kt:HlcFactoryPersistenceTest$Unconfined</ID>
+    <ID>InjectDispatcher:JvmNotifierTest.kt:JvmNotifierTest$Unconfined</ID>
+    <ID>InjectDispatcher:JvmOAuthRedirectSocket.kt:JvmOAuthRedirectSocket$IO</ID>
+    <ID>InjectDispatcher:JvmReminderSchedulerCapabilityTest.kt:JvmReminderSchedulerCapabilityTest$Unconfined</ID>
+    <ID>InjectDispatcher:JvmSecureStorage.kt:JvmSecureStorage$IO</ID>
+    <ID>InjectDispatcher:NotePreviewTest.kt:NotePreviewTest$Unconfined</ID>
+    <ID>InjectDispatcher:PlatformModule.android.kt:IO</ID>
+    <ID>InjectDispatcher:PlatformModule.jvm.kt:IO</ID>
+    <ID>InjectDispatcher:ProcessTree.kt:ProcessTree$Default</ID>
+    <ID>InjectDispatcher:ProjectDetailDraftFlushTest.kt:ProjectDetailDraftFlushTest$Unconfined</ID>
+    <ID>InjectDispatcher:ProjectEditorViewModelTest.kt:ProjectEditorViewModelTest$Unconfined</ID>
+    <ID>InjectDispatcher:ProjectsUseCaseTest.kt:ProjectsUseCaseTest$Unconfined</ID>
+    <ID>InjectDispatcher:ReadOverheadForms.kt:Default</ID>
+    <ID>InjectDispatcher:ReadOverheadFormsIntegrationTest.kt:ReadOverheadFormsIntegrationTest$Default</ID>
+    <ID>InjectDispatcher:RecentEmojiStoreTest.kt:RecentEmojiStoreTest$IO</ID>
+    <ID>InjectDispatcher:RecurringSeriesWriteAtomicityTest.kt:RecurringSeriesWriteAtomicityTest$Default</ID>
+    <ID>InjectDispatcher:SeedContentWriterTest.kt:SeedContentWriterTest$Default</ID>
+    <ID>InjectDispatcher:Subprocess.kt:DuplexProcess$IO</ID>
+    <ID>InjectDispatcher:SyncDaoGuardContractTest.kt:SyncDaoGuardContractTest$Default</ID>
+    <ID>InjectDispatcher:TaskDetailScreenSession.kt:TaskDetailScreenSession.Companion$Default</ID>
+    <ID>InjectDispatcher:TaskRepositoryAtomicWriteTest.kt:TaskRepositoryAtomicWriteTest$Default</ID>
+    <ID>InjectDispatcher:TaskRepositoryMultiRowWriteTest.kt:TaskRepositoryMultiRowWriteTest$Default</ID>
+    <ID>InjectDispatcher:WriteTransactionObserver.kt:WriteTransactionProbe$Default</ID>
+    <ID>InvalidPackageDeclaration:TagsRepository.kt:package com.singularity.todo.feature.tags</ID>
+    <ID>InvalidPackageDeclaration:ToneColorTest.kt:package com.singularity.todo.feature.genui.render.material3.atoms</ID>
+    <ID>LargeClass:AgendaViewModelTest.kt:AgendaViewModelTest</ID>
+    <ID>LargeClass:ApplyProposalItemUseCaseTest.kt:ApplyProposalItemUseCaseTest</ID>
+    <ID>LargeClass:AuthViewModelTest.kt:AuthViewModelTest</ID>
+    <ID>LargeClass:ProfileResetReachesTheWholeProfileTest.kt:ProfileResetReachesTheWholeProfileTest</ID>
+    <ID>LargeClass:TaskRepositoryImpl.kt:TaskRepositoryImpl : TaskRepository</ID>
+    <ID>LongMethod:AcpExternalAgentScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun AgentHeader</ID>
+    <ID>LongMethod:AgendaContent.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun AgendaContent</ID>
+    <ID>LongMethod:AgendaContent.kt:@Preview @Composable private fun AgendaContentLoadedPreview</ID>
+    <ID>LongMethod:AgendaViewModel.kt:AgendaViewModel$@Suppress("CyclomaticComplexMethod") // 14 intents is intentional; extract when this grows further override fun onIntent</ID>
+    <ID>LongMethod:AiProviderSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun AiProviderSettingsScreen</ID>
+    <ID>LongMethod:AiToolsModule.android.kt:actual fun aiToolsModule: Module</ID>
+    <ID>LongMethod:AiToolsModule.jvm.kt:actual fun aiToolsModule: Module</ID>
+    <ID>LongMethod:AttachmentsSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun AttachmentsSheet</ID>
+    <ID>LongMethod:BackupDelta.kt:BackupDeltaPlanner$private fun changedRows: BackupPayload</ID>
+    <ID>LongMethod:BackupDelta.kt:fun merge: BackupPayload</ID>
+    <ID>LongMethod:BackupExporter.kt:BackupExporter$override suspend fun export: Result&lt;BackupResult&gt;</ID>
+    <ID>LongMethod:BackupScreen.kt:@Composable private fun BackupScreenContentPreview</ID>
+    <ID>LongMethod:BackupScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun BackupScreen</ID>
+    <ID>LongMethod:CalendarSyncWorker.kt:CalendarSyncWorker$override suspend fun doWork: Result</ID>
+    <ID>LongMethod:CoreDiModule.kt:fun coreModule: org.koin.core.module.Module</ID>
+    <ID>LongMethod:DesktopShellNav3.kt:@Composable fun DesktopShellNav3Root</ID>
+    <ID>LongMethod:EditorToolbar.kt:@Composable fun EditorToolbar</ID>
+    <ID>LongMethod:InternalLinkPickerSheet.kt:@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class) @Composable fun InternalLinkPickerSheet</ID>
+    <ID>LongMethod:LoginScreen.kt:@Composable fun LoginScreen</ID>
+    <ID>LongMethod:NoteEditorScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NoteEditorScreenContent</ID>
+    <ID>LongMethod:NotesListScreen.kt:@Composable private fun NoteList</ID>
+    <ID>LongMethod:NotesListScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NotesScreenContent</ID>
+    <ID>LongMethod:PlatformModule.android.kt:actual fun platformModule: Module</ID>
+    <ID>LongMethod:ProjectDetailViewModel.kt:ProjectDetailViewModel$@Suppress("CyclomaticComplexMethod") override fun onIntent</ID>
+    <ID>LongMethod:ProjectEditorScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) @Composable fun ProjectEditorContent</ID>
+    <ID>LongMethod:ProposalDispatch.kt:ProposalDispatch$private suspend fun rowsOf: List&lt;ProposedRow&gt;</ID>
+    <ID>LongMethod:RecurrencePickerSheet.kt:@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable fun RecurrencePickerSheet</ID>
+    <ID>LongMethod:SavedAgendaCard.kt:@Composable fun SavedAgendaCard</ID>
+    <ID>LongMethod:SelectorMatcher.kt:fun Selector.matches: Boolean</ID>
+    <ID>LongMethod:SettingsExporter.kt:SettingsExporter$open suspend fun exportAsJson: String</ID>
+    <ID>LongMethod:SettingsImporter.kt:SettingsImporter$open suspend fun importFromJson: ImportResult</ID>
+    <ID>LongMethod:SimpleFilterSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun SimpleFilterSheet</ID>
+    <ID>LongMethod:StatisticsScreen.kt:@Composable fun StatisticsScreen</ID>
+    <ID>LongMethod:TagsMd.kt:TagsMd$@Suppress("CyclomaticComplexMethod") private fun dynamicMeta: DynamicMeta</ID>
+    <ID>LongMethod:TaskAiSlot.kt:TaskAiSlot$private suspend fun buildProposalItems: List&lt;ProposalItem&gt;</ID>
+    <ID>LongMethod:TaskCreateScreen.kt:@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable fun TaskCreateScreen</ID>
+    <ID>LongMethod:TaskCreateViewModel.kt:TaskCreateViewModel$override fun onIntent</ID>
+    <ID>LongMethod:TaskDomain.kt:TaskDomain$fun matchesFilter: Boolean</ID>
+    <ID>LongMethod:TaskEditorContent.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun TaskEditorContent</ID>
+    <ID>LongMethod:TaskEditorSheetsHost.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun TaskEditorSheetsHost</ID>
+    <ID>LongMethod:TaskMenuBuilder.kt:fun buildTaskContextMenu: ImmutableList&lt;MenuNode&gt;</ID>
+    <ID>LongMethod:TaskRepositoryImpl.kt:TaskRepositoryImpl$override fun observeByFilter: Flow&lt;List&lt;Task&gt;&gt;</ID>
+    <ID>LongParameterList:AcpClient.kt:AcpClient</ID>
+    <ID>LongParameterList:AgendaContent.kt:@Composable private fun AgendaList</ID>
+    <ID>LongParameterList:AgendaContent.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun AgendaContent</ID>
+    <ID>LongParameterList:AgendaEvaluatorMatrixTest.kt:AgendaEvaluatorMatrixTest$private fun task: Task</ID>
+    <ID>LongParameterList:AgendaEvaluatorTest.kt:AgendaEvaluatorTest$private fun makeTask: Task</ID>
+    <ID>LongParameterList:AgendaSeed.kt:AgendaSeed$private fun task: Pair&lt;TaskEntity, List&lt;TaskTagCrossRef&gt;&gt;</ID>
+    <ID>LongParameterList:AuthFormFields.kt:@Composable fun AuthFormFields</ID>
+    <ID>LongParameterList:AuthViewModelTest.kt:AuthViewModelTest$private fun TestScope.viewModel: AuthViewModel</ID>
+    <ID>LongParameterList:BackupExporter.kt:BackupExporter</ID>
+    <ID>LongParameterList:BackupImporter.kt:BackupImporter</ID>
+    <ID>LongParameterList:BackupRepository.kt:BackupRepositoryImpl</ID>
+    <ID>LongParameterList:BackupScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun BackupScreen</ID>
+    <ID>LongParameterList:BackupViewModel.kt:BackupViewModel</ID>
+    <ID>LongParameterList:CalendarSyncViewModel.kt:CalendarSyncViewModel</ID>
+    <ID>LongParameterList:ChatViewModel.kt:ChatViewModel</ID>
+    <ID>LongParameterList:CombineStates.kt:fun &lt;S1, S2, S3, S4, S5, S6, S7, S8, R&gt; combineStates: Flow&lt;R&gt;</ID>
+    <ID>LongParameterList:CombineStates.kt:fun &lt;S1, S2, S3, S4, S5, S6, S7, S8, S9, R&gt; combineStates: Flow&lt;R&gt;</ID>
+    <ID>LongParameterList:CombineStates.kt:fun &lt;S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, R&gt; combineStates: Flow&lt;R&gt;</ID>
+    <ID>LongParameterList:CommonFakes.kt:fun testNote: Note</ID>
+    <ID>LongParameterList:CommonFakes.kt:fun testTask: Task</ID>
+    <ID>LongParameterList:CurrentProjectContent.kt:CurrentProjectContent</ID>
+    <ID>LongParameterList:FakeAppDatabase.kt:FakeOwnerEraseDao</ID>
+    <ID>LongParameterList:FakeAppDatabase.kt:FakeOwnerReassignDao</ID>
+    <ID>LongParameterList:GoogleEventTaskMapperTest.kt:GoogleEventTaskMapperTest$private fun event</ID>
+    <ID>LongParameterList:GoogleSyncEngine.kt:GoogleSyncEngine</ID>
+    <ID>LongParameterList:GoogleTaskApplier.kt:GoogleTaskApplier</ID>
+    <ID>LongParameterList:KnowledgeArticleRepositoryTest.kt:KnowledgeArticleRepositoryTest$private suspend fun seed</ID>
+    <ID>LongParameterList:LinkifiedText.kt:@Composable fun LinkifiedText</ID>
+    <ID>LongParameterList:MonthGridView.kt:@Composable fun MonthGridView</ID>
+    <ID>LongParameterList:MonthGridView.kt:@Composable private fun MonthGridPage</ID>
+    <ID>LongParameterList:MonthGridView.kt:@OptIn(ExperimentalFoundationApi::class) @Suppress("LongMethod") @Composable private fun MonthDayCell</ID>
+    <ID>LongParameterList:MultiSelectSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun &lt;T&gt; MultiSelectSheet</ID>
+    <ID>LongParameterList:NoteEditor.kt:NoteEditor</ID>
+    <ID>LongParameterList:NoteEditorScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun NoteEditorScreenContent</ID>
+    <ID>LongParameterList:NotePreviewScreen.kt:@Suppress("LongMethod") @Composable fun NotePreviewScreenContent</ID>
+    <ID>LongParameterList:NotesListScreen.kt:@Composable private fun NoteList</ID>
+    <ID>LongParameterList:NotesListScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) @Composable fun SwipeableNoteCard</ID>
+    <ID>LongParameterList:ProjectDetailDraftPersistence.kt:ProjectDetailDraftPersistence</ID>
+    <ID>LongParameterList:ProjectDetailHero.kt:@OptIn(ExperimentalTime::class) @Composable fun ProjectHeroSection</ID>
+    <ID>LongParameterList:ProjectDetailViewModel.kt:ProjectDetailViewModel</ID>
+    <ID>LongParameterList:ProjectDetailViewModelTest.kt:ProjectDetailViewModelTest$private fun createVm: ProjectDetailViewModel</ID>
+    <ID>LongParameterList:ProposalCard.kt:@Composable private fun ProposalItemRow</ID>
+    <ID>LongParameterList:ProposalDispatch.kt:ProposalDispatch</ID>
+    <ID>LongParameterList:PullPhase.kt:PullPhase</ID>
+    <ID>LongParameterList:PushPhase.kt:PushPhase</ID>
+    <ID>LongParameterList:RecurrencePickerSheet.kt:private fun buildSpec: RecurrenceSpec</ID>
+    <ID>LongParameterList:RelatedTaskPickerSheet.kt:@Composable private fun RelatedTaskPickerContent</ID>
+    <ID>LongParameterList:SavedSearchesRow.kt:@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class) @Composable fun SavedSearchesRow</ID>
+    <ID>LongParameterList:SearchScreen.kt:@Composable private fun SearchOutcome</ID>
+    <ID>LongParameterList:SearchScreen.kt:@Composable private fun SearchScreenBody</ID>
+    <ID>LongParameterList:SearchScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun SearchSheetHosts</ID>
+    <ID>LongParameterList:SettingsScreen.kt:@Composable private fun SettingsContent</ID>
+    <ID>LongParameterList:SettingsScreen.kt:@Composable private fun SettingsTabBody</ID>
+    <ID>LongParameterList:SettingsViewModel.kt:SettingsViewModel</ID>
+    <ID>LongParameterList:StatefulContent.kt:@Composable fun &lt;T&gt; StatefulContent</ID>
+    <ID>LongParameterList:SubtasksSection.kt:@Composable fun SubtasksSection</ID>
+    <ID>LongParameterList:SyncEngine.kt:SyncEngine</ID>
+    <ID>LongParameterList:TaskAttributeCard.kt:@Composable fun TaskAttributeCard</ID>
+    <ID>LongParameterList:TaskCard.kt:@Composable internal fun RowScope.DefaultTaskCardBody</ID>
+    <ID>LongParameterList:TaskCard.kt:@OptIn(ExperimentalFoundationApi::class) @Composable fun TaskCard</ID>
+    <ID>LongParameterList:TaskChildrenSlot.kt:TaskChildrenSlot</ID>
+    <ID>LongParameterList:TaskDescriptionField.kt:@Composable private fun TaskDescriptionField</ID>
+    <ID>LongParameterList:TaskDetailEditorProjectionTest.kt:TaskDetailEditorProjectionTest$private fun task: Task</ID>
+    <ID>LongParameterList:TaskDocumentWriteTest.kt:TaskDocumentWriteTest$private fun task</ID>
+    <ID>LongParameterList:TaskDomain.kt:TaskDomain$fun createInput: Either&lt;AppError.Validation, CreateTaskInput&gt;</ID>
+    <ID>LongParameterList:TaskEditorContent.kt:@Composable fun TaskCreateEditorContent</ID>
+    <ID>LongParameterList:TaskEditorContent.kt:@Composable fun TaskEditorContent</ID>
+    <ID>LongParameterList:TaskEditorContent.kt:@Composable private fun TaskEditorScaffold</ID>
+    <ID>LongParameterList:TaskEditorContent.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable private fun TaskEditorContent</ID>
+    <ID>LongParameterList:TaskEditorPlanningRows.kt:@Composable private fun PlanningRow</ID>
+    <ID>LongParameterList:TaskLifecycleSlot.kt:TaskLifecycleSlot</ID>
+    <ID>LongParameterList:TaskMarkingPolicyTest.kt:TaskMarkingPolicyTest$private fun t: Task</ID>
+    <ID>LongParameterList:TaskReadSurfaceTest.kt:TaskReadSurfaceTest$private fun task: Task</ID>
+    <ID>LongParameterList:TaskTitleRow.kt:@Composable fun TaskTitleRow</ID>
+    <ID>LongParameterList:TopAppBar.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun TopAppBar</ID>
+    <ID>LongParameterList:WeeklyPlanToolTest.kt:WeeklyPlanToolTest$private fun task: Task</ID>
+    <ID>LoopWithTooManyJumpStatements:CountdownStateMachine.kt:CountdownStateMachine$while</ID>
+    <ID>LoopWithTooManyJumpStatements:TestTagsCatalog.kt:TestTagsCatalog$while</ID>
+    <ID>MapGetWithNotNullAssertionOperator:AgendaSeed.kt:AgendaSeed.&lt;no name provided&gt;$it[activeProfileId.value]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:SharedHarnessConventionsTest.kt:SharedHarnessConventionsTest$syntheticSources["AutoCloseableCoroutineScope"]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:SharedHarnessConventionsTest.kt:SharedHarnessConventionsTest$syntheticSources["advanceUntilIdle loop"]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:TaskExtrasLoadingTest.kt:TaskExtrasLoadingTest$byId["dep-1"]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:TaskExtrasLoadingTest.kt:TaskExtrasLoadingTest$byId["t1"]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:TaskExtrasLoadingTest.kt:TaskExtrasLoadingTest$byId["t2"]!!</ID>
+    <ID>MapGetWithNotNullAssertionOperator:TimeBucketing.kt:dayMap[date]!!</ID>
+    <ID>NestedBlockDepth:DependencyValidatorImpl.kt:DependencyValidatorImpl$override suspend fun analyzeDependencies: DependencyAnalysis</ID>
+    <ID>NoNameShadowing:AgendaSeed.kt:AgendaSeed.&lt;no name provided&gt;${ it.name.equals(name, ignoreCase = true) }</ID>
+    <ID>NoNameShadowing:AgendaSeed.kt:AgendaSeed.&lt;no name provided&gt;${ it.values.toList() }</ID>
+    <ID>NoNameShadowing:AgendaSeed.kt:AgendaSeed.&lt;no name provided&gt;${ it[activeProfileId.value]!! }</ID>
+    <ID>NoNameShadowing:AgendaSeed.kt:AgendaSeed.&lt;no name provided&gt;${ it[id] }</ID>
+    <ID>NoNameShadowing:BackupViewModel.kt:BackupViewModel${ it.copy(isWorking = false) }</ID>
+    <ID>NoNameShadowing:CalendarSyncViewModel.kt:CalendarSyncViewModel${ it.copy( // The user's own text, trimmed: the field's text, and // the field's echo. googleClientId = it.googleClientId.echoed(trimmed), googleConfiguredClientId = trimmed, googleError = null, ) }</ID>
+    <ID>NoNameShadowing:CalendarSyncViewModel.kt:CalendarSyncViewModel${ it.copy( availableApps = apps.toImmutableList(), isLoading = false, ) }</ID>
+    <ID>NoNameShadowing:CoreDiModule.kt:{ Logger.withTag("AccountSwitcher").i(it) }</ID>
+    <ID>NoNameShadowing:CoreDiModule.kt:{ Logger.withTag("LocalAccountClaimer").i(it) }</ID>
+    <ID>NoNameShadowing:CoreDiModule.kt:{ reportBrokenContributor(it) }</ID>
+    <ID>NoNameShadowing:DecomposeAndCreateTool.kt:DecomposeAndCreateTool${ it .trim() .removePrefix("- ") .removePrefix("* ") .removeSurrounding("\"") }</ID>
+    <ID>NoNameShadowing:DecomposeAndCreateTool.kt:DecomposeAndCreateTool${ it.isNotBlank() &amp;&amp; !it.startsWith("[") &amp;&amp; !it.startsWith("]") }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeAttachmentAnnotationDao${ it.createdAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeAttachmentDao${ it.createdAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeLlmUsageDao${ it.createdAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeNoteDao${ !it.isPinned }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeNoteDao${ -it.updatedAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeNoteDao${ it.archivedAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeNoteDao${ it.pinnedAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeNoteDao${ it.sortOrder }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeProjectDao${ it.closedAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeProjectDao${ it.name }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeProjectDao${ it.sortOrder }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeProjectReminderDao${ it.fireAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeReminderDao${ it.fireAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeSyncOutboxDao${ it.createdAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTagDao${ it.name }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTagDao${ it.sortOrder }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTaskDao${ !it.isPinned }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTaskDao${ it.archivedAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTaskDao${ it.createdAt }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTaskDao${ it.dueDate ?: "" }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTaskDao${ it.dueDate ?: "\uFFFF" }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTaskDao${ it.dueDate }</ID>
+    <ID>NoNameShadowing:FakeAppDatabase.kt:FakeTaskDao${ it.dueTime ?: "" }</ID>
+    <ID>NoNameShadowing:GenuiDiModule.kt:{ Material3Catalog.installAll(it) }</ID>
+    <ID>NoNameShadowing:NotesDiModule.kt:{ reportBrokenAi(it) }</ID>
+    <ID>NoNameShadowing:OptionalDependenciesTest.kt:OptionalDependenciesTest${ reported = it }</ID>
+    <ID>NoNameShadowing:PlatformModule.android.kt:{ it.purgeExpired() }</ID>
+    <ID>NoNameShadowing:PlatformModule.jvm.kt:{ it.purgeExpired() }</ID>
+    <ID>NoNameShadowing:PreferenceWrappers.kt:IntPref${ raw.coerceIn(it) }</ID>
+    <ID>NoNameShadowing:ProposalOperation.kt:ProposalOperation$read</ID>
+    <ID>NoNameShadowing:RecentEmojiStoreTest.kt:RecentEmojiStoreTest${ it.isNotEmpty() }</ID>
+    <ID>NoNameShadowing:SavedAgendaViewsRepositoryImpl.kt:SavedAgendaViewsRepositoryImpl${ it.isDecodable() }</ID>
+    <ID>NoNameShadowing:ScreenIntrospectionTest.kt:ScreenIntrospectionTest${ JsonPrimitive(it) }</ID>
+    <ID>NoNameShadowing:SeedWaitTree.kt:SeedWaitTree$at</ID>
+    <ID>NoNameShadowing:StatisticsViewModel.kt:StatisticsViewModel${ TaskHealthState.Ready(it) }</ID>
+    <ID>NoNameShadowing:TaskCreateViewModel.kt:TaskCreateViewModel${ DueDateOption.Custom(it, it.toString()) }</ID>
+    <ID>NoNameShadowing:TaskCreateViewModel.kt:TaskCreateViewModel${ it.value }</ID>
+    <ID>NoNameShadowing:TaskLifecycleSlot.kt:TaskLifecycleSlot${ it.copy(recentlyDeleted = null) }</ID>
+    <ID>NoRealDelayInTest:ProjectEditorViewModelTest.kt:ProjectEditorViewModelTest$delay(5_000)</ID>
+    <ID>NoRealDelayInTest:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$sleep(20)</ID>
+    <ID>NoRealDelayInTest:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$sleep(25)</ID>
+    <ID>NoStateIn:AttachmentsViewModel.kt:AttachmentsViewModel$repository.watchByTask(taskId).stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())</ID>
+    <ID>ObjectLiteralToLambda:InspectorHostOptInTest.kt:InspectorHostOptInTest$object : ToolServerKoinStartup { override fun start(fixedProfileId: String?) = Unit }</ID>
+    <ID>PackageNaming:LlmUseCase.kt:package com.singularity.todo.feature.ai.use_cases</ID>
+    <ID>RedundantSuspendModifier:AlarmHandler.kt:AlarmHandler$suspend</ID>
+    <ID>RedundantSuspendModifier:AttachmentAnnotationViewModel.kt:AttachmentAnnotationViewModel$suspend</ID>
+    <ID>RedundantSuspendModifier:AttachmentStorage.kt:AttachmentStorage$suspend</ID>
+    <ID>RedundantSuspendModifier:AttachmentUploadService.kt:StubAttachmentUploadService$suspend</ID>
+    <ID>RedundantSuspendModifier:BackgroundWorkBootstrapper.kt:BackgroundWorkBootstrapper$suspend</ID>
+    <ID>RedundantSuspendModifier:FakeRepositories.kt:FakeSettingsRepository$suspend</ID>
+    <ID>RedundantSuspendModifier:FakeRepositories.kt:suspend</ID>
+    <ID>RedundantSuspendModifier:FakeTaskReads.kt:FakeTaskReads$suspend</ID>
+    <ID>RedundantSuspendModifier:FakeTaskWrites.kt:FakeTaskWrites$suspend</ID>
+    <ID>RedundantSuspendModifier:FakeTimeTrackingRepository.kt:FakeTimeTrackingRepository$suspend</ID>
+    <ID>RedundantSuspendModifier:FtsOrderingPerformanceHarness.kt:suspend</ID>
+    <ID>RedundantSuspendModifier:JvmNotifierTest.kt:JvmNotifierTest.RecordingRunner$suspend</ID>
+    <ID>RedundantSuspendModifier:JvmReminderFireCommandTest.kt:JvmReminderFireCommandTest.RecordingRunner$suspend</ID>
+    <ID>RedundantSuspendModifier:JvmReminderSchedulerCapabilityTest.kt:JvmReminderSchedulerCapabilityTest.RecordingRunner$suspend</ID>
+    <ID>RedundantSuspendModifier:PopulatedUpgradeTest.kt:PopulatedUpgradeTest$suspend</ID>
+    <ID>RedundantSuspendModifier:ProcessTreeTest.kt:ProcessTreeTest$suspend</ID>
+    <ID>RedundantSuspendModifier:PushPhaseTest.kt:PushPhaseTest$suspend</ID>
+    <ID>RedundantSuspendModifier:RemoteBackupService.kt:RemoteBackupServiceImpl$suspend</ID>
+    <ID>RedundantSuspendModifier:SearchQueryResolver.kt:DefaultSearchQueryResolver$suspend</ID>
+    <ID>RedundantSuspendModifier:SharedSyncServer.kt:SharedSyncServer$suspend</ID>
+    <ID>RedundantSuspendModifier:SyncCoordinatorCoalescingTest.kt:SyncCoordinatorCoalescingTest.CycleRecorder$suspend</ID>
+    <ID>RedundantSuspendModifier:SyncDocumentWriter.kt:SyncDocumentWriter$suspend</ID>
+    <ID>RedundantSuspendModifier:TestVmInfrastructure.kt:TestVmContext$suspend</ID>
+    <ID>SleepInsteadOfDelay:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$sleep(25)</ID>
+    <ID>SuspendFunWithFlowReturnType:LocalAccountClaimer.kt:LocalAccountClaimer$suspend</ID>
+    <ID>SuspendFunWithFlowReturnType:SearchUseCase.kt:SearchUseCase$suspend</ID>
+    <ID>SwallowedException:RemoteConfigSnapshot.kt:RemoteConfigSnapshot.Companion$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:BackupImporter.kt:BackupImporter$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:CalendarSyncViewModel.kt:CalendarSyncViewModel$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:CalendarSyncWorker.kt:CalendarSyncWorker$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ClusterNotesTool.kt:ClusterNotesTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ClusterTasksTool.kt:ClusterTasksTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:DecomposeTaskTool.kt:DecomposeTaskTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ExtractActionsTool.kt:ExtractActionsTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:GenerateChecklistTool.kt:GenerateChecklistTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ImproveNoteTool.kt:ImproveNoteTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:NotePreview.kt:NotePreview$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:PullPhase.kt:PullPhase$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:PushPhase.kt:PushPhase$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:RemoteConfigCacheRepositoryImpl.kt:RemoteConfigCacheRepositoryImpl$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:RemoteConfigSnapshot.kt:RemoteConfigSnapshot.Companion$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:RewriteNoteTool.kt:RewriteNoteTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:RunCatching.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SearchViewModel.kt:SearchViewModel$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SuggestTagsTool.kt:SuggestTagsTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SummarizeNoteTool.kt:SummarizeNoteTool$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SyncOutboxWorker.kt:SyncOutboxWorker$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SyncViewModel.kt:SyncViewModel$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:ToolFactories.kt:&lt;no name provided&gt;$e: Exception</ID>
+    <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositorySoftDeletable</ID>
+    <ID>TooManyFunctions:ProjectDetailActions.kt:ProjectDetailActions</ID>
+    <ID>TooManyFunctions:ProjectsRepositoryImpl.kt:ProjectsRepositoryImpl : ProjectsRepository</ID>
+    <ID>TooManyFunctions:Prompts.kt:Prompts</ID>
+    <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletable</ID>
+    <ID>TooManyFunctions:TaskRepositoryImpl.kt:TaskRepositoryImpl : TaskRepository</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAgendaViewDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAttachmentAnnotationDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAttachmentDao$filter { it.userId == userId &amp;&amp; it.deletedAt != null &amp;&amp; (it.deletedAt ?: 0L) &lt; before }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAttachmentDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeNoteDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeOwnerEraseDao$filter { it.projectId in parents }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeOwnerEraseDao$filter { it.taskId in parents || it.dependsOnTaskId in parents }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeOwnerEraseDao$filter { it.taskId in parents }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeOwnerEraseDao$filter { it.userId in scopedUserIds }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeProjectDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeProjectReminderDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeProposalDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeProposalItemDao$filter { it.proposalId in ownerIds }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeReminderDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeSavedSearchDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeSyncDeadLetterDao$filter { it.ownerId == ownerId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeSyncOutboxDao$filter { it.ownerId == ownerId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeTagDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeTagGroupDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeTaskDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeTimeEntryDao$filter { it.userId == userId }</ID>
+    <ID>UnnecessaryFilter:ProjectPickerSheet.kt:filter { it.isDefault }</ID>
+    <ID>UnnecessaryFilter:SyncEngineFakes.kt:FakeSyncDeadLetterDao$filter { it.ownerId == ownerId }</ID>
+    <ID>UnnecessaryFilter:SyncEngineFakes.kt:FakeSyncOutboxDao$filter { it.ownerId == ownerId &amp;&amp; it.profileId == profileId &amp;&amp; it.entityId in entityIds }</ID>
+    <ID>UnnecessaryFilter:SyncEngineFakes.kt:FakeSyncOutboxDao$filter { it.ownerId == ownerId }</ID>
+    <ID>UnnecessaryFilter:SyncedEntityDeleteIsSoftTest.kt:SyncedEntityDeleteIsSoftTest$filter { it.isFile &amp;&amp; it.name == "$interfaceName" + "Impl.kt" }</ID>
+    <ID>UnnecessaryNotNullOperator:AttachmentAnnotationViewModelTest.kt:AttachmentAnnotationViewModelTest$content.draft!!</ID>
+    <ID>UnnecessaryNotNullOperator:AutoDiaryRepositoryTest.kt:AutoDiaryRepositoryTest$note!!</ID>
+    <ID>UnnecessaryNotNullOperator:BackupExporter.kt:BackupExporter$options.userId!!</ID>
+    <ID>UnnecessaryNotNullOperator:BuildPatchDiffTest.kt:BuildPatchDiffTest$first.hlc!!</ID>
+    <ID>UnnecessaryNotNullOperator:BuildPatchDiffTest.kt:BuildPatchDiffTest$second.hlc!!</ID>
+    <ID>UnnecessaryNotNullOperator:CrashReportingWiringTest.kt:CrashReportingWiringTest$param!!</ID>
+    <ID>UnnecessaryNotNullOperator:GenuiUsageCounterTest.kt:GenuiUsageCounterTest$unusedLine!!</ID>
+    <ID>UnnecessaryNotNullOperator:KnowledgeBriefTest.kt:KnowledgeBriefTest$output.reason!!</ID>
+    <ID>UnnecessaryNotNullOperator:Migration36To37Test.kt:Migration36To37Test$migrated!!</ID>
+    <ID>UnnecessaryNotNullOperator:ProcessTreeTest.kt:ProcessTreeTest$descendant!!</ID>
+    <ID>UnnecessaryNotNullOperator:PublicAddresses.kt:PublicAddresses$head!!</ID>
+    <ID>UnnecessaryNotNullOperator:PublicAddresses.kt:PublicAddresses$tail!!</ID>
+    <ID>UnnecessaryNotNullOperator:PullPhaseTest.kt:PullPhaseTest$row!!</ID>
+    <ID>UnnecessarySafeCall:CompleteRecurringTaskUseCaseTest.kt:CompleteRecurringTaskUseCaseTest$task?.archivedAt</ID>
+    <ID>UnnecessarySafeCall:CompleteRecurringTaskUseCaseTest.kt:CompleteRecurringTaskUseCaseTest$task?.dueDate</ID>
+    <ID>UnnecessarySafeCall:GoogleSyncEngineTest.kt:GoogleSyncEngineTest$shadow?.cancelledAt</ID>
+    <ID>UnnecessarySafeCall:GoogleSyncEngineTest.kt:GoogleSyncEngineTest$shadow?.taskId</ID>
+    <ID>UnnecessarySafeCall:GoogleSyncLifecycleTest.kt:GoogleSyncLifecycleTest$shadow?.cancelledAt</ID>
+    <ID>UnnecessarySafeCall:KnowledgeBriefWriteGuardTest.kt:KnowledgeBriefWriteGuardTest$after.bodyMarkdown?.contains("approved")</ID>
+    <ID>UnnecessarySafeCall:MaterializeRecurringSeriesUseCaseTest.kt:MaterializeRecurringSeriesUseCaseTest$row?.seriesId</ID>
+    <ID>UnnecessarySafeCall:OverlayCodecScan.kt:OverlayCodecScan$call.typeArguments ?.firstOrNull()</ID>
+    <ID>UnnecessarySafeCall:OverlayStateCodecTest.kt:OverlayStateCodecTest.OtherSheetCodec$payload?.stringField("name")</ID>
+    <ID>UnnecessarySafeCall:OverlayStateCodecTest.kt:OverlayStateCodecTest.SheetCodec$payload?.stringField("name")</ID>
+    <ID>UnnecessarySafeCall:ProfileRepositoryImpl.kt:ProfileRepositoryImpl$currentUser?.switchToProfileNow(previousProfileId)</ID>
+    <ID>UnnecessarySafeCall:RegistrySnapshotTest.kt:RegistrySnapshotTest$it.jsonPrimitive?.content</ID>
+    <ID>UnnecessarySafeCall:RepairRecurringSeriesUseCaseTest.kt:RepairRecurringSeriesUseCaseTest$row?.completedAt</ID>
+    <ID>UnnecessarySafeCall:RepairRecurringSeriesUseCaseTest.kt:RepairRecurringSeriesUseCaseTest$row?.seriesId</ID>
+    <ID>UnnecessarySafeCall:ScreenStateCollectionsTest.kt:ScreenStateCollectionsTest.Companion$parameter.type?.sourceType</ID>
+    <ID>UnnecessarySafeCall:SimpleFilterBuilderTest.kt:SimpleFilterBuilderTest$filter.states?.contains(TaskStatus.Completed)</ID>
+    <ID>UnnecessarySafeCall:SimpleFilterMapperTest.kt:SimpleFilterMapperTest$filter?.matchAllTags</ID>
+    <ID>UnnecessarySafeCall:TaskChildrenSlotTest.kt:TaskChildrenSlotTest$deleted?.followsUp</ID>
+    <ID>UnnecessarySafeCall:TextFieldRewriteContractTest.kt:TextFieldRewriteContractTest$it.type?.bareSourceType</ID>
+    <ID>UnnecessarySafeCall:TopAppBar.kt:holder?.onExitSelection</ID>
+    <ID>UnnecessarySafeCall:TopAppBar.kt:holder?.publishActions(barPublisher, actions)</ID>
+    <ID>UnnecessarySafeCall:TopAppBar.kt:holder?.publishTitle(barPublisher, title, navigationIcon)</ID>
+    <ID>UnnecessarySafeCall:TopAppBar.kt:holder?.releaseActions(barPublisher)</ID>
+    <ID>UnnecessarySafeCall:TopAppBar.kt:holder?.releaseTitle(barPublisher)</ID>
+    <ID>UnnecessarySafeCall:TopAppBar.kt:holder?.selectionTitle</ID>
+    <ID>UnreachableCode:DesktopShellNav3.kt:true</ID>
+    <ID>UnreachableCode:SyncEnginePushTest.kt:SyncEnginePushTest$deferredUntil ?: 0</ID>
+    <ID>UnsafeCallOnNullableType:AgendaRouteMapping.kt:workDefinition!!</ID>
+    <ID>UnsafeCallOnNullableType:AndroidFileSystem.android.kt:AndroidFileSystem$context.contentResolver.openInputStream(Uri.parse(path))!!</ID>
+    <ID>UnsafeCallOnNullableType:AndroidFileSystem.android.kt:AndroidFileSystem$context.contentResolver.openOutputStream(Uri.parse(path))!!</ID>
+    <ID>UnsafeCallOnNullableType:BackupExporter.kt:BackupExporter$options.userId!!</ID>
+    <ID>UnsafeCallOnNullableType:ChatTurn.kt:ChatTurn$surface!!</ID>
+    <ID>UnsafeCallOnNullableType:ProjectReminderCoordinator.kt:ProjectReminderCoordinator$due!!</ID>
+    <ID>UnsafeCallOnNullableType:PushPhase.kt:PushPhase$activeScope!!</ID>
+    <ID>UnsafeCallOnNullableType:TimeBucketing.kt:TaskProgress$fraction!!</ID>
+    <ID>UnsafeCallOnNullableType:TimeBucketing.kt:dayMap[date]!!</ID>
+    <ID>UnsafeCallOnNullableType:TimeBucketing.kt:entry.endedAt!!</ID>
+    <ID>UnsafeCast:FakeRepositories.kt:FakeAttachmentRepository$att.deletedAt as Long</ID>
+    <ID>UnusedParameter:AttachmentUploadService.kt:StubAttachmentUploadService$remotePath: String</ID>
+    <ID>UnusedParameter:AttachmentUploadService.kt:StubAttachmentUploadService$targetPath: String</ID>
+    <ID>UnusedParameter:AttachmentsSheet.kt:taskId: TaskId?</ID>
+    <ID>UnusedParameter:BackupScreen.kt:/** * Called when user has selected a settings JSON file from [onSelectSettingsFile]. * [jsonContent] is the raw content of the selected JSON file. */ onImportSettings: (jsonContent: String) -&gt; Unit</ID>
+    <ID>UnusedParameter:CalendarContent.kt:onTaskClick: (LocalDate) -&gt; Unit = {}</ID>
+    <ID>UnusedParameter:CalendarTopBar.kt:today: LocalDate</ID>
+    <ID>UnusedParameter:ChecklistEditorSheet.kt:taskId: TaskId?</ID>
+    <ID>UnusedParameter:ColorPickerSheet.kt:onDismiss: () -&gt; Unit</ID>
+    <ID>UnusedParameter:EffectiveTagsResolver.kt:EffectiveTagsResolver$projectId: ProjectId?</ID>
+    <ID>UnusedParameter:NoteAiActionSheet.kt:onClick: () -&gt; Unit</ID>
+    <ID>UnusedParameter:NoteCard.kt:isSelected: Boolean</ID>
+    <ID>UnusedParameter:NoteCard.kt:onLongClick: () -&gt; Unit = {}</ID>
+    <ID>UnusedParameter:NotesListScreen.kt:route: NotesRoute.List</ID>
+    <ID>UnusedParameter:ParentPickerSheet.kt:currentParentId: ProjectId?</ID>
+    <ID>UnusedParameter:SavedAgendaListScreen.kt:viewId: SavedAgendaViewId</ID>
+    <ID>UnusedParameter:SectionEditorCard.kt:index: Int</ID>
+    <ID>UnusedPrivateFunction:AccountSettingsScreen.kt:@Preview @Composable private fun AccountSettingsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:AccountSettingsScreen.kt:@Preview @Composable private fun AccountSettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:ActionButtons.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AiActionButtonDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ActionButtons.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AiActionButtonLightPreview</ID>
+    <ID>UnusedPrivateFunction:ActionButtons.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun DeleteActionButtonDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ActionButtons.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun DeleteActionButtonLightPreview</ID>
+    <ID>UnusedPrivateFunction:AddTagDialog.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AddTagDialogCreatePreview</ID>
+    <ID>UnusedPrivateFunction:AddTagDialog.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AddTagDialogRenamePreview</ID>
+    <ID>UnusedPrivateFunction:AgendaContent.kt:@Preview @Composable private fun AgendaContentDarkPreview</ID>
+    <ID>UnusedPrivateFunction:AgendaContent.kt:@Preview @Composable private fun AgendaContentEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:AgendaContent.kt:@Preview @Composable private fun AgendaContentErrorPreview</ID>
+    <ID>UnusedPrivateFunction:AgendaContent.kt:@Preview @Composable private fun AgendaContentLoadedPreview</ID>
+    <ID>UnusedPrivateFunction:AgendaContent.kt:@Preview @Composable private fun AgendaContentLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:AgendaContent.kt:@Preview @Composable private fun AgendaContentSelectionModePreview</ID>
+    <ID>UnusedPrivateFunction:AgendaSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AgendaSettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:AiProviderSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun AiProviderSettingsScreenConnectedPreview</ID>
+    <ID>UnusedPrivateFunction:AiProviderSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun AiProviderSettingsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:AiProviderSettingsScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun AiProviderSettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:AiUsageScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AiUsageScreenPreview</ID>
+    <ID>UnusedPrivateFunction:ArchiveScreen.kt:@Preview @Composable private fun ArchiveScreenContentPreview</ID>
+    <ID>UnusedPrivateFunction:ArchiveScreen.kt:@Preview @Composable private fun ArchiveScreenEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:ArchiveScreen.kt:@Preview @Composable private fun ArchiveScreenLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:AttachAccountScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AttachAccountScreenPreview</ID>
+    <ID>UnusedPrivateFunction:AttachAccountScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AttachAccountScreenUnansweredPreview</ID>
+    <ID>UnusedPrivateFunction:AttachmentAnnotationPanel.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AnnotationSheetContentPreview</ID>
+    <ID>UnusedPrivateFunction:AttachmentTile.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AttachmentTileFileLightPreview</ID>
+    <ID>UnusedPrivateFunction:AttachmentTile.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AttachmentTileImagePurpleDarkPreview</ID>
+    <ID>UnusedPrivateFunction:AttachmentTile.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AttachmentTileUrlDarkPreview</ID>
+    <ID>UnusedPrivateFunction:AttachmentsSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AttachmentsSheetEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:AttachmentsSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AttachmentsSheetWithItemsPreview</ID>
+    <ID>UnusedPrivateFunction:AuthFormFields.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AuthFormFieldsDarkPreview</ID>
+    <ID>UnusedPrivateFunction:AuthFormFields.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AuthFormFieldsDisabledPreview</ID>
+    <ID>UnusedPrivateFunction:AuthFormFields.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AuthFormFieldsLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:AuthFormFields.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun AuthFormFieldsPreview</ID>
+    <ID>UnusedPrivateFunction:BackTopAppBar.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun BackTopAppBarDarkPreview</ID>
+    <ID>UnusedPrivateFunction:BackTopAppBar.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun BackTopAppBarLightPreview</ID>
+    <ID>UnusedPrivateFunction:BackTopAppBar.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun BackTopAppBarPurpleDarkPreview</ID>
+    <ID>UnusedPrivateFunction:BackupScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun BackupScreenContentPreview</ID>
+    <ID>UnusedPrivateFunction:BackupScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun BackupScreenEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:BackupScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun BackupScreenWorkingPreview</ID>
+    <ID>UnusedPrivateFunction:ButtonSpinner.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ButtonSpinnerDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ButtonSpinner.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ButtonSpinnerLightPreview</ID>
+    <ID>UnusedPrivateFunction:CalendarPreview.kt:@Preview @Composable private fun CalendarPreview4Days</ID>
+    <ID>UnusedPrivateFunction:CalendarPreview.kt:@Preview @Composable private fun CalendarPreviewDay</ID>
+    <ID>UnusedPrivateFunction:CalendarPreview.kt:@Preview @Composable private fun CalendarPreviewMiniOpen</ID>
+    <ID>UnusedPrivateFunction:CalendarPreview.kt:@Preview @Composable private fun CalendarPreviewMonth</ID>
+    <ID>UnusedPrivateFunction:CalendarPreview.kt:@Preview @Composable private fun CalendarPreviewWeek</ID>
+    <ID>UnusedPrivateFunction:CalendarSyncViewModel.kt:CalendarSyncViewModel$private fun loadGoogleCalendars</ID>
+    <ID>UnusedPrivateFunction:ChangePasswordScreen.kt:@Composable private fun ChangePasswordScreenPreview</ID>
+    <ID>UnusedPrivateFunction:ChatInputBar.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChatInputBarDisabledPreview</ID>
+    <ID>UnusedPrivateFunction:ChatInputBar.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChatInputBarLightPreview</ID>
+    <ID>UnusedPrivateFunction:ChatInputBar.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChatInputBarWithTextDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ChatScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChatMessagesListDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ChatScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChatScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:ChatScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChatScreenLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:ChecklistEditorSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChecklistEditorSheetEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:ChecklistEditorSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ChecklistEditorSheetWithItemsPreview</ID>
+    <ID>UnusedPrivateFunction:ChecklistItemRow.kt:@Preview @Composable private fun ChecklistItemRowDoneDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ChecklistItemRow.kt:@Preview @Composable private fun ChecklistItemRowLightPreview</ID>
+    <ID>UnusedPrivateFunction:ConfirmationPendingContent.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ConfirmationPendingLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:ConfirmationPendingContent.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ConfirmationPendingPreview</ID>
+    <ID>UnusedPrivateFunction:EmptyState.kt:@Preview @Composable private fun EmptyStateDarkPreview</ID>
+    <ID>UnusedPrivateFunction:EmptyState.kt:@Preview @Composable private fun EmptyStateLightPreview</ID>
+    <ID>UnusedPrivateFunction:EmptyState.kt:@Preview @Composable private fun EmptyStateNoSubtitlePreview</ID>
+    <ID>UnusedPrivateFunction:EmptyState.kt:@Preview @Composable private fun EmptyStateWithActionsDarkPreview</ID>
+    <ID>UnusedPrivateFunction:EmptyState.kt:@Preview @Composable private fun EmptyStateWithActionsPreview</ID>
+    <ID>UnusedPrivateFunction:EmptyState.kt:@Preview @Composable private fun LoadingIndicatorDarkPreview</ID>
+    <ID>UnusedPrivateFunction:EmptyState.kt:@Preview @Composable private fun LoadingIndicatorLightPreview</ID>
+    <ID>UnusedPrivateFunction:FakeAppDatabase.kt:FakeProjectDao$private fun mutate</ID>
+    <ID>UnusedPrivateFunction:FilesSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun FilesSettingsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:FilesSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun FilesSettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:ImageViewerScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ImageViewerMissingPreview</ID>
+    <ID>UnusedPrivateFunction:ImageViewerScreen.kt:private fun Offset.times: Offset</ID>
+    <ID>UnusedPrivateFunction:InterfaceSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun InterfaceSettingsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:InterfaceSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun InterfaceSettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:InternalLinkPickerSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun InternalLinkPickerSheetPreview</ID>
+    <ID>UnusedPrivateFunction:LinkUrlDialog.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun LinkUrlDialogPreview</ID>
+    <ID>UnusedPrivateFunction:LoadingIndicator.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun LoadingIndicatorDarkPreview</ID>
+    <ID>UnusedPrivateFunction:LoadingIndicator.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun LoadingIndicatorLightPreview</ID>
+    <ID>UnusedPrivateFunction:LocalAccountClaimer.kt:LocalAccountClaimer$private suspend fun apply</ID>
+    <ID>UnusedPrivateFunction:LoginScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun LoginScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:LoginScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun LoginScreenFormPreview</ID>
+    <ID>UnusedPrivateFunction:LoginScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun LoginScreenLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:MagicLinkConfirmScreen.kt:@Composable private fun MagicLinkConfirmScreenPreview</ID>
+    <ID>UnusedPrivateFunction:MessageBubble.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun MessageBubbleAssistantDarkPreview</ID>
+    <ID>UnusedPrivateFunction:MessageBubble.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun MessageBubbleAssistantPurpleDarkPreview</ID>
+    <ID>UnusedPrivateFunction:MessageBubble.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun MessageBubbleUserDarkPreview</ID>
+    <ID>UnusedPrivateFunction:MessageBubble.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun MessageBubbleUserLightPreview</ID>
+    <ID>UnusedPrivateFunction:Migration40To41Test.kt:Migration40To41Test$private fun sharedDir: File</ID>
+    <ID>UnusedPrivateFunction:Migration42To43Test.kt:Migration42To43Test$private fun sharedDir: File</ID>
+    <ID>UnusedPrivateFunction:Migration43To44Test.kt:Migration43To44Test$private fun sharedDir: File</ID>
+    <ID>UnusedPrivateFunction:Migration45To46Test.kt:Migration45To46Test$private fun sharedDir: File</ID>
+    <ID>UnusedPrivateFunction:NoteEditorScreen.kt:@Preview @Composable private fun NoteEditorScreenDirtyPreview</ID>
+    <ID>UnusedPrivateFunction:NoteEditorScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun NoteEditorScreenEditingPreview</ID>
+    <ID>UnusedPrivateFunction:NotePreviewScreen.kt:@Preview @Composable private fun NotePreviewLoadedPreview</ID>
+    <ID>UnusedPrivateFunction:NotePreviewScreen.kt:@Preview @Composable private fun NotePreviewLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:NotesListScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun NotesScreenContentPreview</ID>
+    <ID>UnusedPrivateFunction:NotesListScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun NotesScreenEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:NotificationHost.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun NotificationHostErrorDialogDarkPreview</ID>
+    <ID>UnusedPrivateFunction:NotificationHost.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun NotificationHostTextDialogPreview</ID>
+    <ID>UnusedPrivateFunction:NotificationSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun NotificationSettingsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:NotificationSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun NotificationSettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:PlatformScrollbar.jvm.kt:@Composable private fun platformScrollbarStyle: ScrollbarStyle</ID>
+    <ID>UnusedPrivateFunction:PomodoroScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun PomodoroScreenBreakPreview</ID>
+    <ID>UnusedPrivateFunction:PomodoroScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun PomodoroScreenWorkPreview</ID>
+    <ID>UnusedPrivateFunction:PriorityChip.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun PriorityChipHighDarkPreview</ID>
+    <ID>UnusedPrivateFunction:PriorityChip.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun PriorityChipMediumPreview</ID>
+    <ID>UnusedPrivateFunction:PriorityChip.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun PriorityChipUrgentPreview</ID>
+    <ID>UnusedPrivateFunction:PriorityIndicator.kt:@Preview @Composable private fun PriorityIndicatorPreview</ID>
+    <ID>UnusedPrivateFunction:ProfileSwitcherScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Suppress("VIEW_MODEL_IN_COMPOSABLE", "ViewModelConstructorInComposable") @Composable private fun ProfileSwitcherScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ProfileSwitcherScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Suppress("VIEW_MODEL_IN_COMPOSABLE", "ViewModelConstructorInComposable") @Composable private fun ProfileSwitcherScreenPreview</ID>
+    <ID>UnusedPrivateFunction:ProjectDetailHero.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ProjectHeroSectionPreview</ID>
+    <ID>UnusedPrivateFunction:ProjectDetailHero.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ProjectMetaChipsRowPreview</ID>
+    <ID>UnusedPrivateFunction:ProjectsScreen.kt:@Preview @Composable private fun ProjectsScreenContentPreview</ID>
+    <ID>UnusedPrivateFunction:ProjectsScreen.kt:@Preview @Composable private fun ProjectsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:ProjectsScreen.kt:@Preview @Composable private fun ProjectsScreenEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:ProposalDispatchTagRaceTest.kt:ProposalDispatchTagRaceTest$private fun seedTask: FakeTaskRepository</ID>
+    <ID>UnusedPrivateFunction:RecurrencePickerSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun RecurrencePickerSheetPreview</ID>
+    <ID>UnusedPrivateFunction:RecurrencePickerSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun RecurrencePickerSheetWeeklyPreview</ID>
+    <ID>UnusedPrivateFunction:ResultDialog.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ResultDialogErrorPreview</ID>
+    <ID>UnusedPrivateFunction:ResultDialog.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun ResultDialogSuccessPreview</ID>
+    <ID>UnusedPrivateFunction:SaveSearchDialog.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun RenameSearchDialogPreview</ID>
+    <ID>UnusedPrivateFunction:SaveSearchDialog.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SaveSearchDialogPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaCard.kt:@Preview @Composable private fun SavedAgendaCardDarkPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaCard.kt:@Preview @Composable private fun SavedAgendaCardPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaCard.kt:@Preview @Composable private fun SavedAgendaCardUnnamedPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaContent.kt:@Composable private fun SavedAgendaContentLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaContent.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SavedAgendaContentEditingPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaContent.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SavedAgendaContentNotFoundPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaContent.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SavedAgendaContentSavingPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaListScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SavedAgendaListContentEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:SavedAgendaListScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SavedAgendaListContentLoadedPreview</ID>
+    <ID>UnusedPrivateFunction:SavedSearchesRow.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SavedSearchesRowEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:SavedSearchesRow.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SavedSearchesRowPreview</ID>
+    <ID>UnusedPrivateFunction:ScreenStateCollectionsTest.kt:ScreenStateCollectionsTest$private fun isRawCollection: Boolean</ID>
+    <ID>UnusedPrivateFunction:SearchScreen.kt:@Preview @Composable private fun SavedSearchesRowPreview</ID>
+    <ID>UnusedPrivateFunction:SearchScreen.kt:@Preview @Composable private fun SearchScreenEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:SettingsScreen.kt:@Preview @Composable private fun SettingsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:SettingsScreen.kt:@Preview @Composable private fun SettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:SettingsSection.kt:@Preview @Composable private fun SettingsRowDarkPreview</ID>
+    <ID>UnusedPrivateFunction:SettingsSection.kt:@Preview @Composable private fun SettingsRowLightPreview</ID>
+    <ID>UnusedPrivateFunction:SettingsSection.kt:@Preview @Composable private fun SettingsSectionDarkPreview</ID>
+    <ID>UnusedPrivateFunction:SettingsSection.kt:@Preview @Composable private fun SettingsSectionLightPreview</ID>
+    <ID>UnusedPrivateFunction:SettingsSection.kt:@Preview @Composable private fun SettingsValueRowPreview</ID>
+    <ID>UnusedPrivateFunction:SimpleFilterSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun SimpleFilterSheetEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:SimpleFilterSheet.kt:@OptIn(ExperimentalMaterial3Api::class) @androidx.compose.ui.tooling.preview.Preview @Composable private fun SimpleFilterSheetPreview</ID>
+    <ID>UnusedPrivateFunction:SpotlightOverlay.kt:@Preview @Composable private fun SpotlightOverlayPreview</ID>
+    <ID>UnusedPrivateFunction:StatefulContent.kt:@Preview @Composable private fun StatefulContentEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:StatefulContent.kt:@Preview @Composable private fun StatefulContentErrorPreview</ID>
+    <ID>UnusedPrivateFunction:StatefulContent.kt:@Preview @Composable private fun StatefulContentLoadingPreview</ID>
+    <ID>UnusedPrivateFunction:StatefulContent.kt:@Preview @Composable private fun StatefulContentReadyPreview</ID>
+    <ID>UnusedPrivateFunction:StatisticsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun StatisticsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:SubtasksSection.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SubtasksSectionEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:SubtasksSection.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun SubtasksSectionWithItemsPreview</ID>
+    <ID>UnusedPrivateFunction:SyncSettingsScreen.kt:@Preview @Composable private fun SyncSettingsIdlePreview</ID>
+    <ID>UnusedPrivateFunction:SyncSettingsScreen.kt:@Preview @Composable private fun SyncSettingsOfflinePreview</ID>
+    <ID>UnusedPrivateFunction:TaskCard.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskCardCompletedDarkPreview</ID>
+    <ID>UnusedPrivateFunction:TaskCard.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskCardLightPreview</ID>
+    <ID>UnusedPrivateFunction:TaskCard.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskCardPinnedPurpleDarkPreview</ID>
+    <ID>UnusedPrivateFunction:TaskCheckbox.kt:@Preview(showBackground = true) @Composable private fun TaskCheckboxPreview</ID>
+    <ID>UnusedPrivateFunction:TaskDescriptionField.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskDescriptionFieldEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:TaskDescriptionField.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskDescriptionFieldPreview</ID>
+    <ID>UnusedPrivateFunction:TaskDetailProposalSection.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskDetailProposalSectionPreview</ID>
+    <ID>UnusedPrivateFunction:TaskEditorContent.kt:@Preview @Composable private fun TaskEditorContentDarkPreview</ID>
+    <ID>UnusedPrivateFunction:TaskEditorContent.kt:@Preview @Composable private fun TaskEditorContentEmptyPreview</ID>
+    <ID>UnusedPrivateFunction:TaskEditorContent.kt:@Preview @Composable private fun TaskEditorContentFilledPreview</ID>
+    <ID>UnusedPrivateFunction:TaskEditorEstimateSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskEditorEstimateSheetNoEstimatePreview</ID>
+    <ID>UnusedPrivateFunction:TaskEditorEstimateSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskEditorEstimateSheetPreview</ID>
+    <ID>UnusedPrivateFunction:TaskMetaRow.kt:@Preview(showBackground = true) @Composable private fun TaskMetaRowPreview</ID>
+    <ID>UnusedPrivateFunction:TaskRowContent.kt:@Preview(showBackground = true, widthDp = 360) @Composable private fun TaskRowContentPreview</ID>
+    <ID>UnusedPrivateFunction:TaskRowFlat.kt:@Preview(showBackground = true, widthDp = 360) @Composable private fun TaskRowFlatPreview</ID>
+    <ID>UnusedPrivateFunction:TaskTitleRow.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskTitleRowCompletedPreview</ID>
+    <ID>UnusedPrivateFunction:TaskTitleRow.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TaskTitleRowPreview</ID>
+    <ID>UnusedPrivateFunction:TestAuthStubs.kt:private fun dummyAnonymousSession</ID>
+    <ID>UnusedPrivateFunction:TextViewerScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TextViewerTooLargePreview</ID>
+    <ID>UnusedPrivateFunction:TextViewerScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TextViewerUnavailablePreview</ID>
+    <ID>UnusedPrivateFunction:TimeEntryEditorSheet.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun TimeEntryEditorSheetPreview</ID>
+    <ID>UnusedPrivateFunction:ToolCallLoopTest.kt:ToolCallLoopTest$private fun textOf: String</ID>
+    <ID>UnusedPrivateFunction:WorkScheduleSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun WorkScheduleSettingsScreenDarkPreview</ID>
+    <ID>UnusedPrivateFunction:WorkScheduleSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun WorkScheduleSettingsScreenLightPreview</ID>
+    <ID>UnusedPrivateFunction:WorkScheduleSettingsScreen.kt:@androidx.compose.ui.tooling.preview.Preview @Composable private fun WorkScheduleSettingsScreenShortDayPreview</ID>
+    <ID>UnusedPrivateProperty:A2uiMessageDecoder.kt:A2uiMessageDecoder$private val usage: GenuiUsageCounter = GenuiUsageCounter()</ID>
+    <ID>UnusedPrivateProperty:A2uiParser.kt:A2uiParser$private val catalog: A2uiCatalog = SingularityCatalog</ID>
+    <ID>UnusedPrivateProperty:AcpExternalAgentViewModel.kt:AcpExternalAgentViewModel$private val launcher: AcpAgentLauncher = SubprocessAcpAgentLauncher</ID>
+    <ID>UnusedPrivateProperty:AgendaScreenIntrospection.kt:AgendaScreenIntrospection$private val screenId: String = SCREEN_ID</ID>
+    <ID>UnusedPrivateProperty:AndroidPomodoroTimer.kt:AndroidPomodoroTimer$private val taskListProvider: PomodoroTaskListProvider</ID>
+    <ID>UnusedPrivateProperty:AttachmentRepository.kt:AttachmentRepositoryImpl$private val uploadService: StubAttachmentUploadService</ID>
+    <ID>UnusedPrivateProperty:BackupViewModel.kt:BackupViewModel$private val authRepository: AuthRepository</ID>
+    <ID>UnusedPrivateProperty:ChatViewModel.kt:ChatViewModel$/** The transaction a turn's two rows are written in, when a transcript is kept. */ private val unitOfWork: UnitOfWork? = null</ID>
+    <ID>UnusedPrivateProperty:ChatViewModel.kt:ChatViewModel$private val clock: Clock = Clock.System</ID>
+    <ID>UnusedPrivateProperty:ChatViewModel.kt:ChatViewModel$private val conversationRepository: ChatConversationRepository? = null</ID>
+    <ID>UnusedPrivateProperty:ConditionExprParser.kt:ConditionExprParser$private val parseDate: (prefix: String, spec: String) -&gt; Condition</ID>
+    <ID>UnusedPrivateProperty:FakeRepositories.kt:FakeTaskRepository$private val clock: Clock = FakeClock()</ID>
+    <ID>UnusedPrivateProperty:FakeRepositories.kt:FakeTaskRepository$private val dao: TaskDao = InMemoryTaskDao()</ID>
+    <ID>UnusedPrivateProperty:FakeRepositories.kt:FakeTaskRepository$private val timeZone: TimeZoneProvider = TEST_TZ</ID>
+    <ID>UnusedPrivateProperty:FakeRepositories.kt:InMemoryTaskDao$private val clock: Clock = FakeClock()</ID>
+    <ID>UnusedPrivateProperty:FakeSyncRepository.kt:FakeSyncRepository$private val testScope: TestScope? = null</ID>
+    <ID>UnusedPrivateProperty:FileToolCallLog.kt:AndroidFileToolCallLog$private val directory: String</ID>
+    <ID>UnusedPrivateProperty:FileToolCallLog.kt:JvmFileToolCallLog$private val directory: String</ID>
+    <ID>UnusedPrivateProperty:GoogleCredentialStore.kt:SecureStorageGoogleCredentialStore$private val json: Json = DEFAULT_JSON</ID>
+    <ID>UnusedPrivateProperty:GooglePushPlannerTest.kt:GooglePushPlannerTest$private val t0 = Instant.fromEpochMilliseconds(1_700_000_000_000)</ID>
+    <ID>UnusedPrivateProperty:HlcFactory.kt:HlcFactory$private val deviceIdProvider: DeviceIdProvider</ID>
+    <ID>UnusedPrivateProperty:JvmPomodoroTimer.kt:JvmPomodoroTimer$private val taskListProvider: PomodoroTaskListProvider</ID>
+    <ID>UnusedPrivateProperty:LinkPreviewSlot.kt:LinkPreviewSlot$/** * The card follows the address the text names. * * Started as a field, not from an `init` block: a coroutine launched from `init` can * observe the object before it is finished, and the rule that forbids it is the one * this field exists to satisfy. */ private val collector = scope.launch { urls .distinctUntilChanged() .flatMapLatest { url -&gt; previews.observe(url) } .collect { state -&gt; _state.value = state } }</ID>
+    <ID>UnusedPrivateProperty:NoteProposalsViewModel.kt:NoteProposalsViewModel$private val applyProposalItem: ApplyProposalItemUseCase</ID>
+    <ID>UnusedPrivateProperty:NoteProposalsViewModel.kt:NoteProposalsViewModel$private val currentUser: ProfileAwareCurrentUser</ID>
+    <ID>UnusedPrivateProperty:NoteProposalsViewModel.kt:NoteProposalsViewModel$private val editProposalItem: EditProposalItemUseCase</ID>
+    <ID>UnusedPrivateProperty:NoteProposalsViewModel.kt:NoteProposalsViewModel$private val proposals: ProposalRepository</ID>
+    <ID>UnusedPrivateProperty:OutboxService.kt:OutboxService$private val log: Logger = Logger.withTag("OutboxService")</ID>
+    <ID>UnusedPrivateProperty:ProfileRepositoryImpl.kt:ProfileRepositoryImpl$private val profileStateStore: DataStore&lt;Preferences&gt;?</ID>
+    <ID>UnusedPrivateProperty:ProjectDetailViewModel.kt:ProjectDetailViewModel$/** * Read for exactly one value: `reminderDefault`, the user's default reminder * offset from Notification settings. * * It preselects the reminder picker when the project has no reminder yet — it * does not create one. Before this read the setting was persisted, exported, * rendered in Settings, and consumed by nothing: a control whose value changed * nothing anywhere, which is what `check-dead-settings` exists to name. */ private val notificationsSettings: NotificationsSettingsRepository</ID>
+    <ID>UnusedPrivateProperty:ProjectDetailViewModel.kt:ProjectDetailViewModel$/** * Serializes project writes across ViewModels and owns the outliving draft-write scope. * * Every write persists via [UpdateProjectUseCase] — a read-modify-write — so two * writes in flight would otherwise read the same row and let the second overwrite the * first's edit. The draft's write ([writeCurrentDraft]), the debounced inline edits and * any other intent-driven update all pass through here. * * The draft write and the intent-driven updates (colour, icon, parent, ...) share * this per-project queue. One reservation per write, taken at request time, so a * late-arriving flush cannot overtake a newer edit and the draft write cannot * interleave with a row rewrite. No in-VM mutex: holding a mutex while waiting for * the queue would deadlock with a queue-held write that needs the mutex. */ private val writeCoordinator: ProjectWriteCoordinator</ID>
+    <ID>UnusedPrivateProperty:ProjectDetailViewModel.kt:ProjectDetailViewModel$private val projectReminders: ProjectRemindersRepository</ID>
+    <ID>UnusedPrivateProperty:ProjectReminderCoordinator.kt:ProjectReminderCoordinator$private val defaultOffset: Flow&lt;ReminderOffset&gt;</ID>
+    <ID>UnusedPrivateProperty:ProposalsViewModel.kt:ProposalsViewModel$private val applyProposalItem: ApplyProposalItemUseCase</ID>
+    <ID>UnusedPrivateProperty:ProposalsViewModel.kt:ProposalsViewModel$private val currentUser: ProfileAwareCurrentUser</ID>
+    <ID>UnusedPrivateProperty:ProposalsViewModel.kt:ProposalsViewModel$private val editProposalItem: EditProposalItemUseCase</ID>
+    <ID>UnusedPrivateProperty:PullPhase.kt:PullPhase$private val scope: AutoCloseableCoroutineScope</ID>
+    <ID>UnusedPrivateProperty:PullPhase.kt:PullPhase$private val scopeProvider: SyncScopeProvider</ID>
+    <ID>UnusedPrivateProperty:PushPhase.kt:PushPhase$private val patchBuilder: SyncPatchBuilder</ID>
+    <ID>UnusedPrivateProperty:PushPhase.kt:PushPhase$private val scope: AutoCloseableCoroutineScope</ID>
+    <ID>UnusedPrivateProperty:RecentEmojiStore.kt:RecentEmojiStore$/** * The writer: the one coroutine that applies the recorded emoji, one after * another, in the order they were recorded. * * A property initializer rather than a `launch` in an `init` block: both * start during construction, but the initializer runs after the fields * above are assigned, so the writer can never observe a half-built store. * The job is held so the writer can be reasoned about from the field. */ private val writer = scope.launch { for (emoji in pending) { write(emoji) } }</ID>
+    <ID>UnusedPrivateProperty:RecentEmojiStore.kt:RecentEmojiStore$private val scope: CoroutineScope = createBackgroundScope(loggingBackgroundFailureHandler())</ID>
+    <ID>UnusedPrivateProperty:SavedPillState.kt:SavedPillState$private val scope: CoroutineScope</ID>
+    <ID>UnusedPrivateProperty:SavedPillState.kt:SavedPillState$private val window: Duration = TimeConstants.AutoSaveDebounceMs</ID>
+    <ID>UnusedPrivateProperty:ScreenInspectorCli.kt:ScreenInspectorSubcommand$help: String = ""</ID>
+    <ID>UnusedPrivateProperty:ShellFabTargetTest.kt:ShellFabTargetTest$private val view = SavedAgendaViewId("view-1")</ID>
+    <ID>UnusedPrivateProperty:SupabaseConfig.kt:SupabaseConfigResolver$private val idGenerator: IdGenerator</ID>
+    <ID>UnusedPrivateProperty:SyncAuthBridge.kt:SyncAuthBridge$private val authRepository: AuthRepository</ID>
+    <ID>UnusedPrivateProperty:SyncAuthBridge.kt:SyncAuthBridge$private val log: Logger = Logger.withTag("SyncAuthBridge")</ID>
+    <ID>UnusedPrivateProperty:SyncAuthBridge.kt:SyncAuthBridge$private val scheduler: SyncWorkScheduler</ID>
+    <ID>UnusedPrivateProperty:SyncEngine.kt:SyncEngine$/** * Bootstraps pull handlers for all DocTypes. * * Nullable here (a no-op placeholder) because Koin only instantiates a bean * when it is first resolved. The real `SyncBootstrapper` is created in a * separate `single {}` block in `CoreDiModule` — after the engine is cached — * so that its `init {}` (which registers the handlers) runs with a valid engine. */ @Suppress("UNUSED_PARAMETER") // side-effect only: init {} in real Bootstrapper private val bootstrapper: SyncBootstrapper? = null</ID>
+    <ID>UnusedPrivateProperty:SyncEngine.kt:SyncEngine$/** * Bridges auth session changes to the sync work scheduler. * * Extracted from the former `SyncEngine.init {}` so session-collecting logic * lives in its own [AutoCloseable] component. */ private val syncAuthBridge: SyncAuthBridge</ID>
+    <ID>UnusedPrivateProperty:SyncEngine.kt:SyncEngine$private val scheduler: SyncWorkScheduler</ID>
+    <ID>UnusedPrivateProperty:SyncEngineFakes.kt:ThrowingSyncScopeProvider$private val cause: Throwable = IllegalStateException("scope unavailable")</ID>
+    <ID>UnusedPrivateProperty:SyncRepositoryImpl.kt:SyncRepositoryImpl$private val log: Logger = Logger.withTag("SyncRepository")</ID>
+    <ID>UnusedPrivateProperty:SyncRunner.kt:SyncRunner$private val engine: SyncEngine</ID>
+    <ID>UnusedPrivateProperty:TagGroupUseCases.kt:CreateTagGroupUseCase$private val clock: Clock</ID>
+    <ID>UnusedPrivateProperty:TagGroupUseCases.kt:CreateTagGroupUseCase$private val currentUser: ProfileAwareCurrentUser</ID>
+    <ID>UnusedPrivateProperty:TaskChildrenSlot.kt:TaskChildrenSlot$private val context: TaskContextDeps</ID>
+    <ID>UnusedPrivateProperty:TaskCompletionSlot.kt:TaskCompletionSlot$private val context: TaskContextDeps</ID>
+    <ID>UnusedPrivateProperty:TaskDetailCoordinator.kt:TaskDetailCoordinator$/** * The saved agenda view the task was opened from, when there was one. * * It is what a reminder set on this task points back to, so it has to reach the * place where the reminder is written. */ private val sourceViewId: SavedAgendaViewId? = null</ID>
+    <ID>UnusedPrivateProperty:TaskDetailDraftWriter.kt:TaskDetailDraftWriter$/** The scope the writes run on. It belongs to the writer, and it is never cancelled. */ private val scope: CoroutineScope</ID>
+    <ID>UnusedPrivateProperty:TaskEntitySlot.kt:TaskEntitySlot$private val taskId: TaskId</ID>
+    <ID>UnusedPrivateProperty:TaskLinkPreviewSlot.kt:TaskLinkPreviewSlot$private val draftFlow: StateFlow&lt;TaskDetailDraft&gt;</ID>
+    <ID>UnusedPrivateProperty:TaskRepositoryImpl.kt:TaskRepositoryImpl$private val log: Logger = Logger.withTag("TaskRepository")</ID>
+    <ID>UnusedPrivateProperty:TestAuthStubs.kt:StubAuthRepository$/** * The restore, started as soon as the stub is built. * * A property initializer rather than a `launch` in an `init` block: both * start during construction, but the initializer runs after the fields * above are assigned, so the restore can never observe a half-built stub. * The job is held so the restore can be reasoned about from the field. */ private val restoreJob = scope.launch { restoreSession() }</ID>
+    <ID>UnusedPrivateProperty:TestAuthStubs.kt:StubAuthRepository$private val scope: AutoCloseableCoroutineScope</ID>
+    <ID>UnusedPrivateProperty:ToolCallLoop.kt:ToolCallLoop$/** * The tools the model may call. * * The list is already filtered — the kill switch has been applied, and the recording * wrapper has been put on — so this class does not decide what is reachable. */ private val tools: List&lt;Tool&lt;*, *&gt;&gt;</ID>
+    <ID>UnusedPrivateProperty:ToolRegistrar.kt:ToolRegistrar$private val tools: List&lt;Tool&lt;*, *&gt;&gt;</ID>
+    <ID>UnusedVariable:A2uiCatalog.kt:A2uiCatalog$val parent: A2uiComponentSchema = components[parentKind] ?: return false</ID>
+    <ID>UnusedVariable:AppVersionGateViewModelTest.kt:AppVersionGateViewModelTest$val vm = AppVersionGateViewModel( remoteConfigPort = HangingRemoteConfigPort(), appVersion = CURRENT, updateUrl = UPDATE_URL, scope = scope, )</ID>
+    <ID>UnusedVariable:AppVersionGateViewModelTest.kt:AppVersionGateViewModelTest$vm</ID>
+    <ID>UnusedVariable:ArchitectureTest.kt:ArchitectureTest$val code = file.codeOnly()</ID>
+    <ID>UnusedVariable:AttachAccountScreen.kt:val localData by viewModel.localData.collectAsStateWithLifecycle()</ID>
+    <ID>UnusedVariable:BootstrapTheProfiles.kt:val result = bootstrapper.run( seedExtras = listOf(ProfileBootstrapper.SeedProfile.AI_AGENT), activateName = activateName, )</ID>
+    <ID>UnusedVariable:ContextMenu.kt:val density = LocalDensity.current</ID>
+    <ID>UnusedVariable:CrashReportingTest.kt:BackgroundFailureHandlerTest$val theirScope = createBackgroundScope(backgroundFailureHandler { theirs += it })</ID>
+    <ID>UnusedVariable:DependencyQueryPerformanceHarness.kt:index</ID>
+    <ID>UnusedVariable:DetachTaskFromSeries.kt:DetachTaskFromSeriesUseCase$val seriesId = task.seriesId ?: return@detachFromSeries emptyList()</ID>
+    <ID>UnusedVariable:FakeAppDatabase.kt:FakeProfileDao$id</ID>
+    <ID>UnusedVariable:FakeAppDatabase.kt:FakeTaskDao$val task = store.value[id]?.takeIf { it.userId == userId } ?: return 0</ID>
+    <ID>UnusedVariable:FakeProposalRepository.kt:FakeProposalRepository$key</ID>
+    <ID>UnusedVariable:KnowledgeArticleRepositoryTest.kt:KnowledgeArticleRepositoryTest$val createdAt = Instant.fromEpochMilliseconds(createdAtMs)</ID>
+    <ID>UnusedVariable:LocalAccountClaimer.kt:LocalAccountClaimer$eraseCounts</ID>
+    <ID>UnusedVariable:MonthGridView.kt:val palette = LocalCalendarPalette.current</ID>
+    <ID>UnusedVariable:NoteEditorClosingWriteTest.kt:NoteEditorClosingWriteTest$val projects: ProjectsRepository = FakeProjectsRepository(currentUser)</ID>
+    <ID>UnusedVariable:NoteEditorCreationTest.kt:NoteEditorCreationTest$val projects: ProjectsRepository = FakeProjectsRepository(currentUser)</ID>
+    <ID>UnusedVariable:NoteEditorLogbookAttachmentTest.kt:NoteEditorLogbookAttachmentTest$val projects: ProjectsRepository = FakeProjectsRepository(currentUser)</ID>
+    <ID>UnusedVariable:NoteEditorOutgoingLinksFailureTest.kt:NoteEditorOutgoingLinksFailureTest$val projects: ProjectsRepository = FakeProjectsRepository(currentUser)</ID>
+    <ID>UnusedVariable:NoteEditorOutgoingLinksFailureTest.kt:NoteEditorOutgoingLinksFailureTest$val tasks = FakeTaskRepository()</ID>
+    <ID>UnusedVariable:NoteEditorTest.kt:NoteEditorTest$val job = launch { vm.events .filterIsInstance&lt;NotesUiEvent.SavedPulse&gt;() .take(1) .collect { received += Unit } }</ID>
+    <ID>UnusedVariable:NoteEditorTest.kt:NoteEditorTest$val projects: ProjectsRepository = FakeProjectsRepository(currentUser)</ID>
+    <ID>UnusedVariable:NoteEditorTest.kt:NoteEditorTest$val tasks = FakeTaskRepository()</ID>
+    <ID>UnusedVariable:OutboxServiceTest.kt:OutboxServiceTest$val outbox = FakeSyncOutboxDao()</ID>
+    <ID>UnusedVariable:OverlayVariantCoverageTest.kt:OverlayVariantCoverageTest$val encoding = case.codec.encode(case.instance)</ID>
+    <ID>UnusedVariable:PopulatedUpgradeTest.kt:PopulatedUpgradeTest$val database = openHead()</ID>
+    <ID>UnusedVariable:ProjectDetailDraftFlushTest.kt:ProjectDetailDraftFlushTest$val writerScope = CoroutineScope(SupervisorJob() + dispatcher)</ID>
+    <ID>UnusedVariable:ProjectEditorScreen.kt:val sheet = overlay.sheet</ID>
+    <ID>UnusedVariable:ProposalDecisions.kt:ProposalDecisions$val apply = applyProposalItem ?: return</ID>
+    <ID>UnusedVariable:PullPhaseTest.kt:PullPhaseTest$val taskRepo = FakeTaskRepository()</ID>
+    <ID>UnusedVariable:PullPhaseTest.kt:PullPhaseTest$var callCount = 0</ID>
+    <ID>UnusedVariable:PushPhaseTest.kt:PushPhaseTest$val result = p.push()</ID>
+    <ID>UnusedVariable:ReadOverheadForms.kt:index</ID>
+    <ID>UnusedVariable:ReadToolsProfileAwareTest.kt:ReadToolsProfileAwareTest$auth</ID>
+    <ID>UnusedVariable:RelatedTaskPickerPerformanceHarness.kt:index</ID>
+    <ID>UnusedVariable:RemoteConfigCacheRepositoryImpl.kt:RemoteConfigCacheRepositoryImpl$val cached = snapshot()</ID>
+    <ID>UnusedVariable:SavedAgendaContent.kt:val keyboardController = LocalSoftwareKeyboardController.current</ID>
+    <ID>UnusedVariable:SearchViewModelTest.kt:SearchViewModelTest$val currentUser = FakeProfileAwareCurrentUser(authRepo, scope = backgroundScope)</ID>
+    <ID>UnusedVariable:SeedWriterTest.kt:SeedWriterTest$val first = writer.writeTask(TaskSeed(title = "Link target", stamp = stamp))</ID>
+    <ID>UnusedVariable:StatisticsViewModelTest.kt:StatisticsViewModelTest$val vm = createVm(FailingTaskRepository(failure), reporter)</ID>
+    <ID>UnusedVariable:StatisticsWorksTest.kt:StatisticsWorksTest$overdue</ID>
+    <ID>UnusedVariable:SyncBootstrapperDispatchTest.kt:SyncBootstrapperDispatchTest$val engine = bootstrapped(this)</ID>
+    <ID>UnusedVariable:SyncEngineIntegrationTest.kt:SyncEngineIntegrationTest$val patchCountBeforeSecond = outbox.rows.size</ID>
+    <ID>UnusedVariable:SyncEngineIntegrationTest.kt:SyncEngineIntegrationTest$val scope = SyncScope("owner-1", "profile-1")</ID>
+    <ID>UnusedVariable:SyncEnginePullTest.kt:SyncEnginePullTest$val syncScope = scopeFor(auth)</ID>
+    <ID>UnusedVariable:SyncEnginePushTest.kt:SyncEnginePushTest$dead</ID>
+    <ID>UnusedVariable:SyncEngineTest.kt:SyncEngineTest$val firstPatchId = outbox.rows.first().patchId</ID>
+    <ID>UnusedVariable:SyncEngineTest.kt:SyncEngineTest$val throwingApi = object : FakeSyncApiClient() { override suspend fun batchPush(request: BatchPushRequest): BatchPushResponse = throw IllegalStateException("network") }</ID>
+    <ID>UnusedVariable:SyncEngineTest.kt:SyncEngineTest$val throwingProvider = object : FakeSyncScopeProvider(null) { override val current: Flow&lt;SyncScope?&gt; = MutableStateFlow&lt;SyncScope?&gt;(null).also { // This approach won't actually throw — we need a different approach. // Use a flow that throws on collection. } }</ID>
+    <ID>UnusedVariable:SyncPhaseReporterTest.kt:SyncPhaseReporterTest$val outcome = state.phases.cycleFailed(error)</ID>
+    <ID>UnusedVariable:SyncedEntityDeleteIsSoftTest.kt:SyncedEntityDeleteIsSoftTest$docType</ID>
+    <ID>UnusedVariable:TagsScreen.kt:val scope = rememberCoroutineScope()</ID>
+    <ID>UnusedVariable:TaskEditorContent.kt:val sampleTask = PreviewSamples.task(id = "t2", title = "Review PR")</ID>
+    <ID>UnusedVariable:TaskLifecycleIntegrationTest.kt:TaskLifecycleIntegrationTest$val itemId = checklistRepo.addItem(taskId.value, "Milk").getOrThrow()</ID>
+    <ID>UnusedVariable:TimeBucketing.kt:val cutoffMs = nowMs - (rangeDays * TimeConstants.MILLIS_PER_DAY)</ID>
+    <ID>UnusedVariable:ViewModelInitOrderTest.kt:ViewModelInitOrderTest$name</ID>
+    <ID>UseCheckNotNull:ApplyProposalItemUseCase.kt:ApplyProposalItemUseCase$check(projects.get(ProjectId.fromString(projectId)) != null) { "Project $projectId not found" }</ID>
+    <ID>UseCheckNotNull:ApplyProposalItemUseCase.kt:ApplyProposalItemUseCase$check(projects.get(ProjectId.fromString(v.value.trim())) != null) { "Project ${v.value} not found" }</ID>
+    <ID>UseCheckNotNull:ApplyProposalItemUseCase.kt:ApplyProposalItemUseCase$check(tasks.get(TaskId.fromString(taskId)) != null) { "Task $taskId not found" }</ID>
+    <ID>UseCheckNotNull:ReadOverheadForms.kt:check(emission != null) { "the observer of ${read.label} did not emit within ${OBSERVER_TIMEOUT.inWholeSeconds} s — " + "the measurement is broken, not slow" }</ID>
+    <ID>UseCheckOrError:AgendaViewModelTest.kt:AgendaViewModelTest.&lt;no name provided&gt;$throw IllegalStateException("settings unreadable")</ID>
+    <ID>UseCheckOrError:AndroidCalendarProvider.kt:AndroidCalendarProvider$throw IllegalStateException("Delete affected 0 rows for eventId=$eventId")</ID>
+    <ID>UseCheckOrError:AndroidCalendarProvider.kt:AndroidCalendarProvider$throw IllegalStateException("Insert returned null URI")</ID>
+    <ID>UseCheckOrError:AndroidCalendarProvider.kt:AndroidCalendarProvider$throw IllegalStateException("Update affected 0 rows for eventId=$eventId")</ID>
+    <ID>UseCheckOrError:ArchiveBudget.kt:ArchiveBudget$throw IllegalStateException("backup archive entry exceeds remaining byte budget")</ID>
+    <ID>UseCheckOrError:ArchiveBudget.kt:ArchiveBudget$throw IllegalStateException("backup archive exceeds limits: entries=$entryCount bytes=$totalBytes")</ID>
+    <ID>UseCheckOrError:AuthRepositoryRestoreBoundTest.kt:AuthRepositoryRestoreBoundTest.FakeSecureStorage$throw IllegalStateException("the store cannot be read")</ID>
+    <ID>UseCheckOrError:AuthRepositoryRestoreBoundTest.kt:AuthRepositoryRestoreBoundTest.FakeSecureStorage$throw IllegalStateException("the store failed after the caller gave up")</ID>
+    <ID>UseCheckOrError:BackupExportAtomicityTest.kt:BackupExportAtomicityTest.&lt;no name provided&gt;$throw IllegalStateException("the disk is full")</ID>
+    <ID>UseCheckOrError:BackupExporter.kt:BackupExporter$throw IllegalStateException("userId required")</ID>
+    <ID>UseCheckOrError:BackupImporter.kt:throw IllegalStateException("ownerId required to remove profile")</ID>
+    <ID>UseCheckOrError:BoundedReadTest.kt:BoundedReadTest$throw IllegalStateException("failed late")</ID>
+    <ID>UseCheckOrError:ByteStreams.kt:throw IllegalStateException("the source ended after $filled of $count bytes")</ID>
+    <ID>UseCheckOrError:Cascade.kt:throw IllegalStateException("Cycle detected in cascade chain at key: $currentKey")</ID>
+    <ID>UseCheckOrError:DependencyValidatorTest.kt:DependencyValidatorTest.FailingEdgeReadTaskDao$throw IllegalStateException("database unavailable")</ID>
+    <ID>UseCheckOrError:DraftMviViewModelTest.kt:DraftMviFailurePolicyTest$throw IllegalStateException("clear failed")</ID>
+    <ID>UseCheckOrError:DraftMviViewModelTest.kt:DraftMviFailurePolicyTest$throw IllegalStateException("store is down")</ID>
+    <ID>UseCheckOrError:EncryptedArchiveStreamTest.kt:EncryptedArchiveStreamTest.&lt;no name provided&gt;$throw IllegalStateException("the disk fell over")</ID>
+    <ID>UseCheckOrError:FakeArchiveCrypto.kt:FakeArchiveCrypto$throw IllegalStateException("the ciphertext is too short to be sealed")</ID>
+    <ID>UseCheckOrError:FakeFailingDraftStore.kt:FakeFailingDraftStore$throw IllegalStateException("the store is down")</ID>
+    <ID>UseCheckOrError:FakeReminderScheduler.kt:FakeReminderScheduler$throw IllegalStateException("alarm could not be armed (test)")</ID>
+    <ID>UseCheckOrError:FakeRemoteConfigApiClient.kt:FakeRemoteConfigApiClient$throw IllegalStateException("config server down")</ID>
+    <ID>UseCheckOrError:FakeRemoteConfigCacheDao.kt:FakeRemoteConfigCacheDao$throw IllegalStateException("cache unavailable")</ID>
+    <ID>UseCheckOrError:FakeTaskSeriesMutations.kt:FakeTaskSeriesMutations$throw IllegalStateException( "Task ${taskId.value} is already in a series: ${held.value}", )</ID>
+    <ID>UseCheckOrError:GoogleEventJson.kt:throw IllegalStateException("Google returned an event with no id; it cannot be addressed")</ID>
+    <ID>UseCheckOrError:JvmBackgroundWorkSchedulerTest.kt:JvmBackgroundWorkSchedulerTest$throw IllegalStateException("boom $attempt")</ID>
+    <ID>UseCheckOrError:JvmReminderRearmTest.kt:JvmReminderRearmTest.RecordingScheduler$throw IllegalStateException("systemd-run exited 1 for ${reminder.id.value}")</ID>
+    <ID>UseCheckOrError:JvmReminderScheduler.kt:JvmReminderScheduler$throw IllegalStateException( "systemd-run exited $exit arming unit '$unit'. The reminder was NOT " + "scheduled. Check that a systemd user session is available " + "(`systemctl --user is-system-running`).", )</ID>
+    <ID>UseCheckOrError:JvmSecureStorage.kt:JvmSecureStorage$throw IllegalStateException("could not persist fallback AES key")</ID>
+    <ID>UseCheckOrError:LocalGoogleAccessTokenProviderTest.kt:LocalGoogleAccessTokenProviderTest.&lt;no name provided&gt;$throw IllegalStateException("not used")</ID>
+    <ID>UseCheckOrError:LocalGoogleAccessTokenProviderTest.kt:LocalGoogleAccessTokenProviderTest.&lt;no name provided&gt;$throw IllegalStateException("the grant is gone")</ID>
+    <ID>UseCheckOrError:LocalGoogleGrantRevokerTest.kt:LocalGoogleGrantRevokerTest.FakeTokenExchange$throw IllegalStateException("not used")</ID>
+    <ID>UseCheckOrError:MaterializeRecurringSeriesUseCase.kt:MaterializeRecurringSeriesUseCase$throw IllegalStateException( "The row ${template.id} is not a member of the series ${seriesId.value}", )</ID>
+    <ID>UseCheckOrError:MaterializeRecurringSeriesUseCase.kt:MaterializeRecurringSeriesUseCase$throw IllegalStateException( "The rule of the series ${seriesId.value} changed while it was being materialised", )</ID>
+    <ID>UseCheckOrError:MaterializeRecurringSeriesUseCase.kt:MaterializeRecurringSeriesUseCase$throw IllegalStateException( "The series ${seriesId.value} carries no rule to materialise from", )</ID>
+    <ID>UseCheckOrError:MergeTaskSeries.kt:MergeTaskSeriesUseCase$throw IllegalStateException("Series $otherSeriesId has no members")</ID>
+    <ID>UseCheckOrError:MergeTaskSeries.kt:MergeTaskSeriesUseCase$throw IllegalStateException("Series $seriesId has no members")</ID>
+    <ID>UseCheckOrError:NotesRepositoryAtomicContentWriteTest.kt:LinksFailingNoteDao$throw IllegalStateException("the links cannot be written")</ID>
+    <ID>UseCheckOrError:OutboxServiceTest.kt:OutboxServiceTest.&lt;no name provided&gt;$throw IllegalStateException("delete failed")</ID>
+    <ID>UseCheckOrError:OutboxServiceTest.kt:OutboxServiceTest.&lt;no name provided&gt;$throw IllegalStateException("insert failed")</ID>
+    <ID>UseCheckOrError:ProfileContentWipeTest.kt:ProfileContentWipeTest.FailingInsertOutboxDao$throw IllegalStateException("the outbox write failed")</ID>
+    <ID>UseCheckOrError:ProposalRepositoryRefreshStatusTest.kt:ProposalRepositoryRefreshStatusTest.UnwritableStatusDao$throw IllegalStateException("database is closed")</ID>
+    <ID>UseCheckOrError:RecurringSeriesWriteAtomicityTest.kt:RecurringSeriesWriteAtomicityTest.FailingNewRowDao$throw IllegalStateException("The re-plan could not write ${task.id}")</ID>
+    <ID>UseCheckOrError:RepairRecurringSeriesUseCase.kt:RepairRecurringSeriesUseCase$throw IllegalStateException( "The legacy row ${adopted.id} carries no rule to materialise from", )</ID>
+    <ID>UseCheckOrError:SavedSearchRepositoryImpl.kt:SavedSearchRepositoryImpl$throw IllegalStateException( "Cross-user SavedSearch upsert: search.userId=${search.userId.value}, current=${uid.value}", )</ID>
+    <ID>UseCheckOrError:SecureStoreRecoveryTest.kt:SecureStoreRecoveryTest$throw IllegalStateException("attempt $attempts")</ID>
+    <ID>UseCheckOrError:SecureStoreRecoveryTest.kt:SecureStoreRecoveryTest$throw IllegalStateException("no such key")</ID>
+    <ID>UseCheckOrError:SecureStoreRecoveryTest.kt:SecureStoreRecoveryTest$throw IllegalStateException(if (attempts == 1) "ciphertext" else "locked")</ID>
+    <ID>UseCheckOrError:SeedQueueTest.kt:SeedQueueTest$throw IllegalStateException("seed failed")</ID>
+    <ID>UseCheckOrError:StartRecurringSeriesUseCase.kt:StartRecurringSeriesUseCase$throw IllegalStateException("Task $taskId is already in a series: ${task.seriesId}")</ID>
+    <ID>UseCheckOrError:StartRecurringSeriesUseCase.kt:StartRecurringSeriesUseCase$throw IllegalStateException("Task $taskId not found")</ID>
+    <ID>UseCheckOrError:SyncApiClientTest.kt:SyncApiClientTest.&lt;no name provided&gt;$throw IllegalStateException("HTTP 401 from $function")</ID>
+    <ID>UseCheckOrError:SyncApiClientTest.kt:SyncApiClientTest.&lt;no name provided&gt;$throw IllegalStateException("no route to host")</ID>
+    <ID>UseCheckOrError:SyncBootstrapperDispatchTest.kt:SyncBootstrapperDispatchTest.ThrowingTaskRepository$throw IllegalStateException("disk is full")</ID>
+    <ID>UseCheckOrError:SyncEngineIntegrationTest.kt:SyncEngineIntegrationTest.&lt;no name provided&gt;$throw IllegalStateException("network failure during pull")</ID>
+    <ID>UseCheckOrError:SyncEngineIntegrationTest.kt:SyncEngineIntegrationTest.&lt;no name provided&gt;$throw IllegalStateException("server error")</ID>
+    <ID>UseCheckOrError:SyncEngineStorageFailureTest.kt:SyncEngineStorageFailureTest.SwitchableOutbox$throw IllegalStateException("database is closed")</ID>
+    <ID>UseCheckOrError:SyncEngineStorageFailureTest.kt:SyncEngineStorageFailureTest.UnreadableCursor$throw IllegalStateException("database is closed")</ID>
+    <ID>UseCheckOrError:SyncEngineTest.kt:SyncEngineTest.&lt;no name provided&gt;$throw IllegalStateException("DB is gone")</ID>
+    <ID>UseCheckOrError:SyncEngineTest.kt:SyncEngineTest.&lt;no name provided&gt;$throw IllegalStateException("network")</ID>
+    <ID>UseCheckOrError:SyncEngineTest.kt:SyncEngineTest.&lt;no name provided&gt;$throw IllegalStateException("outbox delete failed")</ID>
+    <ID>UseCheckOrError:SyncEngineTest.kt:SyncEngineTest.&lt;no name provided&gt;$throw IllegalStateException("outbox insert failed")</ID>
+    <ID>UseCheckOrError:SyncPhaseReporter.kt:PhaseResult.NotRun$throw IllegalStateException("Phase did not run")</ID>
+    <ID>UseCheckOrError:SyncPhaseReporter.kt:PhaseResult.Superseded$throw IllegalStateException("Phase was superseded")</ID>
+    <ID>UseCheckOrError:TagGroupRepositoryImpl.kt:TagGroupRepositoryImpl$throw IllegalStateException("TagGroup $id vanished between soft delete and sync")</ID>
+    <ID>UseCheckOrError:TaskAiSlot.kt:TaskAiSlot$throw IllegalStateException("$label use case not available")</ID>
+    <ID>UseCheckOrError:TaskWriter.kt:TaskWriter$throw IllegalStateException( "Task ${taskId.value} is already in a series: ${held.value}", )</ID>
+    <ID>UseCheckOrError:ToolCallActivityTest.kt:FailingTool$throw IllegalStateException("the tool broke")</ID>
+    <ID>UseCheckOrError:ToolCallLogTest.kt:ToolCallLogTest.FailingLog$throw IllegalStateException("the disk is full")</ID>
+    <ID>UseCheckOrError:ToolCallLoopTest.kt:ToolCallLoopTest.&lt;no name provided&gt;$throw IllegalStateException("no")</ID>
+    <ID>UseCheckOrError:TransportFailureTest.kt:TransportFailureTest.&lt;no name provided&gt;$throw IllegalStateException("something nobody named")</ID>
+    <ID>UseCheckOrError:TreeVisitor.kt:throw IllegalStateException( "Cycle detected during depth-first traversal. " + "Node was revisited.", )</ID>
+    <ID>UseCheckOrError:UpdateTaskSeries.kt:UpdateTaskSeriesUseCase$throw IllegalStateException( "The rule of a series changed, but there is no materialiser to re-plan its window", )</ID>
+    <ID>UseCheckOrError:UpdateTaskSeriesUseCaseTest.kt:FailingUnitOfWork$throw IllegalStateException("The commit of the plan fails")</ID>
+    <ID>UseOrEmpty:A2uiAtomDecoders.kt:A2uiAtomDecoders$component["initial"].asStringOrNull() ?: ""</ID>
+    <ID>UseOrEmpty:AgendaScreen.kt:(state as? AgendaUiState.Loaded)?.greeting ?: ""</ID>
+    <ID>UseOrEmpty:AgendaViewModel.kt:AgendaViewModel$(currentState as? AgendaUiState.Loaded)?.selectedTaskIds ?: emptySet()</ID>
+    <ID>UseOrEmpty:AgendaViewModel.kt:AgendaViewModel$sectionPrefill.title ?: ""</ID>
+    <ID>UseOrEmpty:AndroidFileSystem.android.kt:AndroidFileSystem$f.listFiles()?.map { it.absolutePath } ?: emptyList()</ID>
+    <ID>UseOrEmpty:AttachmentRepository.kt:AttachmentRepositoryImpl$title ?: ""</ID>
+    <ID>UseOrEmpty:AttachmentUploadService.kt:StubAttachmentUploadService$attachment.localPath ?: ""</ID>
+    <ID>UseOrEmpty:AttachmentsSheet.kt:attachment.url ?: ""</ID>
+    <ID>UseOrEmpty:BackupImporter.kt:BackupImporter$att.mimeType?.substringAfterLast('/') ?: ""</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["agendaViews"]?.jsonArray ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["chatConversations"]?.jsonArray ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["chatMessages"]?.jsonArray ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["notes"]?.jsonArray?.map { note -&gt; val obj = note.jsonObject JsonObject( obj + mapOf( "isPinned" to JsonPrimitive(false), "pinnedAt" to JsonPrimitive(null), "color" to JsonPrimitive(null), "sortOrder" to JsonPrimitive(0), "wordCount" to JsonPrimitive(0), "charCount" to JsonPrimitive(0), "outgoingLinks" to JsonArray(listOf()), "taskId" to JsonPrimitive(null), ), ) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["notes"]?.jsonArray?.map { note -&gt; val obj = note.jsonObject JsonObject(obj + mapOf("kind" to JsonPrimitive(spelled(obj["kind"], NOTE_KIND_SPELLINGS, "plain")))) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["taskDependencies"]?.jsonArray?.map { dependency -&gt; JsonObject(dependency.jsonObject + mapOf("verb" to JsonPrimitive("BLOCKS"))) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["tasks"]?.jsonArray?.map { task -&gt; JsonObject(task.jsonObject + mapOf("workflowState" to JsonPrimitive("Open"))) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["tasks"]?.jsonArray?.map { task -&gt; val obj = task.jsonObject JsonObject( obj + mapOf( "parentTaskId" to JsonPrimitive(null), "estimateMinutes" to JsonPrimitive(null), "recurrenceRule" to JsonPrimitive(null), "outgoingLinks" to JsonArray(listOf()), "aiSuppressedTagIds" to JsonArray(listOf()), ), ) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrations.kt:BackupMigrations$payload["tasks"]?.jsonArray?.map { task -&gt; val obj = task.jsonObject JsonObject( obj + mapOf( "priority" to JsonPrimitive(spelled(obj["priority"], TASK_PRIORITY_SPELLINGS, "none")), "kind" to JsonPrimitive(spelled(obj["kind"], TASK_KIND_SPELLINGS, "task")), "workflowState" to JsonPrimitive(spelled(obj["workflowState"], WORKFLOW_STATE_SPELLINGS, "open")), ), ) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupMigrationsTest.kt:BackupMigrationsTest$this[key] as? JsonArray ?: emptyList()</ID>
+    <ID>UseOrEmpty:BackupViewModelCreateToTest.kt:BackupViewModelCreateToTest$File(dir).listFiles()?.filter { it.name.endsWith(".delta") }?.map { it.name } ?: emptyList()</ID>
+    <ID>UseOrEmpty:BehaviorMatrixGate.kt:BehaviorMatrixGate$classBody(code, declaration.range.last + 1) ?: ""</ID>
+    <ID>UseOrEmpty:BehaviorMatrixGateSelfTest.kt:BehaviorMatrixGateSelfTest$owner?.let { BehaviorMatrixGate.classBodies(it) } ?: emptyMap()</ID>
+    <ID>UseOrEmpty:ButtonRenderer.kt:b.action ?: ""</ID>
+    <ID>UseOrEmpty:CalendarEventMapper.kt:CalendarEventMapper$task.description ?: ""</ID>
+    <ID>UseOrEmpty:CreateRecurringTaskUseCase.kt:CreateRecurringTaskUseCase$error.message ?: ""</ID>
+    <ID>UseOrEmpty:CycleDetectorTest.kt:CycleDetectorTest$edges[it] ?: emptyList()</ID>
+    <ID>UseOrEmpty:DecomposeTaskTool.kt:DecomposeTaskTool$runCatchingCancellable { Json.decodeFromString&lt;List&lt;String&gt;&gt;(text) }.getOrNull() ?: emptyList()</ID>
+    <ID>UseOrEmpty:DeleteNoteTool.kt:DeleteNoteTool$result.getOrNull()?.first ?: ""</ID>
+    <ID>UseOrEmpty:DeleteProjectTool.kt:DeleteProjectTool$result.getOrNull()?.first ?: ""</ID>
+    <ID>UseOrEmpty:DeleteTagTool.kt:DeleteTagTool$result.getOrNull()?.first ?: ""</ID>
+    <ID>UseOrEmpty:DeleteTaskTool.kt:DeleteTaskTool$result.getOrNull()?.first ?: ""</ID>
+    <ID>UseOrEmpty:EmojiCatalogTest.kt:EmojiCatalogTest$catalogEmojis().firstOrNull { it.unicode == base }?.variants?.map { it.unicode } ?: emptyList()</ID>
+    <ID>UseOrEmpty:EntityMapperCompletenessTest.kt:allowlist[entityName] ?: emptySet()</ID>
+    <ID>UseOrEmpty:ExtractActionsTool.kt:ExtractActionsTool$runCatchingCancellable { kotlinx.serialization.json.Json.decodeFromString&lt;List&lt;String&gt;&gt;( text, ) }.getOrNull() ?: emptyList()</ID>
+    <ID>UseOrEmpty:FailureContextExtension.kt:FailureContextExtension$throwable.message ?: ""</ID>
+    <ID>UseOrEmpty:FakeAppDatabase.kt:FakeTaskDao$it.dueDate ?: ""</ID>
+    <ID>UseOrEmpty:FakeAppDatabase.kt:FakeTaskDao$it.dueTime ?: ""</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:FakeAttachmentRepository$title ?: ""</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$byUser[userId]?.filter { !(it.taskId == taskId &amp;&amp; it.dependsOnTaskId == depId &amp;&amp; it.verb == verb) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$byUser[userId]?.filter { !(it.taskId == taskId &amp;&amp; it.dependsOnTaskId == depId) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$byUser[userId]?.filter { it.taskId != taskId } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$byUser[userId]?.filter { it.taskId == taskId &amp;&amp; it.verb == verb }?.map { it.dependsOnTaskId } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$byUser[userId]?.filter { it.taskId == taskId } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$byUser[userId]?.filter { it.taskId == taskId }?.map { it.dependsOnTaskId } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$depsByUser.value[userId] ?.filter { it.taskId == taskId &amp;&amp; it.verb == verb } ?.map { it.dependsOnTaskId } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$depsByUser.value[userId] ?.filter { it.taskId == taskId } ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$depsByUser.value[userId] ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeRepositories.kt:InMemoryTaskDao$it[userId] ?: emptyList()</ID>
+    <ID>UseOrEmpty:FakeTaskReads.kt:FakeTaskReads$list[taskId.value]?.takeIf { it.userId == uid }?.tags ?: emptyList()</ID>
+    <ID>UseOrEmpty:GoogleCalendarEventSource.kt:GoogleCalendarEventSource$reason?.let { ": $it" } ?: ""</ID>
+    <ID>UseOrEmpty:GoogleEventJson.kt:stringOrNull("calendarId") ?: ""</ID>
+    <ID>UseOrEmpty:GoogleSyncEngineTest.kt:GoogleSyncEngineTest.FakeSource$event.title ?: ""</ID>
+    <ID>UseOrEmpty:GoogleTokenClient.kt:GoogleTokenClient$error?.let { " ($it)" } ?: ""</ID>
+    <ID>UseOrEmpty:JvmFileSystem.kt:JvmFileSystem$f.listFiles()?.map { it.absolutePath } ?: emptyList()</ID>
+    <ID>UseOrEmpty:KoogJsonSchemaBuilderTest.kt:KoogJsonSchemaBuilderTest$built.required ?: emptyList()</ID>
+    <ID>UseOrEmpty:LocalizedDateFormatter.kt:time?.let { " $it" } ?: ""</ID>
+    <ID>UseOrEmpty:Nav3State.kt:Nav3State$decoratedEntries[it] ?: emptyList()</ID>
+    <ID>UseOrEmpty:Nav3State.kt:Nav3State$decoratedEntries[startRoute] ?: emptyList()</ID>
+    <ID>UseOrEmpty:NoteEditor.kt:NoteEditor$note.bodyHtml ?: note.bodyMarkdown?.let { NoteContentMapper.toHtml(it) } ?: ""</ID>
+    <ID>UseOrEmpty:NoteEditorScreen.kt:searchNotesForLink?.invoke(q) ?: emptyList()</ID>
+    <ID>UseOrEmpty:NoteEditorScreen.kt:searchTasksForLink?.invoke(q) ?: emptyList()</ID>
+    <ID>UseOrEmpty:NoteRewriteWatcher.kt:NoteRewriteWatcher$note.bodyHtml ?: note.bodyMarkdown?.let { NoteContentMapper.toHtml(it) } ?: ""</ID>
+    <ID>UseOrEmpty:PlatformClaimWiringTest.kt:PlatformClaimWiringTest$firstSentence(file.readText()) ?: ""</ID>
+    <ID>UseOrEmpty:PreviewUrls.kt:PreviewUrls$parsed.encodedQuery.takeIf { it.isNotEmpty() }?.let { "?$it" } ?: ""</ID>
+    <ID>UseOrEmpty:ProjectDetailSheetsHost.kt:currentContent?.name ?: ""</ID>
+    <ID>UseOrEmpty:ProjectDetailViewModel.kt:ProjectDetailViewModel$intent.description ?: ""</ID>
+    <ID>UseOrEmpty:ProjectDetailViewModel.kt:ProjectDetailViewModel$project.description ?: ""</ID>
+    <ID>UseOrEmpty:ProjectEditorScreen.kt:state.errorMessage ?: ""</ID>
+    <ID>UseOrEmpty:ProjectEditorViewModel.kt:ProjectEditorViewModel$project.description ?: ""</ID>
+    <ID>UseOrEmpty:PushPhase.kt:PushPhase$activeScope ?.let { s -&gt; phases.localStorage("sync.outbox.read", "read the pending changes") { outboxDao.getPending(nowMillis, s.ownerId, s.profileId) } }?.getOrElse { error -&gt; phases.pushFailed(error.toAppError(), 0) return Result.failure(error) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:RecentEmojiStore.kt:RecentEmojiStore$raw ?.split(SEPARATOR) ?.map { unescape(it) } ?.let { normalizeRecentEmoji(it) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:RestoreAttachmentPlan.kt:att.mimeType?.substringAfterLast('/') ?: ""</ID>
+    <ID>UseOrEmpty:RussianDateFormatter.kt:time?.let { " $it" } ?: ""</ID>
+    <ID>UseOrEmpty:SavedAgendaViewModel.kt:SavedAgendaViewModel$decodeSections(view.sectionsJson) ?: emptyList()</ID>
+    <ID>UseOrEmpty:SavedAgendaViewModel.kt:SavedAgendaViewModel$sections ?: emptyList()</ID>
+    <ID>UseOrEmpty:ScreenJourneyTest.kt:this ?: emptyList()</ID>
+    <ID>UseOrEmpty:SearchTextIndexImpl.kt:SearchTextIndexImpl$ranges[task.id.value] ?: emptyList()</ID>
+    <ID>UseOrEmpty:SeedEntityModel.kt:SeedEntityModel$relative?.groupValues?.get(1) ?: ""</ID>
+    <ID>UseOrEmpty:SeedEntityModel.kt:SeedEntityModel$relative?.groupValues?.get(2) ?: ""</ID>
+    <ID>UseOrEmpty:SeedWaitTree.kt:SeedWaitTree$inlineText?.let { listOf(Selector(it, true)) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:SimpleFilterBuilder.kt:SimpleFilterBuilder$states ?: emptySet()</ID>
+    <ID>UseOrEmpty:SourceScan.kt:SourceScan$methodBodyFromStripped(stripped, strippedOffset) ?: ""</ID>
+    <ID>UseOrEmpty:StableContentKey.kt:initialDueDate?.let { ":$it" } ?: ""</ID>
+    <ID>UseOrEmpty:StableContentKey.kt:initialDueDate?.let { ":due:$it" } ?: ""</ID>
+    <ID>UseOrEmpty:StableContentKey.kt:projectId?.let { ":project:" + it.value } ?: ""</ID>
+    <ID>UseOrEmpty:StableContentKey.kt:tagIds.takeIf { it.isNotEmpty() }?.let { ids -&gt; ":tags:" + ids.map { id -&gt; id.value }.sorted().joinToString(",") } ?: ""</ID>
+    <ID>UseOrEmpty:SuggestTagsTool.kt:SuggestTagsTool$runCatchingCancellable { kotlinx.serialization.json.Json.decodeFromString&lt;List&lt;String&gt;&gt;( text, ) }.getOrNull() ?: emptyList()</ID>
+    <ID>UseOrEmpty:SurfaceReactivityTest.kt:SurfaceReactivityTest$controller.snapshot(surface)?.componentStore?.snapshot() ?: emptyMap()</ID>
+    <ID>UseOrEmpty:SyncContract.kt:SyncContract$SERVER_FIELDS[docType] ?: emptyList()</ID>
+    <ID>UseOrEmpty:SyncContract.kt:SyncContract$WIRE_FIELDS[docType] ?: emptyList()</ID>
+    <ID>UseOrEmpty:SyncWire.kt:optionalString("profileId") ?: ""</ID>
+    <ID>UseOrEmpty:TaskCreateEditorProjection.kt:draft.title ?: ""</ID>
+    <ID>UseOrEmpty:TaskEditorContent.kt:model.taskId?.value ?: ""</ID>
+    <ID>UseOrEmpty:TaskPlanSupport.kt:TaskPlanSupport$selection?.let { selected -&gt; all .filter { TaskSelectionResolver.matches( request = TaskSelectionRequest(selection = selected), task = it, context = context, stagnationWindow = window, ) }.sortedWith(ORDER) } ?: emptyList()</ID>
+    <ID>UseOrEmpty:TaskRepositorySyncPropagationTest.kt:TaskRepositorySyncPropagationTest$enqueuedJson["tags"] ?.jsonArray ?.map { (it as kotlinx.serialization.json.JsonPrimitive).content } ?: emptyList()</ID>
+    <ID>UseOrEmpty:ToolboxRuntimeContractTest.kt:ToolboxRuntimeContractTest$registered?.sorted() ?: emptyList()</ID>
+    <ID>UseOrEmpty:UsageRecordingTextGen.kt:UsageRecordingTextGen$result.getOrNull() ?: ""</ID>
+    <ID>UseRequire:MergeTaskSeries.kt:MergeTaskSeriesUseCase$throw IllegalArgumentException("A series is not merged with itself: $seriesId")</ID>
+    <ID>UseRequire:ProfileArguments.kt:throw IllegalArgumentException("Missing value for --profile")</ID>
+    <ID>UseRequire:ProfileArguments.kt:throw IllegalArgumentException("Missing value for --profile-id")</ID>
+    <ID>UseRequire:ProjectsRepositoryImpl.kt:ProjectsRepositoryImpl$throw IllegalArgumentException("Project $id not found or not owned by user")</ID>
+    <ID>UseRequire:ScreenIntrospection.kt:ScreenAction$throw IllegalArgumentException(problem)</ID>
+    <ID>UseRequire:ScreenIntrospection.kt:ScreenIntrospection$throw IllegalArgumentException( "The screen '$screenId' must not declare two actions with the same name: " + duplicates.sorted().joinToString { "'$it'" }, )</ID>
+    <ID>UseRequire:TaskRepositoryImpl.kt:TaskRepositoryImpl$throw IllegalArgumentException("Task $id not found or not owned by current user")</ID>
+    <ID>UseRequireNotNull:ChatConversationRepositoryImpl.kt:ChatConversationRepositoryImpl$require(conversation != null) { "Chat conversation not found: ${message.conversationId.value}" }</ID>
+    <ID>UseRequireNotNull:FakeTaskWrites.kt:FakeTaskWrites$require(task.archivedAt != null) { "Task $id is not archived" }</ID>
+    <ID>UseRequireNotNull:SeedWriter.kt:SeedWriter$require(named != null) { "no project with id '${parent.value}' to hang '$name' below" }</ID>
+    <ID>UseRequireNotNull:TaskRepositoryImpl.kt:TaskRepositoryImpl$require(taskDao.getByIdForUser(from.value, uid) != null) { "Task $from not found" }</ID>
+    <ID>UseRequireNotNull:TaskRepositoryImpl.kt:TaskRepositoryImpl$require(taskDao.getByIdForUser(taskId.value, uid) != null) { "Task $taskId not found" }</ID>
+    <ID>VarCouldBeVal:DiFacadeTest.kt:DiFacadeTest$var enclosingFns = mutableListOf&lt;String&gt;()</ID>
+    <ID>VarCouldBeVal:PullPhaseTest.kt:PullPhaseTest$var callCount = 0</ID>
+    <ID>VarCouldBeVal:SettingsScreen.kt:var tagsCountdownProgress by remember { mutableStateOf&lt;Float?&gt;(null) }</ID>
+    <ID>VarCouldBeVal:SimpleFilterBuilder.kt:SimpleFilterBuilder$private var tagNames: MutableSet&lt;String&gt; = mutableSetOf()</ID>
+  </CurrentIssues>
+</SmellBaseline>
