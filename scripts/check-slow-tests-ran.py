@@ -44,7 +44,6 @@ from __future__ import annotations
 import os
 import pathlib
 import sys
-import xml.etree.ElementTree as ET
 
 import click
 
@@ -60,6 +59,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from sgate.commands.base import run
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw
 import arch_suite  # noqa: PLC0415 — scripts are not a package
 
 CLEAN = 0
@@ -164,8 +164,8 @@ def reported_suites(results_dir: pathlib.Path) -> dict[str, int]:
         return suites
     for xml in sorted(results_dir.glob('**/*.xml')):
         try:
-            root = ET.parse(xml).getroot()
-        except ET.ParseError:
+            root = parse_junit_file_raw(xml)
+        except JUNIT_READ_ERRORS:
             continue
         if root.tag != 'testsuite':
             continue

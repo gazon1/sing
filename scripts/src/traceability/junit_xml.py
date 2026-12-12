@@ -56,12 +56,18 @@ from pathlib import Path
 
 __all__ = [
     "TestCaseResult",
+    "JUNIT_READ_ERRORS",
     "parse_junit_file",
+    "parse_junit_file_raw",
     "parse_junit_file_strict",
     "parse_junit_text",
     "iter_result_files",
     "MESSAGE_LIMIT",
 ]
+
+#: What reading a report can raise. A caller that decides what a malformed
+#: report means catches this instead of importing ElementTree itself.
+JUNIT_READ_ERRORS = (ET.ParseError, OSError)
 
 #: Failure messages are truncated before they reach a report. Kept as a bound
 #: on the *summary* line only — the stack trace is carried separately and in
@@ -103,6 +109,9 @@ class TestCaseResult:
     #: caller's concern, and a reporter that needs "when did this run" cannot
     #: answer it from a file's mtime once the artifact has been downloaded.
     timestamp: str = field(default="")
+    #: ``<testcase status=…>`` as written. Most reporters put the outcome in a
+    #: child element, but some put ``FAILED`` here with no child at all.
+    raw_status: str = field(default="")
 
     @property
     def failed_like(self) -> bool:
@@ -188,35 +197,77 @@ def parse_junit_file_strict(path: Path) -> list[TestCaseResult]:
     return _results_from_root(root)
 
 
+def parse_junit_file_raw(path: Path) -> ET.Element:
+    """The parsed document, for a caller that needs the suite attributes too.
+
+    :func:`parse_junit_file_strict` flattens away the ``<testsuite>`` element,
+    but some gates judge the suite itself: how many cases the run counted, how
+    many it skipped, which class a suite belongs to. They used to parse the XML
+    themselves; this keeps them on one reader while letting them see the whole
+    document. Raises ``ET.ParseError``/``OSError`` like the strict twin: a raw
+    reader cannot pretend a malformed report was empty.
+    """
+    return ET.parse(path).getroot()
+
+
+def _suite_cases(suite: ET.Element):
+    """The testcases of a suite and of its nested suites, in document order.
+
+    A <testsuite> may nest inside another, and the callers this reader
+    replaced walked the whole tree. The walk descends through suites only: a
+    <testcase> inside an arbitrary wrapper is not a testcase, and one gate
+    asserts exactly that. Children are visited in order, so a nested suite
+    between two direct cases yields first, second, third — the order the
+    original ``root.iter("testcase")`` produced. Each element is visited once.
+    """
+    for child in suite:
+        if child.tag == "testsuite":
+            yield from _suite_cases(child)
+        elif child.tag == "testcase":
+            yield child
+
+
 def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
-    suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    if root.tag == "testsuite":
+        suites = [root]
+    elif root.tag == "testsuites":
+        suites = root.findall("testsuite")
+    else:
+        # A well-formed document that is not JUnit is not an empty report: a
+        # truncated download parses as XML too, and reading it as "no tests"
+        # is the silent-success direction every gate in this repository is
+        # written against.
+        raise ET.ParseError(f"not a JUnit document: root element is <{root.tag}>")
     results: list[TestCaseResult] = []
     for suite in suites:
-        for case in suite.findall("testcase"):
-            status, node = _classify(case)
-            message = ""
-            stacktrace = ""
-            if node is not None:
-                message = (node.get("message") or "")[:MESSAGE_LIMIT]
-                stacktrace = (node.text or "").strip()
-            try:
-                elapsed = float(case.get("time") or 0.0)
-            except ValueError:
-                elapsed = 0.0
-            results.append(
-                TestCaseResult(
-                    classname=case.get("classname") or "",
-                    name=case.get("name") or "",
-                    status=status,
-                    time=elapsed,
-                    message=message,
-                    file=case.get("file") or "",
-                    flaky_attempts=len(case.findall("flakyFailure")),
-                    stacktrace=stacktrace,
-                    timestamp=case.get("timestamp") or "",
-                )
-            )
+        for case in _suite_cases(suite):
+            results.append(_case_result(case))
     return results
+
+
+def _case_result(case: ET.Element) -> TestCaseResult:
+    status, node = _classify(case)
+    message = ""
+    stacktrace = ""
+    if node is not None:
+        message = (node.get("message") or "")[:MESSAGE_LIMIT]
+        stacktrace = (node.text or "").strip()
+    try:
+        elapsed = float(case.get("time") or 0.0)
+    except ValueError:
+        elapsed = 0.0
+    return TestCaseResult(
+        classname=case.get("classname") or case.get("class") or "",
+        name=case.get("name") or "",
+        status=status,
+        time=elapsed,
+        message=message,
+        file=case.get("file") or "",
+        flaky_attempts=len(case.findall("flakyFailure")),
+        stacktrace=stacktrace,
+        timestamp=case.get("timestamp") or "",
+        raw_status=case.get("status") or "",
+    )
 
 
 def parse_junit_file(path: Path) -> list[TestCaseResult]:
@@ -224,16 +275,17 @@ def parse_junit_file(path: Path) -> list[TestCaseResult]:
 
     Handles both root shapes: a bare ``<testsuite>`` (Gradle) and a
     ``<testsuites>`` container (Maestro emits one suite per flow). ``testcase``
-    elements are read as direct children of a suite — not via a recursive walk
-    — so a nested ``<testcase>`` inside an unexpected wrapper is skipped rather
-    than silently double-counted somewhere deeper.
+    elements are read from suites and from suites nested in suites, but never
+    from an arbitrary wrapper element.
 
     A malformed file is reported on stderr and skipped, never raised: one bad
-    artefact must not abort a whole sync. Reporters that need to *say* that the
-    evidence is incomplete use :func:`parse_junit_file_strict` instead.
+    artefact must not abort a whole sync. That includes a well-formed document
+    that is not JUnit at all. Reporters that need to *say* that the evidence is
+    incomplete use :func:`parse_junit_file_strict` instead.
     """
     try:
         root = ET.parse(path).getroot()
+        return _results_from_root(root)
     except ET.ParseError as exc:
         print(f"  ! нечитаемый {path.name}: {exc}", file=sys.stderr)
         return []
@@ -243,7 +295,6 @@ def parse_junit_file(path: Path) -> list[TestCaseResult]:
         else:
             print(f"  ! нечитаемый {path.name}: {exc}", file=sys.stderr)
         return []
-    return _results_from_root(root)
 
 
 def parse_junit(directories: list[Path]) -> list[TestCaseResult]:

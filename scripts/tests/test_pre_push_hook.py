@@ -109,6 +109,14 @@ PRE_PUSH_DECLARATION = REPO_ROOT / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'pr
 #: same reason it carries the answer itself.
 GITENV_LOADER = REPO_ROOT / 'scripts' / 'gitenv_loader.py'
 
+#: The package the ratchet's JUnit reader lives in. It imports only the
+#: standard library, so the fixture tree can carry it without the rest of the
+#: environment. __init__ carries the package's paths, junit_xml the reader.
+TRACEABILITY_MODULES = (
+    REPO_ROOT / 'scripts' / 'src' / 'traceability' / '__init__.py',
+    REPO_ROOT / 'scripts' / 'src' / 'traceability' / 'junit_xml.py',
+)
+
 #: A stand-in for the GitHub CLI: it reports one run of the CI workflow, the
 #: way `gh run list` reports it. The hook asks about the commit it pushes, and
 #: the answer has to name the workflow, the run and the conclusion.
@@ -561,6 +569,14 @@ class PrePushHookTest(unittest.TestCase):
             RATCHET_TOOL.relative_to(REPO_ROOT),
             RATCHET_TOOL.read_text(encoding='utf-8'),
         )
+        # The ratchet reads JUnit through the shared traceability reader. The
+        # fixture tree carries it whole, because a tree that carries the
+        # ratchet but not what it imports is a tree whose ratchet cannot run.
+        for module in TRACEABILITY_MODULES:
+            self._write(
+                module.relative_to(REPO_ROOT),
+                module.read_text(encoding='utf-8'),
+            )
 
     def _commit_source(self, content: str, message: str) -> None:
         self._write('shared/src/main/kotlin/Example.kt', content)
