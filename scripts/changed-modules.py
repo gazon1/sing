@@ -80,6 +80,15 @@ from typing import Iterator, NamedTuple
 
 ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent
 
+# The settings reader uses the same Kotlin lexical boundary as the other
+# source scanners. This file is also loaded by path by the pre-push hook, so
+# the checkout package is made importable explicitly.
+_SCRIPTS_SRC = str(ROOT / 'scripts' / 'src')
+if _SCRIPTS_SRC not in sys.path:
+    sys.path.insert(0, _SCRIPTS_SRC)
+
+from scanners.source_text import literal_end, strip_comments  # noqa: E402
+
 #: How a path that is not valid UTF-8 is read.
 #:
 #: A filename is a byte string, and git will store a filename whose bytes are
@@ -172,19 +181,14 @@ def _read_string(text: str, index: int) -> tuple[str, int]:
     Kotlin strings may not span lines, so an unterminated one ends the scan.
     """
     assert text[index] == '"'
-    index += 1
-    start = index
-    while index < len(text):
-        char = text[index]
-        if char == '\\':
-            index += 2
-            continue
-        if char == '"':
-            return text[start:index], index + 1
-        if char == '\n':
-            return text[start:index], index
-        index += 1
-    return text[start:index], index
+    raw = text.startswith('"""', index)
+    end = literal_end(text, index)
+    if end is None:
+        return '', index
+    delimiter = 3 if raw else 1
+    start = index + delimiter
+    content_end = end - delimiter if text[max(start, end - delimiter):end] == '"' * delimiter else end
+    return text[start:content_end], end
 
 
 def _skip_space(text: str, index: int) -> int:
@@ -206,14 +210,6 @@ def _skip_parens(text: str, index: int) -> int:
     depth = 0
     while index < len(text):
         char = text[index]
-        if text.startswith('//', index):
-            newline = text.find('\n', index)
-            index = len(text) if newline < 0 else newline
-            continue
-        if text.startswith('/*', index):
-            end = text.find('*/', index + 2)
-            index = len(text) if end < 0 else end + 2
-            continue
         if char == '"':
             _value, index = _read_string(text, index)
             continue
@@ -262,20 +258,13 @@ def _tokens(text: str) -> Iterator[tuple[str, str]]:
     the closing brace of the block around it, and then read every module after
     that point as being inside an `if`.
     """
+    masked = strip_comments(text)
     index = 0
-    length = len(text)
+    length = len(masked)
     while index < length:
-        if text.startswith('//', index):
-            newline = text.find('\n', index)
-            index = length if newline < 0 else newline
-            continue
-        if text.startswith('/*', index):
-            end = text.find('*/', index + 2)
-            index = length if end < 0 else end + 2
-            continue
-        char = text[index]
+        char = masked[index]
         if char == '"':
-            _value, index = _read_string(text, index)
+            _value, index = _read_string(masked, index)
             continue
         if char == '{':
             yield ('open', 'plain')
@@ -285,19 +274,19 @@ def _tokens(text: str) -> Iterator[tuple[str, str]]:
             yield ('close', '')
             index += 1
             continue
-        match = _IDENTIFIER.match(text, index)
+        match = _IDENTIFIER.match(masked, index)
         if match:
             word = match.group(0)
             index = match.end()
             if word == 'include':
-                argument, index = _include_argument(text, index)
+                argument, index = _include_argument(masked, index)
                 if argument is not None:
                     yield ('include', argument)
                 continue
             if word == 'if':
-                index = _skip_parens(text, index)
-                cursor = _skip_space(text, index)
-                if cursor < length and text[cursor] == '{':
+                index = _skip_parens(masked, index)
+                cursor = _skip_space(masked, index)
+                if cursor < length and masked[cursor] == '{':
                     # A block that opens on a condition is a conditional block,
                     # and everything inside it is conditional.
                     yield ('open', 'conditional')
@@ -587,7 +576,12 @@ def load_module_graph(settings: pathlib.Path | None = None) -> LoadedModuleGraph
     source = SETTINGS if settings is None else settings
     try:
         text = source.read_text(encoding='utf-8')
-    except OSError:
+    except OSError as exc:
+        if settings is None:
+            return LoadedModuleGraph(
+                {},
+                (f'cannot read the build declaration {source}: {exc}',),
+            )
         modules = {
             name: Module(
                 name=name,

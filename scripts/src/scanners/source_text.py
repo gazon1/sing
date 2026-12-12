@@ -67,6 +67,7 @@ from __future__ import annotations
 __all__ = [
     "block_body",
     "first_code_brace",
+    "literal_end",
     "line_depths",
     "matching_brace",
     "strip_code",
@@ -343,6 +344,24 @@ def first_code_brace(text: str) -> int:
         if k == _CODE and text[i] == "{":
             return i
     return -1
+
+
+def literal_end(text: str, start: int) -> int | None:
+    """The index just past the string or character literal at `start`.
+
+    This is the shared lexical answer for callers that need to step over a
+    literal while retaining the original text. It handles raw strings,
+    escaped strings and templates exactly as `strip_code` does. ``None`` means
+    the character at `start` does not open a literal.
+    """
+    kinds = bytearray(len(text))
+    if text.startswith(_RAW, start):
+        return _raw_string(text, start, kinds)
+    if start < len(text) and text[start] == '"':
+        return _plain_string(text, start, kinds)
+    if start < len(text) and text[start] == "'":
+        return _char_literal(text, start, kinds)
+    return None
 
 
 def matching_brace(text: str, open_index: int) -> int:

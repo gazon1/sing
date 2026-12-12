@@ -25,6 +25,7 @@ sys.path.insert(0, str(_ROOT / "scripts" / "src"))
 from scanners.source_text import (  # noqa: E402
     block_body,
     line_depths,
+    literal_end,
     matching_brace,
     strip_code,
     strip_comments,
@@ -197,6 +198,26 @@ class TheBlockEndIsFound(unittest.TestCase):
     def test_blanking_comments_keeps_the_original_offsets(self):
         source = 'val before = 1\n/* { */\nval after = 2'
         self.assertEqual(source.index("after"), strip_code(source).index("after"))
+
+
+class LiteralEndIsTheSharedStringBoundary(unittest.TestCase):
+    """Callers that walk original text step over literals through one answer."""
+
+    def test_plain_escaped_and_raw_literals(self):
+        source = 'x = "a\\"b" + """raw } text""" + "tail"'
+        plain = source.index('"')
+        raw = source.index('"""raw')
+        tail = source.rindex('"tail"')
+        self.assertEqual(plain + len('"a\\"b"'), literal_end(source, plain))
+        self.assertEqual(raw + len('"""raw } text"""'), literal_end(source, raw))
+        self.assertEqual(tail + len('"tail"'), literal_end(source, tail))
+
+    def test_a_raw_string_is_not_closed_by_its_inner_quotes(self):
+        source = '"""He said "hello" and } stayed""" val after = 1'
+        self.assertEqual(source.index(' val after'), literal_end(source, 0))
+
+    def test_a_non_literal_has_no_end(self):
+        self.assertIsNone(literal_end('val after = 1', 0))
 
 
 class TheDepthIsCountedPerLine(unittest.TestCase):

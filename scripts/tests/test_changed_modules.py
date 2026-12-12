@@ -266,6 +266,23 @@ class SettingsParsingTest(unittest.TestCase):
 
         self.assertEqual(['after'], [module.name for module in modules])
 
+    def test_raw_and_escaped_strings_cannot_declare_or_condition_modules(self):
+        sources = (
+            'val label = """\n'
+            'if (false) {\n'
+            '    include(":ghost")\n'
+            '}\n'
+            '"""\n'
+            'include(":real")\n',
+            'val label = "if (false) { include(\\":ghost\\") }"\n'
+            'include(":real")\n',
+        )
+        for source in sources:
+            with self.subTest(source=source):
+                modules = changed.parse_modules(source)
+                self.assertEqual(['real'], [module.name for module in modules])
+                self.assertFalse(modules[0].conditional)
+
     def test_a_function_whose_name_starts_with_include_is_not_a_module(self):
         """`includeGroupAndSubgroups("androidx")` is not `include(":androidx")`."""
         modules = changed.parse_modules(
@@ -371,6 +388,23 @@ class SettingsParsingTest(unittest.TestCase):
 
         self.assertEqual('fixture/shared', modules['shared'].directory)
         self.assertEqual('shared', changed.path_modules(modules)['fixture/shared/'])
+
+    def test_the_root_settings_file_is_required(self):
+        """An explicit fixture path may fall back; the repository root may not."""
+        original = changed.SETTINGS
+        changed.SETTINGS = pathlib.Path('/nonexistent/settings.gradle.kts')
+        changed.load_module_graph.cache_clear()
+        self.addCleanup(self._restore_settings, original)
+
+        graph = changed.load_module_graph()
+
+        self.assertEqual({}, graph.modules)
+        self.assertTrue(any('cannot read the build declaration' in error for error in graph.errors), graph.errors)
+
+    @staticmethod
+    def _restore_settings(original) -> None:
+        changed.SETTINGS = original
+        changed.load_module_graph.cache_clear()
 
     def test_a_malformed_generated_row_is_an_ownership_error(self):
         with tempfile.TemporaryDirectory() as tmp:

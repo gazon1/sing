@@ -8,11 +8,13 @@ mechanisms they are good at:
   settings readers.
 - `settings.gradle.kts` supplies the declared Gradle modules, while the generated
   source-roots model and committed source-root inventory supply project
-  directories. Both tables are validated structurally and semantically. Two
-  answers for one module, one directory claimed by two modules, unsafe paths and
-  a generated/committed disagreement make the graph untrustworthy. Every planner
-  entry (`changed-modules`, `compile-changed`, pre-push) refuses before using
-  such a graph; a missing directory is never replaced by the include path;
+  directories. The root declaration is required; only an explicitly supplied
+  test-fixture path may use the module fallback. Both ownership tables are
+  validated structurally and semantically. Two answers for one module, one
+  directory claimed by two modules, unsafe paths and a generated/committed
+  disagreement make the graph untrustworthy. Every planner entry
+  (`changed-modules`, `compile-changed`, pre-push) refuses before using such a
+  graph; a missing directory is never replaced by the include path;
 - mise owns external tool installation and the checkout uv environment;
 - Ruff owns Python imports and module-docstring checks;
 - pglast owns PostgreSQL syntax, while the allowlist gate keeps its own policy

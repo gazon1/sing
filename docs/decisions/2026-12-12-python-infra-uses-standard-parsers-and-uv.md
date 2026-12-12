@@ -19,12 +19,13 @@ reader that rejected static `INSERT ... SELECT` statements.
 
 - Kotlin text gates share `scanners.source_text` for literals and comments. The
   Room, Compose stability, unwired-surface and settings readers use that boundary.
-- Module ownership uses `settings.gradle.kts` only for the declared module list.
-  The build-generated source-root model is authoritative when available, and the
-  committed source-root inventory is the pre-build fallback. Both tables are
-  validated before use. Duplicate answers, duplicate directory claims, malformed
-  rows, unsafe relative paths and generated/committed disagreement leave the
-  module unresolved and make every planner refuse. A missing `projectDir` is not
+- Module ownership uses `settings.gradle.kts` only for the declared module list,
+  and the repository-root declaration is required. The build-generated
+  source-root model is authoritative when available, and the committed
+  source-root inventory is the pre-build fallback. Both tables are validated
+  before use. Duplicate answers, duplicate directory claims, malformed rows,
+  unsafe relative paths and generated/committed disagreement leave the module
+  unresolved and make every planner refuse. A missing `projectDir` is not
   replaced by a guessed include path.
 - `mise.toml` puts `scripts/src/.venv/bin` on PATH, and Ruff is a pinned gate in
   both `hk.pkl` and CI. `just setup` remains the only setup command.
