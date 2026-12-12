@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.tasks.presentation.screen
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -8,6 +9,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -132,6 +134,22 @@ fun TaskCreateScreen(
     // persistence failure, which is another message, does not arm this line.
     val titleError = state.error.takeIf { it == TaskTitleValidation.REQUIRED_MESSAGE }
 
+    // A failed discard keeps the editor closed: the discarded draft is still in
+    // the store, and an editor that opened over it would let the next editor
+    // restore the text the person threw away (#3380). The snackbar offers the
+    // retry that clears the keys once more — the clears are idempotent.
+    LaunchedEffect(discardState) {
+        val failed = discardState as? TaskCreateDiscardState.Failed ?: return@LaunchedEffect
+        val result =
+            snackbarHostState.showSnackbar(
+                message = failed.message,
+                actionLabel = DISCARD_RETRY_LABEL,
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            vm.onIntent(TaskCreateIntent.RetryDiscard)
+        }
+    }
+
     LaunchedEffect(state.error) {
         val message = state.error ?: return@LaunchedEffect
         if (message != TaskTitleValidation.REQUIRED_MESSAGE) {
@@ -230,10 +248,21 @@ fun TaskCreateScreen(
             autoFocusTitle = draftKey == null,
         )
     } else {
-        TaskCreateDiscardPanel(
-            discardState = discardState,
-            onRetry = { vm.onIntent(TaskCreateIntent.RetryDiscard) },
-        )
+        Box(
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            TaskCreateDiscardPanel(
+                discardState = discardState,
+                onRetry = { vm.onIntent(TaskCreateIntent.RetryDiscard) },
+            )
+            // The snackbar lives with the panel: the editor is off the screen in
+            // this state, so a host inside it would have nothing to show the
+            // failed cleanup and its retry in.
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 
