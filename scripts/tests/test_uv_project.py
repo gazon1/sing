@@ -108,7 +108,7 @@ class UvProjectTest(unittest.TestCase):
 
             dependencies = subprocess.run(
                 ['uv', 'pip', 'check', '--python', str(python)],
-                cwd=temp,
+                cwd=ROOT,
                 capture_output=True,
                 text=True,
                 check=False,
