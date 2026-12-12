@@ -272,16 +272,17 @@ def parse_junit_file(path: Path) -> list[TestCaseResult]:
 
     Handles both root shapes: a bare ``<testsuite>`` (Gradle) and a
     ``<testsuites>`` container (Maestro emits one suite per flow). ``testcase``
-    elements are read as direct children of a suite — not via a recursive walk
-    — so a nested ``<testcase>`` inside an unexpected wrapper is skipped rather
-    than silently double-counted somewhere deeper.
+    elements are read from suites and from suites nested in suites, but never
+    from an arbitrary wrapper element.
 
     A malformed file is reported on stderr and skipped, never raised: one bad
-    artefact must not abort a whole sync. Reporters that need to *say* that the
-    evidence is incomplete use :func:`parse_junit_file_strict` instead.
+    artefact must not abort a whole sync. That includes a well-formed document
+    that is not JUnit at all. Reporters that need to *say* that the evidence is
+    incomplete use :func:`parse_junit_file_strict` instead.
     """
     try:
         root = ET.parse(path).getroot()
+        return _results_from_root(root)
     except ET.ParseError as exc:
         print(f"  ! нечитаемый {path.name}: {exc}", file=sys.stderr)
         return []
@@ -291,7 +292,6 @@ def parse_junit_file(path: Path) -> list[TestCaseResult]:
         else:
             print(f"  ! нечитаемый {path.name}: {exc}", file=sys.stderr)
         return []
-    return _results_from_root(root)
 
 
 def parse_junit(directories: list[Path]) -> list[TestCaseResult]:

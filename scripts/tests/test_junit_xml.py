@@ -345,11 +345,13 @@ class SuiteAndRawStatusTest(unittest.TestCase):
     def test_an_unexpected_root_is_not_an_empty_report(self):
         """Valid XML that is not JUnit must be refused, not read as zero tests.
 
-        The raw reader is the exception by design: it hands the document back
-        unvalidated, because its callers inspect the root tag themselves.
+        The tolerant reader skips it (that is its contract), the strict one
+        raises, and the raw one hands the document back unvalidated because
+        its callers inspect the root tag themselves.
         """
         from traceability.junit_xml import parse_junit_file_raw
         path = _write(self.dir, "<report><testcase name='not junit'/></report>")
+        self.assertEqual(parse_junit_file(path), [])
         with self.assertRaises(ET.ParseError):
             parse_junit_file_strict(path)
         self.assertEqual(parse_junit_file_raw(path).tag, "report")
