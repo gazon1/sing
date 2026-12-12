@@ -1,22 +1,20 @@
-package com.singularity.todo.feature.notes
+package com.singularity.todo.core.ui.rich
 
 import androidx.compose.ui.text.TextRange
 import com.mohamedrejeb.richeditor.model.RichTextState
-import com.singularity.todo.core.ui.rich.EditorAction
-import com.singularity.todo.core.ui.rich.EditorSession
-import com.singularity.todo.core.ui.rich.apply
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
- * The link insertion of the note editor.
+ * The link insertion of the shared editing session.
  *
  * The library refuses a collapsed selection — `addLinkToSelection` returns without
  * touching the text — so a caret used to swallow the link: the dialog closed, the
- * note stayed as it was, and nothing on the screen said so.
+ * document stayed as it was, and nothing on the screen said so.
  *
  * These tests pin the two cases. A caret gets the link, written at the caret; a
  * selection keeps the text it had and becomes the link.
@@ -82,15 +80,25 @@ class EditorSessionLinkTest {
 
     @Test
     fun `removing the link keeps the visible text`() {
+        var dispatched: String? = null
         val state = RichTextState().apply { setHtml("""<p><a href="https://example.com">Hello</a> world</p>""") }
         state.selection = TextRange(0, 5)
+        val session = EditorSession.over(state) { html -> dispatched = html }
 
-        state.apply(EditorAction.RemoveLink)
+        // Through the session, not through the library: the toolbar calls the
+        // session, and a test that called the library would pass while the
+        // toolbar's path was broken.
+        session.apply(EditorAction.RemoveLink)
 
         val html = state.toHtml()
         assertFalse(html.contains("href="), "the link formatting stayed in the note")
         assertContains(html, "Hello")
         assertEquals("Hello world", state.toText())
+        assertTrue(
+            dispatched.orEmpty().contains("Hello"),
+            "the removal reaches the draft: ${dispatched.orEmpty()}",
+        )
+        assertFalse(dispatched.orEmpty().contains("href="), "the draft holds no link any more")
     }
 
     @Test
@@ -99,12 +107,7 @@ class EditorSessionLinkTest {
         val state = RichTextState().apply { setHtml("<p>Hello world</p>") }
         state.selection = TextRange(5)
         val session =
-            EditorSession(
-                richTextState = state,
-                lastDispatchedHtml = state.toHtml(),
-                onBodyChange = { _, html -> dispatched = html },
-                id = "n1",
-            )
+            EditorSession.over(state) { html -> dispatched = html }
 
         session.insertLink(url = "https://example.com", text = "https://example.com")
 
@@ -112,11 +115,5 @@ class EditorSessionLinkTest {
     }
 
     /** A session over [state] that dispatches to nowhere — the draft is not under test here. */
-    private fun session(state: RichTextState): EditorSession =
-        EditorSession(
-            richTextState = state,
-            lastDispatchedHtml = state.toHtml(),
-            onBodyChange = { _, _ -> },
-            id = "n1",
-        )
+    private fun session(state: RichTextState): EditorSession = EditorSession.over(state) { }
 }

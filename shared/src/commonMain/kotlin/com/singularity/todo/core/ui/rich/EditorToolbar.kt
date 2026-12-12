@@ -13,7 +13,6 @@ import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatAlignCenter
 import androidx.compose.material.icons.filled.FormatBold
@@ -309,30 +308,32 @@ private fun activeActionTint(isActive: Boolean): Color =
 
 /**
  * Sticky formatting toolbar for the rich-text editor.
- * Stateless — every button click routes through [RichTextState.apply] and then
- * [onHtmlChange] so the parent stays in control of when (and how) the new HTML
- * is persisted.
+ * Stateless — every button click routes through [EditorSession], which applies the
+ * action and dispatches the result, so the owner stays in control of when (and
+ * how) the new HTML is persisted.
  *
  * Placed in [androidx.compose.material3.Scaffold.bottomBar] by the editor host.
  *
- * The link actions and the AI action are optional: a surface that has no link
- * picker or no AI affordance passes `null`, and the toolbar does not offer an
- * action it cannot perform.
+ * The link actions are optional: a surface that has no link picker passes `null`,
+ * and the toolbar does not offer an action it cannot perform.
+ *
+ * [trailingAction] is the caller's own action at the end of the bar — the Notes
+ * screen puts its AI affordance there. The toolbar does not know what that
+ * action is; the surface that owns the feature owns the affordance.
  *
  * [enabled] says whether the bar may change the content at all. A disabled bar
  * applies nothing: the buttons are disabled, the overflow menu is closed, and no
- * action reaches [onHtmlChange]. The editor that is on its way out — one whose
+ * action reaches the document. The editor that is on its way out — one whose
  * closing write has already settled — needs this, because a formatting action
  * that reached the content would change what the editor shows without changing
  * what the store holds.
  */
 @Composable
 fun EditorToolbar(
-    richTextState: RichTextState,
-    onHtmlChange: () -> Unit,
-    onAiClick: (() -> Unit)? = null,
+    session: EditorSession,
     onLinkClick: (() -> Unit)? = null,
     onInternalLinkClick: (() -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -351,11 +352,10 @@ fun EditorToolbar(
     ) {
         // Primary formatting buttons
         primaryButtons.forEach { button ->
-            val isActive = richTextState.isActive(button.action)
+            val isActive = session.isActive(button.action)
             IconButton(
                 onClick = {
-                    richTextState.apply(button.action)
-                    onHtmlChange()
+                    session.apply(button.action)
                 },
                 enabled = enabled,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = activeActionTint(isActive)),
@@ -371,9 +371,9 @@ fun EditorToolbar(
         // Undo / Redo — enabled only when the library's history has something to
         // move. A fresh note has nothing, and a button that looked live but did
         // nothing read as broken rather than unavailable.
-        val canUndo = richTextState.history.canUndo
+        val canUndo = session.canUndo
         IconButton(
-            onClick = { richTextState.history.undo() },
+            onClick = { session.undo() },
             enabled = enabled && canUndo,
             colors =
                 IconButtonDefaults.iconButtonColors(
@@ -386,9 +386,9 @@ fun EditorToolbar(
                 modifier = Modifier.size(22.dp),
             )
         }
-        val canRedo = richTextState.history.canRedo
+        val canRedo = session.canRedo
         IconButton(
-            onClick = { richTextState.history.redo() },
+            onClick = { session.redo() },
             enabled = enabled && canRedo,
             colors =
                 IconButtonDefaults.iconButtonColors(
@@ -430,35 +430,36 @@ fun EditorToolbar(
         ) {
             overflowButtons.forEach { button ->
                 val isVisible =
-                    when (button.action) {
-                        EditorAction.ExternalLink -> onLinkClick != null
+                    when (button.action.target) {
+                        EditorAction.Target.EXTERNAL_LINK -> onLinkClick != null
 
-                        EditorAction.InternalLink -> onInternalLinkClick != null
+                        EditorAction.Target.INTERNAL_LINK -> onInternalLinkClick != null
 
                         // A link can only be removed while the selection is on one.
-                        EditorAction.RemoveLink -> richTextState.isLink
+                        EditorAction.Target.REMOVE_LINK -> session.isLink
 
-                        else -> true
+                        EditorAction.Target.DOCUMENT -> true
                     }
                 if (!isVisible) return@forEach
-                val isActive = richTextState.isActive(button.action)
+                val isActive = session.isActive(button.action)
                 DropdownMenuItem(
                     text = { Text(button.label) },
                     onClick = {
-                        when (button.action) {
-                            is EditorAction.ExternalLink -> {
+                        when (button.action.target) {
+                            EditorAction.Target.EXTERNAL_LINK -> {
                                 overflowExpanded = false
                                 onLinkClick?.invoke()
                             }
 
-                            is EditorAction.InternalLink -> {
+                            EditorAction.Target.INTERNAL_LINK -> {
                                 overflowExpanded = false
                                 onInternalLinkClick?.invoke()
                             }
 
-                            else -> {
-                                richTextState.apply(button.action)
-                                onHtmlChange()
+                            EditorAction.Target.DOCUMENT,
+                            EditorAction.Target.REMOVE_LINK,
+                            -> {
+                                session.apply(button.action)
                             }
                         }
                     },
@@ -470,16 +471,8 @@ fun EditorToolbar(
             }
         }
 
-        // AI improve button (spacer), when the surface has an AI affordance.
-        if (onAiClick != null) {
-            IconButton(onClick = onAiClick, enabled = enabled) {
-                Icon(
-                    Icons.Filled.AutoAwesome,
-                    contentDescription = "AI improve",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
+        // The caller's own action at the end of the bar — the Notes screen's AI
+        // affordance lives there, because the affordance is the feature's.
+        trailingAction?.invoke()
     }
 }

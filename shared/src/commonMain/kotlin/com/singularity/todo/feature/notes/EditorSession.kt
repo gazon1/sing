@@ -2,39 +2,30 @@ package com.singularity.todo.feature.notes
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import com.mohamedrejeb.richeditor.model.RichTextState
 import com.singularity.todo.core.ui.rich.EditorSession
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import com.singularity.todo.core.ui.rich.rememberRichTextSession
 
 /**
- * Creates an [EditorSession] keyed to [state.id].
- * A fresh [RichTextState] is created for each note id, preventing stale state
- * when the user switches between notes.
+ * The note editor's session, over the shared rich-text session.
+ *
+ * The shared session owns the mechanics — the state, the baseline, the observation
+ * of changes and the dispatch. What is left here is the note's own reconciliation:
+ * a rewrite from outside the editor replaces the content the editor shows.
+ *
+ * A fresh session is created for each note id, so switching notes never shows the
+ * previous note's text or history.
  */
 @Composable
 fun rememberEditorSession(
     state: EditorState.Editing,
-    onBodyChange: (id: String, html: String) -> Unit,
+    onBodyChange: (html: String) -> Unit,
 ): EditorSession {
     val onBodyChangeState = rememberUpdatedState(onBodyChange)
 
     val session =
-        remember(state.id) {
-            val richTextState = RichTextState().also { it.setHtml(state.bodySource.text) }
-            EditorSession(
-                richTextState = richTextState,
-                // The baseline is the loaded content *as this editor renders it* —
-                // `state.html` may differ from `toHtml()` in normalisation only.
-                // Comparing against the rendered form is what makes the first
-                // observation a no-op instead of a phantom edit.
-                lastDispatchedHtml = richTextState.toHtml(),
-                onBodyChange = { id, html -> onBodyChangeState.value(id, html) },
-                id = state.id,
-            )
+        rememberRichTextSession(key = state.id, initialHtml = state.bodySource.text) { html ->
+            onBodyChangeState.value(html)
         }
 
     // The note was rewritten from outside: take the content it now holds.
@@ -52,26 +43,6 @@ fun rememberEditorSession(
     LaunchedEffect(state.id, state.bodySource.revision) {
         if (state.bodySource.revision == 0L) return@LaunchedEffect
         session.replaceContent(state.bodySource.text)
-    }
-
-    // Dispatch the HTML to the ViewModel on every edit.
-    //
-    // The editor's text lives *inside* the state object, and the state object is the
-    // same instance for the whole session — it has identity equality, so a
-    // `LaunchedEffect` keyed on it starts once and never restarts. The effect has to
-    // *read* the state to see the change: `snapshotFlow` re-emits whenever the text
-    // it reads changes.
-    //
-    // There is no "skip the first emission" guard: the first emission is the loaded
-    // content, and [EditorSession.dispatchHtml] compares it against the loaded
-    // baseline, so it dispatches nothing. A positional guard (`drop(1)`) would be
-    // wrong here — an edit made before the flow's first emission is a real edit,
-    // and dropping the first emission drops it with the phantom.
-    LaunchedEffect(state.id, session) {
-        snapshotFlow { session.richTextState.annotatedString }
-            .map { session.richTextState.toHtml() }
-            .distinctUntilChanged()
-            .collect { session.dispatchHtml() }
     }
 
     return session

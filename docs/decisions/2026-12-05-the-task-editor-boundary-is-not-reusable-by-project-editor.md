@@ -194,6 +194,38 @@ rows differ, because the Task Editor has no color or icon property to render.
   or reproduce it twice.
 - **NoteEditor stays out.** It was not compared, per the issue's scope.
 
+## Amendment, 2026-12-12: the shared rich-text engine is a different boundary
+
+The decision above stands: the Task Editor and the Project Editor stay separate, and
+there is no extraction between them.
+
+It has to be read next to a decision that was made later and says something else.
+The rich-text engine — the editor library, its session, its codec, its surfaces — now
+lives in one shared package, `core/ui/rich`, and is used by the Notes editor and by
+the Task *description*. That boundary is **not** the one this record is about, and it
+does not make the Project Editor a rich-text editor consumer:
+
+| | This record (Task ↔ Project) | The rich-text boundary (#3500) |
+|---|---|---|
+| What it decides | whether the two *editors* share a screen, a model and a save lifecycle | where the *editor library* is named from |
+| What it shares | nothing | the state, the baseline, the dispatch, the conversions |
+| What stays apart | the presentation, the draft, the validation, the navigation | the document, the save, the draft, the navigation, the URI routing |
+| Who it concerns | Task Editor, Project Editor | Notes, Task description |
+
+The Project Editor is a *form* editor: a name, a description, a colour, an icon, a
+parent. Its description is a plain text field, and nothing in this amendment turns
+it into a rich-text one — that would be a product decision, and it would be a fourth
+editor to compare against both records above.
+
+The two records answer different questions, and the reason the rich-text one exists
+at all is that *two* real features had the same problem with the same semantics: the
+Notes editor and the Task description both edited a rich-text document with the same
+library, and they had grown two copies of the same mechanics. Project Editor is
+neither of them.
+
+See [2026-12-12-the-rich-text-engine-lives-behind-one-package.md](2026-12-12-the-rich-text-engine-lives-behind-one-package.md)
+for that boundary, its dependency graph and the gate that holds it.
+
 ## Links
 
 - Issue [#3311](https://github.com/gazon1/sing/issues/3311) — this decision

@@ -8,10 +8,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextRange
-import com.mohamedrejeb.richeditor.model.RichTextState
 import com.singularity.todo.core.text.Revisioned
 import com.singularity.todo.core.ui.DraftUiState
 import com.singularity.todo.core.ui.rich.EditorSession
+import com.singularity.todo.core.ui.rich.rememberRichTextSession
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.theme.SingularityTheme
 import com.singularity.todo.feature.notes.presentation.nav.NotesPreviewWrapper
@@ -69,7 +69,7 @@ class NoteEditorClosingInputTest {
 
             assertTrue(dispatched.isEmpty(), "a closed editor must not dispatch a body change")
             assertFalse(
-                checkNotNull(session).richTextState.toHtml().contains("<b>"),
+                checkNotNull(session).html.contains("<b>"),
                 "a closed editor must not change the content it shows",
             )
         }
@@ -97,7 +97,7 @@ class NoteEditorClosingInputTest {
 
             assertTrue(dispatched.isNotEmpty(), "an open editor must be able to format its content")
             assertTrue(
-                checkNotNull(session).richTextState.toHtml().contains("<b>"),
+                checkNotNull(session).html.contains("<b>"),
                 "an open editor must change the content it shows",
             )
         }
@@ -112,7 +112,7 @@ class NoteEditorClosingInputTest {
  */
 @OptIn(ExperimentalTestApi::class)
 private fun DesktopComposeUiTest.selectTheFirstWord(session: EditorSession?) {
-    checkNotNull(session).richTextState.selection = TextRange(0, 6)
+    checkNotNull(session).select(TextRange(0, 6))
     waitForIdle()
 }
 
@@ -131,18 +131,9 @@ private fun Editor(
         )
     SingularityTheme {
         NotesPreviewWrapper {
-            val richTextState =
-                remember {
-                    RichTextState().also { it.setHtml(draft.bodySource.text) }
-                }
             val editorSession =
-                remember(richTextState) {
-                    EditorSession(
-                        richTextState = richTextState,
-                        lastDispatchedHtml = richTextState.toHtml(),
-                        onBodyChange = { _, html -> onBodyChange(html) },
-                        id = draft.id,
-                    )
+                rememberRichTextSession(key = draft.id, initialHtml = draft.bodySource.text) { html ->
+                    onBodyChange(html)
                 }
             SideEffect { onSession(editorSession) }
             NoteEditorScreenContent(

@@ -52,6 +52,9 @@ on write and stored as columns. `markdown` is computed lazily on read via `toMar
 
 ### 2. `NoteBodyMarkdown.kt` — ЕДИНСТВЕННЫЙ файл с UI-импортом
 
+> **Superseded on 2026-12-12** — see "Amendment, 2026-12-12" below. The file is
+> gone and the allowlist entry moved from one file to one package.
+
 ```kotlin
 // feature/notes/domain/model/NoteBodyMarkdown.kt
 // UI-импорт: com.mohamedrejeb.richeditor (allowlist, долг документирован ниже)
@@ -160,6 +163,37 @@ DI tests, and the violation is documented with a Konsist allowlist entry.
 - **Sync format change**: old client sends `{bodyHtml: …}`, new client reads `body` (empty);
   `ignoreUnknownKeys = true` silently treats it as empty. This is a known risk, documented
   in the risk register, not a blocker.
+
+## Amendment, 2026-12-12: the vendor import left the Notes domain
+
+Section 2 above is no longer true, and an ADR that describes an allowlist entry
+for a file that no longer exists is worse than no ADR: it tells the next reader
+where the boundary is, and the boundary has moved.
+
+`NoteBodyMarkdown.kt` is deleted. The two directions that needed the editor's
+serialiser — markdown ⇄ HTML — now live in `core/ui/rich/RichTextCodec.kt`, the
+rich-text adapter, which is the one package allowed to name
+`com.mohamedrejeb.richeditor`. `NoteBody.fromMarkdown` and `NoteBody.toMarkdown`
+stay, but they delegate to that adapter and name no vendor type.
+
+The rule the amendment keeps is the one the ADR was reaching for: **the Notes
+domain does not know the editor library.** It was enforced by naming one file,
+and it is now enforced by naming one package — a package boundary is what the
+architecture gate (#3504) can actually check, and one allowlist entry per file
+was always going to spread as soon as a second file needed the conversion.
+`NoteContentMapper` survives as the Notes-facing façade over the codec, so the
+AI tools, the seed writer, the rewrite watcher and the note editor keep asking
+the same question in the same vocabulary.
+
+What did not change: HTML stays the canonical Note body, Markdown stays a
+projection, the plain-text projection stays lossy and computed with plain string
+work, the outgoing-link parser stays a regex over the editor's anchor format,
+and no persisted format moved.
+
+Why not a port, still: `NoteBodyCodec` with one implementation would add
+indirection without a second use case — the same reason the original ADR gave,
+and the reason `MarkdownHtmlPort` was removed. What replaced the port is a
+package, which is where the dependency was actually leaking from.
 
 ## PR-1 implementation findings (2026-10-02)
 

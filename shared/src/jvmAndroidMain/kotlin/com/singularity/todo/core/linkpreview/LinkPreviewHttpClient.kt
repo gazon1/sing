@@ -61,7 +61,11 @@ internal fun createLinkPreviewHttpClient(resolve: (String) -> Array<InetAddress>
  * the preflight and connect-time answers differ: that is the rebinding scenario, and
  * a real resolver cannot be asked for it offline. An empty list is a refusal OkHttp
  * turns into "no route", so no socket opens.
+ *
+ * `okhttp3.Dns` is a Kotlin interface, not a Java SAM: there is no lambda to
+ * write here, and the rule that suggests one assumes there is.
  */
+@Suppress("ObjectLiteralToLambda")
 internal fun vettedDns(resolve: (String) -> Array<InetAddress>): okhttp3.Dns =
     object : okhttp3.Dns {
         override fun lookup(hostname: String): List<InetAddress> {

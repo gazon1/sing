@@ -49,6 +49,18 @@ class NoteBodyTest {
         assertEquals("", body.plainText)
     }
 
+    @Test
+    fun `plainText of malformed html is the text that is there`() {
+        // A body that arrives from a sync, a backup or a paste is not always well
+        // formed. The projection is lossy by design, but it must not lose the text
+        // it can read — and it must not throw on the way.
+        val body = NoteBody("<p>unclosed <b>bold")
+        val text = body.plainText
+        assertContains(text, "unclosed")
+        assertContains(text, "bold")
+        assertFalse(text.contains("<"), "no markup is left in the projection: $text")
+    }
+
     // ─── readableBlocks ───────────────────────────────────────────────────────
 
     @Test
