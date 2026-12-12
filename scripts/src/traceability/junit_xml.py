@@ -214,6 +214,23 @@ def parse_junit_file_raw(path: Path) -> ET.Element:
     return ET.parse(path).getroot()
 
 
+def _suite_cases(suite: ET.Element):
+    """The testcases of a suite and of its nested suites, in document order.
+
+    A <testsuite> may nest inside another, and the callers this reader
+    replaced walked the whole tree. The walk descends through suites only: a
+    <testcase> inside an arbitrary wrapper is not a testcase, and one gate
+    asserts exactly that. Children are visited in order, so a nested suite
+    between two direct cases yields first, second, third — the order the
+    original ``root.iter("testcase")`` produced. Each element is visited once.
+    """
+    for child in suite:
+        if child.tag == "testsuite":
+            yield from _suite_cases(child)
+        elif child.tag == "testcase":
+            yield child, suite.get("name") or ""
+
+
 def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
     if root.tag == "testsuite":
         suites = [root]
@@ -227,17 +244,8 @@ def _results_from_root(root: ET.Element) -> list[TestCaseResult]:
         raise ET.ParseError(f"not a JUnit document: root element is <{root.tag}>")
     results: list[TestCaseResult] = []
     for suite in suites:
-        # A <testsuite> may nest inside another, and the callers this reader
-        # replaced walked the whole tree. The walk descends through suites
-        # only: a <testcase> inside an arbitrary wrapper is not a testcase,
-        # and one gate asserts exactly that.
-        for nested in suite.iter("testsuite"):
-            if nested is suite:
-                continue
-            for case in nested.findall("testcase"):
-                results.append(_case_result(case, nested.get("name") or ""))
-        for case in suite.findall("testcase"):
-            results.append(_case_result(case, suite.get("name") or ""))
+        for case, suite_name in _suite_cases(suite):
+            results.append(_case_result(case, suite_name))
     return results
 
 

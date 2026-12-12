@@ -342,6 +342,92 @@ class SuiteAndRawStatusTest(unittest.TestCase):
         """)
         self.assertEqual(sorted(r.name for r in parse_junit_file(path)), ["x", "y"])
 
+    def test_document_order_survives_a_nested_suite_between_direct_cases(self):
+        """A nested suite between two direct cases must not reorder them.
+
+        ``maestro-qualify-flows.py`` judges the FIRST failing case, so the
+        order of the results is part of the reader's contract, not a detail.
+        """
+        path = _write(self.dir, """
+        <testsuite name="outer">
+          <testcase name="first"/>
+          <testsuite name="inner"><testcase name="second"/></testsuite>
+          <testcase name="third"/>
+        </testsuite>
+        """)
+        self.assertEqual([r.name for r in parse_junit_file(path)],
+                         ["first", "second", "third"])
+
+    def test_document_order_survives_several_levels_of_nesting(self):
+        path = _write(self.dir, """
+        <testsuites>
+          <testsuite name="l1">
+            <testcase name="a"/>
+            <testsuite name="l2">
+              <testcase name="b"/>
+              <testsuite name="l3">
+                <testcase name="c"/>
+              </testsuite>
+              <testcase name="d"/>
+            </testsuite>
+            <testcase name="e"/>
+          </testsuite>
+        </testsuites>
+        """)
+        self.assertEqual([r.name for r in parse_junit_file(path)],
+                         ["a", "b", "c", "d", "e"])
+
+    def test_a_testcase_under_an_arbitrary_wrapper_is_not_a_testcase(self):
+        path = _write(self.dir, '<testsuite name="S"><wrapper>'
+                                '<testcase name="hidden"/></wrapper>'
+                                '<testcase name="visible"/></testsuite>')
+        self.assertEqual([r.name for r in parse_junit_file(path)], ["visible"])
+
+    def test_every_testcase_is_returned_exactly_once(self):
+        path = _write(self.dir, """
+        <testsuite name="outer">
+          <testcase name="first"/>
+          <testsuite name="inner"><testcase name="second"/></testsuite>
+          <testcase name="third"/>
+        </testsuite>
+        """)
+        names = [r.name for r in parse_junit_file(path)]
+        self.assertEqual(len(names), len(set(names)), names)
+        self.assertEqual(sorted(names), ["first", "second", "third"])
+
+    def test_empty_suites_are_handled(self):
+        path = _write(self.dir, '<testsuites><testsuite name="empty">'
+                                '<testsuite name="also-empty"/></testsuite>'
+                                '<testsuite name="with-one"><testcase name="a"/></testsuite>'
+                                '</testsuites>')
+        self.assertEqual([r.name for r in parse_junit_file(path)], ["a"])
+
+    def test_file_and_text_readers_agree_on_nested_suites(self):
+        document = """
+        <testsuite name="outer">
+          <testcase name="first" classname="A"/>
+          <testsuite name="inner"><testcase name="second" classname="B"/></testsuite>
+          <testcase name="third" classname="C"/>
+        </testsuite>
+        """
+        from traceability.junit_xml import parse_junit_text
+        path = _write(self.dir, document)
+        self.assertEqual(parse_junit_file(path), parse_junit_text(document))
+
+    def test_the_first_failing_case_is_the_first_in_document_order(self):
+        """The reader is what maestro-qualify-flows.py asks for the first failure."""
+        path = _write(self.dir, """
+        <testsuite name="outer">
+          <testcase name="passes"/>
+          <testsuite name="inner">
+            <testcase name="inner-fails"><failure message="inner"/></testcase>
+          </testsuite>
+          <testcase name="outer-fails"><failure message="outer"/></testcase>
+        </testsuite>
+        """)
+        failing = [r.name for r in parse_junit_file(path) if r.failed_like]
+        self.assertEqual(failing, ["inner-fails", "outer-fails"])
+
     def test_an_unexpected_root_is_not_an_empty_report(self):
         """Valid XML that is not JUnit must be refused, not read as zero tests.
 

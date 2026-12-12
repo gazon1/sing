@@ -87,17 +87,16 @@ import json
 import pathlib
 import re
 import sys
-import yaml
 from dataclasses import dataclass, field
 
 import click
+import yaml
 
 # The registry is YAML, and the repository already reads YAML with PyYAML —
 # `scripts/src/pyproject.toml` pins it and `scripts/check-ui-wait-budgets.py`
 # reads the Maestro flows with it — so the registry is read with the same
 # reader rather than with a hand-written parser that would have to be correct
 # about a format the repository already has a reader for.
-import yaml
 
 # The gate is run from a workflow step and from a checkout that may not have
 # the tooling installed, so the repository's own packages are put on the path
