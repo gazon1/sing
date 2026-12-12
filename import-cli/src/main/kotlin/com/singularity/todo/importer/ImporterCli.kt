@@ -28,7 +28,7 @@ import java.io.File
 
 class ImporterCommand : CliktCommand(name = "singularity-import") {
     init {
-        subcommands(ConvertCommand(), VerifyCommand(), GenerateCommand())
+        subcommands(ConvertCommand(), VerifyCommand(), GenerateCommand(), GeneratorBenchCommand())
     }
 
     override fun run() = Unit

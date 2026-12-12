@@ -47,6 +47,45 @@ dependencies {
     detektPlugins(project(":detekt-rules"))
 }
 
+// The measurement of the generator's own cost (#3449).
+//
+// The task runs the `bench` command of the CLI on a **fixed heap**: the peak
+// heap of a run depends on the heap the JVM was given, and a heap that depends
+// on the machine is a number nobody can compare. The profile, the seed, the
+// output form and the heap are properties, so a run is a command somebody can
+// repeat:
+//
+//   ./gw :import-cli:generatorBench -Pbench.profile=100k -Pbench.seed=4242
+//
+// The task prints the report and asserts nothing: a measurement is a number,
+// not a gate (see docs/architecture/generator-resource-usage/README.md).
+tasks.register<JavaExec>("generatorBench") {
+    group = "verification"
+    description = "Measures the cost of the synthetic dataset generator (#3449)."
+    mainClass.set("com.singularity.todo.importer.MainKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    maxHeapSize = providers.gradleProperty("bench.heap").getOrElse("8g")
+    jvmArgs("-XX:+UseG1GC")
+    val profile = providers.gradleProperty("bench.profile")
+    val taskCount = providers.gradleProperty("bench.tasks")
+    args("bench")
+    // A named profile, or a task count of its own: the largest fixture the
+    // generator can produce is a count, not a profile.
+    if (taskCount.isPresent) {
+        args("--tasks", taskCount.get())
+    } else {
+        args("--profile", profile.getOrElse("10k"))
+    }
+    args(
+        "--seed",
+        providers.gradleProperty("bench.seed").getOrElse("4242"),
+        "--output",
+        providers.gradleProperty("bench.output").getOrElse("build/perf/generator-bench"),
+        "--format",
+        providers.gradleProperty("bench.format").getOrElse("zip"),
+    )
+}
+
 tasks.withType<Test>().configureEach {
     failOnNoDiscoveredTests = true
     useJUnitPlatform()

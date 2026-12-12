@@ -967,7 +967,9 @@ object SyntheticBackupGenerator {
     private fun wordCount(s: String): Int = s.split(Regex("\\s+")).count { it.isNotBlank() }
 }
 
-private const val DEPENDENCY_RANDOM_SALT = 0x3D3D_5EED_1A2B_3C4DL
+// internal, not private: the benchmark command measures the dependency graph with the very
+// same salt the generator uses, so the two cannot drift apart.
+internal const val DEPENDENCY_RANDOM_SALT = 0x3D3D_5EED_1A2B_3C4DL
 
 /**
  * Bumped to 3 when dependency generation switched from a hand-written retry loop to
