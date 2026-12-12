@@ -7,8 +7,8 @@ A failing CI run leaves evidence scattered across three places, and nothing
 ties them together:
 
 * the **JUnit XML** says *what* failed and *why*;
-* the **diagnostics bundle** (`build/diagnostics/<Class>/attempt-N/`) says *what
-  the screen looked like* — but only for the tests that produced one;
+* the **diagnostics bundle** (`build/diagnostics/<Class>/<invocation>/attempt-N/`)
+  says *what the screen looked like* — but only for the tests that produced one;
 * the **artifacts** (`ci-evidence-<run_id>`, `maestro-junit-…`) say *where the
   bytes are* — but not *which failure they belong to*.
 
@@ -219,6 +219,18 @@ _VARIANT_UNIT_TEST = re.compile(r"^test(?:Debug|Release)?UnitTest$")
 #: the attempt's ordinal, and it is compared as one.
 _ATTEMPT = re.compile(r"^attempt-(\d+)$")
 
+#: The diagnostics bundle a failing test names in its own failure text.
+#: `FailureBundle.addSuppressedTo()` adds a suppressed exception whose message
+#: is `<diagnostics: /abs/path/to/build/diagnostics/<Class>/<invocation>/attempt-N>`,
+#: and Gradle prints suppressed exceptions into the stack trace of the report.
+#: That marker is the ONE exact link between a failing testcase and its own
+#: bundle: the class directory alone cannot say which of the invocations of
+#: that class the failure belongs to.
+_DIAGNOSTICS_MARKER = re.compile(r"<diagnostics:\s*(?P<path>[^>]+)>")
+
+#: The separator of a path written on Windows — a report can travel there.
+_BACKSLASH = "\\"
+
 
 def _task_name(task_dir: str) -> str:
     """The Gradle task a report directory belongs to."""
@@ -329,24 +341,54 @@ def diagnostics_dirs(
     module: str,
     classname: str,
     report_path: pathlib.Path,
+    stacktrace: str = "",
 ) -> list[pathlib.Path]:
     """The diagnostics directories that belong to one testcase.
 
+    There are two ways to name the bundle of a failure, and only one of them
+    is a proof.
+
+    **The marker.** The desktop harness adds a `<diagnostics: ...>` marker to
+    the failing exception, and the marker travels into the report's stack
+    trace. It names the exact attempt directory of that failure, so it is
+    the link the reader takes whenever it is there.
+
+    **The fallback.** A report that carries no marker at all (an older run,
+    or a suite that does not use the desktop harness) can only be read by
+    the shape of the tree — and the shape says less than it looks like it
+    says. Every invocation of a class writes under the same class
+    directory, so two methods of one class that fail in the same run leave
+    two candidate bundles there, and nothing but the age of a directory
+    tells them apart. The age is not a proof: it says which run wrote last,
+    not which run this failure belongs to. So the fallback resolves only
+    when there is exactly ONE candidate — with several, the reader says
+    nothing rather than point at a bundle of another run.
+
+    A marker that names nothing usable — a bundle that was not uploaded, a
+    directory of another class or another module — is not a licence to
+    guess: the failure has said where its bundle is, so every other
+    directory is known to be somebody else's. Nothing is attached then.
+
     Two contracts, one per tier, and both are *directories named after the
-    class* — which is what makes the association deterministic and free of
-    cross-linking between concurrent tests:
+    class*:
 
     * a Gradle tier writes `<module>/build/diagnostics/<Class>/`, and the
-      desktop suite adds an `attempt-N/` directory per attempt;
+      desktop suite adds an `attempt-N/` directory per attempt — one level
+      below the class directory, under the invocation the attempt belongs to;
     * Maestro writes `build/maestro-results/<flow>/` next to the flow's own
       JUnit file.
 
-    The latest `attempt-N` wins: a retried test's last attempt is the one the
-    report talks about. The number is compared as a NUMBER — `attempt-10` is
-    later than `attempt-2`, and a string comparison says the opposite, which
-    would link a failed test to the bundle of a run nine attempts older. A
-    directory that is not a numbered attempt is not an attempt at all, and is
-    ignored rather than guessed at.
+    Inside ONE invocation the highest **attempt number** wins — the last
+    attempt of a retried test is the one the report talks about. The number
+    is compared as a NUMBER: `attempt-10` is later than `attempt-2`, and a
+    string comparison says the opposite, which would link a failed test to
+    the bundle of a run nine attempts older.
+
+    Two layouts are read, because a report can travel from a run of either:
+    the attempt directory directly under the class directory (the layout
+    before #3431) and the attempt directory under the invocation directory
+    (the layout after it). A directory that is not a numbered attempt is not
+    an attempt at all, and is ignored rather than guessed at.
     """
     found: list[pathlib.Path] = []
     if module == "maestro":
@@ -354,21 +396,220 @@ def diagnostics_dirs(
         if candidate.is_dir():
             found.append(candidate)
         return found
+    markers = _diagnostics_markers(stacktrace)
+    if markers:
+        # The failure named its bundle: only that bundle can be attached.
+        return _marked_diagnostics(root, module, classname, markers)
+    return _fallback_diagnostics(root, module, classname)
+
+
+def _diagnostics_markers(stacktrace: str) -> list[str]:
+    """The bundle paths the failure names, in the order it names them."""
+    found: list[str] = []
+    for match in _DIAGNOSTICS_MARKER.finditer(stacktrace or ""):
+        # The same bundle named with a trailing slash is the same bundle:
+        # the reader counts bundles, not spellings.
+        raw = match.group("path").strip().rstrip("/")
+        if raw and raw not in found:
+            found.append(raw)
+    return found
+
+
+def _marked_diagnostics(
+    root: pathlib.Path,
+    module: str,
+    classname: str,
+    markers: list[str],
+) -> list[pathlib.Path]:
+    """The bundle the failure names — one, or nothing.
+
+    The marker carries the absolute path of the bundle as it was on the
+    machine that ran the test. A report travels between machines, so the
+    path is re-rooted at the `build/diagnostics` segment: everything before
+    it is the absolute prefix of somebody else's checkout and means nothing
+    here.
+
+    The marker is checked against the report it came with: it has to name a
+    directory of THIS module and of THIS class, and it has to name an
+    *attempt* directory. A marker that names another class's bundle is not a
+    link to it, and a path that merely contains a directory called
+    `diagnostics` is not a bundle at all.
+
+    The reader is **fail-closed**. A failure owns one bundle, and one bundle
+    is what a failure may point at: two different markers say two different
+    things, and the reader does not pick one of them and does not attach both.
+    Nothing is attached — the link is missing, not guessed.
+    """
+    if len(markers) > 1:
+        # Two different bundles are named: the reader does not know which one
+        # of them is this failure's, and it says nothing.
+        return []
+    resolved = _resolve_marked(root, module, classname, markers[0])
+    return [] if resolved is None else [resolved]
+
+
+def _resolve_marked(
+    root: pathlib.Path,
+    module: str,
+    classname: str,
+    raw: str,
+) -> pathlib.Path | None:
+    """The bundle a marker names, if it names one of THIS test's bundles.
+
+    None when the marker names nothing that belongs to this report: a bundle
+    of another class or another module is somebody else's, and a bundle that
+    does not exist here was not uploaded. Neither is a link.
+    """
+    parts = pathlib.PurePosixPath(raw.replace(_BACKSLASH, "/")).parts
+    if ".." in parts:
+        # A path that walks out of the tree it names is not a path at all.
+        return None
+    index = _diagnostics_segment(parts)
+    if index is None or index + 2 >= len(parts):
+        return None
+    module_parts = parts[:index]
+    class_dir = parts[index + 2]
+    trailing = parts[index + 3 :]
+    if class_dir not in simple_class_names(classname):
+        return None
+    if not _module_matches(module_parts, module):
+        return None
+    if not _is_attempt_path(trailing):
+        # Only an attempt directory is a bundle: the invocation directory
+        # holds several of them, the class directory holds the invocations,
+        # and anything below an attempt is a file of the bundle, not the
+        # bundle itself.
+        return None
+    resolved = root / module_path(module) / "build" / "diagnostics" / class_dir
+    for part in trailing:
+        resolved = resolved / part
+    return resolved if resolved.is_dir() else None
+
+
+def _is_attempt_path(trailing: tuple[str, ...]) -> bool:
+    """Do the parts after the class directory name an attempt directory?
+
+    Two shapes are bundles: the attempt directory of the current layout
+    (`<invocationId>/attempt-N`) and the one of the layout before #3431
+    (`attempt-N` directly under the class directory). Everything else is a
+    directory of something else: the invocation directory, the class
+    directory, or a directory inside an attempt.
+    """
+    if not trailing:
+        return False
+    if not _ATTEMPT.match(trailing[-1]):
+        return False
+    return len(trailing) in (1, 2)
+
+
+def _diagnostics_segment(parts: tuple[str, ...]) -> int | None:
+    """The index of the `build` segment of a diagnostics path, if it has one."""
+    for index, part in enumerate(parts):
+        if part == "build" and index + 1 < len(parts) and parts[index + 1] == "diagnostics":
+            return index
+    return None
+
+
+def _module_matches(module_parts: tuple[str, ...], module: str) -> bool:
+    """Does the module part of a marker name THIS module?
+
+    The marker is written on the machine that ran the test, so its module
+    part carries the path of that checkout as well (`.../desktopApp`). The
+    module of the report is the last part of it — the directory the report
+    itself was read from.
+    """
+    expected = module_path(module)
+    named = "/".join(part for part in module_parts if part not in ("/", _BACKSLASH))
+    return named == expected or named.endswith("/" + expected)
+
+
+def _fallback_diagnostics(
+    root: pathlib.Path,
+    module: str,
+    classname: str,
+) -> list[pathlib.Path]:
+    """The bundle of a failure that names none — if there is only one.
+
+    The fallback reads the shape of the tree, and the shape is a proof only
+    when it leaves no room for a second reading. One invocation directory
+    (or one legacy attempt directory) under the class directory is that:
+    there is nothing else it could be. Several of them are not: the age of
+    a directory says which run wrote last, not which run this failure
+    belongs to, and two methods of one class that fail in the same run are
+    exactly that case.
+
+    So with several candidates the reader says nothing. An absent link is
+    better than a wrong one: a report that points at the bundle of another
+    run is worse than a report that points at no bundle at all.
+    """
     for name in simple_class_names(classname):
         base = root / module_path(module) / "build" / "diagnostics" / name
         if not base.is_dir():
             continue
-        attempts = sorted(
-            (
-                child
-                for child in base.iterdir()
-                if child.is_dir() and _ATTEMPT.match(child.name)
-            ),
-            key=lambda child: int(_ATTEMPT.match(child.name).group(1)),  # type: ignore[union-attr]
-        )
-        found.append(attempts[-1] if attempts else base)
-        break
-    return found
+        groups = _attempt_groups(base)
+        if not groups:
+            # No attempt directory at all: the class directory itself is the
+            # only candidate there is.
+            return [base]
+        if len(groups) > 1:
+            # Several invocations: nothing here says which one this failure
+            # belongs to.
+            return []
+        return [max(groups[0].attempts, key=_attempt_number)]
+    return []
+
+
+@dataclass
+class _AttemptGroup:
+    """The attempt directories of one invocation.
+
+    `invocation` is None for the legacy layout, where the attempt
+    directories sit directly under the class directory: there is no
+    invocation to speak of, and the group is the legacy layout itself.
+
+    The group is a candidate, not a winner: the reader takes the one group
+    of a class directory when there is exactly one, and refuses to guess
+    when there are several.
+    """
+
+    invocation: pathlib.Path | None
+    attempts: list[pathlib.Path]
+
+
+def _attempt_groups(base: pathlib.Path) -> list[_AttemptGroup]:
+    """The attempt directories under a class directory, grouped by invocation.
+
+    The desktop bundle's attempt directory belongs to an invocation
+    (`<Class>/<invocationId>/attempt-N/`), so the attempts sit one level
+    below the class directory; the layout before #3431 put them directly
+    under it. Both are read, and the legacy ones form a group of their own.
+    """
+    groups: list[_AttemptGroup] = []
+    if not base.is_dir():
+        return groups
+    legacy: list[pathlib.Path] = []
+    for child in sorted(base.iterdir()):
+        if not child.is_dir():
+            continue
+        if _ATTEMPT.match(child.name):
+            legacy.append(child)
+            continue
+        attempts = [g for g in sorted(child.iterdir()) if g.is_dir() and _ATTEMPT.match(g.name)]
+        if attempts:
+            groups.append(_AttemptGroup(invocation=child, attempts=attempts))
+    if legacy:
+        groups.append(_AttemptGroup(invocation=None, attempts=legacy))
+    return groups
+
+
+def _attempt_number(path: pathlib.Path) -> int:
+    """The number of an attempt directory.
+
+    The number is compared as a NUMBER — `attempt-10` is later than
+    `attempt-2`, and a string comparison says the opposite.
+    """
+    match = _ATTEMPT.match(path.name)
+    return int(match.group(1)) if match else 0
 
 
 # ── reading ───────────────────────────────────────────────────────────────────
@@ -428,7 +669,9 @@ def read_report(root: pathlib.Path, path: pathlib.Path) -> Report:
                     report=str(path.relative_to(root)) if path.is_relative_to(root) else str(path),
                     diagnostics=[
                         str(d.relative_to(root)) if d.is_relative_to(root) else str(d)
-                        for d in diagnostics_dirs(root, module, case.classname, path)
+                        for d in diagnostics_dirs(
+                            root, module, case.classname, path, case.stacktrace
+                        )
                     ],
                 )
             )

@@ -89,15 +89,32 @@ spelled with slashes would answer to a name no profile declares, and the
 reporter would call it missing while holding it. `module_path()` turns the
 identity back into a file path.
 
-**A failing test's bundle is attached by name.** The bundle path is derived
-from the failing test's class name (for Maestro: from the flow's stem), and
-the class name is the directory name under `build/diagnostics/`. This is
-deterministic and cannot cross-link two concurrently running tests.
+**A failing test's bundle is attached by the link the failure carries.** The
+bundle path is derived from the failing test's class name (for Maestro: from
+the flow's stem), and the class name is the directory name under
+`build/diagnostics/`. This is deterministic and cannot cross-link two
+concurrently running tests. The desktop harness goes one step further: it
+hangs the exact path of its attempt directory on the failure as a suppressed
+exception (`<diagnostics: ...>`), and the reporter follows that link whenever
+it is there (#3476). A failure without such a link is attached by name only
+when the class directory leaves no room for a second reading — one invocation
+directory, and inside it the highest attempt number. With several of them the
+reporter says nothing: the age of a directory says which run wrote last, not
+which run the failure came from, and an absent link is better than a wrong
+one.
 
-**The latest diagnostics attempt wins, and the attempt number is a number.**
-`attempt-10` is later than `attempt-2`; a string comparison says the opposite
-and would link a failed test to a bundle nine attempts older. A directory
-that is not a numbered attempt is ignored rather than guessed at.
+**The link is authoritative and it is one link.** A marker that is there ends
+the search: the reporter never falls back to the layout lookup after a marker,
+because the failure has already said where its bundle is. One failure owns one
+bundle, so a stack trace with two *different* markers attaches nothing — the
+reporter does not pick one of them and does not attach both — and a marker that
+names anything but an attempt directory (the invocation directory, the class
+directory, a directory inside an attempt) is not a link either.
+
+**The attempt number of ONE invocation is a number.** `attempt-10` is later
+than `attempt-2`; a string comparison says the opposite and would link a
+failed test to a bundle nine attempts older. A directory that is not a
+numbered attempt is ignored rather than guessed at.
 
 **The paths in the index are repo-relative**, matching the layout inside the
 uploaded artifact, so the path to a failing test's bundle resolves inside
