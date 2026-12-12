@@ -132,21 +132,28 @@ class TaskCreateViewModel(
     }
 
     override fun onIntent(intent: TaskCreateIntent) {
+        // A discarded draft takes no more edits — and that is the whole editor, not
+        // two of its fields. The guard is here, at the door, rather than in every
+        // branch: a branch that forgot it would write the thrown-away draft back
+        // into the store through the autosave, and the next editor would open it
+        // (#3380). The save is refused for the same reason — a task that was just
+        // thrown away is not a task the person wants.
+        //
+        // The retry is the one exception: it runs the cleanup again, and it is
+        // offered only after a cleanup that failed.
+        if (isDiscarded && intent !is TaskCreateIntent.RetryDiscard) return
+
         when (intent) {
             is TaskCreateIntent.TitleChanged -> {
-                if (!isDiscarded) {
-                    updateDraft { it.copy(title = it.title.echoed(intent.title)) }
-                }
+                updateDraft { it.copy(title = it.title.echoed(intent.title)) }
             }
 
             is TaskCreateIntent.DescriptionChanged -> {
-                if (!isDiscarded) {
-                    updateDraft {
-                        it.copy(
-                            descriptionHtml = it.descriptionHtml.echoed(intent.description),
-                            description = it.description.echoed(TaskDescriptionHtml.plainText(intent.description)),
-                        )
-                    }
+                updateDraft {
+                    it.copy(
+                        descriptionHtml = it.descriptionHtml.echoed(intent.description),
+                        description = it.description.echoed(TaskDescriptionHtml.plainText(intent.description)),
+                    )
                 }
             }
 
@@ -279,7 +286,12 @@ class TaskCreateViewModel(
             }
 
             TaskCreateIntent.RetryDiscard -> {
-                startDiscard()
+                // Only a failed cleanup is worth running again: a cleanup that is
+                // still running would be started a second time, and one that
+                // finished has nothing left to do.
+                if (discardStateFlow.value is TaskCreateDiscardState.Failed) {
+                    startDiscard()
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.presentation.screen
 
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateDiscardState
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,7 +20,7 @@ class TaskCreateBackActionTest {
             taskCreateBackAction(
                 isNavigatingBack = false,
                 isSaving = false,
-                isDiscarding = true,
+                discardState = TaskCreateDiscardState.Discarding,
                 isDirty = true,
             ),
             "the discarded draft is still in the store: leaving now is what lets the next editor restore it",
@@ -29,10 +30,34 @@ class TaskCreateBackActionTest {
             taskCreateBackAction(
                 isNavigatingBack = false,
                 isSaving = false,
-                isDiscarding = true,
+                discardState = TaskCreateDiscardState.Discarding,
                 isDirty = false,
             ),
             "a clean editor is owned by the cleanup too",
+        )
+    }
+
+    @Test
+    fun `a back press after a failed discard does not leave the editor`() {
+        assertEquals(
+            TaskCreateBackAction.Ignore,
+            taskCreateBackAction(
+                isNavigatingBack = false,
+                isSaving = false,
+                discardState = TaskCreateDiscardState.Failed("Could not delete the draft"),
+                isDirty = true,
+            ),
+            "the discarded draft is still in the store: the editor leaves through the retry, not through the Back",
+        )
+        assertEquals(
+            TaskCreateBackAction.Ignore,
+            taskCreateBackAction(
+                isNavigatingBack = false,
+                isSaving = false,
+                discardState = TaskCreateDiscardState.Failed("Could not delete the draft"),
+                isDirty = false,
+            ),
+            "a failed cleanup owns the editor whether it is dirty or not",
         )
     }
 
@@ -43,7 +68,7 @@ class TaskCreateBackActionTest {
             taskCreateBackAction(
                 isNavigatingBack = false,
                 isSaving = false,
-                isDiscarding = false,
+                discardState = TaskCreateDiscardState.Idle,
                 isDirty = true,
             ),
             "the typed text is the only copy of the change",
@@ -57,7 +82,7 @@ class TaskCreateBackActionTest {
             taskCreateBackAction(
                 isNavigatingBack = false,
                 isSaving = false,
-                isDiscarding = false,
+                discardState = TaskCreateDiscardState.Idle,
                 isDirty = false,
             ),
             "a clean editor leaves without a prompt",
@@ -67,7 +92,7 @@ class TaskCreateBackActionTest {
             taskCreateBackAction(
                 isNavigatingBack = false,
                 isSaving = true,
-                isDiscarding = false,
+                discardState = TaskCreateDiscardState.Idle,
                 isDirty = false,
             ),
             "a save owns the editor until it settles",
@@ -77,7 +102,7 @@ class TaskCreateBackActionTest {
             taskCreateBackAction(
                 isNavigatingBack = true,
                 isSaving = false,
-                isDiscarding = false,
+                discardState = TaskCreateDiscardState.Idle,
                 isDirty = false,
             ),
             "an editor on its way out does not leave twice",

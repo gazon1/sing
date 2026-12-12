@@ -48,6 +48,14 @@ The screen leaves on the *completion* of the cleanup, not on the request:
   that event.
 - A cleanup that failed leaves the editor open, shows the failure, and offers
   the retry. The retry clears every key again — the clears are idempotent.
+- From the moment the person confirms the discard, the editor takes no more
+  edits. The guard is at the door of the intent handler rather than in every
+  branch: a branch that forgot it would write the thrown-away draft back into
+  the store through the autosave, and the next editor would open it. The save
+  is refused on the same grounds — a task that was just thrown away is not a
+  task the person wants. While the cleanup runs, the screen shows what the
+  cleanup is doing instead of the editor, so there is nothing on screen that
+  takes an edit.
 
 ## Rationale
 
@@ -70,6 +78,9 @@ editor is not the only thing that keeps the discarded draft from coming back.
 - The editor stays on screen until the cleanup finishes, and stays on screen
   when it fails.
 - A failed cleanup is a visible failure with a retry, not a logged one.
+- An edit that arrives after the discard is refused instead of written: the
+  field's push of the text the person threw away would otherwise put that text
+  back into the store through the autosave.
 - The feature depends on the existing task writer; no core draft abstraction or
   process-global scope is introduced.
 
@@ -80,4 +91,5 @@ editor is not the only thing that keeps the discarded draft from coming back.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/screen/TaskCreateScreen.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/DraftMviViewModel.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/TaskCreateDraftBehaviorTest.kt`
+- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/TaskCreateDiscardGuardTest.kt`
 - gazon1/sing#3380
