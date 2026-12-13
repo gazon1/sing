@@ -123,6 +123,15 @@ class GoogleSyncEngine(
         val remindersMoved: Int = 0,
         /** Writes that failed, whether to Google or into the app. */
         val failed: Int = 0,
+        /**
+         * Whether the incremental cursor moved.
+         *
+         * False when a remote change could not be written — to the task or to Google — and
+         * the cursor therefore stayed where it was, so that the next pass reads the same
+         * window again and the change is delivered once more. A caller that reports sync
+         * health can say "the calendar is up to date" only when this is true.
+         */
+        val cursorAdvanced: Boolean = true,
     )
 
     /** Tally for one pass. Private because it never escapes. */
@@ -190,9 +199,26 @@ class GoogleSyncEngine(
         }
 
         val now = clock.now().toEpochMilliseconds()
+        // The cursor says "everything up to here has been delivered". That is only true
+        // when every change in this window was *applied*, not merely read: a remote change
+        // whose write into the task was refused is still waiting, and a cursor that moved
+        // past it would take it out of the next incremental window for good. The change
+        // would never be delivered again, and nothing would report that it was lost.
+        //
+        // So the cursor only moves when the pass had no failed write of its own. A failure
+        // on the *local* side — an insert Google refused, an offer that could not become a
+        // task — does not hold it back: those are retried from the local state (the planner
+        // still sees the task, the staged row is still staged), and the remote window they
+        // belong to has been read and reconciled.
+        val appliedCleanly = counts.failed == 0
+        // What the cursor was before this pass. A full resync invalidated it, and a pass
+        // that failed after that must leave it invalid: the next pass has to read the whole
+        // calendar again, not continue from a token that describes a window this pass
+        // never finished.
+        val previousToken = if (neededFullResync) null else state?.nextSyncToken
         stateDao.upsert(
             (state ?: newState(calendarId)).copy(
-                nextSyncToken = finalSyncToken,
+                nextSyncToken = if (appliedCleanly) finalSyncToken else previousToken,
                 lastFullSyncAt = if (neededFullResync) now else state?.lastFullSyncAt,
                 lastPullAt = now,
             ),
@@ -232,6 +258,7 @@ class GoogleSyncEngine(
             tasksUpdated = counts.tasksUpdated,
             remindersMoved = counts.remindersMoved + applied.remindersMoved,
             failed = counts.failed + applied.failed + pushedNew.failed,
+            cursorAdvanced = appliedCleanly,
         )
     }
 

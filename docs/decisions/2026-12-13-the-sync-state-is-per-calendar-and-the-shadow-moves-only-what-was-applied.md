@@ -1,5 +1,5 @@
 ---
-title: "The sync state belongs to one calendar, and the shadow moves only what was applied"
+title: "The sync state belongs to one calendar, the shadow moves only what was applied, and the cursor follows"
 date: 2026-12-13
 tags: [calendar-sync, sync]
 status: accepted
@@ -69,9 +69,25 @@ apply to the task is Google's until the task has it; sending the task's stale co
 undo the remote edit that is being applied a moment later. A field the merge held back as a
 conflict is not the app's to write. This is what a write about one field means.
 
-**4. The shape of the storage does not change.** The table keeps its primary key
-`(user_id, event_id)` and its columns; a query that asks for a calendar is a query, not a
-migration. Room schema 56, the backup payloads and the import path are untouched.
+**4. The cursor moves only when the window was applied.** Google's incremental window is
+delivered relative to the stored token: a change that has been read but not applied is
+never delivered again once the token has moved past it. So the token is written only when
+the pass had no failed write of its own — a remote change that could not be written into
+the task, or a write to Google that was refused. On a failure the previous token stays
+where it was (and stays absent on a first pass), so the next pass reads the same window
+again and the change is delivered once more. A failure on the local side — an insert
+Google refused, an offer that could not become a task — does not hold the cursor back:
+those are retried from the local state, and the remote window they belong to has been
+reconciled.
+
+**5. The event's identity includes its calendar.** The shadow and the offered event are
+keyed by `(user_id, calendar_id, event_id)`. The old key could not hold two rows that
+differed only in the calendar, so the second row replaced the first and one calendar's
+event was lost with it; filtering the queries by calendar could not help, because the row
+was gone before any query ran. Room schema 57 rebuilds both tables with the calendar in
+the key and carries every row over — a shadow keeps its ancestor, its revision, its task
+link and its tombstone, an offered event keeps its offer and its task link. The backup
+payloads and the import path are untouched: no row is reinterpreted, only re-keyed.
 
 ## Rationale
 
@@ -103,6 +119,21 @@ be handed a list from anywhere, and the next caller would not filter it.
 happens to return the rows in, so the most recently written row speaks for the task and the
 event id breaks a tie.
 
+**Why the cursor follows the writes and not the reads.** Reading a page and applying it
+are two different things, and the incremental API only remembers the second one. A cursor
+that moves after a read says «everything up to here has been delivered» — and a change
+that was delivered but not applied is, for the API, delivered. The retry would never come:
+the event is outside the next window, and the shadow that still holds the old ancestor is
+only a record of a comparison nobody makes again. Holding the cursor costs one window of
+re-reading; the events in it are idempotent — the merge finds them agreed and does
+nothing.
+
+**Why the key changes and the rows do not.** The event id is a coincidence of numbering
+across calendars, so a key that leaves the calendar out describes something that does not
+exist. The rows themselves are sound: they say which calendar they belong to, and a
+rebuild carries them over unchanged. A migration that rewrote the *values* would have to
+guess — and there is nothing to guess here, only a key to widen.
+
 ## Consequences
 
 - A remote change whose write into the task was refused is applied by the next pass, and
@@ -115,8 +146,13 @@ event id breaks a tie.
   synced — the calendars are independent, and a shadow in one of them says nothing about
   the other.
 - A write about one field no longer carries the task's stale copy of another.
-- The stored shape is unchanged: no schema version, no backup version, no migration. The
-  queries ask for a calendar; the rows still say which calendar they belong to.
+- The cursor moves only when the pass applied what it read. A change that could not be
+  written into the task is delivered again by the next pass and applied then; a pass that
+  could not write to Google keeps the cursor where it was for the same reason.
+- Room schema 57 replaces schema 56 and rebuilds `google_event_shadow` and
+  `calendar_import_event` with the calendar in the primary key. Every row is carried over
+  with its values; the backup payloads are untouched, because the payload does not describe
+  a shadow.
 
 ## Links
 
@@ -125,7 +161,9 @@ event id breaks a tie.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendarSync/domain/logic/GooglePushPlanner.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendarSync/domain/logic/BidirectionalMerge.kt`
 - `core-database/src/commonMain/kotlin/com/singularity/todo/feature/calendarSync/data/GoogleSyncEntities.kt`
+- `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/Migration56To57.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/calendarSync/sync/GoogleSyncApplyFailureTest.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/feature/calendarSync/sync/GoogleSyncCalendarIsolationTest.kt`
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/database/Migration56To57Test.kt`
 - `docs/decisions/2026-12-13-the-deadline-is-a-deadline-and-an-event-end-is-not-a-task-field.md`
 - Issue #2904

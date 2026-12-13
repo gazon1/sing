@@ -115,7 +115,7 @@ class Migration39To40Test {
                         importedAt = 1_700_000_000_000L,
                     ),
                 )
-                assertEquals("Dentist", db.calendarImportEventDao().get("user-1", "evt-foreign")?.title)
+                assertEquals("Dentist", db.calendarImportEventDao().get("user-1", "primary", "evt-foreign")?.title)
             } finally {
                 db.close()
             }
@@ -243,7 +243,7 @@ class Migration39To40Test {
                         .size,
                 )
 
-                db.calendarImportEventDao().linkTask("user-1", "evt-foreign", "task-new")
+                db.calendarImportEventDao().linkTask("user-1", "primary", "evt-foreign", "task-new")
 
                 assertEquals(
                     0,
@@ -254,7 +254,7 @@ class Migration39To40Test {
                         .size,
                     "an adopted event must stop being offered",
                 )
-                assertEquals("task-new", db.calendarImportEventDao().get("user-1", "evt-foreign")?.taskId)
+                assertEquals("task-new", db.calendarImportEventDao().get("user-1", "primary", "evt-foreign")?.taskId)
             } finally {
                 db.close()
             }

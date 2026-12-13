@@ -136,9 +136,9 @@ class FakeAppDatabase : AppDatabase() {
     private val _calendarSyncState =
         MutableStateFlow<Map<Triple<String, String, String>, CalendarSyncStateEntity>>(emptyMap())
     private val _googleEventShadow =
-        MutableStateFlow<Map<Pair<String, String>, GoogleEventShadowEntity>>(emptyMap())
+        MutableStateFlow<Map<Triple<String, String, String>, GoogleEventShadowEntity>>(emptyMap())
     private val _calendarImportEvents =
-        MutableStateFlow<Map<Pair<String, String>, CalendarImportEventEntity>>(emptyMap())
+        MutableStateFlow<Map<Triple<String, String, String>, CalendarImportEventEntity>>(emptyMap())
     private val _savedSearches = MutableStateFlow<Map<String, SavedSearchEntity>>(emptyMap())
     private val _tagGroups = MutableStateFlow<Map<String, TagGroupEntity>>(emptyMap())
     private val _projectTagGroups = MutableStateFlow<List<ProjectInheritedTagGroupCrossRef>>(emptyList())
@@ -3039,18 +3039,13 @@ private class FakeCalendarSyncStateDao(
 }
 
 private class FakeGoogleEventShadowDao(
-    private val store: MutableStateFlow<Map<Pair<String, String>, GoogleEventShadowEntity>>,
+    private val store: MutableStateFlow<Map<Triple<String, String, String>, GoogleEventShadowEntity>>,
 ) : GoogleEventShadowDao {
     override suspend fun get(
         userId: String,
         calendarId: String,
         eventId: String,
-    ): GoogleEventShadowEntity? =
-        // The row is keyed the way the table is — by user and event id — but it belongs
-        // to one calendar, so a read for another calendar must not hand it over. This is
-        // what the real query does, and a fake that skipped the check would let a bug in
-        // the scoping through unnoticed.
-        store.value[userId to eventId]?.takeIf { it.calendarId == calendarId }
+    ): GoogleEventShadowEntity? = store.value[Triple(userId, calendarId, eventId)]
 
     override suspend fun getAll(userId: String): List<GoogleEventShadowEntity> =
         store.value.values.filter { it.userId == userId }
@@ -3059,14 +3054,15 @@ private class FakeGoogleEventShadowDao(
         store.map { values -> values.values.filter { it.userId == userId && it.taskId != null } }
 
     override suspend fun upsert(shadow: GoogleEventShadowEntity) {
-        store.update { it + ((shadow.userId to shadow.eventId) to shadow) }
+        store.update { it + (Triple(shadow.userId, shadow.calendarId, shadow.eventId) to shadow) }
     }
 
     override suspend fun delete(
         userId: String,
+        calendarId: String,
         eventId: String,
     ) {
-        store.update { it - (userId to eventId) }
+        store.update { it - Triple(userId, calendarId, eventId) }
     }
 
     override suspend fun deleteNotIn(
@@ -3090,7 +3086,7 @@ private class FakeGoogleEventShadowDao(
 }
 
 private class FakeCalendarImportEventDao(
-    private val store: MutableStateFlow<Map<Pair<String, String>, CalendarImportEventEntity>>,
+    private val store: MutableStateFlow<Map<Triple<String, String, String>, CalendarImportEventEntity>>,
 ) : CalendarImportEventDao {
     override fun observeUnconverted(userId: String): Flow<List<CalendarImportEventEntity>> =
         store.map { values ->
@@ -3104,27 +3100,30 @@ private class FakeCalendarImportEventDao(
 
     override suspend fun get(
         userId: String,
+        calendarId: String,
         eventId: String,
-    ): CalendarImportEventEntity? = store.value[userId to eventId]
+    ): CalendarImportEventEntity? = store.value[Triple(userId, calendarId, eventId)]
 
     override suspend fun upsert(event: CalendarImportEventEntity) {
-        store.update { it + ((event.userId to event.eventId) to event) }
+        store.update { it + (Triple(event.userId, event.calendarId, event.eventId) to event) }
     }
 
     override suspend fun delete(
         userId: String,
+        calendarId: String,
         eventId: String,
     ) {
-        store.update { it - (userId to eventId) }
+        store.update { it - Triple(userId, calendarId, eventId) }
     }
 
     override suspend fun linkTask(
         userId: String,
+        calendarId: String,
         eventId: String,
         taskId: String,
     ) {
         store.update { current ->
-            val k = userId to eventId
+            val k = Triple(userId, calendarId, eventId)
             current[k]?.let { current + (k to it.copy(taskId = taskId)) } ?: current
         }
     }

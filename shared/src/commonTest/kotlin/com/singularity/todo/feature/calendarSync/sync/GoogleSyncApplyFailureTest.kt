@@ -111,6 +111,84 @@ class GoogleSyncApplyFailureTest {
             assertTrue(h.source.inserts.isEmpty())
         }
 
+    @Test
+    fun `a change that could not be applied is delivered again`() =
+        runTest {
+            givenATitleChangedInGoogle()
+            h.taskRepo.updateOverride = Result.failure(IllegalStateException("the row is locked"))
+            val engine =
+                h.engineWithIncrementalSource(
+                    TOKEN,
+                    h.remoteEvent(title = "New title", endsAt = EventBoundary.Moment(h.onePm)),
+                )
+
+            val first = engine.sync("primary")
+
+            assertEquals(1, first.failed, "the refused write must be reported")
+            assertEquals(
+                null,
+                cursor(),
+                "the cursor must not move past a change that was not applied",
+            )
+
+            // The write works again. The cursor never moved, so Google delivers the same
+            // change once more — which is the whole point of not moving it.
+            h.taskRepo.updateOverride = null
+            val second = engine.sync("primary")
+
+            assertEquals(0, second.failed)
+            assertEquals(
+                "New title",
+                h.taskRepo.get(TaskId("task-1"))?.title,
+                "the change the app missed is applied now",
+            )
+            assertEquals(TOKEN, cursor(), "and the cursor moves once the change is applied")
+
+            val third = engine.sync("primary")
+
+            assertEquals(0, third.tasksUpdated, "a settled task is not rewritten")
+            assertEquals(
+                "New title",
+                h.taskRepo.get(TaskId("task-1"))?.title,
+                "and it keeps the title it has",
+            )
+        }
+
+    @Test
+    fun `a failure leaves the cursor where it was`() =
+        runTest {
+            givenATitleChangedInGoogle()
+            h
+                .engineWithIncrementalSource(
+                    TOKEN,
+                    h.remoteEvent(title = "New title", endsAt = EventBoundary.Moment(h.onePm)),
+                ).sync("primary")
+            assertEquals(TOKEN, cursor(), "the first pass moved the cursor")
+
+            // Google's next change cannot be written into the task.
+            h.taskRepo.updateOverride = Result.failure(IllegalStateException("the row is locked"))
+            val failed =
+                h
+                    .engineWithIncrementalSource(
+                        "token-2",
+                        h.remoteEvent(title = "Newer title", endsAt = EventBoundary.Moment(h.onePm)),
+                    ).sync("primary")
+
+            assertEquals(1, failed.failed)
+            assertEquals(
+                TOKEN,
+                cursor(),
+                "the cursor must stay where it was, so the change is delivered again",
+            )
+        }
+
+    /** The cursor the engine stored for the calendar under test. */
+    private suspend fun cursor(): String? =
+        h.db
+            .calendarSyncStateDao()
+            .get(h.userId.value, "google", "primary")
+            ?.nextSyncToken
+
     /** The ancestor the shadow holds for the event — what the next merge compares against. */
     private suspend fun shadowBase(): EventShadow {
         val row = h.db.googleEventShadowDao().get(h.userId.value, "primary", "evt-1")

@@ -145,7 +145,7 @@ class GoogleTaskApplier(
             return false
         }
 
-        importDao.linkTask(userId.value, row.eventId, saved.id.value)
+        importDao.linkTask(userId.value, row.calendarId, row.eventId, saved.id.value)
         // The shadow is what makes this event two-way from now on. Without it the next pass
         // sees an event with no recorded ancestor, every field reads as a conflict, and the
         // event is stuck: imported once, never synced again.

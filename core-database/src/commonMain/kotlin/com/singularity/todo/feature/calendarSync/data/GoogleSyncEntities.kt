@@ -65,10 +65,19 @@ data class CalendarSyncStateEntity(
  *
  * `task_id` is nullable: a foreign event the user has not converted has no task, and
  * `event_id` is the only thing we have to recognise it by.
+ *
+ * ## Why the calendar is part of the key
+ *
+ * A Google event id is unique *inside* one calendar and says nothing about the calendar
+ * next to it: the same id can name one event in the user's work calendar and a different
+ * one in their personal calendar. A key of `(user, event)` therefore cannot hold both —
+ * the second row would replace the first, and one calendar's event would be lost with the
+ * other calendar's shadow of it. The key is the event's identity, and the identity is the
+ * triple.
  */
 @Entity(
     tableName = "google_event_shadow",
-    primaryKeys = ["user_id", "event_id"],
+    primaryKeys = ["user_id", "calendar_id", "event_id"],
 )
 data class GoogleEventShadowEntity(
     @ColumnInfo("user_id") val userId: String,
@@ -115,7 +124,7 @@ data class GoogleEventShadowEntity(
  */
 @Entity(
     tableName = "calendar_import_event",
-    primaryKeys = ["user_id", "event_id"],
+    primaryKeys = ["user_id", "calendar_id", "event_id"],
 )
 data class CalendarImportEventEntity(
     @ColumnInfo("user_id") val userId: String,
@@ -217,9 +226,13 @@ interface GoogleEventShadowDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(shadow: GoogleEventShadowEntity)
 
-    @Query("DELETE FROM google_event_shadow WHERE user_id = :userId AND event_id = :eventId")
+    @Query(
+        "DELETE FROM google_event_shadow " +
+            "WHERE user_id = :userId AND calendar_id = :calendarId AND event_id = :eventId",
+    )
     suspend fun delete(
         userId: String,
+        calendarId: String,
         eventId: String,
     )
 
@@ -258,27 +271,36 @@ interface CalendarImportEventDao {
     @Query("SELECT * FROM calendar_import_event WHERE user_id = :userId")
     suspend fun getAll(userId: String): List<CalendarImportEventEntity>
 
-    @Query("SELECT * FROM calendar_import_event WHERE user_id = :userId AND event_id = :eventId")
+    @Query(
+        "SELECT * FROM calendar_import_event " +
+            "WHERE user_id = :userId AND calendar_id = :calendarId AND event_id = :eventId",
+    )
     suspend fun get(
         userId: String,
+        calendarId: String,
         eventId: String,
     ): CalendarImportEventEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(event: CalendarImportEventEntity)
 
-    @Query("DELETE FROM calendar_import_event WHERE user_id = :userId AND event_id = :eventId")
+    @Query(
+        "DELETE FROM calendar_import_event " +
+            "WHERE user_id = :userId AND calendar_id = :calendarId AND event_id = :eventId",
+    )
     suspend fun delete(
         userId: String,
+        calendarId: String,
         eventId: String,
     )
 
     @Query(
         "UPDATE calendar_import_event SET task_id = :taskId " +
-            "WHERE user_id = :userId AND event_id = :eventId",
+            "WHERE user_id = :userId AND calendar_id = :calendarId AND event_id = :eventId",
     )
     suspend fun linkTask(
         userId: String,
+        calendarId: String,
         eventId: String,
         taskId: String,
     )

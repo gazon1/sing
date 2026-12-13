@@ -78,6 +78,39 @@ internal class GoogleSyncPushHarness {
 
     fun engineWith(vararg events: GoogleEvent) = engineWithApplier(applier(), *events)
 
+    /**
+     * An engine whose Google behaves like the incremental API.
+     *
+     * Google's cursor says "everything up to here has been delivered", so a source that
+     * hands the same events back whatever the cursor says cannot show what a cursor does:
+     * a pass that moved the cursor past a change it failed to apply would look exactly like
+     * a pass that did not. This source delivers the events while the cursor is behind the
+     * token, and nothing once the cursor has reached it — which is what Google does, and
+     * what makes a lost change lost for good.
+     */
+    fun engineWithIncrementalSource(
+        token: String = TOKEN,
+        vararg events: GoogleEvent,
+    ) = GoogleSyncEngine(
+        eventSource =
+            object : CalendarEventSource by source {
+                override suspend fun fetchChanges(
+                    calendarId: String,
+                    syncToken: String?,
+                ) = ChangePage(
+                    events = if (syncToken == token) emptyList() else events.toList(),
+                    nextSyncToken = token,
+                )
+            },
+        importWindow = ImportWindow.DEFAULT,
+        shadowDao = db.googleEventShadowDao(),
+        stateDao = db.calendarSyncStateDao(),
+        importDao = db.calendarImportEventDao(),
+        userId = userId.value,
+        clock = clock,
+        applier = applier(),
+    )
+
     fun engineWithApplier(
         applier: GoogleTaskApplier,
         vararg events: GoogleEvent,
@@ -263,3 +296,6 @@ internal class RecordingSource(private val events: List<GoogleEvent>) : Calendar
 
 /** One write to Google: which event, and which revision of it the write was guarded by. */
 internal data class PatchGuard(val eventId: GoogleEventId, val etag: String?)
+
+/** The cursor Google's incremental window ends at. */
+internal const val TOKEN = "token-1"

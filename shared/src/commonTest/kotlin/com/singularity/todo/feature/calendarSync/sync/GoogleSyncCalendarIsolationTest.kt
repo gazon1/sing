@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.calendarSync.sync
 
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadow
+import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
 import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
@@ -181,6 +182,91 @@ class GoogleSyncCalendarIsolationTest {
             assertTrue(
                 h.source.insertCalendars.isEmpty(),
                 "the task is already on this calendar, so nothing is created",
+            )
+        }
+
+    @Test
+    fun `the same event id in two calendars keeps two mappings`() =
+        runTest {
+            // A Google event id is unique inside a calendar and says nothing about the
+            // calendar next to it, so the same id can name one event in the work calendar
+            // and a different one in the personal calendar. Two mappings, then — and the
+            // second must not take the first's place on the way in or on the way out.
+            h.taskRepo.seed(
+                h.task(
+                    title = "Dentist",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                        location = "Clinic",
+                    ),
+                taskId = "task-1",
+                calendarId = "work",
+                eventId = "evt-shared",
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                        location = "Home",
+                    ),
+                taskId = "task-1",
+                calendarId = "personal",
+                eventId = "evt-shared",
+            )
+            val engine =
+                h.engineWithPerCalendar(
+                    mapOf(
+                        "work" to
+                            listOf(
+                                h.remoteEvent(
+                                    eventId = "evt-shared",
+                                    calendarId = "work",
+                                    title = "Old title",
+                                    location = "Clinic",
+                                ),
+                            ),
+                        "personal" to
+                            listOf(
+                                h.remoteEvent(
+                                    eventId = "evt-shared",
+                                    calendarId = "personal",
+                                    title = "Old title",
+                                    location = "Home",
+                                ),
+                            ),
+                    ),
+                )
+
+            engine.sync("work")
+            engine.sync("personal")
+
+            val work = h.db.googleEventShadowDao().get(h.userId.value, "work", "evt-shared")
+            val personal = h.db.googleEventShadowDao().get(h.userId.value, "personal", "evt-shared")
+            assertNotNull(work, "the work calendar keeps its own mapping")
+            assertNotNull(personal, "and so does the personal calendar")
+            assertEquals(
+                "Clinic",
+                EventShadowCodec.decodeOrEmpty(work.baseJson).location,
+                "each mapping keeps its own event",
+            )
+            assertEquals(
+                "Home",
+                EventShadowCodec.decodeOrEmpty(personal.baseJson).location,
+                "each mapping keeps its own event",
+            )
+            assertTrue(
+                h.source.inserts.isEmpty(),
+                "the task is already on both calendars, so nothing is created again",
             )
         }
 }

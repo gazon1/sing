@@ -642,6 +642,109 @@ private val SCENARIOS: List<Scenario> = listOf(
             ),
         ),
     ),
+    Scenario(
+        from = 56,
+        to = 57,
+        name = "a shadow keeps its ancestor, its task and its calendar",
+        seed = listOf(
+            MigrationSeed.Sql(
+                "INSERT INTO google_event_shadow (user_id, event_id, task_id, calendar_id, etag, base_json, " +
+                    "remote_updated_at, cancelled_at, last_synced_at) VALUES ('u1', 'e1', 't1', 'work', 'etag-1', " +
+                    "'{\"title\":\"Old\"}', 111, NULL, 222)",
+            ),
+        ),
+        expect = listOf(
+            MigrationExpect(
+                sql = "SELECT COUNT(*) FROM google_event_shadow",
+                equals = "1",
+            ),
+            MigrationExpect(
+                sql = "SELECT calendar_id FROM google_event_shadow WHERE event_id = 'e1'",
+                equals = "work",
+            ),
+            MigrationExpect(
+                sql = "SELECT task_id FROM google_event_shadow WHERE event_id = 'e1'",
+                equals = "t1",
+            ),
+            MigrationExpect(
+                sql = "SELECT etag FROM google_event_shadow WHERE event_id = 'e1'",
+                equals = "etag-1",
+            ),
+            MigrationExpect(
+                sql = "SELECT base_json FROM google_event_shadow WHERE event_id = 'e1'",
+                equals = "{\"title\":\"Old\"}",
+            ),
+            MigrationExpect(
+                sql = "SELECT remote_updated_at FROM google_event_shadow WHERE event_id = 'e1'",
+                equals = "111",
+            ),
+            MigrationExpect(
+                sql = "SELECT last_synced_at FROM google_event_shadow WHERE event_id = 'e1'",
+                equals = "222",
+            ),
+        ),
+    ),
+    Scenario(
+        from = 56,
+        to = 57,
+        name = "a cancelled event keeps its tombstone",
+        seed = listOf(
+            MigrationSeed.Sql(
+                "INSERT INTO google_event_shadow (user_id, event_id, task_id, calendar_id, etag, base_json, " +
+                    "remote_updated_at, cancelled_at, last_synced_at) VALUES ('u1', 'e2', 't2', 'personal', " +
+                    "'etag-2', '{}', 333, 444, 555)",
+            ),
+        ),
+        expect = listOf(
+            MigrationExpect(
+                sql = "SELECT cancelled_at FROM google_event_shadow WHERE event_id = 'e2'",
+                equals = "444",
+            ),
+            MigrationExpect(
+                sql = "SELECT calendar_id FROM google_event_shadow WHERE event_id = 'e2'",
+                equals = "personal",
+            ),
+        ),
+    ),
+    Scenario(
+        from = 56,
+        to = 57,
+        name = "an offered event keeps its title, its calendar and its task",
+        seed = listOf(
+            MigrationSeed.Sql(
+                "INSERT INTO calendar_import_event (user_id, event_id, calendar_id, title, description, " +
+                    "location, starts_at, ends_at, all_day, recurrence_rule, etag, last_synced_at, imported_at, " +
+                    "task_id, conflicted_field) VALUES ('u1', 'e3', 'work', 'Dentist', NULL, 'Clinic', 1000, 2000, " +
+                    "0, NULL, 'etag-3', 10, 20, 't3', NULL)",
+            ),
+        ),
+        expect = listOf(
+            MigrationExpect(
+                sql = "SELECT COUNT(*) FROM calendar_import_event",
+                equals = "1",
+            ),
+            MigrationExpect(
+                sql = "SELECT title FROM calendar_import_event WHERE event_id = 'e3'",
+                equals = "Dentist",
+            ),
+            MigrationExpect(
+                sql = "SELECT calendar_id FROM calendar_import_event WHERE event_id = 'e3'",
+                equals = "work",
+            ),
+            MigrationExpect(
+                sql = "SELECT task_id FROM calendar_import_event WHERE event_id = 'e3'",
+                equals = "t3",
+            ),
+            MigrationExpect(
+                sql = "SELECT all_day FROM calendar_import_event WHERE event_id = 'e3'",
+                equals = "0",
+            ),
+            MigrationExpect(
+                sql = "SELECT starts_at FROM calendar_import_event WHERE event_id = 'e3'",
+                equals = "1000",
+            ),
+        ),
+    ),
 )
 
 /**

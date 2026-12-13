@@ -173,7 +173,7 @@ class GoogleTaskApplierTest {
 
             applier().adoptPendingImports()
 
-            val row = assertNotNull(db.calendarImportEventDao().get(userId.value, "evt-1"))
+            val row = assertNotNull(db.calendarImportEventDao().get(userId.value, "primary", "evt-1"))
             assertNotNull(row.taskId)
         }
 
@@ -360,7 +360,7 @@ class GoogleTaskApplierTest {
 
             assertEquals(2, result.failed)
             // Nothing linked, so both remain eligible on a later pass.
-            assertNull(db.calendarImportEventDao().get(userId.value, "evt-1")?.taskId)
+            assertNull(db.calendarImportEventDao().get(userId.value, "primary", "evt-1")?.taskId)
         }
 
     // ─── Remote change application ───────────────────────────────────────

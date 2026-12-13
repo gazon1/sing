@@ -257,7 +257,7 @@ class GoogleSyncEngineTest {
 
             assertEquals(1, result.imported)
             assertEquals(0, result.adopted)
-            assertEquals("Dentist", db.calendarImportEventDao().get("user-1", "evt_1")?.title)
+            assertEquals("Dentist", db.calendarImportEventDao().get("user-1", "primary", "evt_1")?.title)
             assertNull(
                 db.googleEventShadowDao().get("user-1", "primary", "evt_1"),
                 "a foreign event has no task, so it has no shadow to compare against",
