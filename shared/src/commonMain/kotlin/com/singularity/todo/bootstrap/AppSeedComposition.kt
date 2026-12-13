@@ -124,8 +124,7 @@ internal class AppSeedComposition(
          * become optional — its absence then leaves the profile complete, and the
          * composition allows the contributor to be missing.
          */
-        @Suppress("ktlint:standard:property-naming")
-        var MANDATORY_TYPES: Set<DocType> = SEEDED_TYPES.toSet()
+        val MANDATORY_TYPES: Set<DocType> = SEEDED_TYPES.toSet()
 
         /**
          * The composition the application runs: one contributor per seeded type, in
