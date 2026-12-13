@@ -361,6 +361,36 @@ class SearchTextIndexImplTest {
         }
 
     @Test
+    fun `a task the index found carries the task it follows up on`() =
+        runTest {
+            // The dependency table carries the kind of every edge, and the
+            // record of a search carries both projections of it: the edges that
+            // block the task and the edges it follows up on. A follow-up waits
+            // for nothing, so it is not a block — the two are separate answers
+            // about the same table.
+            val index = index(backgroundScope)
+            seedTask(id = "t-next", title = "Something else", userId = USER)
+            seedTask(id = "t-1", title = "Plan the house", userId = USER)
+
+            db.taskDao().upsertDependencyForUser(
+                taskId = "t-1",
+                depId = "t-next",
+                verb = DependencyVerb.FOLLOWS_UP.name,
+                userId = USER,
+            )
+
+            val task =
+                index
+                    .observeTasks(query("plan"))
+                    .first()
+                    .single()
+                    .record
+
+            assertEquals(setOf(TaskId.fromString("t-next")), task.followsUp)
+            assertTrue(task.blockedBy.isEmpty(), "a follow-up is not a block")
+        }
+
+    @Test
     fun `the tasks come back in the order the index states`() =
         runTest {
             val index = index(backgroundScope)
@@ -394,16 +424,26 @@ class SearchTextIndexImplTest {
     @Test
     fun `the terms of a query are requirements unless the query says they are alternatives`() =
         runTest {
+            // Four records, and each term of the query stands on its own in one
+            // of them: a query that requires both terms has to find the record
+            // that carries both and nothing else, and a query that says the
+            // terms are alternatives has to find every record that carries one
+            // of them. The two answers have to differ, or the query says
+            // nothing at all about how its terms are combined.
             val index = index(backgroundScope)
-            seedTask(id = "t-both", title = "Quarterly plan", userId = USER)
-            seedTask(id = "t-one", title = "Plan only", userId = USER)
-            seedTask(id = "t-other", title = "Alpha report", userId = USER)
+            seedTask(id = "t-both", title = "Alpha report", userId = USER)
+            seedTask(id = "t-alpha", title = "Alpha only", userId = USER)
+            seedTask(id = "t-report", title = "Report only", userId = USER)
+            seedTask(id = "t-neither", title = "Nothing of the terms", userId = USER)
 
-            val both = index.observeTasks(query("quarterly", "plan")).first()
-            assertEquals(listOf("Quarterly plan"), both.map { it.record.title })
+            val both = index.observeTasks(query("alpha", "report")).first()
+            assertEquals(listOf("Alpha report"), both.map { it.record.title })
 
             val either = index.observeTasks(query("alpha", "report", combinesWithOr = true)).first()
-            assertEquals(listOf("Alpha report"), either.map { it.record.title })
+            assertEquals(
+                listOf("Alpha only", "Alpha report", "Report only"),
+                either.map { it.record.title }.sorted(),
+            )
 
             assertTrue(
                 index.observeTasks(TextMatchQuery.EMPTY).first().isEmpty(),
