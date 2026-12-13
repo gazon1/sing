@@ -149,6 +149,10 @@ that the settings are in the way.
   prefixes. That is the same set of keys the empty prefix reached, and it no
   longer depends on the binding to scope it. A draft kind outside the list
   survives a reset — an ownership contract to keep when a new one appears.
+  The test that holds that contract reads the *writers'* keys (the constants
+  of `TaskDraftKeys`) rather than the cleanup's prefixes, so a writer that
+  grows a key the cleanup does not name fails the test instead of quietly
+  surviving the reset.
 - The harness holds no list of draft keys. It clears what the app says the
   editor reads.
 - The key names on disk are unchanged: a draft written before the change

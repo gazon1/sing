@@ -217,28 +217,36 @@ class CurrentUserContextContractTest {
         runTest {
             val profiles = FakeProfileRepository()
             val frozen = StandardTestDispatcher()
-            val frozenScope = CoroutineScope(Job() + frozen)
-            val auth = FakeAuthRepository(initialSession = Session.Anonymous(localUserId))
-            val context =
-                ProfileAwareCurrentUser(
-                    CurrentUser(auth, frozenScope),
-                    profiles,
-                    frozenScope,
+            // The scope has an owner. The collector that seeds the cached identity
+            // runs on it, and a scope nobody cancels leaves that collector running
+            // after the test — a leak that outlives the test that created it.
+            val frozenJob = Job()
+            val frozenScope = CoroutineScope(frozenJob + frozen)
+            try {
+                val auth = FakeAuthRepository(initialSession = Session.Anonymous(localUserId))
+                val context =
+                    ProfileAwareCurrentUser(
+                        CurrentUser(auth, frozenScope),
+                        profiles,
+                        frozenScope,
+                    )
+                val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, FakeClock())
+
+                db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
+                db.agendaViewDao().upsert(view("view-agent", scopedUserId.value, "Agent"))
+
+                profiles.switchTo(agentProfile)
+
+                assertEquals(
+                    listOf("Agent"),
+                    repository.observeAll().first().map { it.name },
+                    "a subscription that starts after a switch must show the profile that is " +
+                        "active now — the cached identity is allowed to lag a switch, and a " +
+                        "subscription that reads it shows the previous profile's rows",
                 )
-            val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, FakeClock())
-
-            db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
-            db.agendaViewDao().upsert(view("view-agent", scopedUserId.value, "Agent"))
-
-            profiles.switchTo(agentProfile)
-
-            assertEquals(
-                listOf("Agent"),
-                repository.observeAll().first().map { it.name },
-                "a subscription that starts after a switch must show the profile that is " +
-                    "active now — the cached identity is allowed to lag a switch, and a " +
-                    "subscription that reads it shows the previous profile's rows",
-            )
+            } finally {
+                frozenJob.cancel()
+            }
         }
 
     @Test

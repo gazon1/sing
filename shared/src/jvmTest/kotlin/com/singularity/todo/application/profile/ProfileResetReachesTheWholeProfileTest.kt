@@ -66,6 +66,9 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.DeserializationStrategy
@@ -246,13 +249,18 @@ class ProfileResetReachesTheWholeProfileTest {
      * a clear reaches, and a fake that stores the drafts in a map of its own cannot
      * show that the settings are in the way.
      *
-     * ## Why the keys come from the app's list
+     * ## Where the keys come from
      *
-     * The list of the keys the editor restores from is
-     * `TaskDraftKeys.EDITOR_RESTORE_PREFIXES`, and this test reads it rather than
-     * writing its own: a test with its own list is a list that drifts, and a new
-     * prefill key would reach the app and not the test — and the reset, which names
-     * the same list, would clear it while the test said nothing about it.
+     * The keys are the ones the editors write, read from the constants of
+     * `TaskDraftKeys` — not from `TaskDraftKeys.EDITOR_RESTORE_PREFIXES`, which is
+     * the list the *reset* clears. A test whose expectations come from the list
+     * under test proves nothing: a new prefill key would enter the cleanup list,
+     * enter the expectations with it, and the reset would clear it while the test
+     * said nothing about whether the two lists still agree.
+     *
+     * The two lists are separate members of the same object, and the agreement
+     * between them is a real thing to check: `every draft key the editors write is
+     * inside the namespace the reset clears` asks it directly.
      *
      * The section key is a prefix, because the section ids are not known ahead of
      * time, so several of them are written here: a clear that reaches one section
@@ -262,93 +270,106 @@ class ProfileResetReachesTheWholeProfileTest {
     fun `the reset clears every editor draft and leaves the other preferences alone`(
         @TempDir dir: File,
     ) = runTest {
-        val dataStore = PreferenceDataStoreFactory.create { File(dir, "user_settings.preferences_pb") }
-        val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
-        val otherProfile =
-            UserScopedDraftStore(
-                FakeProfileAwareCurrentUser(initialUserId = bob),
-                DataStoreDraftStore(dataStore),
-            )
-
-        val editorKeys = editorDraftKeys()
-
-        editorKeys.forEach { key ->
-            store.save(key, leftoverDraft(), TaskDraft.serializer())
-        }
-
-        // The preferences the drafts share the file with.
-        dataStore.edit { it[settingsProbe] = "37" }
-        dataStore.edit { it[appearanceProbe] = "dark" }
-
-        // Another profile's draft: the drafts are scoped to the profile that wrote
-        // them, so the reset of one profile must not reach another one's.
-        otherProfile.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
-
-        // The preconditions. A reset test that asserts "the draft is gone" without
-        // asserting "the draft was there" passes when the save never happened —
-        // and a save that silently does nothing is exactly what a broken store
-        // looks like from here.
-        editorKeys.forEach { key ->
-            assertNotNull(
-                store.load(key, TaskDraft.serializer()),
-                "the draft at $key must be on disk before the reset — a reset that " +
-                    "finds nothing proves nothing",
-            )
-        }
-        assertEquals(
-            "37",
-            dataStore.data.first()[settingsProbe],
-            "the setting must be on disk before the reset, or its survival proves nothing",
-        )
-        assertNotNull(
-            otherProfile.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
-            "the other profile's draft must be on disk before the reset",
-        )
-
-        resetter(draftStore = store).resetContent()
-
-        editorKeys.forEach { key ->
-            assertNull(
-                store.load(key, TaskDraft.serializer()),
-                "the draft at $key is not in the database, so nothing but the reset's " +
-                    "own clear can take it away",
-            )
-        }
-        assertEquals(
-            "37",
-            dataStore.data.first()[settingsProbe],
-            "an app setting is not a draft and must survive the reset",
-        )
-        assertEquals(
-            "dark",
-            dataStore.data.first()[appearanceProbe],
-            "the second setting must survive too — the reset clears named draft keys, " +
-                "not the settings' namespace",
-        )
-        assertNotNull(
-            otherProfile.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
-            "another profile's draft is not this profile's content — the reset must " +
-                "not reach it",
-        )
-
-        // And nothing of this profile's draft namespace is left, whatever key it
-        // was written under: the drafts above are the ones the test wrote, and a
-        // draft the editor wrote under a key the test does not know about would
-        // still be there.
-        val leftovers =
-            dataStore.data
-                .first()
-                .asMap()
-                .keys
-                .map { it.name }
-                .filter { name ->
-                    TaskDraftKeys.EDITOR_RESTORE_PREFIXES.any { prefix -> name.startsWith("${alice.value}:$prefix") }
+        // The store's scope has an owner: the DataStore factory would otherwise
+        // create a scope of its own that nobody cancels, and the collector behind
+        // the file outlives the test.
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
                 }
-        assertTrue(
-            leftovers.isEmpty(),
-            "the reset must leave no draft of this profile behind, not even one written " +
-                "under a key the test did not write: $leftovers",
-        )
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            val otherProfile =
+                UserScopedDraftStore(
+                    FakeProfileAwareCurrentUser(initialUserId = bob),
+                    DataStoreDraftStore(dataStore),
+                )
+
+            val editorKeys = editorScenarioDraftKeys()
+
+            editorKeys.forEach { key ->
+                store.save(key, leftoverDraft(), TaskDraft.serializer())
+            }
+
+            // The preferences the drafts share the file with.
+            dataStore.edit { it[settingsProbe] = "37" }
+            dataStore.edit { it[appearanceProbe] = "dark" }
+
+            // Another profile's draft: the drafts are scoped to the profile that wrote
+            // them, so the reset of one profile must not reach another one's.
+            otherProfile.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            // The preconditions. A reset test that asserts "the draft is gone" without
+            // asserting "the draft was there" passes when the save never happened —
+            // and a save that silently does nothing is exactly what a broken store
+            // looks like from here.
+            editorKeys.forEach { key ->
+                assertNotNull(
+                    store.load(key, TaskDraft.serializer()),
+                    "the draft at $key must be on disk before the reset — a reset that " +
+                        "finds nothing proves nothing",
+                )
+            }
+            assertEquals(
+                "37",
+                dataStore.data.first()[settingsProbe],
+                "the setting must be on disk before the reset, or its survival proves nothing",
+            )
+            assertNotNull(
+                otherProfile.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the other profile's draft must be on disk before the reset",
+            )
+
+            resetter(draftStore = store).resetContent()
+
+            editorKeys.forEach { key ->
+                assertNull(
+                    store.load(key, TaskDraft.serializer()),
+                    "the draft at $key is not in the database, so nothing but the reset's " +
+                        "own clear can take it away",
+                )
+            }
+            assertEquals(
+                "37",
+                dataStore.data.first()[settingsProbe],
+                "an app setting is not a draft and must survive the reset",
+            )
+            assertEquals(
+                "dark",
+                dataStore.data.first()[appearanceProbe],
+                "the second setting must survive too — the reset clears named draft keys, " +
+                    "not the settings' namespace",
+            )
+            assertNotNull(
+                otherProfile.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "another profile's draft is not this profile's content — the reset must " +
+                    "not reach it",
+            )
+
+            // And nothing of this profile's draft namespace is left, whatever key it
+            // was written under: the drafts above are the ones the test wrote, and a
+            // draft the editor wrote under a key the test does not know about would
+            // still be there.
+            val leftovers =
+                dataStore.data
+                    .first()
+                    .asMap()
+                    .keys
+                    .map { it.name }
+                    .filter { name ->
+                        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.any { prefix ->
+                            name.startsWith("${alice.value}:$prefix")
+                        }
+                    }
+            assertTrue(
+                leftovers.isEmpty(),
+                "the reset must leave no draft of this profile behind, not even one written " +
+                    "under a key the test did not write: $leftovers",
+            )
+        } finally {
+            storeScope.cancel()
+        }
     }
 
     /**
@@ -376,8 +397,9 @@ class ProfileResetReachesTheWholeProfileTest {
             assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
             assertTrue(
                 generateSequence(thrown) { it.cause }
-                    .any { it.message?.contains("the draft store is down") == true },
-                "the failure of the draft store must reach the caller, not be swallowed: $thrown",
+                    .any { it is DraftStoreUnavailable },
+                "the failure of the draft store must reach the caller, not be swallowed — " +
+                    "the reset reports success while the editor still restores a draft: $thrown",
             )
         }
 
@@ -404,52 +426,64 @@ class ProfileResetReachesTheWholeProfileTest {
         val failing = TaskDraftKeys.AGENDA_MULTI_DATE
         val failedAt = prefixes.indexOf(failing)
 
-        val dataStore = PreferenceDataStoreFactory.create { File(dir, "user_settings.preferences_pb") }
-        val scoped = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
-        // The failure is a refusal of one clear, not a spy on the calls: the
-        // store refuses that prefix and never touches it.
-        val store = RefusingPrefixDraftStore(scoped, failOn = failing)
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val scoped = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            // The failure is a refusal of one clear, not a spy on the calls: the
+            // store refuses that prefix and never touches it.
+            val store = RefusingPrefixDraftStore(scoped, failOn = failing)
 
-        // A draft under every key the editor restores from, so that what the
-        // test reads back is the state of a profile that had drafts.
-        val keys = editorDraftKeys()
-        keys.forEach { key -> scoped.save(key, leftoverDraft(), TaskDraft.serializer()) }
-        dataStore.edit { it[settingsProbe] = "37" }
+            // A draft under every key the editors write, so that what the
+            // test reads back is the state of a profile that had drafts.
+            val keys = editorScenarioDraftKeys()
+            keys.forEach { key -> scoped.save(key, leftoverDraft(), TaskDraft.serializer()) }
+            dataStore.edit { it[settingsProbe] = "37" }
 
-        val thrown = runCatching { resetter(draftStore = store).resetContent() }.exceptionOrNull()
+            val thrown = runCatching { resetter(draftStore = store).resetContent() }.exceptionOrNull()
 
-        assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
-
-        // Before the failure: the drafts are gone. The clears are separate
-        // edits, so a clear that already happened is not undone by the
-        // failure that follows it.
-        prefixes.take(failedAt).forEach { prefix ->
-            val key = keys.first { it == prefix || it.startsWith(prefix) }
-            assertNull(
-                scoped.load(key, TaskDraft.serializer()),
-                "the prefix " + prefix + " was cleared before the failure, and a " +
-                    "clear that already happened is not undone by the failure after it",
+            assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
+            assertTrue(
+                generateSequence(thrown) { it.cause }.any { it is DraftStoreUnavailable },
+                "the failure of the draft store must reach the caller: $thrown",
             )
-        }
 
-        // The failing prefix and the ones after it: not reached.
-        prefixes.drop(failedAt).forEach { prefix ->
-            val key = keys.first { it == prefix || it.startsWith(prefix) }
-            assertNotNull(
-                scoped.load(key, TaskDraft.serializer()),
-                "the clear of " + prefix + " did not happen — the store refused it — " +
-                    "so the draft under it must still be there",
+            // Before the failure: the drafts are gone. The clears are separate
+            // edits, so a clear that already happened is not undone by the
+            // failure that follows it.
+            prefixes.take(failedAt).forEach { prefix ->
+                val key = keys.first { it == prefix || it.startsWith(prefix) }
+                assertNull(
+                    scoped.load(key, TaskDraft.serializer()),
+                    "the prefix " + prefix + " was cleared before the failure, and a " +
+                        "clear that already happened is not undone by the failure after it",
+                )
+            }
+
+            // The failing prefix and the ones after it: not reached.
+            prefixes.drop(failedAt).forEach { prefix ->
+                val key = keys.first { it == prefix || it.startsWith(prefix) }
+                assertNotNull(
+                    scoped.load(key, TaskDraft.serializer()),
+                    "the clear of " + prefix + " did not happen — the store refused it — " +
+                        "so the draft under it must still be there",
+                )
+            }
+
+            // The settings share the file with the drafts, and a refused clear
+            // must not take them with it.
+            assertEquals(
+                "37",
+                dataStore.data.first()[settingsProbe],
+                "the settings share the file with the drafts — a refused clear must not " +
+                    "take them with it",
             )
+        } finally {
+            storeScope.cancel()
         }
-
-        // The settings share the file with the drafts, and a refused clear
-        // must not take them with it.
-        assertEquals(
-            "37",
-            dataStore.data.first()[settingsProbe],
-            "the settings share the file with the drafts — a refused clear must not " +
-                "take them with it",
-        )
     }
 
     /**
@@ -1219,23 +1253,64 @@ class ProfileResetReachesTheWholeProfileTest {
     }
 
     /**
-     * The draft keys the editor restores from, expanded into concrete keys.
+     * The draft keys the editors write, read from the constants of `TaskDraftKeys`.
      *
-     * The list is the app's own; the section prefix is expanded into several
-     * section ids, because the ids are not known ahead of time and a clear that
-     * reaches one of them and not the others is a clear that reached the prefix
-     * by luck.
+     * The writers and the cleanup are two different members of the same object: the
+     * editors save under the constants, and the reset clears the prefixes in
+     * `EDITOR_RESTORE_PREFIXES`. Reading the writers from the constants — rather
+     * than from the cleanup list — is what keeps this check from being circular: a
+     * list built from the cleanup list would supply its own expectations, and a
+     * writer that used a key the cleanup did not name would never be noticed.
+     *
+     * The constants are read by reflection, so a key added to the object is picked
+     * up here without the test being edited — and the check below says whether the
+     * cleanup reaches it.
      */
-    private fun editorDraftKeys(): List<String> =
-        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.flatMap { prefix ->
-            if (prefix == TaskDraftKeys.AGENDA_SECTION_PREFIX) {
-                listOf("inbox", "today", "someday").map { section ->
+    private fun writerDraftKeys(): List<String> =
+        TaskDraftKeys::class.java.fields
+            .filter { it.type == String::class.java }
+            .map { it.get(null) as String }
+            .distinct()
+
+    /**
+     * The draft keys the editors write, expanded into the concrete keys a user
+     * would have written.
+     *
+     * The section key is a prefix, because the section ids are not known ahead of
+     * time, so several of them are written here: a clear that reaches one of them
+     * and not the others is a clear that reached the prefix by luck.
+     */
+    private fun editorScenarioDraftKeys(): List<String> =
+        writerDraftKeys().flatMap { key ->
+            if (key == TaskDraftKeys.AGENDA_SECTION_PREFIX) {
+                listOf("inbox", "today", "someday", "week-42").map { section ->
                     TaskDraftKeys.agendaSection(section)
                 }
             } else {
-                listOf(prefix)
+                listOf(key)
             }
         }
+
+    /**
+     * Every draft key the editors write is inside the namespace the reset clears.
+     *
+     * The two lists are independent: the keys come from the writers' constants, the
+     * prefixes from the cleanup. A key the editors write and the cleanup does not
+     * name is a draft that survives the reset — and it is the *editor* that is then
+     * wrong, because it restores a draft the user believes was erased.
+     */
+    @Test
+    fun `every draft key the editors write is inside the namespace the reset clears`() {
+        val prefixes = TaskDraftKeys.EDITOR_RESTORE_PREFIXES
+
+        writerDraftKeys().forEach { key ->
+            assertTrue(
+                prefixes.any { prefix -> key == prefix || key.startsWith(prefix) },
+                "the editors write a draft at $key and the reset does not clear it — " +
+                    "the cleanup's prefixes are $prefixes",
+            )
+        }
+    }
 
     /** A draft with just enough content to be saved and read back. */
     private fun leftoverDraft(): TaskDraft = TaskDraft(title = FieldOwnedText.empty().seeded("leftover"))
@@ -1392,7 +1467,16 @@ private class RefusingPrefixDraftStore(private val delegate: DraftStore, private
     override suspend fun clear(key: String) = delegate.clear(key)
 
     override suspend fun clearPrefix(prefix: String) {
-        if (prefix == failOn) error("the draft store is down")
+        if (prefix == failOn) throw DraftStoreUnavailable()
         delegate.clearPrefix(prefix)
     }
 }
+
+/**
+ * The failure the draft store raises when it refuses a clear.
+ *
+ * A type of its own, so that the test can say what reached the caller without
+ * reading the message: the wording of an exception is not a contract, and a test
+ * that matched on it would break the day the message is reworded.
+ */
+private class DraftStoreUnavailable : RuntimeException("the draft store is down")
