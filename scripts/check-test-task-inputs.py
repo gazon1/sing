@@ -210,6 +210,12 @@ def _resolve(module_dir: pathlib.Path, root: pathlib.Path, base: str, raw: str) 
     module-relative. The base comes from the matched expression, never from the path
     string — a path may legitimately start with `../` and be module-relative, or be
     repo-relative and start with a bare directory name.
+
+    The order in which the bases are chosen is the order in which the expression is
+    matched: the longest base first, because `layout.projectDirectory` is a substring of
+    `rootProject.layout.projectDirectory` and the shorter one would win otherwise. A
+    repo-relative root read as a module-relative one resolves inside the module, and a
+    root inside the module needs no declaration — so the tree is never checked.
     """
     if base.startswith('rootProject'):
         return pathlib.Path(root, raw.lstrip('/')).resolve()
