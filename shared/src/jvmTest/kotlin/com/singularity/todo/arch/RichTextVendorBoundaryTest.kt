@@ -136,6 +136,52 @@ class RichTextVendorBoundaryTest {
     }
 
     @Test
+    fun `the scan reads every production root that can name the library`() {
+        // A scan over less code reports green exactly like a scan over all of it.
+        //
+        // The roots are named HERE, and not read from the property the build
+        // hands over: a root dropped from that property would take the
+        // expectation with it, and the control would watch nothing at all. The
+        // list is the answer the gate is supposed to be measuring against, and
+        // the build's list is the answer it is actually measuring.
+        val scanned = productionFiles().map { file -> file.path }
+        val root = repoRoot()
+
+        EXPECTED_PRODUCTION_ROOTS.forEach { relative ->
+            val absolute = root.resolve(relative).path
+            assertTrue(
+                scanned.any { path -> path.startsWith(absolute) },
+                "the scan read no file under `$relative — the gate cannot see a file " +
+                    "it did not read, and a root that is not scanned reports green about " +
+                    "less code than the build has",
+            )
+        }
+    }
+
+    @Test
+    fun `no declared production root is empty`() {
+        // A root that holds no file — a path that does not exist, a source set
+        // that moved — is a root the scan reads nothing from, and it reads it
+        // silently. The scan over the whole tree then looks complete and is not.
+        platformScopes.forEach { (root, scope) ->
+            assertTrue(
+                scope.files.isNotEmpty(),
+                "the production root `$root holds no file — the scan reads it and finds " +
+                    "nothing, and a root that holds nothing is a root that is not scanned",
+            )
+        }
+
+        val commonFiles = CommonMainKonsistScope.scope.files.map { file -> file.path }
+        CommonMainKonsistScope.roots.forEach { root ->
+            assertTrue(
+                commonFiles.any { path -> path.startsWith(root) },
+                "the commonMain root `$root holds no file — the scan reads it and finds " +
+                    "nothing, and a root that holds nothing is a root that is not scanned",
+            )
+        }
+    }
+
+    @Test
     fun `the rule catches a real file outside the adapter`() {
         // The positive control, run over real files: the fixture that imports the
         // library outside the adapter has to be caught.
@@ -495,8 +541,14 @@ class RichTextVendorBoundaryTest {
     private fun productionFiles(): List<KoFileDeclaration> =
         (CommonMainKonsistScope.scope.files + platformScope().files).distinctBy { it.path }
 
-    /** The platform and app-shell production roots, as the build declares them. */
-    private fun platformScope(): KoScope {
+    /**
+     * The platform and app-shell production roots, as the build declares them.
+     *
+     * The scopes are built once: a scope is a parse of a tree, and the tree
+     * cannot change while the run is going — the same reason
+     * `CommonMainKonsistScope` keeps one scope for the whole JVM.
+     */
+    private val platformScopes: List<Pair<String, KoScope>> by lazy {
         val roots =
             System
                 .getProperty("platformProductionRoots")
@@ -507,7 +559,33 @@ class RichTextVendorBoundaryTest {
                         "see the jvmTest task config in shared/build.gradle.kts",
                 )
         check(roots.isNotEmpty()) { "platformProductionRoots is empty — the scan would read nothing" }
-        return roots.map { root -> Konsist.scopeFromExternalDirectory(root) }.reduce { all, next -> all + next }
+        roots.map { root -> root to Konsist.scopeFromExternalDirectory(root) }
+    }
+
+    /** The platform and app-shell production roots, as one scope. */
+    private fun platformScope(): KoScope = platformScopes.map { it.second }.reduce { all, next -> all + next }
+
+    /**
+     * The root of the checkout.
+     *
+     * From the root the build declares for `:shared`'s commonMain — the path says
+     * where the checkout is. The working directory is no answer: the build moves
+     * it to the allure directory before the tests run.
+     */
+    private fun repoRoot(): File {
+        val commonMain =
+            File(
+                System.getProperty("commonMain.root")
+                    ?: error(
+                        "commonMain.root system property is not set — " +
+                            "see the jvmTest task config in shared/build.gradle.kts",
+                    ),
+            )
+        // <repo>/shared/src/commonMain/kotlin -> <repo>
+        return generateSequence(commonMain.parentFile) { it.parentFile }
+            .drop(3)
+            .firstOrNull()
+            ?: error("commonMain.root is `$commonMain, which is not inside a checkout")
     }
 
     /**
@@ -556,5 +634,24 @@ class RichTextVendorBoundaryTest {
 
         /** The name of the session's state — the seam the second rule watches. */
         const val STATE_SEAM = "richTextState"
+
+        /**
+         * The production roots that can name the editor library.
+         *
+         * Named here, and not read from the property the build hands over: a root
+         * dropped from that property would take the expectation with it, and the
+         * control would watch nothing. `:shared`'s own source sets see the
+         * library — it is an `implementation` dependency of the module — and
+         * `:desktopApp` declares it for its tests, so its production sources are
+         * scanned as well.
+         */
+        val EXPECTED_PRODUCTION_ROOTS =
+            listOf(
+                "shared/src/commonMain/kotlin",
+                "shared/src/androidMain/kotlin",
+                "shared/src/jvmMain/kotlin",
+                "shared/src/jvmAndroidMain/kotlin",
+                "desktopApp/src/main/kotlin",
+            )
     }
 }

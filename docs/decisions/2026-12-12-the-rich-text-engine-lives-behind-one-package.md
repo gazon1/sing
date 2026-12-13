@@ -71,6 +71,13 @@ and the roots it reads are the task's inputs: a root that is not an input is a
 root whose change leaves the gate UP-TO-DATE, and a gate that did not run answers
 with yesterday's green.
 
+The roots are named in the gate as well as in the build. A control that reads the
+same list the gate reads measures nothing: a root dropped from the build's list
+would take the expectation with it, and the scan would cover less code and report
+green about it. So the gate names the production roots it has to see, and it fails
+when one of them contributes no file — a scan over less code reports green exactly
+like a scan over all of it.
+
 A qualified name is read the way the compiler reads it. Kotlin lets an identifier
 be written in backticks, and a package segment is an identifier:
 ``com.`mohamedrejeb`.richeditor`` names the same package as
