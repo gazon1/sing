@@ -48,8 +48,9 @@ import kotlin.test.assertTrue
  * The two lists the toolbar offers: `EditorAction.primary` and
  * `EditorAction.overflow`. They are read through reflection because a test
  * cannot name a type from another class loader — that is the one thing reflection
- * is used for here, and nothing else: the companion's shape is not explored, and
- * the lists are read by the names of the two properties the toolbar uses.
+ * is used for here, and nothing else: the companion is not explored, no method
+ * is hunted for, and the lists are read by the names of the two properties the
+ * toolbar itself uses.
  *
  * What the test asserts is the contract: every action the toolbar offers is
  * there, no list holds a null, and no list holds an action twice.
@@ -82,40 +83,24 @@ class EditorActionsInitializationTest {
                 )
             }
 
-            // Every action the toolbar offers is there. The actions are checked by
-            // what they are — an instance of the action's own class, taken from the
-            // very loader that was initialised in the order that used to break it.
+            // Every action the toolbar offers is there — the whole vocabulary,
+            // not a part of it.
             //
-            // The vocabulary is written down rather than read out of the companion:
-            // a test that read the lists by their types would pass whatever the
-            // lists happened to hold, and one that compared the cold lists with
-            // the warm ones by their class names would break on a rename.
-            val expected =
-                listOf(
-                    "Bold" to primary,
-                    "Italic" to primary,
-                    "Underline" to primary,
-                    "H1" to overflow,
-                    "H2" to overflow,
-                    "H3" to overflow,
-                    "Strike" to overflow,
-                    "Code" to overflow,
-                    "Bullet" to overflow,
-                    "Ordered" to overflow,
-                    "AlignLeft" to overflow,
-                    "AlignCenter" to overflow,
-                    "AlignRight" to overflow,
-                    "ExternalLink" to overflow,
-                    "InternalLink" to overflow,
-                    "RemoveLink" to overflow,
-                )
-            expected.forEach { (name, list) ->
-                val actionType = Class.forName("$EDITOR_ACTION_CLASS_NAME\$$name", true, loader)
-                assertTrue(
-                    list.any { actionType.isInstance(it) },
-                    "the $name action is missing from the list the cold loader holds",
-                )
-            }
+            // The actions are named the way Kotlin names them: a data object's
+            // `toString()` is its name, which is a contract of the language and not
+            // a detail of this JVM's class files. The instances themselves cannot
+            // be compared with the warm ones — they are of a different class, one
+            // per loader.
+            assertEquals(
+                EXPECTED_PRIMARY,
+                primary.map { it.toString() },
+                "the bar's row does not hold the actions the toolbar offers",
+            )
+            assertEquals(
+                EXPECTED_OVERFLOW,
+                overflow.map { it.toString() },
+                "the overflow menu does not hold the actions the toolbar offers",
+            )
 
             // The two lists are two places for the toolbar's actions, not one:
             // an action in both is offered twice.
@@ -143,12 +128,8 @@ class EditorActionsInitializationTest {
         getter: String,
     ): List<Any?> {
         val editorAction = loader.loadClass(EDITOR_ACTION_CLASS_NAME)
-        val companionField = editorAction.getDeclaredField("Companion")
-        companionField.isAccessible = true
-        val companion = companionField.get(null)
-        val companionClass = editorAction.declaredClasses.first { it.simpleName == "Companion" }
-        val method = companionClass.getDeclaredMethod(getter)
-        method.isAccessible = true
+        val companion = editorAction.getField(COMPANION_FIELD).get(null)
+        val method = companion.javaClass.getMethod(getter)
 
         @Suppress("UNCHECKED_CAST")
         return method.invoke(companion) as List<Any?>
@@ -191,5 +172,29 @@ class EditorActionsInitializationTest {
 
         /** The getter of the list behind the overflow trigger. */
         const val OVERFLOW_GETTER = "getOverflow"
+
+        /** The companion of the action interface, as the field Kotlin gives it. */
+        const val COMPANION_FIELD = "Companion"
+
+        /** The actions the bar itself shows. */
+        val EXPECTED_PRIMARY = listOf("Bold", "Italic", "Underline")
+
+        /** The actions behind the overflow trigger. */
+        val EXPECTED_OVERFLOW =
+            listOf(
+                "H1",
+                "H2",
+                "H3",
+                "Strike",
+                "Code",
+                "Bullet",
+                "Ordered",
+                "AlignLeft",
+                "AlignCenter",
+                "AlignRight",
+                "ExternalLink",
+                "InternalLink",
+                "RemoveLink",
+            )
     }
 }
