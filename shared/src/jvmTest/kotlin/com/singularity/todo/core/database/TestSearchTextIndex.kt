@@ -1,8 +1,8 @@
 package com.singularity.todo.core.database
 
-import com.singularity.todo.core.search.SearchTextIndex
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.search.data.SearchTextIndexImpl
+import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 
 /**
  * The full-text index over a test database.

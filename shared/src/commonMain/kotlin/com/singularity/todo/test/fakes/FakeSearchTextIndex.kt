@@ -1,10 +1,10 @@
 package com.singularity.todo.test.fakes
 
-import com.singularity.todo.core.search.IndexedRecord
-import com.singularity.todo.core.search.SearchTextIndex
 import com.singularity.todo.core.search.TextMatchQuery
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.projects.domain.model.Project
+import com.singularity.todo.feature.search.domain.IndexedRecord
+import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tasks.domain.model.Task
 import kotlinx.collections.immutable.persistentListOf

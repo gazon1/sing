@@ -101,8 +101,8 @@ parameter (not closing over the composable scope) and wires:
 
 `EditorState`, `NoteAiResult`, `NoteFilter`, `NoteSortOrder`, `NotesListState`,
 and `NotesUiState` are defined in `feature.notes.Ids.kt` (not in
-`presentation.viewmodel`) so they are accessible to `EditorSession.kt`,
-`NoteFormatters.kt`, and `ContentStateMapper.kt` without cross-module dependencies.
+`presentation.viewmodel`) so they are accessible to `EditorSession.kt` and
+`NoteFormatters.kt` without cross-module dependencies.
 
 ## Rationale
 

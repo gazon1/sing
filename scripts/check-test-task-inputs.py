@@ -120,7 +120,16 @@ INPUT_RE = re.compile(r'inputs\s*\.\s*(?:dir|files?)\((?P<body>.*?)\)\s*(?:\.|\n
 # declaration the parser cannot see is a declaration the gate does not check, which
 # is the same hole as a missing declaration, with the opposite sign.
 PATH_ARG_RE = re.compile(
-    r'(?P<base>layout\.projectDirectory|rootProject\.projectDirectory|rootProject|project)'
+    # The alternatives are ordered longest-base-first, and the order matters: a
+    # `rootProject.layout.projectDirectory.dir("…")` contains the substring
+    # `layout.projectDirectory`, so the shorter alternative used to match first and the
+    # base came out as `layout.projectDirectory` — a MODULE-relative base for a
+    # REPO-relative path. The root then resolved inside the module, the gate saw a
+    # root inside the module, and skipped it: the tree was never checked. A gate that
+    # cannot see a repo-relative root is a gate that reports green about a tree it
+    # never looked at, which is the failure this script exists to prevent.
+    r'(?P<base>rootProject\.layout\.projectDirectory|rootProject\.projectDirectory'
+    r'|layout\.projectDirectory|rootProject|project)'
     r'\s*\.\s*(?:dir|file)\(\s*"(?P<path>[^"]+)"\s*\)',
     re.S,
 )

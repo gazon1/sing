@@ -382,7 +382,7 @@ grep -c "flakyFailure" desktopApp/build/test-results/test/*.xml
 **Type**: new-file  
 **Owner**: Desktop test infrastructure
 
-**File to create**: [`desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt`](../../desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt)
+**File to create**: `desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt` — the file this plan named was removed in #3430; the retry loop now lives in [`DesktopAppHarness.kt`](../../desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/helpers/DesktopAppHarness.kt)
 
 **What**: A JUnit 5 `InvocationInterceptor` that consumes `retry.maxAttempts` (already forwarded by Gradle) and retries failed tests up to that limit. On retry success, logs a visible `::notice` annotation. On persistent failure after all retries, rethrows the last exception.
 

@@ -1,7 +1,7 @@
-package com.singularity.todo.core.di
+package com.singularity.todo.feature.search
 
-import com.singularity.todo.core.search.SearchTextIndex
 import com.singularity.todo.feature.search.data.SearchTextIndexImpl
+import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import org.koin.core.module.Module
 import org.koin.dsl.module
 

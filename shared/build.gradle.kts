@@ -1209,6 +1209,20 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir(layout.projectDirectory.dir("src/jvmMain/kotlin"))
             .withPropertyName("jvmMainSources")
             .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The two trees the architecture gates read outside this module and outside
+        // the compilation: the MVI runtime and the ADR core. `CommonMainKonsistScope`,
+        // `SourceScan`, `MviBoundaryTest` and `PlatformSeamGuardTest` read them, and a
+        // root that is not a compile input of this module is a dependency only Gradle
+        // cannot see — so the gate would re-report the previous run's verdict about a
+        // file it had never re-read.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("mvi/src/commonMain/kotlin"))
+            .withPropertyName("mviSources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("adr-core/src/commonMain/kotlin"))
+            .withPropertyName("adrCoreCommonMainSources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
     }
     // Scan roots for ViewModelTestCoverageTest: it matches a production ViewModel
     // against the test classes that mention it, so it needs the commonTest and
@@ -1274,6 +1288,71 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("src/jvmMain/kotlin")
             .asFile.absolutePath,
     )
+    // The JVM-Android source set of :shared, and the platform source sets of
+    // :core-database. CoreDeclaresNoFeatureModelsTest reads every core package of
+    // the three modules where the application meets the core — a rule that reads
+    // only the common source set reads half of the core packages and reports
+    // green over the other half.
+    //
+    // The paths are declared rather than derived: the build says where each tree
+    // is, and a tree the build does not name is a tree the scan cannot see. The
+    // two :core-database trees live outside this module, so they are declared as
+    // task inputs below — a root outside the module is a dependency only Gradle
+    // cannot see, and one that goes missing is a gate that reports a verdict about
+    // a file it never re-read.
+    systemProperty(
+        "jvmAndroidMain.root",
+        layout.projectDirectory
+            .dir("src/jvmAndroidMain/kotlin")
+            .asFile.absolutePath,
+    )
+    systemProperty(
+        "coreDatabaseJvmMain.root",
+        rootProject.layout.projectDirectory
+            .dir("core-database/src/jvmMain/kotlin")
+            .asFile.absolutePath,
+    )
+    systemProperty(
+        "coreDatabaseAndroidMain.root",
+        rootProject.layout.projectDirectory
+            .dir("core-database/src/androidMain/kotlin")
+            .asFile.absolutePath,
+    )
+    // The four trees the roots above point at, declared as inputs of BOTH test tasks.
+    //
+    // They used to be declared only for the architecture task, which left two holes:
+    // the two `:core-database` platform trees were invisible to `jvmTest`, even though
+    // the roots are handed to it; and `:core-domain`'s and `:core-database`'s common
+    // trees were not declared at all.
+    //
+    // The roots are handed to `jvmTest` too — `SearchCostDoesNotGrowTest` and
+    // `FtsTaskTitleOrderingTest` read `coreDatabase.root`, `SearchQueryGrammarAgreementTest`
+    // reads `coreDomain.root`, and none of them live in the architecture package. A root
+    // handed to a task that does not declare it is a dependency Gradle cannot see: the
+    // `androidMain` tree of `:core-database` is not on the JVM classpath at all, so
+    // editing it invalidated nothing — and `CoreDeclaresNoFeatureModelsTest`, which
+    // reads that tree, went UP-TO-DATE and re-reported the previous run's verdict about
+    // files it had never re-read.
+    //
+    // The trees are named, not the repository: four directories, each with the module it
+    // belongs to. A whole-repo input would make the task re-run on a change to any file
+    // anywhere, and re-introduce at module scale the staleness this gate exists to prevent.
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-domain/src/commonMain/kotlin"))
+        .withPropertyName("coreDomainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-database/src/commonMain/kotlin"))
+        .withPropertyName("coreDatabaseCommonMainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-database/src/jvmMain/kotlin"))
+        .withPropertyName("coreDatabaseJvmMainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .dir(rootProject.layout.projectDirectory.dir("core-database/src/androidMain/kotlin"))
+        .withPropertyName("coreDatabaseAndroidMainSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     // Enable TAGS.md golden regeneration:
     //   ./gradlew :shared:jvmTest -PupdateGoldens=true
     if (project.findProperty("updateGoldens")?.toString() == "true") {

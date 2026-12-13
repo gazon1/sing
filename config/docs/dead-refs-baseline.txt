@@ -495,3 +495,11 @@ specs/013-gate-probe-cost/tasks.md:scripts/src/sgate/commands/_registry.py
 specs/013-gate-probe-cost/tasks.md:docs/scripts/gate-registry.md
 specs/013-gate-probe-cost/tasks.md:static-gates.sh
 specs/016-task-states-and-items/plan.md:scripts/ci/static-gates.sh
+
+# Added 2026-12-13: the Desktop retry extension was removed in #3430 (2ccd8fd55ae),
+# and the plan of 2026-10-12 still names the file it was going to create. The plan
+# is a historical record of what was going to be built; the file it names is not
+# a file anybody can open. Same shape as the `static-gates.sh` entries above.
+specs/001-ci-feedback-loop/plan.md:desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt
+specs/001-ci-feedback-loop/tasks.md:RetryExtension.kt
+specs/001-ci-feedback-loop/tasks.md:desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt

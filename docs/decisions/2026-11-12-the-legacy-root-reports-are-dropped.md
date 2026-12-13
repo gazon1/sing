@@ -3,6 +3,7 @@ title: The legacy root reports are dropped from the publish tree
 date: 2026-11-12
 status: open
 tags: [ci, allure, github-pages]
+review-by: 2026-12-20
 ---
 
 # Context

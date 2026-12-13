@@ -1,7 +1,7 @@
 ---
 title: "The Desktop failure bundle owns its attempt directory, and one classification decides the retry"
 date: 2026-12-11
-status: active
+status: accepted
 tags: ["testing", "desktop", "diagnostics"]
 ---
 

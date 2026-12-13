@@ -84,21 +84,18 @@ class GeneratorBenchCommand : CliktCommand(name = "bench") {
         // The live set of the heap after each phase: the peak of the process is
         // a number, and a number that says nothing about *which* phase held
         // it. These four say it.
-        var liveAfterGenerate = 0L
-        var liveAfterValidate = 0L
-        var liveAfterPrepare = 0L
-        var liveAfterPublish = 0L
+        var live = HeapSamples()
         repeat(repeats) {
             val startedAt = System.nanoTime()
             val generated = SyntheticBackupGenerator.generate(params)
             val afterGenerate = System.nanoTime()
-            liveAfterGenerate = liveHeapMb()
+            live = live.copy(afterGenerate = liveHeapMb())
             SyntheticBackupValidator.validate(generated.payload)
             val afterValidate = System.nanoTime()
-            liveAfterValidate = liveHeapMb()
+            live = live.copy(afterValidate = liveHeapMb())
             val prepared = SyntheticBackupPreparator().prepare(generated)
             val afterPrepare = System.nanoTime()
-            liveAfterPrepare = liveHeapMb()
+            live = live.copy(afterPrepare = liveHeapMb())
             val archive =
                 SyntheticArchive(
                     prepared.dataset,
@@ -125,7 +122,7 @@ class GeneratorBenchCommand : CliktCommand(name = "bench") {
                 }
             }
             val afterPublish = System.nanoTime()
-            liveAfterPublish = liveHeapMb()
+            live = live.copy(afterPublish = liveHeapMb())
             runs +=
                 RunTimes(
                     generate = afterGenerate - startedAt,
@@ -143,10 +140,7 @@ class GeneratorBenchCommand : CliktCommand(name = "bench") {
             runs,
             destination,
             asDirectory,
-            liveAfterGenerate,
-            liveAfterValidate,
-            liveAfterPrepare,
-            liveAfterPublish,
+            live,
         )
     }
 
@@ -174,10 +168,7 @@ class GeneratorBenchCommand : CliktCommand(name = "bench") {
         runs: List<RunTimes>,
         destination: String,
         asDirectory: Boolean,
-        liveAfterGenerate: Long,
-        liveAfterValidate: Long,
-        liveAfterPrepare: Long,
-        liveAfterPublish: Long,
+        live: HeapSamples,
     ) {
         val payload = archive.dataset.payload
         val counts = archive.dataset.manifest.actualCounts
@@ -207,10 +198,10 @@ class GeneratorBenchCommand : CliktCommand(name = "bench") {
         )
 
         println("heap.peakPoolSumMb=${peakHeapMb()}")
-        println("heap.liveAfterGenerateMb=$liveAfterGenerate")
-        println("heap.liveAfterValidateMb=$liveAfterValidate")
-        println("heap.liveAfterPrepareMb=$liveAfterPrepare")
-        println("heap.liveAfterPublishMb=$liveAfterPublish")
+        println("heap.liveAfterGenerateMb=${live.afterGenerate}")
+        println("heap.liveAfterValidateMb=${live.afterValidate}")
+        println("heap.liveAfterPrepareMb=${live.afterPrepare}")
+        println("heap.liveAfterPublishMb=${live.afterPublish}")
         println("rss.peakMb=${peakRssMb() ?: -1}")
 
         println("payload.bytes=${archive.payloadBytes.size}")
@@ -402,6 +393,14 @@ class GeneratorBenchCommand : CliktCommand(name = "bench") {
         }
 
     private data class RunTimes(val generate: Long, val validate: Long, val prepare: Long, val publish: Long)
+
+    /** The live set of the heap after each phase of the run, in megabytes. */
+    private data class HeapSamples(
+        val afterGenerate: Long = 0,
+        val afterValidate: Long = 0,
+        val afterPrepare: Long = 0,
+        val afterPublish: Long = 0,
+    )
 
     private data class TextProbe(val perCall: Map<String, Long>, val estimatedMs: Long)
 

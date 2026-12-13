@@ -11,23 +11,23 @@ import com.singularity.todo.core.database.TaskMatchRow
 import com.singularity.todo.core.database.toProject
 import com.singularity.todo.core.database.toTask
 import com.singularity.todo.core.repository.observeForCurrentUser
-import com.singularity.todo.core.search.IndexedRecord
 import com.singularity.todo.core.search.SearchColumn
-import com.singularity.todo.core.search.SearchTextIndex
 import com.singularity.todo.core.search.TextMatchQuery
 import com.singularity.todo.core.search.TextMatchRange
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.toNote
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.model.Project
+import com.singularity.todo.feature.search.domain.IndexedRecord
+import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tags.toTag
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.withExtras
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.zip
 
 /**
  * The full-text index, read through the one port.
@@ -60,10 +60,25 @@ class SearchTextIndexImpl(
         currentUser.observeForCurrentUser { uid ->
             val matched: Flow<List<TaskMatchRow>> = ftsDao.watchTasks(uid.value, query)
             val tasks: Flow<List<Task>> = taskDao.withExtras(uid, matched.map { rows -> rows.map { it.task } })
-            matched.zip(tasks) { rows, enriched ->
-                val ranges = HashMap<String, List<TextMatchRange>>()
-                rows.forEach { row -> ranges[row.task.id] = taskRanges(row) }
-                enriched.map { task -> IndexedRecord(task, (ranges[task.id.value] ?: emptyList()).toImmutableList()) }
+            // The rows of the index and the tasks they enrich are two flows, and
+            // they do not emit in step: the enrichment also emits when a tag or a
+            // dependency changes, and the index says nothing then.
+            //
+            // Pairing them by position (`zip`) is therefore wrong twice over: an
+            // enrichment that arrives alone is waited for — and never paired, so
+            // the tag of a task never reaches the search while the search stays
+            // open — and the pair that is finally made is the new rows with the
+            // *previous* tasks, so the record that is drawn is the record the
+            // index has already replaced.
+            //
+            // The two are paired by their latest values instead, and the ranges
+            // are found by the id of the task they were measured in.
+            val ranges: Flow<Map<String, List<TextMatchRange>>> =
+                matched.map { rows -> rows.associate { row -> row.task.id to taskRanges(row) } }
+            combine(tasks, ranges) { enriched, rangesById ->
+                enriched.map { task ->
+                    IndexedRecord(task, rangesById[task.id.value].orEmpty().toImmutableList())
+                }
             }
         }
 
