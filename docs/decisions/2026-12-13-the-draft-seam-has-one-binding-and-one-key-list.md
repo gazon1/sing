@@ -83,13 +83,13 @@ draft. A count has no failure mode of its own — a rule that reports "2"
 instead of "1" says nothing about the draft that lands in the wrong
 namespace. The behavioural proof says it in the app's own words.
 
-The graph that test builds is the production composition: the desktop
-application's own platform module, logging module and domain modules, in the
-application's own order (`main.kt` composes them that way, and the order is
-what decides a duplicate). The platform module is the production one, built
-against a temporary application root; the application adds the release gate
-and the ACP bridge on top, and neither binds the port, so the resolution is
-the same with or without them.
+The graph that test builds is the production composition, and it is the same
+one the launcher builds: `desktopAppModules()` in `desktopApp/src/main/kotlin/`
+is the desktop application's composition root, and `main.kt` calls it. The test
+calls it too, with a temporary application root instead of the user's home. The
+order is the application's own, and the order is what decides a duplicate.
+The release gate and the ACP bridge are in that list; neither binds the port,
+so the resolution is the same with or without them.
 
 **What the graph resolves, before and after this change.** The two bindings
 were merged on 2026-11-05 (`#2548`), and the base of this change already
@@ -166,6 +166,9 @@ that the settings are in the way.
   — the one list
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/DraftStoreGraphTest.kt`
   — the store the application hands out, asked of the real application graph
+- `desktopApp/src/main/kotlin/com/singularity/todo/DesktopAppModules.kt`
+  — the desktop application's composition root, called by the launcher and by
+  the tests alike
 - `androidApp/src/androidTest/kotlin/com/singularity/todo/testing/InstrumentedTestBase.kt`
   — the harness, asking the app
 - `2026-09-22-repository-user-stamping-and-usercase-currentuser-removal.md`

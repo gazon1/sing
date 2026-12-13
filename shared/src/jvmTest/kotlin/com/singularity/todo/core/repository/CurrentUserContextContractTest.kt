@@ -46,8 +46,6 @@ import kotlin.time.Duration.Companion.seconds
  *
  * So this file pins what a caller can observe:
  *
- new profile's rows;
- and the anonymous one.
  * - the identity is right before anything collects it;
  * - a profile switch moves it;
  * - the live identity answers with the active profile at collection time;
