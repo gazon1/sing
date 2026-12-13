@@ -118,7 +118,10 @@ internal class GoogleSyncPushHarness {
 
     fun remoteEvent(
         title: String? = "Old title",
-        endsAt: EventBoundary? = EventBoundary.Moment(noon),
+        // An hour long, like a real meeting: a start and an end at the same instant would
+        // be an event that ends before it begins, and a test that never meant to talk
+        // about the end should not carry one.
+        endsAt: EventBoundary? = EventBoundary.Moment(onePm),
         location: String? = "Clinic",
         recurrenceRule: String? = null,
     ) = GoogleEvent(

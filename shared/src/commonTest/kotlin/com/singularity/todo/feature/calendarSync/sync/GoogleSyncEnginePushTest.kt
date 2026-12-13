@@ -9,6 +9,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,7 +58,7 @@ class GoogleSyncEnginePushTest {
                     EventShadow(
                         title = "Old title",
                         startsAt = EventBoundary.Moment(h.noon),
-                        endsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
                     ),
             )
 
@@ -166,6 +167,10 @@ class GoogleSyncEnginePushTest {
      * It gets the device calendar's rule for such a task — all-day, today — so the two
      * paths cannot drift apart, and so the task is not silently dropped from one of the
      * two calendars the user has.
+     *
+     * «Today» is a concrete day, not a shape: the event starts on the day the clock
+     * reads, and it ends when the next day begins — exclusively, as an all-day event's
+     * end does.
      */
     @Test
     fun `an inserted event for a task with no date is all-day today`() =
@@ -183,6 +188,14 @@ class GoogleSyncEnginePushTest {
                     "a task with no date of its own gets an all-day event: $start",
                 )
             val endDay = assertNotNull(end as? EventBoundary.Day, "an all-day event ends on a day: $end")
+            assertEquals(
+                h.clock
+                    .now()
+                    .toLocalDateTime(h.utc)
+                    .date,
+                startDay.date,
+                "the fallback day is the day the clock reads",
+            )
             assertEquals(
                 startDay.date.plus(1, DateTimeUnit.DAY),
                 endDay.date,

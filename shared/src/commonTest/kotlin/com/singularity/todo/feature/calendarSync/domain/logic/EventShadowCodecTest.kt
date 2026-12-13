@@ -88,8 +88,16 @@ class EventShadowCodecTest {
         assertEquals(awkward, roundTrip(EventShadow(description = awkward)).description)
     }
 
+    /**
+     * A day survives as a day, and the day it names is the day that goes in.
+     *
+     * The shadow used to store instants, and a day read back as an instant is a day that
+     * slides to its neighbour in every zone but UTC. A day must not come back as a
+     * moment either: the app would rewrite an all-day event as an appointment at
+     * midnight.
+     */
     @Test
-    fun `an all-day event is not confused with a timed one`() {
+    fun `a calendar day keeps its kind and its date, and a moment stays a moment`() {
         val allDay =
             roundTrip(
                 EventShadow(
@@ -99,28 +107,9 @@ class EventShadowCodecTest {
             )
         assertEquals(EventBoundary.Day(LocalDate.parse("2026-10-06")), allDay.startsAt)
         assertEquals(EventBoundary.Day(LocalDate.parse("2026-10-07")), allDay.endsAt)
+
         val timed = roundTrip(EventShadow(startsAt = EventBoundary.Moment(t0)))
         assertEquals(EventBoundary.Moment(t0), timed.startsAt)
-    }
-
-    /**
-     * A day survives as a day, and the day it names is the day that goes in.
-     *
-     * The shadow used to store instants, and a day read back as an instant is a day that
-     * slides to its neighbour in every zone but UTC.
-     */
-    @Test
-    fun `a calendar day keeps its kind and its date`() {
-        val decoded =
-            roundTrip(
-                EventShadow(
-                    startsAt = EventBoundary.Day(LocalDate.parse("2026-10-06")),
-                    endsAt = EventBoundary.Day(LocalDate.parse("2026-10-07")),
-                ),
-            )
-        val start = decoded.startsAt
-        assertTrue(start is EventBoundary.Day, "a day must not come back as a moment: $start")
-        assertEquals(LocalDate.parse("2026-10-06"), (start as EventBoundary.Day).date)
     }
 
     @Test

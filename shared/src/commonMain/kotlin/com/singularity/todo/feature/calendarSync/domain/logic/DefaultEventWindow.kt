@@ -27,8 +27,20 @@ data class EventWindow(val start: EventBoundary, val end: EventBoundary)
  * - a task with a time: the event starts at that time and lasts an hour;
  * - a task with a date but no time: the event is all-day, from that day to the
  *   next;
- * - a task with no date at all: **no window** — there is nothing to put on a
- *   calendar, and an event without a start is not an event.
+ * - a task with no date at all: **no window of its own** — there is nothing to put on a
+ *   calendar, and an event without a start is not an event. The caller decides whether
+ *   that is the end of the matter or whether the task gets a fallback day; see
+ *   [forTask] and [forTaskOrToday].
+ *
+ * ## The two ways of asking
+ *
+ * - [forTask] answers for a task that has a date: a date and no time is an all-day
+ *   event, a date and a time is a timed one, and **no date is no window at all** — it
+ *   returns null rather than inventing a day.
+ * - [forTaskOrToday] answers for a task that may have no date: it is [forTask] with a
+ *   fallback — a task with no date of its own gets an all-day event on `today`. The
+ *   fallback lives here, next to the rule it belongs to, because the device calendar has
+ *   always given such a task a place and the two paths must not drift apart.
  *
  * ## Why the app has an opinion about the length at all
  *

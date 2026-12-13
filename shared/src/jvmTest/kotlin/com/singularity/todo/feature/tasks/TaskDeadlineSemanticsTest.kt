@@ -1,10 +1,6 @@
 package com.singularity.todo.feature.tasks
 
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.feature.agenda.domain.logic.AgendaEvaluator
-import com.singularity.todo.feature.agenda.domain.model.RelativeBucket
-import com.singularity.todo.feature.agenda.domain.model.Selector
-import com.singularity.todo.feature.agenda.domain.model.agenda
 import com.singularity.todo.feature.tasks.domain.logic.TaskComputed
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -14,26 +10,34 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.Month
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * What a deadline means, and what it does not do.
  *
- * The field carries one meaning: the bound by which the work has to be done. The two
- * rules that read it are separate, and the table below is the whole contract:
+ * The field carries one meaning: the bound by which the work has to be done. The rule
+ * that reads it is [TaskComputed.isDeadlineOverdue], and the table below is the whole
+ * contract:
  *
- * | the deadline | the task is active | the task is late |
- * |---|---|---|
- * | in the future | yes | no |
- * | today | yes | no |
- * | in the past | yes | yes |
- * | absent | yes | no |
+ * | the deadline | the task is late |
+ * |---|---|
+ * | in the future | no |
+ * | today | no |
+ * | in the past | yes |
+ * | absent | no |
+ * | in the past, task finished | no |
  *
- * A deadline that has passed never takes the task out of the lists. That was the defect:
- * the active-window rule read the field as the *end* of the window, so the task the
- * «Просрочен» row was pointing at was the very task the window rule had removed.
+ * A deadline that has passed never finishes the task and never removes it from the
+ * lists. That was the defect: the active-window rule read the field as the *end* of
+ * the window, so the task the «Просрочен» row was pointing at was the very task the
+ * window rule had removed.
+ *
+ * The rule that decides what a list shows is [TaskComputed.isOverdue], and it reads the
+ * **due date**. The two rules are separate questions with separate owners, and the
+ * tests below keep them apart: a task may be late for its deadline while its due date
+ * is still ahead, and a task may be overdue on its due date while its deadline is
+ * still open.
  */
 @Tag("fast")
 class TaskDeadlineSemanticsTest {
@@ -44,7 +48,6 @@ class TaskDeadlineSemanticsTest {
 
     private fun task(
         dueDate: LocalDate? = today,
-        startDate: LocalDate? = null,
         endDate: LocalDate? = null,
         completedAt: kotlin.time.Instant? = null,
         archivedAt: kotlin.time.Instant? = null,
@@ -60,7 +63,7 @@ class TaskDeadlineSemanticsTest {
             tags = emptyList(),
             dueDate = dueDate,
             dueTime = null,
-            startDate = startDate,
+            startDate = null,
             startTime = null,
             endDate = endDate,
             endTime = null,
@@ -76,94 +79,69 @@ class TaskDeadlineSemanticsTest {
             userId = userId,
         )
 
-    // ─── The table ──────────────────────────────────────────────────────────────
+    // ─── The deadline rule ───────────────────────────────────────────────────────
 
     @Test
-    fun `a deadline in the future leaves the task active and not late`() {
-        val t = task(endDate = tomorrow)
-
-        assertTrue(TaskComputed.hasWorkStarted(t, today), "a future deadline never hides a task")
-        assertFalse(TaskComputed.isDeadlineOverdue(t.endDate, today, isCompleted = false))
+    fun `a deadline in the future is not late`() {
+        assertFalse(TaskComputed.isDeadlineOverdue(tomorrow, today, isCompleted = false))
     }
 
     @Test
-    fun `a deadline today leaves the task active and not late`() {
-        val t = task(endDate = today)
-
-        assertTrue(TaskComputed.hasWorkStarted(t, today))
-        assertFalse(TaskComputed.isDeadlineOverdue(t.endDate, today, isCompleted = false))
+    fun `a deadline today is not late`() {
+        assertFalse(TaskComputed.isDeadlineOverdue(today, today, isCompleted = false))
     }
 
     @Test
-    fun `a deadline in the past leaves the task active but late`() {
-        val t = task(endDate = yesterday)
-
-        assertTrue(
-            TaskComputed.hasWorkStarted(t, today),
-            "a broken promise is still work to do",
-        )
-        assertTrue(TaskComputed.isDeadlineOverdue(t.endDate, today, isCompleted = false))
+    fun `a deadline in the past is late`() {
+        assertTrue(TaskComputed.isDeadlineOverdue(yesterday, today, isCompleted = false))
     }
 
     @Test
-    fun `a task without a deadline is active and not late`() {
-        val t = task(endDate = null)
-
-        assertTrue(TaskComputed.hasWorkStarted(t, today))
-        assertFalse(TaskComputed.isDeadlineOverdue(t.endDate, today, isCompleted = false))
+    fun `a task without a deadline is not late`() {
+        assertFalse(TaskComputed.isDeadlineOverdue(null, today, isCompleted = false))
     }
 
     @Test
-    fun `a future start date keeps the task out until the work begins`() {
-        val t = task(startDate = tomorrow, endDate = tomorrow)
-
-        assertFalse(TaskComputed.hasWorkStarted(t, today), "work that has not started is not active")
-    }
-
-    @Test
-    fun `a finished task is neither active nor late`() {
-        val t = task(endDate = yesterday, completedAt = kotlin.time.Instant.fromEpochMilliseconds(1))
-
-        assertFalse(TaskComputed.hasWorkStarted(t, today))
+    fun `a finished task is never late for its deadline`() {
         assertFalse(
-            TaskComputed.isDeadlineOverdue(t.endDate, today, isCompleted = true),
+            TaskComputed.isDeadlineOverdue(yesterday, today, isCompleted = true),
             "finished work cannot be late for a deadline",
         )
     }
 
     @Test
-    fun `a trashed task is not active`() {
-        val t = task(endDate = yesterday, archivedAt = kotlin.time.Instant.fromEpochMilliseconds(1))
+    fun `a passed deadline leaves the task unfinished and ready`() {
+        // A deadline is a promise, not a tombstone: it can be broken, and a broken
+        // promise is still work to do.
+        val t = task(endDate = yesterday)
 
-        assertFalse(TaskComputed.hasWorkStarted(t, today))
+        assertFalse(t.isCompleted, "a passed deadline does not finish the task")
+        assertFalse(t.isTrashed, "a passed deadline does not trash the task")
+        assertTrue(TaskComputed.isReady(t), "a task with a passed deadline is still work to do")
     }
 
-    // ─── The user-visible consequence ───────────────────────────────────────────
+    // ─── The deadline and the due date are two questions ────────────────────────
 
     @Test
-    fun `a task whose deadline has passed is still in the agenda`() {
-        // The list is where a late task has to be found: a task the app knows is late and
-        // then cannot show anywhere is worse than a task that is never late.
-        val late = task(dueDate = yesterday, endDate = yesterday)
-        val definition =
-            agenda("Today") {
-                section("Overdue") {
-                    selector = Selector.DateBucket(RelativeBucket.Overdue)
-                }
-            }
+    fun `a passed deadline does not make the task overdue`() {
+        // The due date is ahead: the list shows the task as ordinary work, and the
+        // deadline says the promise is already broken. Two facts, two rules.
+        val t = task(dueDate = tomorrow, endDate = yesterday)
 
-        val sections =
-            AgendaEvaluator.evaluate(
-                tasks = listOf(late),
-                definition = definition,
-                today = today,
-                now = kotlin.time.Instant.fromEpochMilliseconds(0),
-            )
-
-        assertEquals(
-            1,
-            sections.sumOf { it.tasks.size },
-            "a task with a passed deadline must still be shown",
+        assertTrue(TaskComputed.isDeadlineOverdue(t.endDate, today, isCompleted = false))
+        assertFalse(
+            TaskComputed.isOverdue(t, today),
+            "the overdue rule reads the due date, not the deadline",
         )
+    }
+
+    @Test
+    fun `a passed due date does not make the deadline late`() {
+        // The mirror image: the task is overdue on its due date, and the deadline is
+        // still open.
+        val t = task(dueDate = yesterday, endDate = tomorrow)
+
+        assertTrue(TaskComputed.isOverdue(t, today))
+        assertFalse(TaskComputed.isDeadlineOverdue(t.endDate, today, isCompleted = false))
     }
 }
