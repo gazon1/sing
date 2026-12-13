@@ -23,7 +23,7 @@ import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tags.toTag
 import com.singularity.todo.feature.tasks.domain.model.Task
-import com.singularity.todo.feature.tasks.withExtras
+import com.singularity.todo.feature.tasks.observeTaskExtras
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -59,25 +59,22 @@ class SearchTextIndexImpl(
     override fun observeTasks(query: TextMatchQuery): Flow<List<IndexedRecord<Task>>> =
         currentUser.observeForCurrentUser { uid ->
             val matched: Flow<List<TaskMatchRow>> = ftsDao.watchTasks(uid.value, query)
-            val tasks: Flow<List<Task>> = taskDao.withExtras(uid, matched.map { rows -> rows.map { it.task } })
-            // The rows of the index and the tasks they enrich are two flows, and
-            // they do not emit in step: the enrichment also emits when a tag or a
-            // dependency changes, and the index says nothing then.
-            //
-            // Pairing them by position (`zip`) is therefore wrong twice over: an
-            // enrichment that arrives alone is waited for — and never paired, so
-            // the tag of a task never reaches the search while the search stays
-            // open — and the pair that is finally made is the new rows with the
-            // *previous* tasks, so the record that is drawn is the record the
-            // index has already replaced.
-            //
-            // The two are paired by their latest values instead, and the ranges
-            // are found by the id of the task they were measured in.
-            val ranges: Flow<Map<String, List<TextMatchRange>>> =
-                matched.map { rows -> rows.associate { row -> row.task.id to taskRanges(row) } }
-            combine(tasks, ranges) { enriched, rangesById ->
-                enriched.map { task ->
-                    IndexedRecord(task, rangesById[task.id.value].orEmpty().toImmutableList())
+            // The row of the index and the position of the match in it are ONE
+            // answer: the statement that reads the row also reads the offsets,
+            // and the text the row carries is the text the offsets were measured
+            // in. So they are read once and kept together — a second
+            // subscription to the same query is a second snapshot, and a task
+            // edited between the two would be published with the positions of the
+            // text it had before the edit.
+            val rows: Flow<List<Pair<TaskMatchRow, List<TextMatchRange>>>> =
+                matched.map { current -> current.map { row -> row to taskRanges(row) } }
+            // The tags and the edges live in other tables, and the index says
+            // nothing when they change: the enrichment is a flow of its own, and
+            // the record is enriched again when it emits — which is how the tag
+            // of a task reaches the search while the search stays open.
+            combine(rows, taskDao.observeTaskExtras(uid)) { matchedRows, extras ->
+                matchedRows.map { (row, ranges) ->
+                    IndexedRecord(extras.enrich(row.task), ranges.toImmutableList())
                 }
             }
         }

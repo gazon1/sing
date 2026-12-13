@@ -17,6 +17,7 @@ import com.singularity.todo.core.search.TextMatchQuery
 import com.singularity.todo.core.search.TextMatchRange
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.search.domain.IndexedRecord
 import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
@@ -30,6 +31,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AutoClose
@@ -60,7 +62,10 @@ import kotlin.test.assertTrue
  *    bytes;
  * 5. the terms of a query are requirements, unless the query says they are
  *    alternatives; and the recent titles are the most recent ones, up to the
- *    limit.
+ *    limit;
+ * 6. the text of a record and the positions in it are one answer — the
+ *    positions are the ones of the text the record carries, even after the
+ *    text was edited.
  */
 @Tag("slow")
 @Tag("slow:data")
@@ -110,9 +115,15 @@ class SearchTextIndexImplTest {
 
             profileRepository.setActiveProfile(ProfileId("work"))
 
+            // The wait is for the answer of the NEW profile, not for the next
+            // emission: the channel is unlimited, so it can still hold the
+            // emissions of the old one, and an emission that arrives after the
+            // switch is not yet the answer of the profile that was switched to.
+            // The answer itself says that the old profile is gone: the rows of
+            // the work profile are the only ones in it.
             assertEquals(
                 listOf("Work plan"),
-                awaitEmission(seen),
+                awaitEmission(seen, until = { titles -> titles.any { it == "Work plan" } }),
             )
         }
 
@@ -178,6 +189,9 @@ class SearchTextIndexImplTest {
             // The pairing must not drift: an enrichment that arrives on its own
             // does not shift the rows of the index by one, so a task that is
             // edited after a tag was added is the edited task — with its tag.
+            // The row of the index is the row of the record: the text and the
+            // position come from one statement, and only the tags and the edges
+            // come from the other tables.
             val index = index(backgroundScope)
             seedTask(id = "t-1", title = "Plan the house", userId = USER)
             seedTag(id = "tag-1", name = "house", userId = USER)
@@ -205,14 +219,145 @@ class SearchTextIndexImplTest {
                     // edit of the title and the arrival of the tag are two
                     // changes; a record that carries the new title and the old
                     // edges is a transient state of the pairing, not the answer.
-                    // Against the pairing by position the answer never arrives —
-                    // the enrichment that came alone is waited for, and the pair
-                    // that is finally made is the new rows with the old task.
                     until = { tasks -> tasks.any { it.title == "Plan the roof" && it.tags.isNotEmpty() } },
                 ).single()
 
             assertEquals("Plan the roof", task.title)
             assertEquals(listOf(TagId.fromString("tag-1")), task.tags)
+        }
+
+    @Test
+    fun `the position of a match belongs to the title the record carries`() =
+        runTest {
+            // The record and its positions are one answer: the statement that
+            // reads the row reads the offsets with it, so the position is the
+            // position of the text the record carries. An edit that moves the
+            // word moves the position with it.
+            val index = index(backgroundScope)
+            seedTask(id = "t-1", title = "Plan the house", userId = USER)
+
+            val seen = records(index, query("plan"))
+
+            val before = awaitRecords(seen, word = "plan", until = { records -> records.isNotEmpty() })
+            assertEquals("Plan the house", before.single().record.title)
+            assertRangesPointInto(before.single(), "plan")
+
+            seedTask(id = "t-1", title = "The plan of the house", userId = USER)
+
+            val after =
+                awaitRecords(
+                    seen,
+                    word = "plan",
+                    until = { records -> records.any { it.record.title == "The plan of the house" } },
+                )
+            assertEquals("The plan of the house", after.single().record.title)
+            assertRangesPointInto(after.single(), "plan")
+        }
+
+    @Test
+    fun `the position of a match belongs to the description the record carries`() =
+        runTest {
+            val index = index(backgroundScope)
+            seedTask(id = "t-1", title = "Something else", description = "Plan the basement", userId = USER)
+
+            val seen = records(index, query("plan"))
+
+            val before = awaitRecords(seen, word = "plan", until = { records -> records.isNotEmpty() })
+            assertEquals(
+                SearchColumn.DESCRIPTION,
+                before
+                    .single()
+                    .ranges
+                    .single()
+                    .column,
+            )
+            assertRangesPointInto(before.single(), "plan")
+
+            seedTask(id = "t-1", title = "Something else", description = "The plan of the basement", userId = USER)
+
+            val after =
+                awaitRecords(
+                    seen,
+                    word = "plan",
+                    until = { records -> records.any { it.record.description == "The plan of the basement" } },
+                )
+            assertEquals(
+                SearchColumn.DESCRIPTION,
+                after
+                    .single()
+                    .ranges
+                    .single()
+                    .column,
+            )
+            assertRangesPointInto(after.single(), "plan")
+        }
+
+    @Test
+    fun `the positions do not mix the generations of the text`() =
+        runTest {
+            // Three edits in a row: every published record has to carry the
+            // positions of ITS OWN text. A position of an earlier generation
+            // would point at a word that is not there any more.
+            val index = index(backgroundScope)
+            seedTask(id = "t-1", title = "Plan the house", userId = USER)
+
+            val seen = records(index, query("plan"))
+
+            awaitRecords(seen, word = "plan", until = { records -> records.isNotEmpty() })
+
+            listOf(
+                "The plan of the house",
+                "A rather long plan of the house",
+                "The plan of a very long house",
+            ).forEach { title ->
+                seedTask(id = "t-1", title = title, userId = USER)
+                val published =
+                    awaitRecords(
+                        seen,
+                        word = "plan",
+                        until = { records -> records.any { it.record.title == title } },
+                    )
+                assertEquals(title, published.single().record.title)
+                assertRangesPointInto(published.single(), "plan")
+            }
+        }
+
+    @Test
+    fun `the dependencies of a task reach the search while its text stays the same`() =
+        runTest {
+            // The edges live in another table, and the index says nothing when
+            // they change: the record is enriched again when they do, without
+            // the text of the record moving.
+            val index = index(backgroundScope)
+            seedTask(id = "t-dep", title = "Something else", userId = USER)
+            seedTask(id = "t-1", title = "Plan the house", userId = USER)
+
+            val seen = records(index, query("plan"))
+
+            val before = awaitRecords(seen, word = "plan", until = { records -> records.isNotEmpty() })
+            assertTrue(
+                before
+                    .single()
+                    .record.blockedBy
+                    .isEmpty(),
+            )
+
+            db.taskDao().upsertDependencyForUser(
+                taskId = "t-1",
+                depId = "t-dep",
+                verb = DependencyVerb.BLOCKS.name,
+                userId = USER,
+            )
+
+            val enriched =
+                awaitRecords(
+                    seen,
+                    word = "plan",
+                    until = { records -> records.any { it.record.blockedBy.isNotEmpty() } },
+                )
+            assertEquals(setOf(TaskId.fromString("t-dep")), enriched.single().record.blockedBy)
+            assertEquals("Plan the house", enriched.single().record.title)
+            assertRangesPointInto(enriched.single(), "plan")
         }
 
     @Test
@@ -355,6 +500,7 @@ class SearchTextIndexImplTest {
     private suspend fun seedTask(
         id: String,
         title: String,
+        description: String? = null,
         userId: String = USER,
         dueDate: String? = null,
         pinned: Boolean = false,
@@ -364,7 +510,7 @@ class SearchTextIndexImplTest {
             TaskEntity(
                 id = id,
                 title = title,
-                description = null,
+                description = description,
                 projectId = null,
                 dueDate = dueDate,
                 dueTime = null,
@@ -439,8 +585,80 @@ class SearchTextIndexImplTest {
         }
     }
 
+    /**
+     * The next emission of [channel] that [until] accepts.
+     *
+     * Every emission that arrives before it is checked: the text of a record
+     * and the positions in it have to belong to the same generation of the
+     * text, and an emission that mixes the generations is the defect these
+     * tests exist to catch — so it fails here, where it is seen, instead of
+     * passing unnoticed.
+     *
+     * @param channel the emissions of the index.
+     * @param word the word that was searched for.
+     * @param until the predicate that accepts the emission the test waits for.
+     */
+    private suspend fun awaitRecords(
+        channel: ReceiveChannel<List<IndexedRecord<Task>>>,
+        word: String,
+        until: (List<IndexedRecord<Task>>) -> Boolean,
+    ): List<IndexedRecord<Task>> {
+        while (true) {
+            val value = channel.receive()
+            value.forEach { record -> assertRangesPointInto(record, word) }
+            if (until(value)) return value
+        }
+    }
+
+    /**
+     * The positions of the record point into the text the record carries.
+     *
+     * A position is a place in a text: it means nothing without the text it
+     * was measured in. The text here is the one the record carries, and the
+     * word at the position has to be the word that was searched for.
+     */
+    private fun assertRangesPointInto(
+        record: IndexedRecord<Task>,
+        word: String,
+    ) {
+        val ranges = record.ranges
+        assertTrue(
+            ranges.isNotEmpty(),
+            "the record \"${record.record.title}\" carries no position of the match",
+        )
+        ranges.forEach { range ->
+            val text =
+                when (range.column) {
+                    SearchColumn.TITLE -> record.record.title
+                    SearchColumn.DESCRIPTION -> record.record.description.orEmpty()
+                    SearchColumn.NAME -> ""
+                }
+            assertTrue(
+                range.end <= text.length && range.start < range.end,
+                "the range $range does not fit into \"$text\"",
+            )
+            assertEquals(
+                word,
+                text.substring(range.start, range.end).lowercase(),
+                "the range $range of \"${record.record.title}\" does not point into the word",
+            )
+        }
+    }
+
     private companion object {
         /** The owner of every row this test seeds. */
         const val USER = "u1"
     }
+}
+
+/** The records the index publishes for [query], as they arrive. */
+private fun TestScope.records(
+    index: SearchTextIndex,
+    query: TextMatchQuery,
+): Channel<List<IndexedRecord<Task>>> {
+    val seen = Channel<List<IndexedRecord<Task>>>(Channel.UNLIMITED)
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+        index.observeTasks(query).collect { records -> seen.send(records) }
+    }
+    return seen
 }
