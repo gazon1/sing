@@ -29,24 +29,33 @@ import kotlin.test.fail
  * ## The rule
  *
  * The settings feature may name the backup, tags and profile features only
- * through their published entry points. Everything else of those features —
+ * through their published entry points, and through the preview shapes those
+ * features publish for a preview to draw. Everything else of those features —
  * their ViewModels, their state and intent types, their screens, their data and
- * domain packages — is their own business.
- *
- * The rule is read with Konsist's own API: the scope finds the production files
- * and hands out their import directives, and the rule is a comparison of the
- * qualified names those directives carry. There is no parser of this project's
- * own here.
+ * domain packages — is their own business. The rule itself is
+ * [SettingsDependencyPolicy]; it is read with Konsist's own API, so there is no
+ * parser of this project's own here.
  *
  * ## What the rule does not see
  *
- * An import directive is what Konsist reads, so a *fully qualified* use of a
- * forbidden type — `com.singularity.todo.feature.tags.TagsViewModel()` written
- * out at the call site, with no import — walks past it. Closing that hole is a
- * compiler's job, not a test's: the durable answer is a Gradle module boundary
- * with the internals marked `internal`, so the fully qualified call does not
- * compile. Until such a boundary exists, this test holds the line where the
- * dependency is actually written down.
+ * The rule reads import directives, so a *fully qualified* use of a forbidden
+ * type — `com.singularity.todo.feature.tags.TagsViewModel()` written out at the
+ * call site, with no import — walks past it. Closing that hole is a compiler's
+ * job, not a test's: the durable answer is a Gradle module boundary with the
+ * internals marked `internal`, so the fully qualified call does not compile.
+ * Until such a boundary exists, this test holds the line where the dependency
+ * is actually written down. It is not a compiler-enforced isolation and does
+ * not pretend to be one.
+ *
+ * ## The two things this test does
+ *
+ * The controls run the rule over synthetic imports: a rule that has never been
+ * seen to fire is a rule that has stopped working, and a rule that refuses
+ * everything is as useless as one that accepts everything. Both sets of
+ * controls go through the same rule the production check goes through, so a
+ * control proves the rule that runs and not a predicate beside it.
+ *
+ * The production check then runs that rule over the real settings sources.
  *
  * Scope: `shared/src/commonMain/kotlin` production sources.
  */
@@ -56,167 +65,151 @@ class SettingsHostTakesNoFeatureInternalsTest {
         /** The settings feature's own directory, under the `com/singularity/todo` root. */
         private const val SETTINGS_ROOT = "com/singularity/todo/feature/settings/"
 
-        /** The file that composes the sections other features own: the host. */
-        private const val HOST_FILE = "com/singularity/todo/feature/settings/SettingsScreen.kt"
-
-        /**
-         * The features the Settings host composes, and the entry points it may name
-         * in each of them.
-         *
-         * Each entry point is a feature's own published way into the settings
-         * section it owns: it resolves its own ViewModel and brings its own wiring,
-         * so the host names the section and nothing behind it. The list is exact on
-         * purpose — a rename or a new section trips the gate and forces the change
-         * to be made deliberately, in the same commit that makes it.
-         */
-        private val FEATURE_ENTRY_POINTS: Map<String, Set<String>> =
-            mapOf(
-                "com.singularity.todo.feature.backup" to
-                    setOf(
-                        "com.singularity.todo.feature.backup.BackupSettingsEntry",
-                    ),
-                "com.singularity.todo.feature.tags" to
-                    setOf(
-                        "com.singularity.todo.feature.tags.TagsSettingsEntry",
-                        "com.singularity.todo.feature.tags.presentation.TagGroupsSettingsEntry",
-                        "com.singularity.todo.feature.tags.presentation.TagGroupsSettingsPreview",
-                    ),
-                "com.singularity.todo.feature.profile" to
-                    setOf(
-                        "com.singularity.todo.feature.profile.presentation.AccountSettingsPreview",
-                        "com.singularity.todo.feature.profile.presentation.AccountSettingsScreen",
-                    ),
-            )
-
         private val scope = CommonMainKonsistScope.scope
 
         /** The settings feature's production files. */
         private val settingsFiles: List<KoFileDeclaration> =
             scope.files.filter { CommonMainKonsistScope.sourcePath(it.path).startsWith(SETTINGS_ROOT) }
 
-        /** The host: the file that composes the sections other features own. */
-        private val host: KoFileDeclaration =
-            settingsFiles.singleOrNull { CommonMainKonsistScope.sourcePath(it.path) == HOST_FILE }
-                ?: error("$HOST_FILE not found in the settings feature")
-
         /** The qualified names the file's import directives carry. */
         private fun KoFileDeclaration.importFqns(): List<String> = imports.map { it.name }
 
-        /**
-         * Whether [fqn] names something of one of the three composed features that
-         * is not one of their published entry points.
-         *
-         * A wildcard import (`com.singularity.todo.feature.tags.*`) names a package,
-         * not an entry point, and is refused with everything else.
-         */
-        private fun isForbidden(fqn: String): Boolean =
-            FEATURE_ENTRY_POINTS.keys.any { feature ->
-                fqn == feature || fqn.startsWith("$feature.")
-            } && FEATURE_ENTRY_POINTS.values.flatten().none { fqn in it }
+        /** Every import the settings feature makes, with the file it comes from. */
+        private val productionImports: List<Pair<String, String>> =
+            settingsFiles.flatMap { file ->
+                file.importFqns().map { fqn -> CommonMainKonsistScope.sourcePath(file.path) to fqn }
+            }
     }
+
+    // ── The rule, on synthetic imports ──────────────────────────────────────
+
+    @Test
+    fun `the rule reports a foreign view model`() {
+        val foreign = "com.singularity.todo.feature.tags.TagsViewModel"
+
+        assertEquals(
+            listOf(foreign),
+            SettingsDependencyPolicy.violationsIn(listOf(foreign)),
+            "the rule found nothing in a foreign ViewModel — the rule has stopped detecting, so " +
+                "the production check below is vacuous",
+        )
+    }
+
+    @Test
+    fun `the rule reports a foreign screen behind a presentation package`() {
+        val foreign = "com.singularity.todo.feature.tags.presentation.screen.TagGroupsScreen"
+
+        assertEquals(
+            listOf(foreign),
+            SettingsDependencyPolicy.violationsIn(listOf(foreign)),
+            "the rule let a foreign screen through — a screen of another feature is that " +
+                "feature's business",
+        )
+    }
+
+    @Test
+    fun `the rule reports a wildcard import`() {
+        val wildcard = "com.singularity.todo.feature.tags.*"
+
+        assertEquals(
+            listOf(wildcard),
+            SettingsDependencyPolicy.violationsIn(listOf(wildcard)),
+            "the rule let a wildcard import through — a wildcard names a package, not an entry point",
+        )
+    }
+
+    @Test
+    fun `the rule reports the offending import and leaves the allowed ones alone`() {
+        val allowed = "com.singularity.todo.feature.tags.TagsSettingsEntry"
+        val foreign = "com.singularity.todo.feature.backup.BackupViewModel"
+
+        assertEquals(
+            listOf(foreign),
+            SettingsDependencyPolicy.violationsIn(listOf(allowed, foreign)),
+            "the rule did not single out the offending import — a rule that reports everything or " +
+                "nothing cannot tell a reader what to fix",
+        )
+    }
+
+    @Test
+    fun `the rule accepts the published entry points`() {
+        SettingsDependencyPolicy.PRODUCTION_ENTRY_POINTS.values.flatten().forEach { entryPoint ->
+            assertEquals(
+                emptyList(),
+                SettingsDependencyPolicy.violationsIn(listOf(entryPoint)),
+                "the rule refused a published entry point ($entryPoint) — the contract is wrong",
+            )
+        }
+    }
+
+    @Test
+    fun `the rule accepts the published preview apis`() {
+        SettingsDependencyPolicy.PREVIEW_APIS.forEach { previewApi ->
+            assertEquals(
+                emptyList(),
+                SettingsDependencyPolicy.violationsIn(listOf(previewApi)),
+                "the rule refused a published preview API ($previewApi) — the contract is wrong",
+            )
+        }
+    }
+
+    @Test
+    fun `the rule leaves the names outside the composed features alone`() {
+        // The contract covers the three features this refactor put behind their
+        // entry points. The application's own vocabulary is not one of them, and a
+        // rule that read it as a composed feature's internals would refuse the
+        // screen it is meant to protect.
+        val outside =
+            listOf(
+                "com.singularity.todo.feature.nav.AppDestination",
+                "com.singularity.todo.core.settings.SettingsIntent",
+                "com.singularity.todo.core.ui.TestTags",
+            )
+
+        assertEquals(
+            emptyList(),
+            SettingsDependencyPolicy.violationsIn(outside),
+            "the rule read the application's own vocabulary as a composed feature's internals",
+        )
+    }
+
+    // ── The rule, over the real production sources ──────────────────────────
 
     @Test
     fun `the scan reads the settings feature`() {
         // A scan over nothing reports green exactly like a scan over everything, so
-        // the rule asserts its own subject first.
+        // the check asserts its own subject first.
         assertTrue(
             settingsFiles.isNotEmpty(),
             "no Kotlin source found under the settings feature",
         )
         assertTrue(
-            host.importFqns().isNotEmpty(),
-            "no import found in the settings host",
+            productionImports.isNotEmpty(),
+            "no import found in the settings feature — the scan reads nothing, so it reports " +
+                "green about no code at all",
         )
     }
 
     @Test
     fun `the settings feature names no feature internals`() {
-        val offenders =
-            settingsFiles.flatMap { file ->
-                file
-                    .importFqns()
-                    .filter { isForbidden(it) }
-                    .map { "${CommonMainKonsistScope.sourcePath(file.path)}: $it" }
-            }
+        val violations = SettingsDependencyPolicy.violationsIn(productionImports.map { it.second })
 
-        if (offenders.isEmpty()) return
+        if (violations.isEmpty()) return
+
+        val offenders =
+            productionImports
+                .filter { (_, fqn) -> fqn in violations }
+                .joinToString("\n") { (file, fqn) -> "  - $file: $fqn" }
 
         fail(
             "Architectural rule violated: the settings feature may reach the backup, tags " +
-                "and profile features only through their published entry points. Another " +
-                "feature's ViewModel, state, event, intent or screen belongs to that feature; " +
-                "ask it for an entry point instead. Offenders:\n" +
-                offenders.joinToString("\n") { "  - $it" } +
+                "and profile features only through their published entry points, and through " +
+                "the preview shapes those features publish. Another feature's ViewModel, state, " +
+                "event, intent or screen belongs to that feature; ask it for an entry point " +
+                "instead. Offenders:\n" +
+                offenders +
                 "\nSee ADR " +
                 "2026-12-13-the-settings-host-composes-features-through-their-entry-points.",
-        )
-    }
-
-    @Test
-    fun `the published entry points stay reachable from the host`() {
-        val imported = host.importFqns().toSet()
-
-        val unreachable =
-            FEATURE_ENTRY_POINTS.values
-                .flatten()
-                .filterNot { it in imported }
-
-        assertEquals(
-            emptyList<String>(),
-            unreachable,
-            "an entry point the gate allows is not composed by the host any more. An allowance " +
-                "nobody uses is a hole waiting for a caller: compose it, or drop it from the " +
-                "allow-list.",
-        )
-    }
-
-    /**
-     * Positive control: the rule is proven able to fire.
-     *
-     * A rule that has never been seen to fire is a rule that has stopped working —
-     * the state the rules above are in today, and the state a broken scanner is in
-     * too. The control runs the rule over a qualified name that breaks it.
-     */
-    @Test
-    fun positiveControlDetectsAFeatureInternal() {
-        assertTrue(
-            isForbidden("com.singularity.todo.feature.tags.TagsViewModel"),
-            "the rule found nothing in a foreign ViewModel — the rule has stopped detecting, so " +
-                "the rule above is vacuous",
-        )
-        assertTrue(
-            isForbidden("com.singularity.todo.feature.backup.BackupScreen"),
-            "the rule found nothing in a foreign screen — the rule has stopped detecting",
-        )
-        assertTrue(
-            isForbidden("com.singularity.todo.feature.profile.presentation.AccountSettingsViewModel"),
-            "the rule found nothing in a foreign ViewModel behind a presentation package — the " +
-                "rule has stopped detecting",
-        )
-        assertTrue(
-            isForbidden("com.singularity.todo.feature.tags.*"),
-            "the rule let a wildcard import through — a wildcard names a package, not an entry point",
-        )
-    }
-
-    /**
-     * The control for the test above: a rule that refuses everything is as useless
-     * as one that accepts everything. Every published entry point must pass.
-     */
-    @Test
-    fun positiveControlLetsTheEntryPointsThrough() {
-        FEATURE_ENTRY_POINTS.values.flatten().forEach { entryPoint ->
-            assertTrue(
-                !isForbidden(entryPoint),
-                "the rule refused a published entry point ($entryPoint) — the allow-list is wrong",
-            )
-        }
-
-        // The routing vocabulary is the shell's shared language, not another
-        // feature's internals.
-        assertTrue(
-            !isForbidden("com.singularity.todo.feature.nav.AppDestination"),
-            "the rule read the application's routing vocabulary as a feature's internals",
         )
     }
 }

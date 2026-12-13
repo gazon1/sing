@@ -141,13 +141,26 @@ navigation is the shell's shared language, not another feature's internals.
   references, over aliases, over wildcards) were rules about *text*, not about
   dependencies.
 - The rule is one: the settings feature may name the backup, tags and profile
-  features only through their published entry points. Everything else of those
-  features — their ViewModels, their state, event and intent types, their
-  screens, their data and domain packages — is their own business. The list of
-  entry points is exact: a rename or a new section trips the gate and forces
-  the change to be made deliberately, in the same commit that makes it, and an
-  entry point the host stopped composing trips it too — an allowance nobody
-  uses is a hole waiting for a caller.
+  features only through their published entry points, and through the preview
+  shapes those features publish. Everything else of those features — their
+  ViewModels, their state, event and intent types, their screens, their data
+  and domain packages — is their own business. The list of names is exact: a
+  rename or a new section trips the gate and forces the change to be made
+  deliberately, in the same commit that makes it.
+- The entry points and the preview shapes are two lists, not one. A preview
+  shape is a way to DRAW a section; an entry point is a way to compose one.
+  Keeping them apart says which is which, and it keeps the preview from
+  becoming the production path by accident.
+- An allowance is not an obligation. The host may compose the sections it
+  needs, and the gate does not ask for the ones it does not: a rule that
+  required every allowed name to be imported would forbid a feature from
+  dropping a section it no longer offers.
+- The rule lives in `SettingsDependencyPolicy`, apart from the test that reads
+  the production sources through it, and the gate proves the rule twice over:
+  the controls run it over synthetic imports (a rule that has never been seen
+  to fire is a rule that has stopped working, and a rule that refuses
+  everything is as useless as one that accepts everything), and the production
+  check runs the same rule over the real settings sources.
 - Konsist reads *import directives*. A fully qualified use of a forbidden type —
   `com.singularity.todo.feature.tags.TagsViewModel()` written out at the call
   site — is not an import directive, so it walks past this gate. That hole is
@@ -155,12 +168,20 @@ navigation is the shell's shared language, not another feature's internals.
   boundary with the internals marked `internal`, so the fully qualified call
   does not compile. Until such a boundary exists, the gate holds the line
   where the dependency is actually written down — in the import list.
-- The whole settings screen renders without a Koin graph. `SettingsPreview` is
-  published for that purpose, and the desktop test renders it. Rendering only
-  the individual section shapes proved the shapes draw and said nothing about
-  the screen that composes them — and the screen is the thing that regresses: a
-  section that reaches for a ViewModel again, a tab the `when` no longer covers,
-  an override that stops being applied.
+- The whole settings screen renders without a Koin graph, and the desktop test
+  drives it the way a person does: it lists its sections, the user picks one,
+  the picked section draws. The screen is the thing that regresses — a section
+  that reaches for a ViewModel again, a tab the `when` no longer covers, an
+  override that stops being applied — and a screen that is only painted is not
+  a screen that is used. The assertions are the user's: the name on the rail
+  and the content the section draws. The number of nodes that carry a word, and
+  where the tree puts them, are the implementation's business.
+- The preview draws the account and tag-group sections from the shapes their
+  features publish. The tags and backup features publish no preview shape, so
+  the preview names those sections instead of drawing them, and the desktop
+  test claims nothing about them: the backup screen is the backup feature's
+  business, and its own tests are where that is proved. A test that counted a
+  placeholder as a feature's UI would prove a word on a screen.
 - The tags, tag groups and backup sections are reached through one public
   entry point each. A change to how the backup tab is wired is a change in the
   backup feature, and it is tested there.
@@ -186,6 +207,8 @@ navigation is the shell's shared language, not another feature's internals.
   — the tag groups' entry point
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/profile/presentation/AccountSettingsPreview.kt`
   — the account section's preview shape
+- `shared/src/jvmTest/kotlin/com/singularity/todo/arch/SettingsDependencyPolicy.kt`
+  — the rule: what the settings feature may name in the features it composes
 - `shared/src/jvmTest/kotlin/com/singularity/todo/arch/SettingsHostTakesNoFeatureInternalsTest.kt`
   — the gate
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/settings/SettingsPreviewWithoutKoinTest.kt`

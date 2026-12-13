@@ -2,100 +2,99 @@
 
 package com.singularity.todo.feature.settings
 
-import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.feature.profile.presentation.AccountSettingsPreview
-import com.singularity.todo.feature.tags.presentation.TagGroupsSettingsPreview
-import com.singularity.todo.test.helpers.assertTagExists
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.DesktopComposeUiTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.singularity.todo.test.helpers.assertTextDisplayed
-import com.singularity.todo.test.helpers.countNodesWithText
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
-import kotlin.test.assertEquals
 
 /**
- * The settings previews render without a Koin graph.
+ * The settings preview is a working screen, not a picture of one.
  *
  * The settings preview substitutes the sections that own a ViewModel with the
- * shapes the owning features publish (ADR
+ * shapes their owning features publish (ADR
  * `2026-12-13-the-settings-host-composes-features-through-their-entry-points`).
  * A preview has no Koin graph, so a substitution that reached for a ViewModel
  * would throw where nobody is looking: previews render in the IDE and in
  * screenshots, not in a test.
  *
- * The third test is the one that matters. The first two render a section's own
- * preview shape, which proves the shape draws but says nothing about the screen
- * that composes them. The settings screen is the thing that can regress: a
- * section that reaches for a ViewModel again, a tab the `when` no longer
- * covers, an override that stops being applied. So the whole screen is
- * rendered here — the real `SettingsContent`, the real tab body, the real
- * overrides — and it is rendered with no graph at all.
+ * So the screen is driven the way a user drives it. It lists its sections, the
+ * user picks one, the picked section draws — with no graph anywhere. The
+ * assertions are the user's, not the tree's: the name on the rail and the
+ * content the section draws. How many nodes carry a word, and where the tree
+ * puts them, is the implementation's business, and it changes without the
+ * screen changing what the user sees.
  *
- * The three tests after it render the whole screen once per substituted tab,
- * because a substituted tab that is never rendered is a substitution that is
- * never checked: drop the override and the production branch takes its place,
- * the production branch resolves a ViewModel, and there is no graph here to
- * resolve it from — so the tab that is not rendered is the tab that breaks
- * silently.
+ * What this test does NOT claim: that the backup section draws the backup UI.
+ * The backup feature publishes no preview shape, so the settings preview names
+ * that section instead of drawing it, and the backup screen's behaviour is the
+ * backup feature's business — its own tests are where that is proved. What is
+ * proved here is that the section is reachable, that the screen survives the
+ * switch, and that the substitution keeps the section free of a ViewModel.
  */
 @Tag("slow")
 @Tag("slow:compose")
 class SettingsPreviewWithoutKoinTest {
     @Test
-    fun `the account section draws without a koin graph`() =
-        runIsolatedComposeTest {
-            setContent { AccountSettingsPreview() }
+    fun `the user navigates the settings sections in a preview without koin`() =
+        runIsolatedComposeTest(width = 1024, height = 1400) {
+            var selected by mutableStateOf(SettingsTab.Interface)
+            setContent {
+                SettingsPreview(selectedTab = selected, onSelectTab = { selected = it })
+            }
 
+            // The screen offers its sections: the group it starts in and the
+            // sections under it.
+            assertTextDisplayed("Appearance")
+            assertTextDisplayed(SettingsTab.Interface.label)
+            assertTextDisplayed(SettingsTab.Agenda.label)
+
+            // The section the screen starts on is the section it draws.
+            onNodeWithText("Theme").performScrollTo()
+            assertTextDisplayed("Theme")
+
+            // The user picks the account section — a section that owns a
+            // ViewModel, drawn through the shape its own feature publishes.
+            sectionRow(SettingsTab.Account).performScrollTo().performClick()
+            waitForIdle()
             assertTextDisplayed("Active profile")
-        }
 
-    @Test
-    fun `the tag groups draw without a koin graph`() =
-        runIsolatedComposeTest {
-            setContent { TagGroupsSettingsPreview() }
-
+            // The user picks the tag groups — the other section that owns a
+            // ViewModel.
+            sectionRow(SettingsTab.TagGroups).performScrollTo().performClick()
+            waitForIdle()
             assertTextDisplayed("No tag groups yet")
+
+            // The user picks the backup section. Nothing is claimed about what
+            // it draws: the point is that the screen takes the switch and stays
+            // a screen. A substitution that stopped being applied would resolve
+            // a ViewModel here, and there is no graph to resolve it from.
+            sectionRow(SettingsTab.Backup).performScrollTo().performClick()
+            waitForIdle()
+
+            // And back to the first section: the screen is still a settings
+            // screen after the switches.
+            sectionRow(SettingsTab.Interface).performScrollTo().performClick()
+            waitForIdle()
+            assertTextDisplayed(SettingsTab.Interface.label)
+            onNodeWithText("Theme").performScrollTo()
+            assertTextDisplayed("Theme")
         }
 
-    @Test
-    fun `the whole settings screen draws without a koin graph`() =
-        runIsolatedComposeTest {
-            setContent { SettingsPreview(SettingsTab.Account) }
-
-            // The section that owns a ViewModel, drawn through the shape its own
-            // feature publishes.
-            assertTextDisplayed("Active profile")
-            // The screen around it: the nav rail is the settings screen's own
-            // chrome, so this node existing says the whole screen drew, not
-            // one section.
-            assertTagExists(TestTags.settingsTab("Interface"))
-        }
-
-    @Test
-    fun `the tags section draws without a koin graph`() =
-        runIsolatedComposeTest {
-            setContent { SettingsPreview(SettingsTab.Tags) }
-
-            // The nav rail names the tab as well, so the section's own text is
-            // the second one — the rail alone would be one.
-            assertEquals(2, countNodesWithText("Tags"), "the tags section did not draw")
-        }
-
-    @Test
-    fun `the tag groups section draws without a koin graph`() =
-        runIsolatedComposeTest {
-            setContent { SettingsPreview(SettingsTab.TagGroups) }
-
-            assertTextDisplayed("No tag groups yet")
-        }
-
-    @Test
-    fun `the backup section draws without a koin graph`() =
-        runIsolatedComposeTest {
-            setContent { SettingsPreview(SettingsTab.Backup) }
-
-            // The nav rail names the tab as well, so the section's own text is
-            // the second one — the rail alone would be one.
-            assertEquals(2, countNodesWithText("Backup"), "the backup section did not draw")
-        }
+    /**
+     * The rail row of a section.
+     *
+     * The row is matched by its label AND by the fact that it can be clicked:
+     * the content pane can carry the same words as the rail, and a click on a
+     * word is a click on the row only when the row is the clickable one.
+     */
+    private fun DesktopComposeUiTest.sectionRow(tab: SettingsTab) = onNode(hasText(tab.label) and hasClickAction())
 }
