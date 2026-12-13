@@ -1,9 +1,10 @@
 # Dependency inventory
 
-Generated from source commit: `990d690d39a42bd6f50bb3ce494505624b21f6f7`
-Source input digest: `sha256:fd3878765763c5d2cfd3f6269d2134955f1db8bf59837ea3c630b510d7e33d16`
+Generated from source commit: `a6fad93909a64ad641bab13811084b8ef27412c9`
+Source input digest: `sha256:c3fdb81fc836b2b089cb0995536570252c7c21805fcf2ad1ddb9b4ce6139b578`
 
-Regenerate with `python3 scripts/package-dependency-graph.py --write`; verify with `--check`.
+Regenerate with `./gw :writeSourceRootsModel -PwithPro=true`, then
+`python3 scripts/package-dependency-graph.py --write --commit HEAD`; verify with `--check`.
 
 ## Scope and limits
 
@@ -212,21 +213,21 @@ The decision prerequisites form this DAG; none of these nodes can be skipped to 
 module cut:
 
 ```text
-#3506 search ownership ─┐
-#3507 sync/seed split ──┤
-#3508 profile reset ────┼──> explicit feature entry points
-#3509 repository/tree ──┤            │
-#3511 settings host ────┘            ▼
+#3506 search ownership --+
+#3507 sync/seed split ---+
+#3508 profile reset -----+--> explicit feature entry points
+#3509 repository/tree ---+                 |
+#3511 settings host -----+                 v
                          source-set/platform compatibility
-                                      │
-                                      ▼
+                                           |
+                                           v
                   Koin/Room/KSP migration and ownership plan
-                                      │
-                                      ▼
+                                           |
+                                           v
                          candidate Gradle module cut
 ```
 
-The package-level candidates below are therefore evidence for those decisions, not a proposed
+The package-level candidates above are therefore evidence for those decisions, not a proposed
 module graph.
 
 ## 4. Declared Gradle project dependencies
