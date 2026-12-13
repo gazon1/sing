@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Generate the package and declared-Gradle dependency inventory for #3505.
 
-The tool is an investigation aid, not an architecture gate. It reads every
-production source root from `config/source-roots.tsv`, resolves Kotlin imports
-and conservative fully-qualified references, and keeps the package graph and
-declared Gradle dependencies in separate projections.
+The tool is an investigation aid, not an architecture gate. It reads the
+affected-test source-root inventory plus the production roots Gradle reports,
+resolves Kotlin imports and conservative fully-qualified references, and keeps
+the package graph and declared Gradle dependencies in separate projections.
 
 The Kotlin scan is lexical. It does not resolve Koin runtime bindings, KSP/Room
 generated code, reflection, annotations, string-based lookup, or every possible
 Kotlin syntax.
 
 Usage:
-    python3 scripts/package-dependency-graph.py --write
+    ./gw :writeSourceRootsModel -PwithPro=true
+    python3 scripts/package-dependency-graph.py --write --commit HEAD
     python3 scripts/package-dependency-graph.py --check
 """
 
@@ -34,6 +35,9 @@ import source_roots  # noqa: E402
 
 ROOT_PACKAGE = "com.singularity.todo"
 DEFAULT_OUT = "build-investigation/dependency-graph"
+DEFAULT_GRADLE_MODEL = "build/source-roots/model.tsv"
+MANUAL_ANALYSIS = "build-investigation/dependency-graph/analysis.md"
+CONDITIONAL_APP_MODULES = frozenset({":pro"})
 PACKAGE_RE = re.compile(
     r"(?m)^[ \t]*package[ \t]+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)",
 )
@@ -52,6 +56,8 @@ INPUT_FILES = (
     "config/source-roots.tsv",
     "config/source-roots-excluded.tsv",
     "config/source-roots-compilations.tsv",
+    "scripts/src/source_roots.py",
+    MANUAL_ANALYSIS,
 )
 
 
@@ -63,6 +69,23 @@ class KotlinFile:
     package: str
     imports: tuple[str, ...]
     qualified_usages: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class BuildSourceRoot:
+    module: str
+    source_set: str
+    path: str
+    category: str
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    inventory: source_roots.Inventory
+    files: tuple[KotlinFile, ...]
+    analyzed_roots: tuple[BuildSourceRoot, ...]
+    auxiliary_roots: tuple[BuildSourceRoot, ...]
+    gradle_model_path: str
 
 
 @dataclass(frozen=True)
@@ -85,7 +108,11 @@ class GradleDeclaration:
 class EdgeStats:
     imports: int
     qualified_usages: int
-    files: int
+    file_paths: tuple[str, ...]
+
+    @property
+    def files(self) -> int:
+        return len(self.file_paths)
 
 
 @dataclass(frozen=True)
@@ -101,9 +128,9 @@ class PackageCut:
     source_modules: str
     source_sets: str
     source_platforms: str
-    target_modules: str
-    target_sets: str
-    target_platforms: str
+    target_package_modules: str
+    target_package_source_sets: str
+    target_package_platforms: str
 
     @property
     def references(self) -> int:
@@ -140,6 +167,30 @@ def require_ancestor(root: pathlib.Path, revision: str) -> None:
         raise ValueError(result.stderr.strip() or f"could not compare {revision} with HEAD")
 
 
+def require_clean_tracked_tree(root: pathlib.Path) -> None:
+    """`--write` must describe a real commit, not an edited working tree."""
+    result = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    if result.stdout.strip():
+        raise ValueError(
+            "--write requires a clean tracked worktree: commit the source changes first",
+        )
+
+
+def require_head(root: pathlib.Path, revision: str) -> None:
+    """The pinned revision of a fresh report is the checked-out commit."""
+    head = git_commit(root, None)
+    if revision != head:
+        raise ValueError(
+            f"--write pins HEAD, got {revision}; pass --commit {head} or check out that revision",
+        )
+
+
 def package_cluster(package: str) -> str | None:
     """`core.sync`, `feature.tasks`, `test.fakes`, or None outside that tree."""
     if not package.startswith(f"{ROOT_PACKAGE}."):
@@ -158,21 +209,154 @@ def feature_name(package: str) -> str | None:
     return None
 
 
-def scan(root: pathlib.Path) -> tuple[source_roots.Inventory, list[KotlinFile]]:
-    """Read the fail-closed source-root inventory and its Kotlin files."""
+def strip_comments_and_strings(text: str) -> str:
+    """Blank comments and string/char literals while preserving line breaks.
+
+    This is deliberately a small lexical sanitizer, not a Kotlin parser. It
+    keeps qualified FQNs found in executable code and excludes the same text
+    inside documentation or string lookup values.
+    """
+    output: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text.startswith("//", index):
+            newline = text.find("\n", index + 2)
+            if newline == -1:
+                break
+            output.append("\n")
+            index = newline + 1
+            continue
+        if text.startswith("/*", index):
+            depth = 1
+            index += 2
+            while index < length and depth:
+                if text.startswith("/*", index):
+                    depth += 1
+                    index += 2
+                elif text.startswith("*/", index):
+                    depth -= 1
+                    index += 2
+                else:
+                    if text[index] == "\n":
+                        output.append("\n")
+                    index += 1
+            continue
+        if text.startswith('"""', index):
+            index += 3
+            while index < length and not text.startswith('"""', index):
+                if text[index] == "\n":
+                    output.append("\n")
+                index += 1
+            index = min(index + 3, length)
+            continue
+        if text[index] in {'"', "'"}:
+            quote = text[index]
+            index += 1
+            while index < length:
+                character = text[index]
+                if character == "\\" and index + 1 < length:
+                    index += 2
+                    continue
+                if character == quote:
+                    index += 1
+                    break
+                if character == "\n":
+                    output.append("\n")
+                    index += 1
+                    break
+                index += 1
+            continue
+        output.append(text[index])
+        index += 1
+    return "".join(output)
+
+
+def gradle_model_roots(
+    root: pathlib.Path,
+    model_path: pathlib.Path,
+    inventory: source_roots.Inventory,
+) -> tuple[list[BuildSourceRoot], list[BuildSourceRoot]]:
+    """Read production roots from the existing Gradle source-set model.
+
+    Selector roots stay owned by `source-roots.tsv`. This parser adds the
+    conditional app module (`:pro`) and explicitly lists auxiliary production
+    modules instead of treating an exclusion from the selector as absence.
+    """
+    if not model_path.is_file():
+        raise ValueError(
+            f"Gradle source-root model is missing: {model_path.relative_to(root)}; "
+            "run ./gw :writeSourceRootsModel -PwithPro=true",
+        )
+    selector_modules = {source_root.module for source_root in inventory.roots}
+    analyzed: list[BuildSourceRoot] = []
+    auxiliary: list[BuildSourceRoot] = []
+    seen: set[tuple[str, str, str]] = set()
+    for raw in model_path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        fields = raw.split("\t")
+        if len(fields) != 5:
+            raise ValueError(f"broken Gradle source-root model row: {raw}")
+        module, _directory, source_set, production, directories = (
+            field.strip() for field in fields
+        )
+        if production != "yes" or directories == "-":
+            continue
+        category = (
+            "selector"
+            if module in selector_modules
+            else "conditional"
+            if module in CONDITIONAL_APP_MODULES
+            else "auxiliary"
+        )
+        if category == "selector":
+            continue
+        for directory in (part.strip() for part in directories.split(",")):
+            if not directory or not (root / directory).is_dir():
+                continue
+            key = (module, source_set, directory)
+            if key in seen:
+                continue
+            seen.add(key)
+            row = BuildSourceRoot(module, source_set, directory, category)
+            (analyzed if category == "conditional" else auxiliary).append(row)
+    conditional_modules = {row.module for row in analyzed}
+    missing = sorted(CONDITIONAL_APP_MODULES - conditional_modules)
+    if missing:
+        raise ValueError(
+            "Gradle source-root model does not include conditional app module(s): "
+            + ", ".join(missing)
+            + "; run ./gw :writeSourceRootsModel -PwithPro=true",
+        )
+    return analyzed, auxiliary
+
+
+def scan(root: pathlib.Path, model_path: pathlib.Path) -> ScanResult:
+    """Read source roots from the selector inventory and the Gradle model."""
     inventory = source_roots.load(root)
+    conditional_roots, auxiliary_roots = gradle_model_roots(root, model_path, inventory)
+    analyzed_roots = [
+        BuildSourceRoot(root.module, root.source_set, root.path, "selector")
+        for root in inventory.roots
+    ] + conditional_roots
     files: list[KotlinFile] = []
     package_problems: list[str] = []
-    for source_root in inventory.roots:
+    seen_files: set[str] = set()
+    for source_root in analyzed_roots:
         source_dir = root / source_root.path
         for path in sorted(source_dir.rglob("*.kt")):
             relative = path.relative_to(root).as_posix()
+            if relative in seen_files:
+                continue
+            seen_files.add(relative)
             text = path.read_text(encoding="utf-8")
             package_match = PACKAGE_RE.search(text)
             if package_match is None:
                 package_problems.append(relative)
                 continue
-            without_imports = IMPORT_RE.sub("", text)
+            executable = strip_comments_and_strings(text)
+            without_imports = IMPORT_RE.sub("", executable)
             without_declarations = PACKAGE_RE.sub("", without_imports)
             files.append(
                 KotlinFile(
@@ -189,7 +373,13 @@ def scan(root: pathlib.Path) -> tuple[source_roots.Inventory, list[KotlinFile]]:
     if package_problems:
         joined = "\n".join(f"  {path}" for path in package_problems)
         raise ValueError(f"Kotlin production files without a package declaration:\n{joined}")
-    return inventory, files
+    return ScanResult(
+        inventory=inventory,
+        files=tuple(files),
+        analyzed_roots=tuple(analyzed_roots),
+        auxiliary_roots=tuple(auxiliary_roots),
+        gradle_model_path=model_path.relative_to(root).as_posix(),
+    )
 
 
 def resolve(reference: str, packages: set[str]) -> str | None:
@@ -233,7 +423,7 @@ def package_edges(
         edge: EdgeStats(
             imports=import_counts[edge],
             qualified_usages=qualified_counts[edge],
-            files=len(sources[edge]),
+            file_paths=tuple(sorted(sources[edge])),
         )
         for edge in sorted(set(import_counts) | set(qualified_counts))
     }
@@ -290,7 +480,7 @@ def platform_constraints(module: str, source_set: str) -> str:
     if "jvm" in lowered:
         platforms.add("jvm")
     if not platforms:
-        if module == ":androidApp":
+        if module in {":androidApp", ":pro"}:
             platforms.add("android")
         elif module in {":desktopApp", ":mcp-server", ":adr-cli", ":import-cli"}:
             platforms.add("jvm")
@@ -328,7 +518,12 @@ def cut_candidates(
     for (kind, source_cluster, target_cluster), cut_edges in grouped.items():
         source_packages = {source for source, _ in cut_edges}
         target_packages = {target for _, target in cut_edges}
-        source_files = [file for package in source_packages for file in files_by_package[package]]
+        source_file_paths = {
+            path
+            for edge in cut_edges
+            for path in edges[edge].file_paths
+        }
+        source_files = [file for file in files if file.path in source_file_paths]
         target_files = [file for package in target_packages for file in files_by_package[package]]
         rows.append(
             PackageCut(
@@ -347,9 +542,11 @@ def cut_candidates(
                         {platform_constraints(file.module, file.source_set) for file in source_files},
                     ),
                 ),
-                target_modules=",".join(sorted({file.module for file in target_files})),
-                target_sets=",".join(sorted({file.source_set for file in target_files})),
-                target_platforms=",".join(
+                target_package_modules=",".join(sorted({file.module for file in target_files})),
+                target_package_source_sets=",".join(
+                    sorted({file.source_set for file in target_files}),
+                ),
+                target_package_platforms=",".join(
                     sorted(
                         {platform_constraints(file.module, file.source_set) for file in target_files},
                     ),
@@ -383,13 +580,24 @@ def inventoried_modules(inventory: source_roots.Inventory) -> dict[str, str]:
     return rows
 
 
+def module_statuses(scanned: ScanResult) -> dict[str, str]:
+    """Inventory modules plus roots Gradle reports outside the selector."""
+    rows = inventoried_modules(scanned.inventory)
+    for root in scanned.analyzed_roots:
+        if root.category == "conditional":
+            rows[root.module] = "conditional app production (-PwithPro=true)"
+    for root in scanned.auxiliary_roots:
+        rows[root.module] = "auxiliary production (outside app graph)"
+    return rows
+
+
 def gradle_declarations(
     root: pathlib.Path,
-    inventory: source_roots.Inventory,
+    modules: dict[str, str],
 ) -> list[GradleDeclaration]:
     """Project declarations in every inventoried module, including empty ones."""
     declarations: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
-    for module in sorted(inventoried_modules(inventory)):
+    for module in sorted(modules):
         build_file = root / source_roots.module_dir(module) / "build.gradle.kts"
         if not build_file.is_file():
             continue
@@ -413,28 +621,30 @@ def gradle_declarations(
     ]
 
 
-def source_input_paths(root: pathlib.Path, inventory: source_roots.Inventory) -> list[str]:
+def source_input_paths(root: pathlib.Path, scanned: ScanResult) -> list[str]:
     """Every input whose bytes decide the generated inventory."""
-    paths = {path for path in INPUT_FILES if (root / path).is_file()}
+    missing = [path for path in INPUT_FILES if not (root / path).is_file()]
+    if missing:
+        raise ValueError("missing dependency-inventory input(s): " + ", ".join(missing))
+    paths = set(INPUT_FILES)
+    paths.add(scanned.gradle_model_path)
     generator = pathlib.Path(__file__).resolve()
     try:
         paths.add(generator.relative_to(root).as_posix())
     except ValueError:
         pass
-    for source_root in inventory.roots:
-        for path in (root / source_root.path).rglob("*.kt"):
-            paths.add(path.relative_to(root).as_posix())
-    for module in inventoried_modules(inventory):
+    paths.update(file.path for file in scanned.files)
+    for module in module_statuses(scanned):
         build_file = root / source_roots.module_dir(module) / "build.gradle.kts"
         if build_file.is_file():
             paths.add(build_file.relative_to(root).as_posix())
     return sorted(paths)
 
 
-def source_input_digest(root: pathlib.Path, inventory: source_roots.Inventory) -> str:
+def source_input_digest(root: pathlib.Path, scanned: ScanResult) -> str:
     """A stable sha256 digest over the files the generated inventory reads."""
     digest = hashlib.sha256()
-    for relative in source_input_paths(root, inventory):
+    for relative in source_input_paths(root, scanned):
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         digest.update((root / relative).read_bytes())
@@ -442,9 +652,14 @@ def source_input_digest(root: pathlib.Path, inventory: source_roots.Inventory) -
     return digest.hexdigest()
 
 
-def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, int | str]]:
+def render(
+    root: pathlib.Path,
+    commit: str,
+    model_path: pathlib.Path,
+) -> tuple[dict[str, str], dict[str, int | str]]:
     """Render every generated file and the headline metrics."""
-    inventory, files = scan(root)
+    scanned = scan(root, model_path)
+    files = list(scanned.files)
     packages = {file.package for file in files}
     edges, unresolved = package_edges(files, packages)
     adjacency: dict[str, set[str]] = defaultdict(set)
@@ -469,11 +684,11 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
     )
 
     cuts = cut_candidates(files, edges)
-    declarations = gradle_declarations(root, inventory)
-    modules = inventoried_modules(inventory)
+    modules = module_statuses(scanned)
+    declarations = gradle_declarations(root, modules)
     files_per_module = Counter(file.module for file in files)
-    roots_by_module: dict[str, list[source_roots.SourceRoot]] = defaultdict(list)
-    for source_root in inventory.roots:
+    roots_by_module: dict[str, list[BuildSourceRoot]] = defaultdict(list)
+    for source_root in scanned.analyzed_roots:
         roots_by_module[source_root.module].append(source_root)
 
     in_degree = Counter()
@@ -494,13 +709,18 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
     core_refs = sum(row.references for row in cuts if row.kind == "core-to-feature")
     cross_feature_refs = sum(row.references for row in cuts if row.kind == "feature-to-feature")
     declaration_classes = Counter(row.declaration_class for row in declarations)
-    input_digest = source_input_digest(root, inventory)
+    input_digest = source_input_digest(root, scanned)
+    analysis = (root / MANUAL_ANALYSIS).read_text(encoding="utf-8").strip()
     counts: dict[str, int | str] = {
         "source_commit": commit,
         "input_digest": input_digest,
-        "source_roots": len(inventory.roots),
+        "source_roots": len(scanned.analyzed_roots),
+        "auxiliary_roots": len(scanned.auxiliary_roots),
         "inventory_modules": len(modules),
         "modules_with_kotlin": len({file.module for file in files}),
+        "conditional_modules": len(
+            {root.module for root in scanned.analyzed_roots if root.category == "conditional"},
+        ),
         "kotlin_files": len(files),
         "packages": len(packages),
         "import_statements": import_statements,
@@ -528,8 +748,8 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
         f"{row.kind}\t{row.source_cluster}\t{row.target_cluster}\t{row.imports}\t"
         f"{row.qualified_usages}\t{row.files}\t{row.source_packages}\t"
         f"{row.target_packages}\t{row.source_modules}\t{row.source_sets}\t"
-        f"{row.source_platforms}\t{row.target_modules}\t{row.target_sets}\t"
-        f"{row.target_platforms}"
+        f"{row.source_platforms}\t{row.target_package_modules}\t"
+        f"{row.target_package_source_sets}\t{row.target_package_platforms}"
         for row in cuts
     ]
     gradle_rows = [
@@ -560,21 +780,24 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
         "## Scope and limits",
         "",
         "This is an investigation inventory for #3505, not an architecture gate. It keeps three",
-        "different projections separate: the modules named by the existing source-root inventory,",
-        "the package references inside Kotlin sources, and the project dependencies declared in",
-        "`build.gradle.kts` files.",
+        "different projections separate: the module/source-root inventory, the package references",
+        "inside Kotlin sources, and the project dependencies declared in `build.gradle.kts` files.",
         "",
         "The Kotlin scan is lexical. It resolves imports and conservative fully-qualified token",
         "references to declared packages; wildcard imports, aliases and nested type names are",
-        "accepted by that resolver. It cannot see Koin runtime bindings, KSP/Room generated code,",
-        "reflection, annotations or string-based lookup. The Gradle table records declarations,",
-        "not resolved configurations. In particular, `main-compile` is a text class of the",
-        "configuration name, not proof that the dependency is on a production classpath.",
+        "accepted by that resolver. Comments and string/char literals are removed before the",
+        "qualified-reference scan. It cannot see Koin runtime bindings, KSP/Room generated code,",
+        "reflection, annotations or string-based lookup. The separate manual analysis below names",
+        "those non-import relations. The Gradle table records declarations, not resolved",
+        "configurations. In particular, `main-compile` is a text class of the configuration name,",
+        "not proof that the dependency is on a production classpath.",
         "",
         "## 1. Module and source-root inventory",
         "",
-        "The module list is the union of `config/source-roots.tsv` and",
-        "`config/source-roots-excluded.tsv`; modules with no Kotlin file still appear here.",
+        f"The module list combines `config/source-roots.tsv`, its exclusion file, and the Gradle",
+        f"source-set model at `{scanned.gradle_model_path}`. The model was requested with",
+        "`-PwithPro=true`, so the conditional `:pro` variant is present. Modules with no Kotlin",
+        "file still appear here.",
         "",
         "| module | inventory status | source sets | roots | Kotlin files |",
         "|---|---|---|---:|---:|",
@@ -585,18 +808,35 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
             for module, status in sorted(modules.items())
         ),
         "",
-        "| module | source set | root | Kotlin files |",
-        "|---|---|---|---:|",
+        "| module | source set | root category | root | Kotlin files |",
+        "|---|---|---|---|---:|",
         *(
-            f"| `{root.module}` | `{root.source_set}` | `{root.path}` | "
+            f"| `{root.module}` | `{root.source_set}` | `{root.category}` | `{root.path}` | "
             f"{sum(1 for file in files if file.module == root.module and file.source_set == root.source_set)} |"
-            for root in sorted(inventory.roots, key=lambda item: (item.module, item.source_set))
+            for root in sorted(
+                scanned.analyzed_roots,
+                key=lambda item: (item.module, item.source_set, item.path),
+            )
+        ),
+        "",
+        "Auxiliary production roots are listed but deliberately excluded from the app package",
+        "graph. They are CLI, detekt-plugin and KSP-processor surfaces, not application ownership.",
+        "",
+        "| module | source set | root | disposition |",
+        "|---|---|---|---|",
+        *(
+            f"| `{root.module}` | `{root.source_set}` | `{root.path}` | auxiliary production |"
+            for root in sorted(
+                scanned.auxiliary_roots,
+                key=lambda item: (item.module, item.source_set, item.path),
+            )
         ),
         "",
         "## 2. Kotlin package graph",
         "",
         f"- {counts['kotlin_files']} Kotlin files in {counts['modules_with_kotlin']} modules;",
-        f"  {counts['source_roots']} source roots and {counts['inventory_modules']} inventory modules.",
+        f"  {counts['source_roots']} analyzed roots, {counts['auxiliary_roots']} auxiliary roots,",
+        f"  and {counts['inventory_modules']} inventory modules.",
         f"- {counts['packages']} declared packages, {counts['import_statements']} import statements,",
         f"  and {counts['package_edges']} unique package-to-package edges.",
         f"- {counts['internal_import_statements']} imports name the project namespace;",
@@ -626,17 +866,25 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
         "that constrain a possible extraction on each side. They are investigation candidates,",
         "not proposed Gradle modules.",
         "",
-        "| kind | source | target | refs | files | source constraints | target constraints |",
+        "| kind | source | target | refs | files | source files constraints | target package source-set context |",
         "|---|---|---|---:|---:|---|---|",
         *(
             f"| `{row.kind}` | `{row.source_cluster}` | `{row.target_cluster}` | "
             f"{row.references} | {row.files} | {row.source_modules} / {row.source_sets} / "
-            f"{row.source_platforms} | {row.target_modules} / {row.target_sets} / "
-            f"{row.target_platforms} |"
+            f"{row.source_platforms} | {row.target_package_modules} / "
+            f"{row.target_package_source_sets} / {row.target_package_platforms} |"
             for row in report_cuts
         ),
         "",
-        "## 3. Declared Gradle project dependencies",
+        "Target context describes the packages named by the edge, not the exact files that expose",
+        "the referenced types. Source file counts and source-set constraints come from the files",
+        "that actually contain the reference.",
+        "",
+        "## 3. Ownership, runtime and extraction evidence",
+        "",
+        analysis,
+        "",
+        "## 4. Declared Gradle project dependencies",
         "",
         f"- {counts['gradle_declarations']} project-dependency declarations were found:",
         f"  {counts['gradle_main_declarations']} main-compile,",
@@ -661,6 +909,7 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
         "- `gradle-project-dependencies.tsv` - declared project dependencies, configuration classes and files.",
         "- `unresolved-internal-imports.tsv` - project imports not resolved to a declared source package.",
         "- `source-inputs.sha256` - the input paths and bytes checked by `--check`.",
+        f"- `{pathlib.Path(MANUAL_ANALYSIS).name}` - the hand-written ownership/runtime input rendered above.",
         "",
     ]
 
@@ -689,7 +938,8 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
             [
                 "kind\tsource_cluster\ttarget_cluster\timports\tqualified_usages\tfiles\t"
                 "source_packages\ttarget_packages\tsource_modules\tsource_sets\t"
-                "source_platforms\ttarget_modules\ttarget_sets\ttarget_platforms",
+                "source_platforms\ttarget_package_modules\ttarget_package_source_sets\t"
+                "target_package_platforms",
                 *cut_rows,
             ],
         )
@@ -707,7 +957,7 @@ def render(root: pathlib.Path, commit: str) -> tuple[dict[str, str], dict[str, i
         + "\n",
         "source-inputs.sha256": "\n".join(
             f"{hashlib.sha256((root / path).read_bytes()).hexdigest()}  {path}"
-            for path in source_input_paths(root, inventory)
+            for path in source_input_paths(root, scanned)
         )
         + "\n",
     }
@@ -730,21 +980,30 @@ def main() -> int:
     mode.add_argument("--check", action="store_true", help="compare checked-in files with the tree")
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path.cwd())
     parser.add_argument("--out", type=pathlib.Path, default=None)
+    parser.add_argument(
+        "--gradle-model",
+        type=pathlib.Path,
+        default=None,
+        help=f"source-set model written by writeSourceRootsModel (default: {DEFAULT_GRADLE_MODEL})",
+    )
     parser.add_argument("--commit", help="pin a source revision instead of HEAD")
     args = parser.parse_args()
 
     root = args.root.resolve()
     out = (args.out or root / DEFAULT_OUT).resolve()
+    model_path = (args.gradle_model or root / DEFAULT_GRADLE_MODEL).resolve()
     try:
         if args.write:
             commit = git_commit(root, args.commit)
+            require_clean_tracked_tree(root)
+            require_head(root, commit)
         else:
             commit = args.commit or pinned_commit(out)
             if commit is None:
                 raise ValueError("the generated report does not pin a source commit")
             commit = git_commit(root, commit)
             require_ancestor(root, commit)
-        generated, counts = render(root, commit)
+        generated, counts = render(root, commit, model_path)
     except (OSError, ValueError, source_roots.InventoryError) as error:
         print(str(error), file=sys.stderr)
         return 1
