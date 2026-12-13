@@ -84,6 +84,16 @@ be written in backticks, and a package segment is an identifier:
 `com.mohamedrejeb.richeditor`. A rule that compared the spelling would read the
 escaped one as a different package, and the use would walk through the gate.
 
+The names are read from the **compiler's own syntax tree** — the parser is
+already on the test classpath, and it answers the question the compiler asks: a
+string is a string, a comment is a comment, and a qualified name is a qualified
+name, however it is spelled and however it is broken across lines. A rule that
+read the text would have to strip the prose itself, and a scanner that strips it
+with a regular expression loses the use that follows a URL: a double slash
+inside a URL looks like the start of a comment. The gate therefore needs no
+scanner of its own, and the fixtures that stand for those doors are its
+positive control.
+
 The gate is tagged `fast`, so it runs in the pull request's population and not
 only in the nightly one. A boundary rule that the PR path never executes is a
 rule that reports yesterday's green — the erosion it watches for is exactly the

@@ -367,16 +367,17 @@ production-наборы исходников, способные назвать 
 
 ### 5.2 Шаги
 
-**Шаг 1. Сканер кода, а не текста**
+**Шаг 1. Синтаксическое дерево, а не текст**
 
-`shared/src/jvmTest/kotlin/com/singularity/todo/arch/KotlinSourceScanner.kt` —
-вырезает комментарии (построчные и блочные), строковые литералы, raw-строки,
-символьные литералы и **код внутри шаблонной строки** (включая комментарии и
-символьные литералы внутри интерполяции: скобка в комментарии не конец
-интерполяции). Причина: регуляркой `//` внутри URL съедал остаток строки, и имя
+`shared/src/jvmTest/kotlin/com/singularity/todo/arch/KotlinReferences.kt` — читает
+из файла **дерево разбора компилятора** (`KotlinPsi`, уже подключён к
+`jvmTest`-classpath): импорты, полностью квалифицированные имена и
+идентификаторы. Причина: регуляркой `//` внутри URL съедал остаток строки, и имя
 на следующей строке не находилось; вложенная строка внутри шаблона закрывалась в
 «код» вместо шаблона — и полностью квалифицированное использование проходило мимо
-гейта.
+гейта. Свой лексер здесь не нужен: парсер компилятора отвечает на тот же вопрос
+точно — строка есть строка, комментарий есть комментарий, а имя, разбитое
+переносом строки или записанное в backticks, остаётся именем.
 
 **Шаг 2. Гейт**
 
@@ -434,7 +435,7 @@ production-наборы исходников, способные назвать 
 | Файл | Что держит |
 |---|---|
 | `shared/src/jvmTest/.../arch/RichTextVendorBoundaryTest.kt` | правило границы, положительный контроль, антивакуумная проверка корней, «у сессии нет члена, отдающего состояние» |
-| `shared/src/jvmTest/.../arch/KotlinSourceScannerTest.kt` | сканер отличает код от прозы (комментарии, строки, raw-строки, char-литералы, код в шаблоне) |
+| `shared/src/jvmTest/.../arch/KotlinReferences.kt` | имена файла читаются из дерева разбора: импорты, квалифицированные имена, идентификаторы |
 | `shared/src/jvmTest/fixtures/arch/rich-text/*.kt` | фикстуры: импорт внутри адаптера, импорт снаружи, использование состояния снаружи, квалифицированное имя в одну строку и через перенос строки, за вложенной строкой, за вложенной raw-строкой, за блочным комментарием в шаблоне, в шаблоне |
 | `scripts/tests/test_adr_corpus.py` | корпус решений: новые ADR и amendment |
 | `scripts/tests/test_check_documentation.py` | документационный гейт (скилл) |
@@ -442,7 +443,7 @@ production-наборы исходников, способные назвать 
 ### 5.4 Гейты
 
 ```bash
-./gw :shared:archTest --tests '*RichTextVendorBoundaryTest*' --tests '*KotlinSourceScannerTest*'
+./gw :shared:archTest --tests '*RichTextVendorBoundaryTest*'
 python3 -m unittest scripts.tests.test_adr_corpus
 python3 -m unittest scripts.tests.test_check_documentation
 ```
@@ -462,8 +463,7 @@ shared/src/commonTest/kotlin/com/singularity/todo/core/ui/rich/EditorSessionLink
 shared/src/commonTest/kotlin/com/singularity/todo/core/richtext/RichTextCodecTest.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/core/ui/rich/EditorObservationTest.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/core/ui/rich/EditorActionsInitializationTest.kt
-shared/src/jvmTest/kotlin/com/singularity/todo/arch/KotlinSourceScanner.kt
-shared/src/jvmTest/kotlin/com/singularity/todo/arch/KotlinSourceScannerTest.kt
+shared/src/jvmTest/kotlin/com/singularity/todo/arch/KotlinReferences.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/arch/RichTextVendorBoundaryTest.kt
 shared/src/jvmTest/fixtures/arch/rich-text/*.kt
 desktopApp/src/jvmTest/kotlin/com/singularity/todo/core/ui/rich/RichTextSessionUiTest.kt

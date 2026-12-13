@@ -8,6 +8,7 @@ import com.singularity.todo.core.ui.rich.EditorSession
 import org.junit.jupiter.api.Tag
 import java.io.File
 import java.lang.reflect.Modifier
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -86,6 +87,18 @@ import kotlin.test.assertTrue
  * would file it under the wrong bucket — which is how a rule passes a file it
  * should have caught. The fixtures below are deliberately filed that way, so the
  * rule is exercised on them.
+ *
+ * ## How the names are read
+ *
+ * The rule reads the **syntax tree**, not the text. The compiler's own parser is
+ * already on the test classpath (`KotlinPsi`), and it answers the question the
+ * compiler asks: a string is a string, a comment is a comment, and a qualified
+ * name is a qualified name — however it is spelled, with backticks or with the
+ * dot on the next line, and whatever it hides behind. A rule that read the text
+ * would have to strip the prose itself, and a scanner that strips it with a
+ * regular expression loses the use that follows a URL: a double slash inside a
+ * URL looks like the start of a comment. The fixtures below are the doors such a
+ * rule walks through, and the gate has to close every one of them.
  *
  * ## The positive control
  *
@@ -256,10 +269,10 @@ class RichTextVendorBoundaryTest {
 
     @Test
     fun `the rule catches a fully qualified use behind a URL`() {
-        // A URL carries a double slash. A rule that removed comments with a
-        // regular expression would read it as the start of a comment, drop the
-        // rest of the line, and never see the use that follows it on the next
-        // line.
+        // A URL carries a double slash. A rule that read the text and removed
+        // comments with a regular expression would read it as the start of a
+        // comment, drop the rest of the line, and never see the use that follows
+        // it on the next line.
         val offenders =
             fixtureFiles().filter { file ->
                 val references = vendorReferences(file)
@@ -268,9 +281,8 @@ class RichTextVendorBoundaryTest {
 
         assertTrue(
             offenders.any { file -> file.name.removeSuffix(".kt") == "FullyQualifiedVendorUseAfterUrlFixture" },
-            "the fixture that names the library behind a URL was not caught; the rule removes " +
-                "comments with a regular expression, and a double slash inside a URL truncates " +
-                "the line before the use that follows it",
+            "the fixture that names the library behind a URL was not caught; the rule reads the " +
+                "syntax tree, and a URL in a string must not hide the use that follows it",
         )
     }
 
@@ -288,6 +300,26 @@ class RichTextVendorBoundaryTest {
             offenders.any { file -> file.name.removeSuffix(".kt") == "FullyQualifiedVendorUseFixture" },
             "the fixture that names the library in full was not caught; the rule watches " +
                 "imports only, and a fully qualified use needs no import",
+        )
+    }
+
+    @Test
+    fun `the rule catches an aliased import outside the adapter`() {
+        // An alias renames the import, not the package: `import ... as VendorState`
+        // reaches for the library all the same. A rule that read the import list
+        // but skipped the aliased entries would let the library through under a
+        // short name.
+        val offenders =
+            fixtureFiles().filter { file ->
+                val references = vendorReferences(file)
+                references.isNotEmpty() && isOffender(file.declaredPackage(), references)
+            }
+
+        assertTrue(
+            offenders.any { file -> file.name.removeSuffix(".kt") == "AliasVendorImportOutsideAdapterFixture" },
+            "the fixture that imports `$VENDOR_PREFIX behind an alias was not caught; the rule " +
+                "reads the import list but not the aliased entries, and the library walks " +
+                "through the gate under a short name",
         )
     }
 
@@ -312,7 +344,7 @@ class RichTextVendorBoundaryTest {
     @Test
     fun `the rule catches a fully qualified use inside a string template`() {
         // The code inside `${ }` is code. A comment in it may hold a brace, and a
-        // scanner that read that brace as the end of the interpolation would drop
+        // rule that read that brace as the end of the interpolation would drop
         // the name that follows it.
         val offenders =
             fixtureFiles().filter { file ->
@@ -322,9 +354,8 @@ class RichTextVendorBoundaryTest {
 
         assertTrue(
             offenders.any { file -> file.name.removeSuffix(".kt") == "QualifiedVendorUseInTemplateFixture" },
-            "the fixture that names the library inside a string template was not caught; the " +
-                "scanner reads the code in a template as string content, and a brace in a comment " +
-                "ends the interpolation early",
+            "the fixture that names the library inside a string template was not caught; the rule " +
+                "reads the syntax tree, and the code inside a template is code",
         )
     }
 
@@ -341,8 +372,8 @@ class RichTextVendorBoundaryTest {
 
         assertTrue(
             offenders.any { file -> file.name.removeSuffix(".kt") == "QualifiedVendorUseAfterNestedStringFixture" },
-            "the fixture that names the library after a nested string was not caught; the scanner " +
-                "closes a string inside a template into the code, and the rest of the line becomes text",
+            "the fixture that names the library after a nested string was not caught; the rule reads " +
+                "the syntax tree, and a string inside a template must not close the interpolation",
         )
     }
 
@@ -362,8 +393,8 @@ class RichTextVendorBoundaryTest {
                 file.name.removeSuffix(".kt") == "QualifiedVendorUseAfterTemplateBlockCommentFixture"
             },
             "the fixture that names the library after a comment inside a template was not caught; " +
-                "the scanner reads a brace in a comment as the end of the interpolation, and the " +
-                "rest of the line becomes text",
+                "the rule reads the syntax tree, and a brace in a comment must not end the " +
+                "interpolation",
         )
     }
 
@@ -398,9 +429,9 @@ class RichTextVendorBoundaryTest {
 
         assertTrue(
             offenders.any { file -> file.name.removeSuffix(".kt") == "QualifiedVendorUseAfterNestedRawStringFixture" },
-            "the fixture that names the library after a nested raw string was not caught; the " +
-                "scanner closes a raw string inside a template into the code, and the rest of the " +
-                "line becomes text",
+            "the fixture that names the library after a nested raw string was not caught; the rule " +
+                "reads the syntax tree, and a raw string inside a template must not close the " +
+                "interpolation",
         )
     }
 
@@ -533,6 +564,23 @@ class RichTextVendorBoundaryTest {
     }
 
     @Test
+    fun `the rule catches a domain that imports the rich-text ui behind an alias`() {
+        // The same second door as the plain import, with an alias on it: the
+        // alias names the same package, so a model that reaches for the screens
+        // under a short name reaches for the screens all the same.
+        val offenders =
+            fixtureFiles().filter { file ->
+                isDomainOrData(file.declaredPackage()) && reachesRichTextUi(file)
+            }
+
+        assertTrue(
+            offenders.any { file -> file.name.removeSuffix(".kt") == "AliasRichTextUiImportedByDomainFixture" },
+            "the fixture that imports the rich-text UI behind an alias was not caught; the rule " +
+                "has to see an aliased import, not only a plain one",
+        )
+    }
+
+    @Test
     fun `the ui rule is not vacuous`() {
         // The rule above has to have something to find, or it measures nothing: the
         // screens do import the adapter, and the domain does not.
@@ -640,17 +688,10 @@ class RichTextVendorBoundaryTest {
      * through.
      */
     private fun reachesRichTextUi(file: KoFileDeclaration): Boolean {
-        val imported =
-            file.imports.any { import ->
-                val name = import.name.withoutBackticks()
-                name == RICH_TEXT_UI_PACKAGE || name.startsWith("$RICH_TEXT_UI_PACKAGE.")
-            }
-        if (imported) return true
+        val references = references(file)
 
-        // A qualified use, read the way the compiler reads it: the segments may
-        // carry the line breaks a qualified expression may carry, and a segment
-        // may be written in backticks.
-        return RICH_TEXT_UI_QUALIFIED_NAME.containsMatchIn(file.scannedCode())
+        return references.imports.namesPackage(RICH_TEXT_UI_PACKAGE) ||
+            references.qualifiedNames.namesPackage(RICH_TEXT_UI_PACKAGE)
     }
 
     /**
@@ -661,32 +702,20 @@ class RichTextVendorBoundaryTest {
         packageName == ENGINE_PACKAGE || packageName.startsWith("$ENGINE_PACKAGE.")
 
     /**
-     * The name as the compiler reads it.
-     *
-     * Kotlin lets an identifier be written in backticks, and a package segment is
-     * an identifier: `com.`mohamedrejeb`.richeditor` names the same package as
-     * `com.mohamedrejeb.richeditor`. A rule that compared the spelling would read
-     * the escaped one as a different package — and let it through.
-     */
-    private fun String.withoutBackticks(): String = replace("`", "")
-
-    /**
      * The references to the editor library in one file: its imports, and any fully
      * qualified use in the code.
      *
      * The imports are what a file normally uses. The fully qualified use is the
      * other way in — `com.mohamedrejeb.richeditor.model.RichTextState()` needs no
      * import at all — and a rule that watched only the import list would miss it.
-     * Such a name may span lines, so it is matched segment by segment.
-     * Comments are stripped, so prose about the library in a KDoc is not a
-     * reference.
+     * Both are read from the syntax tree, so a name that spans lines, a name that
+     * is written in backticks and a name that hides behind a URL are all names.
      */
     private fun vendorReferences(file: KoFileDeclaration): List<String> {
-        val imports = file.imports.map { it.name }.filter { it.withoutBackticks().startsWith(VENDOR_PREFIX) }
-        val body = file.scannedCode()
-        val namesTheLibrary = VENDOR_QUALIFIED_NAME.containsMatchIn(body)
-        val qualified = if (namesTheLibrary) listOf("$VENDOR_PREFIX (fully qualified)") else emptyList()
-        return imports + qualified
+        val references = references(file)
+
+        return references.imports.filter { name -> name.startsWith(VENDOR_PREFIX) } +
+            references.qualifiedNames.filter { name -> name.startsWith(VENDOR_PREFIX) }
     }
 
     /**
@@ -697,30 +726,30 @@ class RichTextVendorBoundaryTest {
      * and the write is what the gate has to stop. The name is distinctive on
      * purpose: it says what it is.
      */
-    private fun mentionsStateSeam(file: KoFileDeclaration): Boolean =
-        Regex("""\b$STATE_SEAM\b""").containsMatchIn(file.scannedCode())
+    private fun mentionsStateSeam(file: KoFileDeclaration): Boolean = references(file).identifiers.contains(STATE_SEAM)
 
     /**
-     * The code of a file: no comments, no string literals.
+     * The names a file uses, read from the syntax tree.
      *
-     * Prose is not a reference — a KDoc that names the library is not a use of
-     * it — and neither is a piece of text: a URL in a string is not a use of it
-     * either. The removal is done by a scanner that knows the language, because
-     * a double slash inside a URL looks like a comment to a regular expression,
-     * and the line it swallows takes the next line's fully qualified use with
-     * it.
+     * The tree is parsed once per file and kept: the gate asks the same file the
+     * same questions from a dozen tests, and a parse of the whole tree is not
+     * free. The cache is shared by the whole class — the tests of one class share
+     * a JVM, and a file's names do not change while the run is going.
      */
-    private fun KoFileDeclaration.scannedCode(): String =
-        KotlinSourceScanner.codeOnly(
-            text
-                .lineSequence()
-                .filterNot { it.trimStart().startsWith("import ") }
-                // The package declaration is not a use of anything — it is where the
-                // file says it lives. A rule that matched a package name in it would
-                // read every file of a package as a user of that package.
-                .filterNot { it.trimStart().startsWith("package ") }
-                .joinToString("\n"),
-        )
+    private fun references(file: KoFileDeclaration): References =
+        referencesByPath.computeIfAbsent(file.path) {
+            KotlinReferences.of(file.text, file.name)
+        }
+
+    /**
+     * Whether any of the names belongs to a package.
+     *
+     * The names are read the way the compiler reads them, so a package segment
+     * written in backticks and a name broken across lines are the package they
+     * name.
+     */
+    private fun List<String>.namesPackage(packageName: String): Boolean =
+        any { name -> name == packageName || name.startsWith("$packageName.") }
 
     /**
      * The package a file declares.
@@ -909,28 +938,17 @@ class RichTextVendorBoundaryTest {
     }
 
     private companion object {
+        /**
+         * The names every file uses, by path.
+         *
+         * The gate asks the same file the same questions from a dozen tests, and
+         * the tree is parsed once per file: the parse is the expensive part, and
+         * the names of a file do not change while the run is going.
+         */
+        private val referencesByPath = ConcurrentHashMap<String, References>()
+
         /** The vendor package. Everything the rule looks for starts with it. */
         const val VENDOR_PREFIX = "com.mohamedrejeb.richeditor"
-
-        /**
-         * The vendor package as it is written in code — spelled out, with the line
-         * breaks a qualified expression may carry.
-         *
-         * Kotlin lets a qualified name span lines: the dot may sit on the next
-         * line, and the name before it may end there too. A rule that looked for
-         * the prefix as one contiguous string would read
-         *
-         *     val state: com.mohamedrejeb
-         *         .richeditor.model.RichTextState()
-         *
-         * as a file that names nothing — and the use would walk through the gate.
-         * So the segments are matched one by one, with whitespace (a line break
-         * included) allowed around the dots, and a segment may be written in
-         * backticks — Kotlin allows it, and `com.`mohamedrejeb`.richeditor` is the
-         * same package as `com.mohamedrejeb.richeditor`.
-         */
-        val VENDOR_QUALIFIED_NAME =
-            Regex("""\bcom\s*\.\s*`?mohamedrejeb`?\s*\.\s*`?richeditor`?\b""")
 
         /**
          * The packages that make up the rich-text adapter, and the only ones that
@@ -953,20 +971,6 @@ class RichTextVendorBoundaryTest {
 
         /** The rich-text engine — the package below the UI, where the conversions live. */
         const val ENGINE_PACKAGE = "com.singularity.todo.core.richtext"
-
-        /**
-         * The rich-text UI package as it is written in code — spelled out, with the
-         * line breaks a qualified expression may carry, and with the backticks a
-         * package segment may be written in.
-         *
-         * The same reading the vendor rule uses: a qualified name that spans lines
-         * names the package it names, and a rule that looked for the prefix as one
-         * contiguous string would call such a file a file that names nothing.
-         */
-        val RICH_TEXT_UI_QUALIFIED_NAME =
-            Regex(
-                """\bcom\s*\.\s*`?singularity`?\s*\.\s*`?todo`?\s*\.\s*`?core`?\s*\.\s*`?ui`?\s*\.\s*`?rich`?\b""",
-            )
 
         /**
          * The library's coordinate in the build files.

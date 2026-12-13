@@ -46,10 +46,12 @@
   can name the editor implementation, with the positive control over real
   files and the anti-vacuity check.
   Test: `shared/src/jvmTest/.../arch/RichTextVendorBoundaryTest.kt`.
-- [x] **shared/arch/**: a scanner that tells code from prose — comments, string
-  literals, raw strings, character literals and the code inside a template —
-  so that a name behind a comment or a nested string is still found.
-  Test: `shared/src/jvmTest/.../arch/KotlinSourceScannerTest.kt`.
+- [x] **shared/arch/**: the names are read from the compiler's own syntax tree
+  (`KotlinPsi`, already on the test classpath) — imports, qualified names and
+  identifiers — so that a name behind a comment, a nested string or a URL is
+  still found, and the gate needs no scanner of its own.
+  Test: `shared/src/jvmTest/.../arch/RichTextVendorBoundaryTest.kt` (the
+  fixtures are the doors: the URL, the nested string, the template).
 - [x] **shared/build.gradle.kts**: the scanned roots declared once and used
   twice — as the roots the gate reads and as the task's inputs — so that a root
   that is not an input cannot leave the gate UP-TO-DATE.
