@@ -1,5 +1,10 @@
 # Split plan — Phase 0 stand and Phase 1 hot map
 
+> **Historical snapshot.** The graph and hot-cluster numbers in this directory
+> describe tree `2b4cf8318` and are not current measurements. For the current
+> package graph, use
+> [`../dependency-graph/report.md`](../dependency-graph/report.md) (#3505).
+
 Answers the next step after https://github.com/gazon1/sing/issues/2600. That issue's result is recorded in
 `../kt-62686/README.md` (ADR `2026-11-05-kt-62686-is-kmp-jvm-compilation`): a KMP module's JVM compilation bails
 to a full recompile on a body-only edit, with or without any plugin, under either execution strategy.
