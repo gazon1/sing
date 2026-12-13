@@ -54,33 +54,29 @@ class GooglePushPlannerTest {
     private fun shadow(
         eventId: String = "evt-1",
         taskId: String? = "task-1",
-        title: String? = "Buy milk",
-        startsAt: EventBoundary? = EventBoundary.Moment(noon),
-        endsAt: EventBoundary? = EventBoundary.Moment(onePm),
-        location: String? = null,
-        recurrenceRule: String? = null,
+        calendarId: String = "primary",
+        base: EventShadow =
+            EventShadow(
+                title = "Buy milk",
+                startsAt = EventBoundary.Moment(noon),
+                endsAt = EventBoundary.Moment(onePm),
+            ),
         etag: String? = "etag-1",
+        lastSyncedAt: Long? = 1_700_000_000_000,
     ) = EventShadowRef(
         eventId = eventId,
         taskId = taskId,
-        calendarId = "primary",
+        calendarId = calendarId,
         etag = etag,
-        base =
-            EventShadow(
-                title = title,
-                description = null,
-                startsAt = startsAt,
-                endsAt = endsAt,
-                location = location,
-                recurrenceRule = recurrenceRule,
-            ),
+        lastSyncedAt = lastSyncedAt,
+        base = base,
     )
 
     // ─── Insert ─────────────────────────────────────────────────────────
 
     @Test
     fun `a task with no Google event becomes an insert`() {
-        val plan = GooglePushPlanner.plan(listOf(desired()), shadows = emptyList())
+        val plan = GooglePushPlanner.plan(listOf(desired()), shadows = emptyList(), calendarId = "primary")
 
         val action = plan.single() as GooglePushAction.Insert
         assertEquals(TaskId("task-1"), action.taskId)
@@ -90,7 +86,7 @@ class GooglePushPlannerTest {
     fun `an existing event that already agrees produces nothing`() {
         // Writing anyway would bump `updatedAt` on every pass and then sync that bump
         // straight back out — a permanent phantom edit.
-        val plan = GooglePushPlanner.plan(listOf(desired()), listOf(shadow()))
+        val plan = GooglePushPlanner.plan(listOf(desired()), listOf(shadow()), calendarId = "primary")
 
         assertTrue(plan.isEmpty(), "an unchanged task must not be written")
     }
@@ -99,7 +95,12 @@ class GooglePushPlannerTest {
 
     @Test
     fun `a task that no longer agrees with its event produces a patch`() {
-        val plan = GooglePushPlanner.plan(listOf(desired(title = "Buy oat milk")), listOf(shadow()))
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(desired(title = "Buy oat milk")),
+                listOf(shadow()),
+                calendarId = "primary",
+            )
 
         val action = plan.single() as GooglePushAction.Patch
         assertEquals(TaskId("task-1"), action.taskId)
@@ -111,7 +112,7 @@ class GooglePushPlannerTest {
     fun `a shadow with no task is not matched to anything`() {
         // A foreign event the user has not adopted. Treating its null `taskId` as a match
         // would let an unrelated task claim it and overwrite someone else's event.
-        val plan = GooglePushPlanner.plan(listOf(desired()), listOf(shadow(taskId = null)))
+        val plan = GooglePushPlanner.plan(listOf(desired()), listOf(shadow(taskId = null)), calendarId = "primary")
 
         assertEquals(1, plan.size)
         assertTrue(plan.single() is GooglePushAction.Insert)
@@ -121,7 +122,7 @@ class GooglePushPlannerTest {
     fun `a desired event with no task id is skipped rather than matched`() {
         // Nothing local owns it, so there is nothing to insert and nothing to patch. Matching
         // it anyway would claim an event on the user's calendar that no task corresponds to.
-        val plan = GooglePushPlanner.plan(listOf(desired(taskId = null)), listOf(shadow()))
+        val plan = GooglePushPlanner.plan(listOf(desired(taskId = null)), listOf(shadow()), calendarId = "primary")
 
         assertTrue(plan.isEmpty(), "an unowned event must not be written")
     }
@@ -134,9 +135,90 @@ class GooglePushPlannerTest {
             GooglePushPlanner.plan(
                 listOf(desired(taskId = "task-1"), desired(taskId = "task-2")),
                 listOf(shadow(eventId = "evt-1", taskId = "task-1")),
+                calendarId = "primary",
             )
 
         assertEquals(1, plan.size)
         assertEquals(TaskId("task-2"), plan.single().let { (it as GooglePushAction.Insert).taskId })
+    }
+
+    // ─── The calendar the pass is about ──────────────────────────────────
+
+    @Test
+    fun `a shadow in another calendar does not stand in for this one`() {
+        // The task is already on the user's work calendar. Syncing their personal calendar
+        // says nothing about that event: reading the other calendar's shadow would make the
+        // task look synced here, and the event would never be created in the calendar the
+        // user actually picked.
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(desired()),
+                listOf(shadow(calendarId = "work")),
+                calendarId = "primary",
+            )
+
+        assertTrue(
+            plan.single() is GooglePushAction.Insert,
+            "a task with no event in this calendar must be created in it",
+        )
+    }
+
+    @Test
+    fun `an event that agrees with another calendar is not written here`() {
+        // The shadow of another calendar must not be patched either: the event it names
+        // lives in a calendar this pass is not writing to.
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(desired(title = "Buy oat milk")),
+                listOf(shadow(calendarId = "work")),
+                calendarId = "primary",
+            )
+
+        assertTrue(
+            plan.single() is GooglePushAction.Insert,
+            "the plan must not act on another calendar's event",
+        )
+    }
+
+    @Test
+    fun `two shadows of one task are decided by when they were written`() {
+        // Not by the order the rows came back in: the table has no promise about that, and a
+        // plan that changed between two identical passes would write for no reason.
+        val older = shadow(eventId = "evt-old", etag = "etag-old", lastSyncedAt = 1_700_000_000_000)
+        val newer = shadow(eventId = "evt-new", etag = "etag-new", lastSyncedAt = 1_700_000_900_000)
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(desired(title = "Buy oat milk")),
+                listOf(older, newer),
+                calendarId = "primary",
+            )
+        val reversed =
+            GooglePushPlanner.plan(
+                listOf(desired(title = "Buy oat milk")),
+                listOf(newer, older),
+                calendarId = "primary",
+            )
+
+        val action = plan.single() as GooglePushAction.Patch
+        assertEquals("etag-new", action.etag, "the most recently written shadow speaks for the task")
+        assertEquals(
+            (reversed.single() as GooglePushAction.Patch).etag,
+            action.etag,
+            "the order the rows arrive in must not change the plan",
+        )
+    }
+
+    @Test
+    fun `a cancelled event stops the task from being created again`() {
+        // The user removed the event on purpose. Creating it again would be the single most
+        // confusing thing this feature could do.
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(desired()),
+                listOf(shadow().copy(cancelledAt = 1_700_000_500_000)),
+                calendarId = "primary",
+            )
+
+        assertTrue(plan.isEmpty(), "a cancelled event must not come back")
     }
 }

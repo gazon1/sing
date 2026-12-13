@@ -26,6 +26,14 @@ data class EventShadowRef(
     val taskId: String?,
     /** Google's revision, replayed as `If-Match` so a concurrent edit cannot be clobbered. */
     val etag: String?,
+    /**
+     * When this row was last written.
+     *
+     * Carried so the choice between two shadows of the same task is a fact rather than
+     * an accident: the rows come back from the table in whatever order it feels like, and
+     * a plan that depended on that order would differ from one pass to the next.
+     */
+    val lastSyncedAt: Long? = null,
     /** The ancestor: what both sides last agreed. */
     val base: EventShadow,
     /**
@@ -88,16 +96,26 @@ object GooglePushPlanner {
      *   ignored — nothing local knows a Google event id.
      * @param shadows every shadow for this profile, including ones whose event has since
      *   been cancelled; those still carry the id needed to patch.
+     * @param calendarId the calendar this pass writes to. Only that calendar's shadows are
+     *   read: a shadow recorded against another calendar says nothing about this one, and
+     *   reading it would make a task that is already on the user's work calendar look
+     *   synced here — so the event would never be created in the calendar the user picked.
      */
     fun plan(
         desired: List<GoogleEvent>,
         shadows: List<EventShadowRef>,
+        calendarId: String,
     ): List<GooglePushAction> {
         val byTaskId =
             shadows
+                .filter { it.calendarId == calendarId }
                 .mapNotNull { shadow ->
-                    shadow.taskId?.let { it to shadow }
-                }.toMap()
+                    // A row with no task is a foreign event the user has not adopted, and a
+                    // blank id is not an id: neither names a task, so neither may answer
+                    // for one.
+                    shadow.taskId?.takeIf { it.isNotBlank() }?.let { it to shadow }
+                }.groupBy({ (taskId, _) -> taskId }, { (_, shadow) -> shadow })
+                .mapValues { (_, group) -> group.mostRecent() }
 
         return desired.mapNotNull { want ->
             // An event with no owner is a foreign event the user has not adopted, or a
@@ -133,6 +151,20 @@ object GooglePushPlanner {
             }
         }
     }
+
+    /**
+     * The shadow that speaks for a task, when more than one row names it.
+     *
+     * The most recently synced row wins, and the event id breaks a tie — so the answer is
+     * the same on every pass, whatever order the rows arrived in. Picking "the last one in
+     * the list" would make the plan depend on the table's mood, and a plan that changes
+     * between two identical passes is a plan that writes for no reason.
+     */
+    private fun List<EventShadowRef>.mostRecent(): EventShadowRef =
+        sortedWith(
+            compareByDescending<EventShadowRef> { it.lastSyncedAt ?: Long.MIN_VALUE }
+                .thenBy { it.eventId },
+        ).first()
 
     /**
      * Whether [want] disagrees with what the shadow says Google last accepted.

@@ -232,7 +232,7 @@ class GoogleSyncEngineAllDayTest {
             val result = engine.sync("primary")
 
             assertEquals(1, result.failed, "a failed write is counted, not swallowed")
-            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "evt-1")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "primary", "evt-1")
             val base = EventShadowCodec.decodeOrEmpty(shadow?.baseJson.orEmpty())
             assertEquals(
                 "Old title",

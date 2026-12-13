@@ -101,7 +101,7 @@ class Migration39To40Test {
                         lastSyncedAt = 1_700_000_000_000L,
                     ),
                 )
-                assertEquals("task-1", db.googleEventShadowDao().get("user-1", "evt-1")?.taskId)
+                assertEquals("task-1", db.googleEventShadowDao().get("user-1", "primary", "evt-1")?.taskId)
 
                 db.calendarImportEventDao().upsert(
                     CalendarImportEventEntity(
@@ -154,20 +154,20 @@ class Migration39To40Test {
                     ),
                 )
 
-                assertEquals("task-work", db.googleEventShadowDao().get("work", "shared-evt")?.taskId)
-                assertEquals("task-home", db.googleEventShadowDao().get("home", "shared-evt")?.taskId)
+                assertEquals("task-work", db.googleEventShadowDao().get("work", "primary", "shared-evt")?.taskId)
+                assertEquals("task-home", db.googleEventShadowDao().get("home", "primary", "shared-evt")?.taskId)
 
                 // A cleanup for one profile must not touch the other, even though the event id
                 // is absent from the live set.
-                db.googleEventShadowDao().deleteNotIn("work", liveEventIds = emptyList())
+                db.googleEventShadowDao().deleteNotIn("work", "primary", liveEventIds = emptyList())
 
                 assertNull(
-                    db.googleEventShadowDao().get("work", "shared-evt"),
+                    db.googleEventShadowDao().get("work", "primary", "shared-evt"),
                     "the row this profile does not list should be gone",
                 )
                 assertEquals(
                     "task-home",
-                    db.googleEventShadowDao().get("home", "shared-evt")?.taskId,
+                    db.googleEventShadowDao().get("home", "primary", "shared-evt")?.taskId,
                     "the other profile's row must survive a cleanup it was never part of",
                 )
             } finally {
@@ -284,7 +284,7 @@ class Migration39To40Test {
             try {
                 db.googleEventShadowDao().upsert(shadow())
 
-                val read = assertNotNull(db.googleEventShadowDao().get("user-1", "evt-1"))
+                val read = assertNotNull(db.googleEventShadowDao().get("user-1", "primary", "evt-1"))
 
                 assertNull(read.cancelledAt, "a row written before the migration must not be marked cancelled")
             } finally {
@@ -299,7 +299,7 @@ class Migration39To40Test {
             try {
                 db.googleEventShadowDao().upsert(shadow().copy(cancelledAt = 1_700_000_500_000))
 
-                val read = assertNotNull(db.googleEventShadowDao().get("user-1", "evt-1"))
+                val read = assertNotNull(db.googleEventShadowDao().get("user-1", "primary", "evt-1"))
 
                 assertEquals(1_700_000_500_000, read.cancelledAt)
             } finally {
@@ -316,7 +316,7 @@ class Migration39To40Test {
             try {
                 db.googleEventShadowDao().upsert(shadow())
 
-                val read = assertNotNull(db.googleEventShadowDao().get("user-1", "evt-1"))
+                val read = assertNotNull(db.googleEventShadowDao().get("user-1", "primary", "evt-1"))
 
                 assertEquals("task-1", read.taskId)
                 assertEquals("etag-1", read.etag)

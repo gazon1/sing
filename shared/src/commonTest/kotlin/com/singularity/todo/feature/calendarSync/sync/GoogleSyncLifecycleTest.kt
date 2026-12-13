@@ -211,7 +211,7 @@ class GoogleSyncLifecycleTest {
 
             engine(source).sync("primary")
 
-            val shadow = db.googleEventShadowDao().get(userId.value, "evt-1")
+            val shadow = db.googleEventShadowDao().get(userId.value, "primary", "evt-1")
             assertNotNull(shadow, "the shadow must survive, or the next pass resurrects the event")
             assertNotNull(shadow?.cancelledAt, "it must be marked cancelled, not merely present")
         }
@@ -228,7 +228,7 @@ class GoogleSyncLifecycleTest {
 
             engine(source).sync("primary")
 
-            assertNotNull(db.googleEventShadowDao().get(userId.value, "evt-1")?.cancelledAt)
+            assertNotNull(db.googleEventShadowDao().get(userId.value, "primary", "evt-1")?.cancelledAt)
         }
 
     @Test
@@ -267,6 +267,7 @@ class GoogleSyncLifecycleTest {
                                 cancelledAt = t0.toEpochMilliseconds(),
                             ),
                         ),
+                    calendarId = "primary",
                 )
 
             assertTrue(plan.isEmpty(), "a cancelled event must not be planned for creation again")
@@ -283,7 +284,7 @@ class GoogleSyncLifecycleTest {
             val result = engine(source).sync("primary")
 
             assertEquals(1, result.pushed)
-            assertNull(db.googleEventShadowDao().get(userId.value, "evt-1")?.cancelledAt)
+            assertNull(db.googleEventShadowDao().get(userId.value, "primary", "evt-1")?.cancelledAt)
         }
 
     // ─── Bug 2: the alarm kept the old time ─────────────────────────────

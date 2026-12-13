@@ -4,6 +4,7 @@ import com.singularity.todo.feature.calendarSync.domain.logic.EventShadow
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
 import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
+import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -387,7 +388,7 @@ class GoogleSyncEnginePushTest {
 
             h.engineWith().sync("primary")
 
-            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "generated-1")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "primary", "generated-1")
             assertEquals("task-1", shadow?.taskId)
         }
 
@@ -545,7 +546,7 @@ class GoogleSyncEnginePushTest {
             engine.sync("primary")
 
             assertTrue(h.source.patches.isEmpty(), "a deadline is not a calendar field")
-            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "evt-1")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "primary", "evt-1")
             val base = EventShadowCodec.decodeOrEmpty(shadow?.baseJson.orEmpty())
             assertEquals(
                 EventBoundary.Moment(h.onePm),
@@ -583,7 +584,7 @@ class GoogleSyncEnginePushTest {
 
             h.engineWith(h.remoteEvent(title = "Old title", endsAt = EventBoundary.Moment(h.onePm))).sync("primary")
 
-            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "evt-1")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "primary", "evt-1")
             val base = EventShadowCodec.decodeOrEmpty(shadow?.baseJson.orEmpty())
             assertEquals("New title (normalised)", base.title, "the shadow records Google's state")
         }
@@ -658,6 +659,56 @@ class GoogleSyncEnginePushTest {
             )
         }
 
+    /**
+     * A write about one field does not carry a stale copy of another.
+     *
+     * The task was renamed here, and its description was changed in Google — two sides, two
+     * fields, one pass. The write is about the rename; the description belongs to Google
+     * until it reaches the task. Sending the task's stale description would undo the edit
+     * that is being applied to the task a moment later, and the two sides would disagree
+     * about a field nobody had asked about.
+     */
+    @Test
+    fun `a write about one field does not carry a stale value of another`() =
+        runTest {
+            h.taskRepo.seed(
+                h
+                    .task(
+                        title = "New title",
+                        dueDate = LocalDate(2026, 3, 4),
+                        dueTime = LocalTime(12, 0),
+                    ).copy(description = "Old description"),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        description = "Old description",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+            val remote =
+                h.remoteEvent(title = "Old title", endsAt = EventBoundary.Moment(h.onePm)).copy(
+                    description = "New description",
+                )
+
+            h.engineWith(remote).sync("primary")
+
+            val patch = h.source.patches.single()
+            assertEquals("New title", patch.title, "the field that changed here is written")
+            assertEquals(
+                "New description",
+                patch.description,
+                "the field Google changed is not written with the task's stale copy",
+            )
+            assertEquals(
+                "New description",
+                h.taskRepo.get(TaskId("task-1"))?.description,
+                "and the task receives Google's version of it",
+            )
+        }
+
     /** A moved start reaches Google, and the end comes along untouched. */
     @Test
     fun `a moved start reaches Google with the end intact`() =
@@ -715,7 +766,7 @@ class GoogleSyncEnginePushTest {
             h.engineWith(orphaned).sync("primary")
 
             assertTrue(h.source.inserts.isEmpty(), "an event that exists must not be created again")
-            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "evt-1")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "primary", "evt-1")
             assertEquals("task-1", shadow?.taskId, "the orphan is adopted")
         }
 }

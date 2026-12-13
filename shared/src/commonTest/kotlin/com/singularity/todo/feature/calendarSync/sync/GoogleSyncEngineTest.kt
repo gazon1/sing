@@ -259,7 +259,7 @@ class GoogleSyncEngineTest {
             assertEquals(0, result.adopted)
             assertEquals("Dentist", db.calendarImportEventDao().get("user-1", "evt_1")?.title)
             assertNull(
-                db.googleEventShadowDao().get("user-1", "evt_1"),
+                db.googleEventShadowDao().get("user-1", "primary", "evt_1"),
                 "a foreign event has no task, so it has no shadow to compare against",
             )
         }
@@ -281,7 +281,7 @@ class GoogleSyncEngineTest {
 
             assertEquals(1, result.adopted)
             assertEquals(0, result.imported)
-            val shadow = db.googleEventShadowDao().get("user-1", "evt_1")
+            val shadow = db.googleEventShadowDao().get("user-1", "primary", "evt_1")
             assertEquals("task-1", shadow?.taskId)
             assertTrue(source.patched.isEmpty(), "adopting must not also write")
         }
@@ -316,7 +316,7 @@ class GoogleSyncEngineTest {
             val result = engine(source, db).sync("primary")
 
             assertEquals(0, result.seen, "a cancelled event is not live")
-            val shadow = db.googleEventShadowDao().get("user-1", "evt_1")
+            val shadow = db.googleEventShadowDao().get("user-1", "primary", "evt_1")
             assertNotNull(shadow, "the tombstone must survive the pass that wrote it")
             assertNotNull(shadow?.cancelledAt, "the row must be marked, not removed")
             assertEquals("task-1", shadow?.taskId, "the task link is what the planner needs")
@@ -340,7 +340,7 @@ class GoogleSyncEngineTest {
             engine(workSource, db, userId = "work").sync("primary")
 
             assertNotNull(
-                db.googleEventShadowDao().get("home", "evt_1"),
+                db.googleEventShadowDao().get("home", "primary", "evt_1"),
                 "another profile's cleanup must not delete this row",
             )
             assertNotNull(db.calendarSyncStateDao().get("home", "google", "primary"))

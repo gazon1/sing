@@ -189,9 +189,22 @@ interface CalendarSyncStateDao {
 /** Reads and writes [GoogleEventShadowEntity]. */
 @Dao
 interface GoogleEventShadowDao {
-    @Query("SELECT * FROM google_event_shadow WHERE user_id = :userId AND event_id = :eventId")
+    /**
+     * The shadow of one event in one calendar.
+     *
+     * Scoped to the calendar as well as the profile, because a Google event id is unique
+     * *within* a calendar and not across them: the same id can name one event in the
+     * user's work calendar and a different one in their personal calendar. A lookup that
+     * ignored the calendar would hand one calendar's ancestor to the other — and the
+     * merge that follows would compare two different events against it.
+     */
+    @Query(
+        "SELECT * FROM google_event_shadow " +
+            "WHERE user_id = :userId AND calendar_id = :calendarId AND event_id = :eventId",
+    )
     suspend fun get(
         userId: String,
+        calendarId: String,
         eventId: String,
     ): GoogleEventShadowEntity?
 
@@ -214,14 +227,18 @@ interface GoogleEventShadowDao {
      * Removes shadows for events that are no longer live.
      *
      * Scoped to [userId] for the same reason `deleteStale` is elsewhere: a query that
-     * omitted it would delete another profile's mappings.
+     * omitted it would delete another profile's mappings. Scoped to [calendarId] for the
+     * same reason the read is: a pass over one calendar knows only the events of that
+     * calendar, so sweeping the others would delete their mappings and make the next
+     * pass create those events a second time.
      */
     @Query(
-        "DELETE FROM google_event_shadow WHERE user_id = :userId " +
+        "DELETE FROM google_event_shadow WHERE user_id = :userId AND calendar_id = :calendarId " +
             "AND event_id NOT IN (:liveEventIds)",
     )
     suspend fun deleteNotIn(
         userId: String,
+        calendarId: String,
         liveEventIds: List<String>,
     )
 

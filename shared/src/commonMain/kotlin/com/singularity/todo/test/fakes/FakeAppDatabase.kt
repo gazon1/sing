@@ -3043,8 +3043,14 @@ private class FakeGoogleEventShadowDao(
 ) : GoogleEventShadowDao {
     override suspend fun get(
         userId: String,
+        calendarId: String,
         eventId: String,
-    ): GoogleEventShadowEntity? = store.value[userId to eventId]
+    ): GoogleEventShadowEntity? =
+        // The row is keyed the way the table is — by user and event id — but it belongs
+        // to one calendar, so a read for another calendar must not hand it over. This is
+        // what the real query does, and a fake that skipped the check would let a bug in
+        // the scoping through unnoticed.
+        store.value[userId to eventId]?.takeIf { it.calendarId == calendarId }
 
     override suspend fun getAll(userId: String): List<GoogleEventShadowEntity> =
         store.value.values.filter { it.userId == userId }
@@ -3065,12 +3071,16 @@ private class FakeGoogleEventShadowDao(
 
     override suspend fun deleteNotIn(
         userId: String,
+        calendarId: String,
         liveEventIds: List<String>,
     ) {
         store.update { current ->
-            // Scoped to this user: another profile's rows are not ours to delete even when
-            // their event ids are absent from the live set.
-            current.filterValues { it.userId != userId || it.eventId in liveEventIds }
+            // Scoped to this user and this calendar: another profile's rows are not ours to
+            // delete even when their event ids are absent from the live set, and neither
+            // are another calendar's — a pass over one calendar knows only its own events.
+            current.filterValues {
+                it.userId != userId || it.calendarId != calendarId || it.eventId in liveEventIds
+            }
         }
     }
 

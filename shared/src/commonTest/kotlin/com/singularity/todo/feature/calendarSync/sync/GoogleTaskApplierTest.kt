@@ -186,7 +186,7 @@ class GoogleTaskApplierTest {
 
             applier().adoptPendingImports()
 
-            val shadow = assertNotNull(db.googleEventShadowDao().get(userId.value, "evt-1"))
+            val shadow = assertNotNull(db.googleEventShadowDao().get(userId.value, "primary", "evt-1"))
             assertEquals(assertNotNull(shadow.taskId), allTasks().single().id.value)
             assertEquals(EventShadowCodec.encode(event().toShadow()), shadow.baseJson)
         }

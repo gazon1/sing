@@ -11,8 +11,10 @@ import com.singularity.todo.feature.calendarSync.domain.logic.BidirectionalMerge
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadow
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowRef
+import com.singularity.todo.feature.calendarSync.domain.logic.FieldOutcome
 import com.singularity.todo.feature.calendarSync.domain.logic.GooglePushAction
 import com.singularity.todo.feature.calendarSync.domain.logic.GooglePushPlanner
+import com.singularity.todo.feature.calendarSync.domain.logic.MergeResult
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
 import com.singularity.todo.feature.calendarSync.domain.model.ChangePage
 import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
@@ -130,6 +132,8 @@ class GoogleSyncEngine(
         var adopted = 0
         var heldBack = 0
         var failed = 0
+        var tasksUpdated = 0
+        var remindersMoved = 0
     }
 
     /**
@@ -195,7 +199,11 @@ class GoogleSyncEngine(
         )
 
         val retainedEventIds = liveEventIds + tombstoneIds
-        if (retainedEventIds.isNotEmpty()) shadowDao.deleteNotIn(userId, retainedEventIds)
+        // Scoped to this calendar: a pass knows the events of the calendar it read, and the
+        // events of another calendar are simply not in that set. Sweeping them would
+        // delete the other calendar's mappings, and the next pass over that calendar
+        // would create its events a second time.
+        if (retainedEventIds.isNotEmpty()) shadowDao.deleteNotIn(userId, calendarId, retainedEventIds)
         // Rows age out rather than accumulating: an import the user did not ask for, kept
         // forever, is a list that gets steadily harder to trust.
         importDao.deleteOlderThan(userId, importWindow.startInclusive(clock.now()).toEpochMilliseconds())
@@ -221,8 +229,8 @@ class GoogleSyncEngine(
             heldBack = counts.heldBack,
             neededFullResync = neededFullResync,
             tasksCreated = applied.imported,
-            tasksUpdated = applied.updated,
-            remindersMoved = applied.remindersMoved,
+            tasksUpdated = counts.tasksUpdated,
+            remindersMoved = counts.remindersMoved + applied.remindersMoved,
             failed = counts.failed + applied.failed + pushedNew.failed,
         )
     }
@@ -253,9 +261,11 @@ class GoogleSyncEngine(
                         calendarId = it.calendarId,
                         taskId = it.taskId,
                         etag = it.etag,
+                        lastSyncedAt = it.lastSyncedAt,
                         base = EventShadowCodec.decodeOrEmpty(it.baseJson),
                     )
                 },
+                calendarId = calendarId,
             )
         var written = 0
         var failed = 0
@@ -303,12 +313,12 @@ class GoogleSyncEngine(
             // what still needs creating, so "cancelled" and "never synced" must not look the
             // same. Deleting the row here made the user's cancellation re-create the event on
             // the next pass — the comment below used to say so, and the code did the opposite.
-            tombstone(event, tombstoneIds)
+            tombstone(calendarId, event, tombstoneIds)
             return
         }
         liveEventIds += event.id.value
 
-        val existing = shadowDao.get(userId, event.id.value)
+        val existing = shadowDao.get(userId, calendarId, event.id.value)
         if (existing == null) {
             if (event.taskId != null) {
                 // Ours, but the shadow is missing: an insert was interrupted before its row
@@ -349,6 +359,10 @@ class GoogleSyncEngine(
         // record the second, not the first, or the next pass compares against
         // a state that is no longer there.
         var googleState = event
+        // Whether the half of the merge that belongs to the task was written. It is the
+        // answer to "did the local side catch up", and it decides what the shadow may
+        // record: a change that was not applied cannot be recorded as applied.
+        var appliedToTask = true
 
         if (merge.requiresAttention) {
             // Both sides changed the repeat rule. The write is held: a local series
@@ -371,7 +385,7 @@ class GoogleSyncEngine(
                             calendarId,
                             event.id,
                             existing.etag,
-                            desiredOverRemote(desired, event, base),
+                            desiredOverRemote(desired, event, base, merge),
                         )
                     }.getOrNull()
                 if (written == null) {
@@ -386,16 +400,38 @@ class GoogleSyncEngine(
             // the app — the engine would record the change and no one would apply it.
             val taskId = existing.taskId
             if (taskId != null && merge.applies.isNotEmpty()) {
-                applier?.applyRemoteChange(TaskId(taskId), merge, event)
+                // The result is not decoration. A write that was refused leaves the task
+                // as it was, and a shadow that recorded the remote change anyway would
+                // make the next pass believe the change had been applied: the remote edit
+                // would be lost for good, with nothing left to retry it.
+                val applied = applier?.applyRemoteChange(TaskId(taskId), merge, event)
+                if (applied != null && applied.failed > 0) {
+                    counts.failed++
+                    appliedToTask = false
+                }
+                if (applied != null) {
+                    counts.tasksUpdated += applied.updated
+                    counts.remindersMoved += applied.remindersMoved
+                }
             }
         }
 
         // The shadow becomes what Google now holds, so the next pass compares against the
-        // truth rather than re-deciding the same fields against a stale ancestor.
+        // truth rather than re-deciding the same fields against a stale ancestor — with one
+        // exception: a field the merge wanted to apply to the task, and did not, keeps the
+        // ancestor it had. That is what lets the next pass see the remote change again and
+        // apply it, instead of finding a task and an event that look reconciled when they
+        // are not.
+        val newBase =
+            if (appliedToTask) {
+                googleState.toShadow()
+            } else {
+                googleState.toShadow().keepingUnappliedFrom(base, merge)
+            }
         shadowDao.upsert(
             existing.copy(
                 etag = googleState.etag,
-                baseJson = EventShadowCodec.encode(googleState.toShadow()),
+                baseJson = EventShadowCodec.encode(newBase),
                 remoteUpdatedAt = googleState.updatedAt?.toEpochMilliseconds(),
                 lastSyncedAt = clock.now().toEpochMilliseconds(),
             ),
@@ -426,9 +462,16 @@ class GoogleSyncEngine(
      * The patch payload: Google's event with the app-owned fields replaced by the task's.
      *
      * The inverse of [withFieldsFrom]. Google's `patch` overwrites what it is sent and
-     * leaves the rest alone, so carrying `remote` as the base and overwriting only the five
+     * leaves the rest alone, so carrying `remote` as the base and overwriting only the
      * fields the app models is what keeps `location` and `recurrenceRule` intact on the
      * user's real calendar entry.
+     *
+     * Only the fields the merge decided to *push* are taken from the task. A field the
+     * merge decided to apply to the task is Google's to keep — the task's copy of it is
+     * stale by definition, and sending the stale value would undo the remote edit that is
+     * being applied to the task a moment later. A field the merge held back as a conflict
+     * is not ours to write either: the merge kept the app's value on the task side and
+     * said nothing about the calendar's.
      *
      * The end of the event is not one of the app-owned fields — the task has no field for
      * it — so the payload carries the end Google holds, and the last agreed end when
@@ -441,13 +484,31 @@ class GoogleSyncEngine(
         desired: GoogleEvent,
         remote: GoogleEvent,
         base: EventShadow,
+        merge: MergeResult,
     ): GoogleEvent =
         remote.copy(
-            title = desired.title,
-            description = desired.description,
-            startsAt = desired.startsAt,
-            endsAt = endForPatch(desired, remote, base),
+            title = valueToWrite(merge.title, desired.title, remote.title),
+            description = valueToWrite(merge.description, desired.description, remote.description),
+            startsAt = valueToWrite(merge.startsAt, desired.startsAt, remote.startsAt),
+            endsAt = endForPatch(writtenStart(desired, remote, merge), desired, remote, base),
         )
+
+    /** The start the payload carries, which is also the start the end has to match. */
+    private fun writtenStart(
+        desired: GoogleEvent,
+        remote: GoogleEvent,
+        merge: MergeResult,
+    ): EventBoundary? = valueToWrite(merge.startsAt, desired.startsAt, remote.startsAt)
+
+    /**
+     * What a payload carries for one field: the task's value when the merge pushed it,
+     * Google's own value otherwise.
+     */
+    private fun <T> valueToWrite(
+        outcome: FieldOutcome,
+        ours: T,
+        theirs: T,
+    ): T = if (outcome is FieldOutcome.Push) ours else theirs
 
     /**
      * The end the patch carries.
@@ -471,18 +532,42 @@ class GoogleSyncEngine(
      * it was never told about.
      */
     private fun endForPatch(
+        writtenStart: EventBoundary?,
         desired: GoogleEvent,
         remote: GoogleEvent,
         base: EventShadow,
     ): EventBoundary? {
-        val desiredIsAllDay = desired.startsAt?.isAllDay
+        // The kind is read off the start the payload actually carries, not off the task's:
+        // a write that keeps Google's start has to keep Google's end too, or an all-day
+        // event would be given the end of a timed one.
+        val writtenIsAllDay = writtenStart?.isAllDay
         val remoteIsAllDay = remote.startsAt?.isAllDay
         val kindChanged =
-            desiredIsAllDay != null && remoteIsAllDay != null && desiredIsAllDay != remoteIsAllDay
+            writtenIsAllDay != null && remoteIsAllDay != null && writtenIsAllDay != remoteIsAllDay
         if (kindChanged) return desired.endsAt
         val kept = remote.endsAt ?: base.endsAt
         return kept
     }
+
+    /**
+     * The ancestor that keeps the fields a failed write did not apply.
+     *
+     * When the write of a remote change into the task was refused, the task still holds
+     * the old value. The shadow has to keep saying so: an ancestor that already recorded
+     * the new value would make the next merge believe both sides had agreed, and the
+     * remote change would be lost — the task would never receive it and nothing would
+     * report why.
+     */
+    private fun EventShadow.keepingUnappliedFrom(
+        previous: EventShadow,
+        merge: MergeResult,
+    ): EventShadow =
+        copy(
+            title = if (merge.title is FieldOutcome.ApplyToTask) previous.title else title,
+            description =
+                if (merge.description is FieldOutcome.ApplyToTask) previous.description else description,
+            startsAt = if (merge.startsAt is FieldOutcome.ApplyToTask) previous.startsAt else startsAt,
+        )
 
     private suspend fun writeShadow(
         calendarId: String,
@@ -518,17 +603,18 @@ class GoogleSyncEngine(
      * the bug this method exists to remove.
      */
     private suspend fun tombstone(
+        calendarId: String,
         event: GoogleEvent,
         tombstoneIds: MutableList<String>,
     ) {
         tombstoneIds += event.id.value
-        val previous = shadowDao.get(userId, event.id.value)
+        val previous = shadowDao.get(userId, calendarId, event.id.value)
         shadowDao.upsert(
             GoogleEventShadowEntity(
                 userId = userId,
                 eventId = event.id.value,
                 taskId = previous?.taskId,
-                calendarId = previous?.calendarId ?: event.calendarId,
+                calendarId = previous?.calendarId ?: calendarId,
                 etag = previous?.etag,
                 baseJson =
                     previous?.baseJson

@@ -98,16 +98,38 @@ internal class GoogleSyncPushHarness {
         applier = applier,
     )
 
+    /**
+     * An engine whose Google holds a different set of events per calendar.
+     *
+     * The engine under test is the same one; what differs is the calendar a pass reads
+     * and writes. A test that only ever syncs one calendar cannot see whether a pass
+     * stays inside it — and a pass that does not is how an event ends up on the wrong
+     * calendar, or on the calendar twice.
+     */
+    fun engineWithPerCalendar(eventsByCalendar: Map<String, List<GoogleEvent>>) =
+        GoogleSyncEngine(
+            eventSource = source.apply { this.eventsByCalendar = eventsByCalendar },
+            importWindow = ImportWindow.DEFAULT,
+            shadowDao = db.googleEventShadowDao(),
+            stateDao = db.calendarSyncStateDao(),
+            importDao = db.calendarImportEventDao(),
+            userId = userId.value,
+            clock = clock,
+            applier = applier(),
+        )
+
     suspend fun writeShadow(
         base: EventShadow,
         taskId: String = "task-1",
+        calendarId: String = "primary",
+        eventId: String = "evt-1",
     ) {
         db.googleEventShadowDao().upsert(
             GoogleEventShadowEntity(
                 userId = userId.value,
-                eventId = "evt-1",
+                eventId = eventId,
                 taskId = taskId,
-                calendarId = "primary",
+                calendarId = calendarId,
                 etag = "etag-1",
                 baseJson = EventShadowCodec.encode(base),
                 remoteUpdatedAt = null,
@@ -117,6 +139,8 @@ internal class GoogleSyncPushHarness {
     }
 
     fun remoteEvent(
+        eventId: String = "evt-1",
+        calendarId: String = "primary",
         title: String? = "Old title",
         // An hour long, like a real meeting: a start and an end at the same instant would
         // be an event that ends before it begins, and a test that never meant to talk
@@ -125,8 +149,8 @@ internal class GoogleSyncPushHarness {
         location: String? = "Clinic",
         recurrenceRule: String? = null,
     ) = GoogleEvent(
-        id = GoogleEventId("evt-1"),
-        calendarId = "primary",
+        id = GoogleEventId(eventId),
+        calendarId = calendarId,
         title = title,
         description = null,
         startsAt = EventBoundary.Moment(noon),
@@ -167,6 +191,19 @@ internal class RecordingSource(private val events: List<GoogleEvent>) : Calendar
     val patches = mutableListOf<GoogleEvent>()
     val inserts = mutableListOf<GoogleEvent>()
 
+    /** Which calendar each write was addressed to. */
+    val patchCalendars = mutableListOf<String>()
+    val insertCalendars = mutableListOf<String>()
+
+    /**
+     * What each calendar holds.
+     *
+     * A pass reads one calendar, so a test that syncs two of them needs Google to answer
+     * differently for each. Without this, both passes would read the same events and the
+     * test could not tell whether the pass stayed inside the calendar it was given.
+     */
+    var eventsByCalendar: Map<String, List<GoogleEvent>> = emptyMap()
+
     /**
      * What each patch was addressed to, and what it was guarded with.
      *
@@ -189,13 +226,14 @@ internal class RecordingSource(private val events: List<GoogleEvent>) : Calendar
     override suspend fun fetchChanges(
         calendarId: String,
         syncToken: String?,
-    ) = ChangePage(events = events, nextSyncToken = "token-1")
+    ) = ChangePage(events = eventsByCalendar[calendarId] ?: events, nextSyncToken = "token-1")
 
     override suspend fun insert(
         calendarId: String,
         event: GoogleEvent,
     ): GoogleEvent {
         inserts += event
+        insertCalendars += calendarId
         return event.copy(id = GoogleEventId("generated-" + inserts.size))
     }
 
@@ -206,6 +244,7 @@ internal class RecordingSource(private val events: List<GoogleEvent>) : Calendar
         event: GoogleEvent,
     ): GoogleEvent {
         patches += event
+        patchCalendars += calendarId
         patchGuards += PatchGuard(eventId = eventId, etag = etag)
         return patchResult?.invoke(event) ?: event
     }
