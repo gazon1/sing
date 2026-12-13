@@ -307,11 +307,15 @@ def run_captured(args: list[str], **kwargs) -> subprocess.CompletedProcess | Non
     :func:`try_run_detailed`, the timeout/OSError case collapses to None.
     This matches the standalone runner contract: \"command ran\" vs \"could not
     run / did not answer\".
+
+    No default timeout is imposed here: callers that need a bounded probe pass
+    ``timeout=...`` explicitly (e.g. the Android liveness probe). Callers that
+    historically ran without a timeout (e.g. the Maestro liveness probe) keep
+    that behaviour unless they pass one.
     """
     kwargs.setdefault("stdout", subprocess.PIPE)
     kwargs.setdefault("stderr", subprocess.PIPE)
     kwargs.setdefault("text", True)
-    kwargs.setdefault("timeout", 5)
     try:
         return subprocess.run(args, **kwargs)
     except (OSError, subprocess.TimeoutExpired):

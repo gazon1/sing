@@ -615,6 +615,10 @@ class ScriptMentionTest(unittest.TestCase):
 
     def setUp(self) -> None:
         mod.wg.load_profiles.cache_clear()
+        self._saved_root = mod.ROOT
+
+    def tearDown(self) -> None:
+        mod.ROOT = self._saved_root
 
     def test_a_comment_is_not_a_mention(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

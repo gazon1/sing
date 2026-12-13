@@ -92,66 +92,79 @@ class ThePreparationTest(unittest.TestCase):
         )
 
 
-class TheKeeperTest(unittest.TestCase):
-    """The preparation is asked for again and again while the suite runs."""
-
-
 class TheDeviceLivenessTest(unittest.TestCase):
     """The runner's liveness probe is a public behavior contract."""
 
     def _completed(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
         return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
 
-    def test_a_device_is_alive_only_when_get_state_and_ping_succeed(self):
-        calls: list[list[str]] = []
-        import emulator._device as device_mod
+    def test_a_device_is_alive_only_when_get_state_and_ping_match_exactly(self):
+        calls: list[dict] = []
 
-        def fake(args, **kwargs):
-            calls.append(list(args))
-            if args[3] == "get-state":
+        def fake_run(args, **kwargs):
+            calls.append({"args": list(args), "timeout": kwargs.get("timeout")})
+            if args[:4] == ["adb", "-s", "emulator-5554", "get-state"]:
                 return self._completed("device\n")
-            if args[3:6] == ["shell", "echo", "ping"]:
+            if args[:6] == ["adb", "-s", "emulator-5554", "shell", "echo", "ping"]:
                 return self._completed("ping\n")
             raise AssertionError(args)
 
-        with unittest.mock.patch.object(device_mod, "try_run", side_effect=fake):
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
             self.assertTrue(runner.device_alive("emulator-5554"))
 
-        self.assertEqual(
-            calls,
-            [
-                ["adb", "-s", "emulator-5554", "get-state"],
-                ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
-            ],
-        )
+        self.assertEqual([c["args"] for c in calls], [
+            ["adb", "-s", "emulator-5554", "get-state"],
+            ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
+        ])
+        # Android contract: each probe is bounded by an explicit 5s timeout.
+        self.assertEqual([c["timeout"] for c in calls], [5, 5])
 
     def test_a_non_device_state_is_not_ready(self):
-        import emulator._device as device_mod
-
-        def fake(args, **kwargs):
-            if args[3] == "get-state":
+        def fake_run(args, **kwargs):
+            if "get-state" in args:
                 return self._completed("offline\n")
             return self._completed("ping\n")
 
-        with unittest.mock.patch.object(device_mod, "try_run", side_effect=fake):
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
+            self.assertFalse(runner.device_alive("emulator-5554"))
+
+    def test_a_substring_device_state_is_not_ready(self):
+        # Android runner requires exact match, unlike the Maestro runner.
+        def fake_run(args, **kwargs):
+            if "get-state" in args:
+                return self._completed("some wrapper says: device ok\n")
+            return self._completed("noise ping noise\n")
+
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
             self.assertFalse(runner.device_alive("emulator-5554"))
 
     def test_a_failed_ping_is_not_ready(self):
-        import emulator._device as device_mod
-
-        def fake(args, **kwargs):
-            if args[3] == "get-state":
+        def fake_run(args, **kwargs):
+            if "get-state" in args:
                 return self._completed("device\n")
             return self._completed("", returncode=1, stderr="error: closed")
 
-        with unittest.mock.patch.object(device_mod, "try_run", side_effect=fake):
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
             self.assertFalse(runner.device_alive("emulator-5554"))
 
-    def test_a_timeout_or_oserror_does_not_make_the_device_look_alive(self):
-        # try_run returns None for TimeoutExpired/OSError; the runner must treat
-        # that as "not ready", not as evidence of liveness.
-        import emulator._device as device_mod
-        with unittest.mock.patch.object(device_mod, "try_run", return_value=None):
+    def test_a_ping_with_wrong_output_is_not_ready(self):
+        def fake_run(args, **kwargs):
+            if "get-state" in args:
+                return self._completed("device\n")
+            return self._completed("pong\n")
+
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
+            self.assertFalse(runner.device_alive("emulator-5554"))
+
+    def test_a_timeout_does_not_make_the_device_look_alive(self):
+        with unittest.mock.patch(
+            "emulator._device.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd=["adb"], timeout=5),
+        ):
+            self.assertFalse(runner.device_alive("emulator-5554"))
+
+    def test_an_oserror_does_not_make_the_device_look_alive(self):
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=OSError("adb missing")):
             self.assertFalse(runner.device_alive("emulator-5554"))
 
 
@@ -161,8 +174,8 @@ class TheAcquisitionTest(unittest.TestCase):
     def test_ensure_device_forwards_emulator_stderr_and_returns_none(self):
         err = io.StringIO()
         cp_err = subprocess.CalledProcessError(2, ["python3", "-m", "emulator"], stderr="boom\n")
-        with contextlib.redirect_stderr(err), unittest.mock.patch.object(
-            runner.subprocess, "run", side_effect=cp_err
+        with contextlib.redirect_stderr(err), unittest.mock.patch(
+            "emulator._device.subprocess.run", side_effect=cp_err
         ):
             serial = runner.ensure_device("emulator-5554")
         self.assertIsNone(serial)
@@ -170,11 +183,24 @@ class TheAcquisitionTest(unittest.TestCase):
 
     def test_ensure_device_returns_none_when_the_cli_cannot_be_started(self):
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), unittest.mock.patch.object(
-            runner.subprocess, "run", side_effect=OSError("no python")
+        with contextlib.redirect_stderr(err), unittest.mock.patch(
+            "emulator._device.subprocess.run", side_effect=OSError("no python")
         ):
             serial = runner.ensure_device("emulator-5554")
         self.assertIsNone(serial)
+
+    def test_ensure_device_returns_serial_on_success(self):
+        def fake_run(args, **kwargs):
+            # The acquisition CLI prints the serial as the last stdout line.
+            return subprocess.CompletedProcess(args=args, returncode=0, stdout="noise\nemulator-5554\n", stderr="")
+
+        with unittest.mock.patch("emulator._device.subprocess.run", side_effect=fake_run):
+            serial = runner.ensure_device("emulator-5554")
+        self.assertEqual(serial, "emulator-5554")
+
+
+class TheKeeperTest(unittest.TestCase):
+    """The preparation is asked for again and again while the suite runs."""
 
     def test_the_keeper_prepares_the_device_repeatedly(self):
         """A screen that goes off in the middle of the run is recovered.

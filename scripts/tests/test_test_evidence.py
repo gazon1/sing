@@ -898,6 +898,8 @@ class WrapperCliTest(TreeTestCase):
         )
         self.assertEqual(manifest["task_outcome"], "failed")
         self.assertEqual(manifest["profile"], "fast")
+        self.assertEqual(len(manifest["failures"]), 1)
+        self.assertEqual(manifest["failures"][0]["outcome"], "failed")
 
     def test_wrapper_rejects_profile_with_manual_override(self):
         result = subprocess.run(
@@ -922,6 +924,37 @@ class WrapperCliTest(TreeTestCase):
         self.assertEqual(result.returncode, 2, msg=result.stderr + result.stdout)
         self.assertIn("cannot be combined", result.stderr + result.stdout)
         self.assertIn("--expect", result.stderr + result.stdout)
+
+    def test_wrapper_runs_from_another_working_directory(self):
+        # The CLI is invoked by workflows/scripts from varying working dirs.
+        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(self.root),
+                "--out-dir",
+                "build/evidence",
+                "--profile",
+                "fast",
+                "--task-outcome",
+                "failed",
+            ],
+            cwd=elsewhere,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr + result.stdout)
+        manifest = json.loads(
+            (self.root / "build" / "evidence" / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["profile"], "fast")
+        self.assertEqual(len(manifest["reports"]), 1)
 
 
 class ManifestSchemaContractTest(TreeTestCase):
