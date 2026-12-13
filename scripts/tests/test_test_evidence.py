@@ -33,17 +33,27 @@ import tempfile
 import unittest
 
 # Make the in-checkout package importable before any installed copy.
+# The path is removed after import: modules are already cached in sys.modules,
+# and leaving the checkout path in sys.path would leak into other tests.
 SCRIPTS_SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
-sys.path.insert(0, str(SCRIPTS_SRC))
-
-from evidence import reporter as mod  # noqa: E402
-from evidence.reporter import (  # noqa: E402
-    Evidence,
-    collect,
-    profile_expectations,
-    render_index,
-    render_manifest,
-)
+_sys_path_added = str(SCRIPTS_SRC) not in sys.path
+if _sys_path_added:
+    sys.path.insert(0, str(SCRIPTS_SRC))
+try:
+    from evidence import reporter as mod  # noqa: E402
+    from evidence.reporter import (  # noqa: E402
+        Evidence,
+        collect,
+        profile_expectations,
+        render_index,
+        render_manifest,
+    )
+finally:
+    if _sys_path_added:
+        try:
+            sys.path.remove(str(SCRIPTS_SRC))
+        except ValueError:
+            pass
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "test-evidence.py"
 

@@ -311,6 +311,7 @@ def run_captured(args: list[str], **kwargs) -> subprocess.CompletedProcess | Non
     kwargs.setdefault("stdout", subprocess.PIPE)
     kwargs.setdefault("stderr", subprocess.PIPE)
     kwargs.setdefault("text", True)
+    kwargs.setdefault("timeout", 5)
     try:
         return subprocess.run(args, **kwargs)
     except (OSError, subprocess.TimeoutExpired):
