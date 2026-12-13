@@ -1,3 +1,5 @@
+"""Tests for the Allure Pages publication and retention helper."""
+
 import contextlib
 import importlib.util
 import io

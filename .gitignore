@@ -169,11 +169,15 @@ keystore/
 # rumdl cache (local tool state)
 .rumdl_cache/
 
-# Python build metadata from `pip install -e scripts/src/`.
+# Python build metadata from the scripts/src package.
 # scripts/src/sgate/sgate.egg-info was committed once and then contradicted the
 # real project definition; the egg-info is regenerated on every install and must
 # never be reviewed as source.
 *.egg-info/
+
+# uv's checkout-local project environment and wheel output.
+scripts/src/.venv/
+scripts/src/dist/
 
 # Machine-local state written by the tooling that runs inside the checkout.
 # The GitHub CLI keeps its own state under the XDG state directory. With no

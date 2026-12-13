@@ -18,8 +18,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
  * One of the settings sections the screen offers.
+ *
+ * Public because the settings screen publishes a preview shape for one of its
+ * sections ([SettingsPreview]), and a preview shape nobody outside the feature
+ * can render is not a shape: the desktop test renders it with no Koin graph,
+ * so a section that reached for a ViewModel fails there instead of in the IDE.
  */
-internal enum class SettingsTab(val label: String) {
+enum class SettingsTab(val label: String) {
     Interface("Interface"),
     Agenda("Agenda"),
     Notifications("Notifications"),

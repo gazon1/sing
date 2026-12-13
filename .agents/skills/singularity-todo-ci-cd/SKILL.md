@@ -33,23 +33,17 @@ it is exactly what the "a long run is one background task" rule forbids.
 
 ## The gate tooling is installed, not put on `PYTHONPATH`
 
-On a machine with several clones, the `sgate` on `PATH` is an editable
-install of *another* clone, and the gate then checks that clone's code while
-calling it its own. Install it once per clone:
+On a machine with several clones, invoking a bare `sgate` can resolve outside
+the checkout. Use the project command instead:
 
 ```bash
-python3 scripts/ci/setup-local-tools.py     # uv venv + editable install of scripts/src
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
-sgate whereami                                 # the path must match this clone
+just setup
+just sgate whereami
 ```
 
-`python3 scripts/ci/preflight-gate-tools.py` checks this and says what to fix. A
-manual `PYTHONPATH` inside a script is not a path: the gate unit tests run
-the scripts with a minimal environment (`env={'PATH': ...}`), and a package
-visible only through `PYTHONPATH` is invisible to them. The gate steps bind
-this checkout's package before they run (see `scripts/package-binding.py`), so
-a foreign install on `PATH` does not spoil the gate results — but calling
-`sgate` by hand then is not allowed.
+`just sgate` is a direct `uv run --project scripts/src --group docs sgate`
+recipe. A manual `PYTHONPATH` inside a script is not a setup: the gate unit
+tests run with a minimal environment.
 
 ## The job graph — where each verdict is produced
 

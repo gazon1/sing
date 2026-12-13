@@ -1,6 +1,7 @@
 package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.bootstrap.AppSeedComposition
 import com.singularity.todo.core.config.RemoteConfigPort
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
@@ -227,9 +228,9 @@ fun syncModule(): org.koin.core.module.Module =
         // two lists would be two answers to that question. See #203.
         single { syncDocumentWriter() }
 
-        // SeedPlanner: the one-time upload of data that existed before sign-in. It
-        // shares the bootstrapper's reach into the feature repositories for the same
-        // reason — a bootstrapper is the one place that knows every entity type.
+        // SeedPlanner: the one-time upload of data that existed before sign-in. The
+        // planner itself is generic; which features contribute to the seed, and in
+        // which order, is assembled by the application in the bootstrap package.
         single { seedPlanner() }
 
         // ─── Sync ViewModel ─────────────────────────────────────────────────
@@ -365,13 +366,21 @@ private fun Scope.syncDocumentWriter(): SyncDocumentWriter =
         currentUser = get<ProfileAwareCurrentUser>(),
     )
 
-private fun Scope.seedPlanner(): SeedPlanner =
-    SeedPlanner(
+private fun Scope.seedPlanner(): SeedPlanner {
+    // Which features contribute to the seed, and in which order, is the
+    // application's decision; it is assembled in the bootstrap package, and the
+    // planner here only knows the generic mechanism.
+    val composition =
+        AppSeedComposition.of(
+            taskRepo = get<TaskRepository>(),
+            noteRepo = get<NotesRepository>(),
+            projectRepo = get<ProjectsRepository>(),
+            tagRepo = get<TagsRepository>(),
+            tagGroupRepo = get<TagGroupRepository>(),
+        )
+    return SeedPlanner(
         stateRepository = get(),
         enqueue = { entity -> get<SyncEngine>().enqueue(entity) },
-        taskRepo = get<TaskRepository>(),
-        noteRepo = get<NotesRepository>(),
-        projectRepo = get<ProjectsRepository>(),
-        tagRepo = get<TagsRepository>(),
-        tagGroupRepo = get<TagGroupRepository>(),
+        contributors = composition.contributors,
     )
+}

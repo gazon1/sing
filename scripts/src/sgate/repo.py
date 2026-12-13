@@ -1,16 +1,38 @@
-"""sgate.repo — repo-root resolution and path constants.
+"""sgate.repo - repo-root resolution and path constants.
 
-All paths are absolute. The repo root is detected from this file's location:
-  scripts/sgate/repo.py → scripts/ → <repo root>
+An editable install can derive the checkout from its source location. A wheel
+installed into a clean environment cannot, so imports must not assert that the
+package directory happens to sit under a repository. Installed entry points
+locate the checkout from the current working directory instead.
 """
 from __future__ import annotations
 
 import pathlib
 
-# Repo root — derived from this file's location: scripts/sgate/repo.py → repo root
-ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent.parent.parent
-assert (ROOT / ".git").exists(), f"Expected .git at {ROOT}"
-assert (ROOT / "scripts").is_dir(), f"Expected scripts/ at {ROOT}"
+
+def _is_checkout(path: pathlib.Path) -> bool:
+    """Whether `path` carries the repository's two root markers."""
+    return (path / ".git").exists() and (path / "scripts").is_dir()
+
+
+def _repo_root() -> pathlib.Path:
+    """The checkout for this process, or the package-relative fallback.
+
+    The source layout is authoritative for an editable install. A non-editable
+    wheel is imported only to prove its surface; when it is run from inside a
+    checkout, the current directory walk supplies the repository root.
+    """
+    source_root = pathlib.Path(__file__).resolve().parent.parent.parent.parent
+    if _is_checkout(source_root):
+        return source_root
+    current = pathlib.Path.cwd().resolve()
+    for candidate in (current, *current.parents):
+        if _is_checkout(candidate):
+            return candidate
+    return source_root
+
+
+ROOT: pathlib.Path = _repo_root()
 
 # The importable package root — the directory that holds the `sgate` package.
 #

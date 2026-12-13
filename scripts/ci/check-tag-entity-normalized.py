@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Fail if a TagEntity(...) construction omits nameNormalized."""
-import re, sys, pathlib
+import pathlib
+import re
+import sys
 
 bad = []
 for p in pathlib.Path(".").rglob("*.kt"):

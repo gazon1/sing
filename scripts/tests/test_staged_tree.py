@@ -17,7 +17,8 @@ import sys
 import tempfile
 import unittest
 
-from git_sandbox import git as _git, sandbox_env  # noqa: E402
+from git_sandbox import git as _git  # noqa: E402
+from git_sandbox import sandbox_env
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "staged-tree.py"
 

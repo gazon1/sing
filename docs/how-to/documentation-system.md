@@ -14,12 +14,12 @@ A concept is a Markdown file under `knowledge/` with OKF frontmatter:
 ## Commands
 
 ```
-python3 scripts/documentation/check.py status <concept>
-python3 scripts/documentation/check.py show <concept>
-python3 scripts/documentation/check.py affected <path...> [--git-diff REV]
-python3 scripts/documentation/check.py stamp <concept>
-python3 scripts/documentation/check.py stamp <concept> --verified --by human:<name>
-python3 scripts/documentation/check.py verify
+uv run --project scripts/src --group docs python scripts/documentation/check.py status <concept>
+uv run --project scripts/src --group docs python scripts/documentation/check.py show <concept>
+uv run --project scripts/src --group docs python scripts/documentation/check.py affected <path...> [--git-diff REV]
+uv run --project scripts/src --group docs python scripts/documentation/check.py stamp <concept>
+uv run --project scripts/src --group docs python scripts/documentation/check.py stamp <concept> --verified --by human:<name>
+uv run --project scripts/src --group docs python scripts/documentation/check.py verify
 ```
 
 ## Rules

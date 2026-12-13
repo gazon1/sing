@@ -5,16 +5,14 @@ package com.singularity.todo.core.sync
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
-import com.singularity.todo.test.fakes.FakeNotesRepository
-import com.singularity.todo.test.fakes.FakeProjectsRepository
-import com.singularity.todo.test.fakes.FakeTagGroupRepository
-import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.TestUsers
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -84,11 +82,18 @@ class SeedPlannerTest {
             val tasks = FakeTaskRepository().apply { seed(task("t1"), task("t2"), task("t3")) }
             val planner = planner(tasks, failing = setOf("t2"))
 
-            // The first attempt loses one document but still marks the scope. That
-            // ordering is deliberate: marking last costs a re-run, marking first
-            // strands whatever was not yet queued with no way back.
+            // The first attempt loses one document, and the scope is NOT marked
+            // complete — the marker is written last, and only as complete when
+            // every document was queued. Marking it complete would strand
+            // whatever was not yet queued with no way back.
             val firstRun = planner.plan(scope).getOrThrow()
             assertEquals(2, firstRun)
+            assertFalse(
+                state.isSeedCompleted(scope),
+                "a seed that lost a document must not mark the scope complete: the marker " +
+                    "says there is nothing to come back for, and the document is still only " +
+                    "on the device.",
+            )
 
             val secondRun = planner(tasks).plan(scope).getOrThrow()
 
@@ -120,6 +125,96 @@ class SeedPlannerTest {
             assertTrue(state.isSeedCompleted(scope))
         }
 
+    @Test
+    fun `the documents are queued in the contributors' order`() =
+        runTest {
+            // The order is the application's — the application says which features
+            // contribute and in which order — and this is where that order reaches
+            // the queue. The receiving device applies the documents in the order they
+            // were queued, so a change here is a change on every other device too.
+            val planner =
+                SeedPlanner(
+                    stateRepository = state,
+                    enqueue = { entity ->
+                        enqueued += entity.syncId
+                        Result.success(Unit)
+                    },
+                    contributors =
+                        listOf(
+                            contributor(DocType.Task, "t1"),
+                            contributor(DocType.Note, "n1"),
+                        ),
+                )
+
+            planner.plan(scope).getOrThrow()
+
+            assertEquals(listOf("t1", "n1"), enqueued)
+        }
+
+    @Test
+    fun `a contributor that returns another type's document fails the seed`() =
+        runTest {
+            // The declaration is the contract: a contributor says which type it
+            // produces, and the planner checks it. A contributor wired to the
+            // wrong repository would otherwise upload a document of a type the
+            // seed never meant to send — and the receiving side would apply a
+            // document under a type the account never declared.
+            val planner =
+                SeedPlanner(
+                    stateRepository = state,
+                    enqueue = { entity ->
+                        enqueued += entity.syncId
+                        Result.success(Unit)
+                    },
+                    contributors =
+                        listOf(
+                            contributor(DocType.Task, "t1", entityDocType = DocType.Note),
+                        ),
+                )
+
+            val result = planner.plan(scope)
+
+            assertTrue(result.isFailure, "the seed must fail on a type mismatch")
+            val error = result.exceptionOrNull()
+            assertTrue(error is AppError.Validation, "the failure is a validation failure, but was $error")
+            assertEquals("sync.seed.type_mismatch", (error as AppError).code)
+            assertTrue(error.message.orEmpty().contains(DocType.Task.key), "the error names the declared type")
+            assertTrue(error.message.orEmpty().contains(DocType.Note.key), "the error names the actual type")
+            assertTrue(enqueued.isEmpty(), "the mismatched document must not reach the outbox")
+            assertFalse(state.isSeedCompleted(scope), "a failed seed must not mark the scope seeded")
+        }
+
+    @Test
+    fun `a contributor that cannot read its documents leaves the scope unmarked`() =
+        runTest {
+            // Reading the documents can fail — a broken table, a closed database.
+            // The seed fails, and what matters is what it did not do: it did not
+            // mark the scope, so the next run tries again instead of finding a
+            // scope that says there is nothing left to seed.
+            val planner =
+                SeedPlanner(
+                    stateRepository = state,
+                    enqueue = { entity ->
+                        enqueued += entity.syncId
+                        Result.success(Unit)
+                    },
+                    contributors =
+                        listOf(
+                            object : SeedContributor {
+                                override val docType = DocType.Task
+
+                                override suspend fun collect(): List<SyncableEntity> = error("the table is gone")
+                            },
+                        ),
+                )
+
+            val result = planner.plan(scope)
+
+            assertTrue(result.isFailure, "a contributor that cannot read its documents fails the seed")
+            assertTrue(enqueued.isEmpty(), "nothing is queued when the documents could not be read")
+            assertFalse(state.isSeedCompleted(scope), "a failed read must not mark the scope seeded")
+        }
+
     // ── Infrastructure ──────────────────────────────────────────────────────
 
     private fun planner(
@@ -138,11 +233,17 @@ class SeedPlannerTest {
                 Result.success(Unit)
             }
         },
-        taskRepo = tasks,
-        noteRepo = FakeNotesRepository(),
-        projectRepo = FakeProjectsRepository(),
-        tagRepo = FakeTagsRepository(),
-        tagGroupRepo = FakeTagGroupRepository(),
+        // The planner is generic: it asks its contributors for the documents they
+        // own. Which contributors the application runs is the bootstrap package's
+        // decision, and it is asserted there.
+        contributors =
+            listOf(
+                object : SeedContributor {
+                    override val docType = DocType.Task
+
+                    override suspend fun collect(): List<SyncableEntity> = tasks.observeAll().firstOrNull().orEmpty()
+                },
+            ),
     )
 
     private fun task(id: String) =
@@ -153,4 +254,26 @@ class SeedPlannerTest {
             createdAt = Instant.fromEpochMilliseconds(0),
             updatedAt = Instant.fromEpochMilliseconds(0),
         )
+
+    /** A contributor that holds one document and says which one. */
+    private fun contributor(
+        docType: DocType,
+        syncId: String,
+        entityDocType: DocType = docType,
+    ): SeedContributor =
+        object : SeedContributor {
+            override val docType: DocType = docType
+
+            override suspend fun collect(): List<SyncableEntity> =
+                listOf(
+                    object : SyncableEntity {
+                        override val syncId: String = syncId
+                        override val docType: DocType = entityDocType
+                        override val syncServerVersion: Long = 0
+                        override val syncHlc: Hlc? = null
+
+                        override fun toJson() = kotlinx.serialization.json.JsonObject(emptyMap())
+                    },
+                )
+        }
 }

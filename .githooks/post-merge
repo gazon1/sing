@@ -2,6 +2,13 @@
 # post-merge hook: run via hk (lifecycle wrapper)
 set -euo pipefail
 
+HOOK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GITENV_UNSET="$(python3 "$HOOK_ROOT/scripts/src/sgate/gatekit/gitenv.py" --shell)" || {
+    echo "post-merge: the git environment cleanup could not be read, so the hook refuses to run." >&2
+    exit 1
+}
+eval "$GITENV_UNSET"
+
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 

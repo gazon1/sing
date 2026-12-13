@@ -39,7 +39,7 @@ import io
 import sys
 import tempfile
 import unittest
-import xml.etree.ElementTree as ElementTree
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -353,7 +353,7 @@ class SlugTest(unittest.TestCase):
 
 def _nodes(xml: str) -> list:
     """The nodes of a UI dump, the way the run reads them."""
-    return list(ElementTree.fromstring(xml).iter("node"))
+    return list(ET.fromstring(xml).iter("node"))
 
 
 class NodeBoundsTest(unittest.TestCase):
@@ -802,7 +802,7 @@ class TapTextTest(unittest.TestCase):
         original_tap = driver.tap_bounds
 
         def fake_tree(serial):
-            return ElementTree.fromstring(tree_xml)
+            return ET.fromstring(tree_xml)
 
         def fake_tap(serial, bounds):
             taps.append(",".join(str(value) for value in bounds))
@@ -831,7 +831,7 @@ class TapTextTest(unittest.TestCase):
     def test_a_text_that_is_not_on_the_screen_is_an_error(self):
         original_tree = driver.dump_tree
         original_sleep = driver.time.sleep
-        driver.dump_tree = lambda serial: ElementTree.fromstring("<hierarchy />")
+        driver.dump_tree = lambda serial: ET.fromstring("<hierarchy />")
         driver.time.sleep = lambda seconds: None
         try:
             with self.assertRaises(driver.MeasurementError):

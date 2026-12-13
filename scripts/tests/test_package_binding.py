@@ -6,9 +6,9 @@ a Maestro run) that measures another tree is a green run about somebody else's
 code. The binding is what makes the checkout the answer instead of the
 environment.
 
-It is loaded here by path, exactly the way `./sg`, `./rm` and the gate runner
-load it: the packages may be the thing that is broken, so the thing that
-repairs them cannot live inside them.
+It is loaded here by path, exactly the way the gate runner and pre-push ratchet
+load it: the packages may be the thing that is broken, so the thing that repairs
+them cannot live inside them.
 """
 
 import importlib.util

@@ -50,12 +50,8 @@ import unittest
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT / 'scripts' / 'src'))
 
+from sgate.gatekit.gitenv import tree_env as _clean_git_env  # noqa: E402
 from sgate.gatekit.pre_push import PRE_PUSH_SCRIPTS  # noqa: E402
-from sgate.gatekit.gitenv import (  # noqa: E402
-    INHERITED_FROM_HOOK,
-    SHELL_HELPER,
-    tree_env as _clean_git_env,
-)
 
 HOOK = REPO_ROOT / '.githooks' / 'pre-push'
 
@@ -68,6 +64,18 @@ HOOK_MODULE = REPO_ROOT / 'scripts' / 'pre-push-hook.py'
 #: script, and the script computes the modules from the graph.
 VERDICT_SCRIPT = REPO_ROOT / 'scripts' / 'pre-push-verdict.py'
 CHANGED_MODULES = REPO_ROOT / 'scripts' / 'changed-modules.py'
+SETTINGS_GRADLE = REPO_ROOT / 'settings.gradle.kts'
+SOURCE_ROOTS = REPO_ROOT / 'config' / 'source-roots.tsv'
+
+#: The committed inventory excludes the KSP tooling module by policy, while a
+#: real build reports its directory. The fixture supplies that generated answer
+#: explicitly instead of letting the planner guess it from the include path.
+TOOLS_SOURCE_ROOTS_MODEL = (
+    ':tools\ttools\t-\t-\t-\n'
+    ':tools:unwritten-properties\ttools/unwritten-properties\tmain\tyes\t'
+    'tools/unwritten-properties/src/main/java,'
+    'tools/unwritten-properties/src/main/kotlin\n'
+)
 # The runner the hook calls for the gate suite's own tests. The fixture tree
 # carries it, because the hook calls it by name: a fixture that does not carry
 # the file the hook runs proves nothing about the hook.
@@ -95,10 +103,6 @@ RATCHET_TOOL = REPO_ROOT / json.loads(
 #: not inherit". The verdict script loads it by path, the way the checkout
 #: carries it.
 GITENV_SCRIPT = REPO_ROOT / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py'
-#: The helper that drops the git environment a hook exports. The hook
-#: sources it; the fixture tree carries it, the same way it carries the
-#: answer the helper reads.
-GIT_ENV_HELPER = REPO_ROOT / 'scripts' / 'git-env.sh'
 #: The declaration of the gates the hook runs. The hook reads it by path, so
 #: the fixture tree carries it — the same way it carries the answer the
 #: verdict script takes.
@@ -532,6 +536,12 @@ class PrePushHookTest(unittest.TestCase):
         # verdict is what these tests are about.
         self._write('scripts/pre-push-verdict.py', VERDICT_SCRIPT.read_text(encoding='utf-8'))
         self._write('scripts/changed-modules.py', CHANGED_MODULES.read_text(encoding='utf-8'))
+        # The graph no longer guesses a project directory from an include path.
+        # The fixture carries the same declared-module and ownership data the
+        # real checkout uses, so every path in these tests has a real owner.
+        self._write('settings.gradle.kts', SETTINGS_GRADLE.read_text(encoding='utf-8'))
+        self._write('config/source-roots.tsv', SOURCE_ROOTS.read_text(encoding='utf-8'))
+        self._write('build/source-roots/model.tsv', TOOLS_SOURCE_ROOTS_MODEL)
         # The gate suite's own runner is called by the hook by name, so the
         # fixture tree carries it — the same way it carries the scripts the
         # hook reads. A tree that predates the runner has none, and the hook
@@ -548,9 +558,6 @@ class PrePushHookTest(unittest.TestCase):
         # runs the script from the checkout, and the checkout carries the file
         # the script loads. A checkout without it is not a checkout.
         self._write('scripts/src/sgate/gatekit/gitenv.py', GITENV_SCRIPT.read_text(encoding='utf-8'))
-        # The helper that drops the git environment, and the file it reads
-        # the names from: the hook sources it, so the fixture carries it.
-        self._write('scripts/git-env.sh', GIT_ENV_HELPER.read_text(encoding='utf-8'))
         # The declaration of the gates the hook runs: the hook reads it by
         # path, in a tree that carries nothing else of the gate package.
         self._write(
@@ -718,6 +725,26 @@ class PrePushHookTest(unittest.TestCase):
 
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn('did not answer for every gate', result.stdout + result.stderr)
+
+    def test_a_tree_without_the_cleanup_refuses_the_push(self):
+        """The cleanup is what keeps the hook off another repository.
+
+        A hook that cannot clear the inherited names does not judge the tree
+        either: it says what happened and stops the push, because a verdict
+        about the wrong repository is worse than no verdict.
+        """
+        self._install_hook()
+        self._install_stubs()
+        self._commit_source(CLEAN_SOURCE, 'a clean file')
+        (self.repo / 'scripts' / 'gitenv_loader.py').unlink()
+
+        result = self._push()
+
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            'the git environment cleanup could not be loaded',
+            result.stdout + result.stderr,
+        )
 
     def test_the_suite_runs_inside_a_hook(self):
         # The gate-suite step of the hook runs the suite in the tree being
@@ -1863,82 +1890,6 @@ class PrePushHookTest(unittest.TestCase):
             'shared/src/main/kotlin/Legacy.kt',
             judged,
             'the formatting gate was given a source the push does not touch',
-        )
-
-
-class HookGitEnvironmentTest(unittest.TestCase):
-    """The hook drops the git environment, and it drops all of it.
-
-    The hook runs its steps inside the tree being pushed, and git hands a hook
-    the environment of the worktree the push was made from. Every step that
-    runs there has to drop that environment — and the list of names it has to
-    drop lives in one place, `sgate.gatekit.gitenv`, because a step that drops
-    three of the four names breaks in a way nobody sees: the tree is read
-    through the wrong index, and the command reports about a tree nobody
-    pushed.
-    """
-
-    def test_the_hook_drops_the_environment_through_the_sanctioned_helper(self):
-        """One place drops the environment, and it is the helper.
-
-        The hook used to write the four names down five times, and a copy of a
-        list is a list that can drift: a step that dropped three of the four
-        names breaks in a way nobody sees — the tree is read through the wrong
-        index, and the command reports about a tree nobody pushed.
-        """
-        # The hook is Python now, so the sanctioned helper is the function the
-        # canon exports: `tree_env()`. The shell helper stays for the shell
-        # scripts that still need it — the gate that checks the rule knows
-        # both.
-        source = HOOK_MODULE.read_text(encoding='utf-8')
-        self.assertIn(
-            'tree_env',
-            source,
-            'the hook does not take the environment from the canon — the '
-            'environment is dropped somewhere else, and nobody can see where',
-        )
-        self.assertNotIn(
-            'env -u GIT_DIR',
-            source,
-            'the hook writes the names down itself; the list lives in one place',
-        )
-
-    def test_the_helper_reads_the_names_from_the_canonical_answer(self):
-        """The helper carries no copy of the list.
-
-        The canon is `sgate.gatekit.gitenv`, and the shell cannot import it —
-        so the helper reads the answer from it and the file carries nothing.
-        A second copy of the list is a list that can drift, and the drift is
-        invisible until a step breaks on a tree that was fine.
-        """
-        helper = GIT_ENV_HELPER.read_text(encoding='utf-8')
-        for name in INHERITED_FROM_HOOK:
-            self.assertNotIn(
-                name,
-                helper,
-                f'the helper carries its own copy of {name}; the list lives in '
-                f'sgate.gatekit.gitenv',
-            )
-        self.assertIn(
-            'gitenv.py --shell-unset-args',
-            helper,
-            'the helper does not read the names from the canon',
-        )
-
-    def test_the_helper_drops_every_name_the_canonical_answer_names(self):
-        """What the helper drops is what the canon names — checked by running it."""
-        result = subprocess.run(
-            ['bash', '-c', f'. "{GIT_ENV_HELPER}" && echo "$GATEKIT_GIT_UNSET_ARGS"'],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(0, result.returncode, result.stderr)
-        args = result.stdout.split()
-        dropped = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == '-u']
-        self.assertEqual(
-            sorted(dropped),
-            sorted(INHERITED_FROM_HOOK),
-            f'the helper does not drop exactly the names the canon names: {result.stdout.strip()}',
         )
 
 

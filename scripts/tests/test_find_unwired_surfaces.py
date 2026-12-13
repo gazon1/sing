@@ -269,6 +269,25 @@ class TestDetectorTable(unittest.TestCase):
             "line count must not shift",
         )
 
+    def test_a_brace_in_a_preview_string_does_not_end_the_preview_body(self):
+        """A preview's string literal is not the end of its Kotlin block."""
+        code = self._fake_code(
+            {
+                "Tile.kt": (
+                    "@Composable\nfun PreviewOnlyTile() = Unit\n"
+                    "@Preview\n@Composable\nfun P() {\n"
+                    '    val marker = "}"\n'
+                    "    PreviewOnlyTile()\n"
+                    "}\n"
+                ),
+            }
+        )
+        findings = fus._check_composable(code, self._corpus(code))
+        self.assertTrue(
+            any(k == "preview-only" and "PreviewOnlyTile" in f for k, f in findings),
+            findings,
+        )
+
     def test_a_composable_called_from_another_file_is_not_reported(self):
         # The negative control: the check must not fire on a normally wired component,
         # and it must not fire on one merely *co-located* with its caller in a different

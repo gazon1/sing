@@ -214,17 +214,22 @@ class HookRunTest(unittest.TestCase):
         os.utime(path, (stamp, stamp))
         return path
 
-    def run_hook(self, *args: str, cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess:
+    def run_hook(self, *args: str, cwd: pathlib.Path | None = None,
+                 env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         """Run the hook file.
 
         @param args the arguments ADR-CLI would receive.
         @param cwd the directory to run it in; the fixture repository by default.
+        @param env the environment to run it in; the sandbox by default.
         @return the finished process.
         """
+        environment = dict(self.env)
+        if env:
+            environment.update(env)
         return subprocess.run(
             [str(HOOK), *args],
             cwd=cwd or self.repo,
-            env=self.env,
+            env=environment,
             capture_output=True,
             text=True,
             check=False,
@@ -314,6 +319,33 @@ class HookRunTest(unittest.TestCase):
 
         self.assertEqual(2, result.returncode)
         self.assertIn('не внутри git-репозитория', result.stderr)
+
+    def test_a_foreign_git_environment_cannot_redirect_the_hook(self):
+        """The wrapper builds the ADR-CLI of the checkout it was started in.
+
+        The names git exports to a hook name the repository the hook is
+        about. A wrapper that inherits them resolves the root of *that*
+        repository, rebuilds the distribution there and runs it from there —
+        in somebody else's tree, with somebody else's sources.
+        """
+        outer = pathlib.Path(self._tmp.name) / 'outer'
+        outer.mkdir()
+        git('init', '-q', '-b', 'main', cwd=outer, env=self.env)
+        self.write_dist(2000.0)
+
+        result = self.run_hook(
+            'validate',
+            env={
+                'GIT_DIR': str(outer / '.git'),
+                'GIT_WORK_TREE': str(outer),
+                'GIT_INDEX_FILE': str(outer / '.git' / 'index'),
+                'GIT_COMMON_DIR': str(outer / '.git'),
+            },
+        )
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn('DIST validate', result.stdout)
+        self.assertFalse((outer / 'gradle-was-run').exists())
 
 
 if __name__ == '__main__':

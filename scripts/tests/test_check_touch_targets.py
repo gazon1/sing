@@ -143,6 +143,11 @@ import com.singularity.todo.core.ui.touchTarget
 @Composable
 private fun ProbeOnlyCorrect(onClick: () -> Unit) {
     Icon(modifier = Modifier.touchTarget().size(40.dp).clickable { onClick() })
+    Icon(modifier = Modifier.touchTarget().requiredSize(40.dp).clickable { onClick() })
+    Icon(modifier = Modifier.touchTarget().width(24.dp).clickable { onClick() })
+    Icon(modifier = Modifier.touchTarget().requiredWidth(24.dp).clickable { onClick() })
+    Icon(modifier = Modifier.touchTarget().height(24.dp).clickable { onClick() })
+    Icon(modifier = Modifier.touchTarget().requiredHeight(24.dp).clickable { onClick() })
     Icon(modifier = Modifier.touchTarget().size(48.dp).clickable { onClick() })
     Icon(modifier = Modifier.size(40.dp))
 }
@@ -185,6 +190,60 @@ private fun ProbeHeight(onClick: () -> Unit) {
     Icon(
         modifier = Modifier
             .height(24.dp)
+            .clickable { onClick() },
+    )
+}
+"""
+
+REQUIRED_SIZE_BELOW_MIN = """\
+package com.singularity.todo.probe
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+private fun ProbeRequiredSize(onClick: () -> Unit) {
+    Icon(
+        modifier = Modifier
+            .requiredSize(40.dp)
+            .clickable { onClick() },
+    )
+}
+"""
+
+REQUIRED_WIDTH_BELOW_MIN = """\
+package com.singularity.todo.probe
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+private fun ProbeRequiredWidth(onClick: () -> Unit) {
+    Icon(
+        modifier = Modifier
+            .requiredWidth(24.dp)
+            .clickable { onClick() },
+    )
+}
+"""
+
+REQUIRED_HEIGHT_BELOW_MIN = """\
+package com.singularity.todo.probe
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+private fun ProbeRequiredHeight(onClick: () -> Unit) {
+    Icon(
+        modifier = Modifier
+            .requiredHeight(24.dp)
             .clickable { onClick() },
     )
 }
@@ -359,6 +418,96 @@ class TouchTargetsPositiveControlTest(unittest.TestCase):
     def test_a_height_below_the_minimum_is_reported(self):
         """The same shape, fixing the height instead."""
         self._assert_reported(HEIGHT_BELOW_MIN)
+
+    def test_a_required_size_below_the_minimum_is_reported(self):
+        """`requiredSize` caps the target just as hard as `size`."""
+        self._assert_reported(REQUIRED_SIZE_BELOW_MIN)
+
+    def test_a_required_width_below_the_minimum_is_reported(self):
+        """`requiredWidth` is the width form, with the same hit-area cap."""
+        self._assert_reported(REQUIRED_WIDTH_BELOW_MIN)
+
+    def test_a_required_height_below_the_minimum_is_reported(self):
+        """`requiredHeight` is the height form, with the same hit-area cap."""
+        self._assert_reported(REQUIRED_HEIGHT_BELOW_MIN)
+
+    def test_every_supported_size_modifier_has_the_same_threshold(self):
+        """Below 48 is a finding; 48 and above are not, for all six modifiers."""
+        for modifier in ('size', 'width', 'height', 'requiredSize', 'requiredWidth', 'requiredHeight'):
+            for dp, expected in ((40, FOUND), (48, 0), (52, 0)):
+                with self.subTest(modifier=modifier, dp=dp):
+                    source = f'''\
+package com.singularity.todo.probe
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.{modifier}
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+private fun Probe(onClick: () -> Unit) {{
+    Icon(modifier = Modifier.{modifier}({dp}.dp).clickable {{ onClick() }})
+}}
+'''
+                    result = self._run_gate(source)
+                    self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+
+    def test_the_expansion_must_be_outermost_for_the_whole_chain(self):
+        """An expansion after the first size leaves that size capping the target."""
+        source = """\
+package com.singularity.todo.probe
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.ui.touchTarget
+
+@Composable
+private fun Probe(onClick: () -> Unit) {
+    Icon(modifier = Modifier.size(40.dp).touchTarget().clickable { onClick() })
+}
+"""
+        self._assert_reported(source)
+
+    def test_several_size_constraints_are_checked_independently(self):
+        """A chain may carry more than one cap; each one is a separate witness."""
+        source = """\
+package com.singularity.todo.probe
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+private fun Probe(onClick: () -> Unit) {
+    Icon(modifier = Modifier.width(24.dp).height(32.dp).clickable { onClick() })
+}
+"""
+        result = self._run_gate(source)
+        self.assertEqual(FOUND, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(2, result.stdout.count('Probe.kt'), result.stdout)
+
+    def test_an_outermost_expansion_covers_every_later_constraint(self):
+        source = """\
+package com.singularity.todo.probe
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.ui.touchTarget
+
+@Composable
+private fun Probe(onClick: () -> Unit) {
+    Icon(modifier = Modifier.touchTarget().width(24.dp).height(32.dp).clickable { onClick() })
+}
+"""
+        result = self._run_gate(source)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_the_expansion_before_a_width_is_not_reported(self):
         """The expansion before the size is what the rule asks for.

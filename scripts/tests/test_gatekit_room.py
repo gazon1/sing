@@ -110,6 +110,66 @@ class ColumnDeclarationTest(unittest.TestCase):
             found = entities(pathlib.Path(tmp), "commonMain")
             self.assertEqual(found["t"].columns, ("id", "title"))
 
+    def test_a_parenthesis_inside_a_default_string_does_not_end_the_constructor(self):
+        """A string literal is data; it cannot close the constructor it sits in."""
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(val label: String = ")", val title: String = "")\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("label", "title"))
+
+    def test_nested_generic_commas_do_not_split_constructor_properties(self):
+        """A comma in `Map<String, List<Int>>` belongs to the type."""
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(\n'
+            '    val id: String,\n'
+            '    val index: Map<String, List<Pair<Int, String>>>,\n'
+            '    val title: String,\n'
+            ')\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("id", "index", "title"))
+
+    def test_complex_defaults_and_nested_generics_stay_one_property_each(self):
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(\n'
+            '    @ColumnInfo(name = "payload")\n'
+            '    val payload: Map<String, List<Pair<Int, String>>> = mapOf(\n'
+            '        ")" to listOf(1 to "a,b"),\n'
+            '    ),\n'
+            '    @ColumnInfo(defaultValue = "none")\n'
+            '    val note: String = "x,y",\n'
+            ')\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("payload", "note"))
+
+    def test_a_function_type_does_not_swallow_the_next_property(self):
+        """The arrow of a function type is not the end of a generic.
+
+        `val handler: (String) -> Unit` ends with a `>` that closes nothing.
+        Counting it as a closing bracket drives the depth below zero, and the
+        property after the arrow disappears into the one before it — a column
+        that the class declares and the gate never reports.
+        """
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(\n'
+            '    val id: Long,\n'
+            '    val handler: (String) -> Unit,\n'
+            '    val title: String,\n'
+            ')\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("id", "handler", "title"))
+
 
 class EmbeddedTest(unittest.TestCase):
     """An `@Embedded` property is not a column — Room flattens it."""

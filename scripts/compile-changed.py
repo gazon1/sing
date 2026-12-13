@@ -133,6 +133,10 @@ def plan(graph, paths: list[str]) -> tuple[list[str], list[str], list[str], list
     owners: set[str] = set()
     wide = False
 
+    consistency = getattr(graph, 'consistency_errors', lambda: [])()
+    if consistency:
+        return [], [], reasons, consistency
+
     for path in paths:
         if path.startswith(graph.BUILD_AREAS):
             wide = True
@@ -141,11 +145,12 @@ def plan(graph, paths: list[str]) -> tuple[list[str], list[str], list[str], list
         if path.startswith(graph.GATE_AREAS):
             reasons.append(f'{path} — the gates changed, not the app')
             continue
-        owner = next(
-            (module for prefix, module in graph.PATH_MODULES.items() if path.startswith(prefix)),
-            None,
-        )
+        owner = graph.path_owner(graph.MODULES, path)
         if owner is None:
+            gap = graph.ownership_gap_for_path(graph.MODULES, path)
+            if gap is not None:
+                errors.append(gap)
+                continue
             reasons.append(f'{path} — no module owns it')
             continue
         owners.add(owner)

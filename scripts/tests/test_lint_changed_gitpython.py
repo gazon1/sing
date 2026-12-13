@@ -12,7 +12,6 @@ These tests pin both answers — and the case that must not change anything.
 """
 
 import importlib.util
-import os
 import pathlib
 import sys
 import tempfile
@@ -29,23 +28,13 @@ spec.loader.exec_module(lint_changed)
 
 
 class ToolingVenvTest(unittest.TestCase):
-    """Where the venv that has GitPython is looked for."""
+    """Where the uv project environment that has GitPython is looked for."""
 
-    def test_the_venv_is_named_after_the_checkout(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("SINGULARITY_TOOLS_VENV", None)
-            with mock.patch.object(pathlib.Path, "home", return_value=pathlib.Path("/home/dev")):
-                venv = lint_changed.tooling_venv()
+    def test_the_environment_is_inside_the_checkout_project(self):
         self.assertEqual(
-            venv,
-            pathlib.Path("/home/dev/.venvs") / f"singularity-todo-{lint_changed.ROOT.name}",
+            lint_changed.tooling_venv(),
+            lint_changed.ROOT / "scripts" / "src" / ".venv",
         )
-
-    def test_the_place_of_the_venv_can_be_overridden(self):
-        with mock.patch.dict(
-            os.environ, {"SINGULARITY_TOOLS_VENV": "/tmp/other-venv"}, clear=False
-        ):
-            self.assertEqual(lint_changed.tooling_venv(), pathlib.Path("/tmp/other-venv"))
 
 
 class EnsureGitPythonTest(unittest.TestCase):
@@ -90,7 +79,7 @@ class EnsureGitPythonTest(unittest.TestCase):
                     with self.assertRaises(SystemExit) as failure:
                         lint_changed.ensure_gitpython()
         message = str(failure.exception)
-        self.assertIn("setup-local-tools.py", message)
+        self.assertIn("uv sync --project scripts/src", message)
         self.assertIn(str(venv / "bin"), message)
 
 

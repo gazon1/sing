@@ -68,7 +68,7 @@ from typing import Callable
 
 import click
 
-from scanners.source_text import strip_code, strip_comments
+from scanners.source_text import first_code_brace, matching_brace, strip_code, strip_comments
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -250,21 +250,16 @@ def _without_previews(text: str) -> str:
 
 def _blank_braced_body(text: str, from_index: int, out: list[str]) -> None:
     """Blank a function body starting at or after [from_index]."""
-    start = text.find("{", from_index)
+    start = first_code_brace(text[from_index:])
     if start == -1:
         return
-    depth = 0
-    for i in range(start, len(text)):
-        ch = text[i]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                for j in range(start, i + 1):
-                    if out[j] != "\n":
-                        out[j] = " "
-                return
+    start += from_index
+    end = matching_brace(text, start)
+    if end == -1:
+        return
+    for j in range(start, end + 1):
+        if out[j] != "\n":
+            out[j] = " "
 
 
 def _check_composable(
