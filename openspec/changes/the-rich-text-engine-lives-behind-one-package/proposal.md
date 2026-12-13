@@ -3,21 +3,25 @@
 Issue: #3501, #3502, #3503, #3504. Parent epic: #3500.
 Decisions: `2026-12-12-the-rich-text-engine-lives-behind-one-package`,
 `2026-12-12-the-editor-actions-are-computed-not-stored`, and the amendment of
-`2026-10-02-note-body-canonical-html`.
+`2026-10-02-note-body-canonical-html`; amended on 2026-12-13 by
+`2026-12-13-the-rich-text-conversions-live-below-the-ui`.
 
 ## What
 
 Put the rich-text engine behind one shared package, and make the boundary
 executable:
 
-- **`core/ui/rich` owns the editor library.** It publishes an editing session
-  over one document, the formatting vocabulary, the editable and the read-only
-  surfaces, the link surfaces, and the HTML ⇄ Markdown codec.
+- **Two packages own the editor library, and the split is by what a caller
+  needs.** `core/richtext` holds the HTML ⇄ Markdown codec — the conversions a
+  **domain** may ask for. `core/ui/rich` holds the editing session over one
+  document, the formatting vocabulary, the editable and the read-only surfaces
+  and the link surfaces — the things a **screen** asks for.
 - **The Notes editor, the Note preview and the Task description use that API.**
   Each of them keeps its own document, its own save, its own draft, its own
   navigation and its own URI routing; the shared package decides none of it.
-- **The Notes domain asks the codec for a conversion.** The domain no longer
-  names the editor's types, and the persisted formats do not move.
+- **The Notes domain asks the codec for a conversion, from a package that is not
+  a UI package.** The domain names neither the editor's types nor the editor's UI,
+  and the persisted formats do not move.
 - **A gate holds the boundary.** A production file outside the adapter that
   names the editor library fails the build.
 - **The rules are pinned by tests.** The session's identity, baseline,
@@ -41,7 +45,9 @@ disagreement was a bug waiting for the screen that met it.
 The dependency leaked further than the screens. The Notes domain imported the
 editor's state to convert a body between Markdown and HTML, so the domain's
 persistence contract was bound to a library's serialiser, and a decision about
-the UI library reached into the domain.
+the UI library reached into the domain. When the library was hidden behind the
+adapter, the leak did not stop — it changed shape: the domain imported a **UI**
+package for a serialiser, and the model came to depend on the screens.
 
 And nothing held the boundary. The library was reachable from every source set
 of `:shared`, so a feature that wanted "just the note's text" could reach for
@@ -60,8 +66,8 @@ the vendor directly, and that import compiled.
   read-only surface that takes the document's HTML.
 - The link surfaces and the link insertion rules, with the caller owning where a
   link leads.
-- The HTML ⇄ Markdown codec behind the adapter, and the plain-text projection
-  that stays outside it.
+- The HTML ⇄ Markdown codec in `core/richtext`, below the UI, and the plain-text
+  projection that stays outside it.
 - The architecture gate over the production source sets that can name the
   library, with a positive control and an anti-vacuity check.
 - The tests that pin the session's rules, the codec's round trip and the
@@ -89,7 +95,9 @@ the vendor directly, and that import compiled.
 
 ## How
 
-The mechanics move into `core/ui/rich` once, and the two features call them.
+The mechanics move into `core/ui/rich` once, and the two features call them; the
+conversions that a domain needs move one layer down, into `core/richtext`, and the
+domain calls them there.
 The session keeps the library's state in a private property and hands it to the
 widget and to nothing else, so no caller can obtain, inspect or replace the
 document's state; the gate holds the other half of that claim, and a test reads

@@ -1,6 +1,6 @@
 ---
 name: singularity-todo-rich-editor
-description: The shared rich-text (WYSIWYG) editor for Kotlin Multiplatform, built on com.mohamedrejeb.richeditor:richeditor-compose 1.2.1 and exposed through core/ui/rich. Use when adding or modifying the Notes editor, the Note preview, the Task description field, EditorSession, EditorAction, EditorToolbar, the internal-link picker, the external-link dialog, wikilink extraction from HTML, or markdown-to-HTML conversion.
+description: The shared rich-text (WYSIWYG) editor for Kotlin Multiplatform, built on com.mohamedrejeb.richeditor:richeditor-compose 1.2.1 and exposed through core/richtext (the conversions) and core/ui/rich (the Compose adapter). Use when adding or modifying the Notes editor, the Note preview, the Task description field, EditorSession, EditorAction, EditorToolbar, the internal-link picker, the external-link dialog, wikilink extraction from HTML, or markdown-to-HTML conversion.
 ---
 
 # Skill: The Rich-Text Editor (Notes and Task Description)
@@ -22,23 +22,27 @@ appear.
 
 The editor library (`com.mohamedrejeb.richeditor:richeditor-compose`) is a stateful
 document model: a mutable tree, an undo history, a serialiser, and a set of
-`internal` classes. Exactly one package names it:
+`internal` classes. Exactly two packages name it, and the split is by what a
+caller needs:
 
 ```
-shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/   ← the adapter
+shared/src/commonMain/kotlin/com/singularity/todo/core/richtext/   ← the engine
+        │
+        └── RichTextCodec.kt      HTML ⇄ Markdown — a DOMAIN may ask for this
+
+shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/     ← the adapter
         │
         ├── EditorSession.kt      the state, the baseline, the dispatch
         ├── EditorAction.kt       the formatting vocabulary
         ├── EditorToolbar.kt      the bar, and the apply/isActive tables
         ├── RichTextSurfaces.kt   RichTextEditor / RichTextEditorField / RichTextContent
-        ├── RichTextCodec.kt      HTML ⇄ Markdown
         ├── LinkUrlDialog.kt      the external-link dialog
         ├── InternalLinkPickerSheet.kt  the generic note+task picker
         └── LinkResult.kt         LinkResult, LinkKind, LinkKind.urlFor
 
-feature/notes ──┐
-                ├──▶ core/ui/rich ──▶ com.mohamedrejeb.richeditor
-feature/tasks ──┘
+feature/notes/domain ─────▶ core/richtext ──▶ com.mohamedrejeb.richeditor
+feature/notes/presentation ┐
+feature/tasks/presentation ┴▶ core/ui/rich ──▶ com.mohamedrejeb.richeditor
 ```
 
 The library is declared as `implementation` in `:shared`, so no other module can
@@ -46,8 +50,20 @@ import it — the compiler refuses. `:desktopApp` declares it for its **tests** 
 tests drive the library's surfaces; its production sources name nothing of it).
 The architecture gate `RichTextVendorBoundaryTest`
 (`shared/src/jvmTest/.../arch/`) holds the rule inside `:shared`: **in production,
-only `core/ui/rich` may name the library.** Tests may name it — a test of the
-adapter's behaviour has to.
+only `core/richtext` and `core/ui/rich` may name the library.** Tests may name it
+— a test of the adapter's behaviour has to.
+
+The gate holds two more directions too: **a production file in a `domain` or a
+`data` package may not reach `core/ui/rich`**, and **a file in `core/richtext`
+may not reach it either.** The model does not depend on the screens — a
+conversion is asked of `core/richtext`, and a session belongs to a screen. That
+rule is what keeps the domain out of the UI package; the Notes domain once
+imported `core/ui/rich.RichTextCodec` for a serialiser, and the import was
+invisible to the library rule because it named no library type. The fourth rule
+keeps the engine *below* the UI, so the two packages cannot form a cycle.
+
+Both layer rules watch **both doors** into the package: the import list, and the
+fully qualified use that needs no import at all.
 
 The session keeps the library's state **private**: nothing hands it out, and no
 feature can read or write the document as a library object. Kotlin's `internal` is
@@ -63,7 +79,8 @@ out of the adapter.
 - reach for the session's state (it is private — ask the session).
 
 **A feature must:** ask the session for the document's HTML, ask the codec for a
-projection, and render through the shared surfaces.
+projection, and render through the shared surfaces. **A domain must not import
+`core/ui/rich`** — it asks `core/richtext` for a conversion.
 
 ## The Public API
 
@@ -138,6 +155,13 @@ with `InternalLinks.parse`; do not parse the scheme by hand.
 RichTextCodec.markdownToHtml(markdown)   // Markdown → the editor's canonical HTML
 RichTextCodec.htmlToMarkdown(html)       // the editor's canonical HTML → Markdown
 ```
+
+The codec lives in `core/richtext`, not in `core/ui/rich`. A conversion is not a
+screen's business, and the Notes domain asks this package for its projections
+without importing a UI package to get them. `core/ui/rich` holds no conversion
+of its own: the document it owns is HTML — the editor's own format — and a
+conversion a screen ever needs is asked of `core/richtext`, not written beside
+the toolbar.
 
 ## The Session's Four Rules
 
@@ -233,9 +257,9 @@ representation is a projection:
 | `outgoingLinks` | on write | as the `outgoing_links` column |
 
 `NoteBody.fromMarkdown` and `NoteBody.toMarkdown` delegate to `RichTextCodec`; the
-file itself names no vendor type. `NoteContentMapper` (`feature/notes/domain/`) is
-the Notes-facing façade over the same codec — the AI tools, the seed writer and the
-rewrite watcher all ask it.
+file itself names no vendor type and no UI package. `NoteContentMapper`
+(`feature/notes/domain/`) is the Notes-facing façade over the same codec — the AI
+tools, the seed writer and the rewrite watcher all ask it.
 
 ### Outgoing links
 
@@ -269,10 +293,18 @@ the person threw away.
 `shared/src/jvmTest/kotlin/com/singularity/todo/arch/RichTextVendorBoundaryTest.kt`
 reads every production source set that can name the library — `:shared`'s commonMain
 and platform sets, and `:desktopApp`'s main — and fails on any file outside
-`com.singularity.todo.core.ui.rich` that names it. It reads the **declared**
-package, not the path, and it reads the session's state seam as well: a
-production file outside the adapter may not name the state either. The roots it
-scans are the task's inputs, so a change to one of them runs the gate again.
+`com.singularity.todo.core.richtext` and `com.singularity.todo.core.ui.rich` that
+names it. It reads the **declared** package, not the path, and it reads the
+session's state seam as well: a production file outside the adapter may not name
+the state either. A **domain** or **data** file may not reach `core/ui/rich`, and
+neither may a file in `core/richtext` — the model does not depend on the
+screens, and the engine does not depend on them either.
+
+The roots it scans are **derived**, not written down: the gate reads the build
+files to find the modules that declare the library and reads the checkout for their
+production source sets. A root that is dropped from the scan fails the gate, and
+a source set that appears on disk fails it too. The roots are the task's inputs as
+well, so a change to one of them runs the gate again.
 
 It runs in `:shared:archTest`, which CI and `./check.sh` both run. A new file that
 reaches for the library fails the build; the fix is to go through the adapter.
@@ -312,11 +344,11 @@ coverage.
 
 | File | Purpose |
 |---|---|
+| `core/richtext/RichTextCodec.kt` | `markdownToHtml`, `htmlToMarkdown` — the conversions a domain may ask for |
 | `core/ui/rich/EditorSession.kt` | `EditorSession`, `rememberRichTextSession` — the state, the baseline, the dispatch |
 | `core/ui/rich/EditorAction.kt` | the formatting vocabulary and each action's `Target` |
 | `core/ui/rich/EditorToolbar.kt` | the bar; the pure `apply()` / `isActive()` tables |
 | `core/ui/rich/RichTextSurfaces.kt` | `RichTextEditor`, `RichTextEditorField`, `RichTextContent` |
-| `core/ui/rich/RichTextCodec.kt` | `markdownToHtml`, `htmlToMarkdown` |
 | `core/ui/rich/LinkUrlDialog.kt` | the external-link dialog |
 | `core/ui/rich/InternalLinkPickerSheet.kt` | the generic note+task picker |
 | `core/ui/rich/LinkResult.kt` | `LinkResult`, `LinkKind`, `LinkKind.urlFor` |

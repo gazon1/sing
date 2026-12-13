@@ -5,6 +5,19 @@
 > (proposal / design / tasks / specs).
 > Реализация уже лежит в `a0bfb6504bc`; этот документ — пошаговый план,
 > по которому она делалась, и опора для повторной реализации и для ревью.
+>
+> **Amendment, 2026-12-13 (PR #3512).** Первая реализация положила кодек в
+> `core/ui/rich`, и домен Notes стал импортировать **UI-пакет** ради
+> сериализатора: библиотека из домена спрятана, но зависимость слоёв поехала.
+> Кодек переехал в `core/richtext` (ниже UI), домен спрашивает конверсию там,
+> а гейт получил третье правило — production-файл в `domain`/`data` не
+> достигает `core/ui/rich` (ни импортом, ни полным именем). Четвёртое правило
+> держит обратное: сам `core/richtext` не достигает `core/ui/rich` — «ниже UI»
+> теперь проверяемое утверждение, а не проза. Список сканируемых корней теперь
+> **выводится** из build-файлов и из чекаута, а не записан руками: выпавший
+> корень и новый source set ломают гейт. Решения:
+> `2026-12-13-the-rich-text-conversions-live-below-the-ui` и amendment к
+> `2026-12-12-the-rich-text-engine-lives-behind-one-package`.
 
 ## 0. Контекст
 
@@ -246,7 +259,7 @@ fun rememberRichTextSession(
 
 ### 3.2 Шаги
 
-**Шаг 1. Кодек (`shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/RichTextCodec.kt`)**
+**Шаг 1. Кодек (`shared/src/commonMain/kotlin/com/singularity/todo/core/richtext/RichTextCodec.kt`)**
 
 ```kotlin
 object RichTextCodec {
@@ -256,6 +269,8 @@ object RichTextCodec {
 ```
 
 - единственное место, где конверсия называет сериализатор редактора;
+- пакет **не** `core/ui`: конверсия — не забота экрана, и домен не должен
+  импортировать UI-пакет ради сериализатора (см. amendment ниже);
 - интерфейса перед объектом нет: реализация одна, порт с одной реализацией —
   лишняя абстракция; границу держит пакет, и её держит гейт (#3504);
 - plain-text проекция **вне** кодека: это сознательно lossy-проекция, считается
@@ -283,7 +298,7 @@ object RichTextCodec {
 
 | Файл | Что держит |
 |---|---|
-| `shared/src/commonTest/.../core/ui/rich/RichTextCodecTest.kt` | round trip HTML → Markdown → HTML для заголовков, списков, инлайн-форматирования, ссылок; сущности; пустой вход; кривой HTML на пути в Markdown |
+| `shared/src/commonTest/.../core/richtext/RichTextCodecTest.kt` | round trip HTML → Markdown → HTML для заголовков, списков, инлайн-форматирования, ссылок; сущности; пустой вход; кривой HTML на пути в Markdown |
 | `shared/src/commonTest/.../feature/notes/domain/logic/OutgoingLinksExtractorTest.kt` | порядок, дедупликация, `note://`/`task://`, неподдерживаемые схемы, варианты кавычек в атрибутах, битый HTML |
 | `shared/src/commonTest/.../feature/notes/domain/model/NoteBodyTest.kt` | `NoteBody` больше не зависит от типа редактора и конвертирует через кодек |
 
@@ -441,10 +456,10 @@ python3 -m unittest scripts.tests.test_check_documentation
 ```
 shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/EditorSession.kt      (переписан)
 shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/RichTextSurfaces.kt  (новый)
-shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/RichTextCodec.kt      (новый)
+shared/src/commonMain/kotlin/com/singularity/todo/core/richtext/RichTextCodec.kt    (новый)
 shared/src/commonTest/kotlin/com/singularity/todo/core/ui/rich/EditorSessionTest.kt
 shared/src/commonTest/kotlin/com/singularity/todo/core/ui/rich/EditorSessionLinkTest.kt (перенесён)
-shared/src/commonTest/kotlin/com/singularity/todo/core/ui/rich/RichTextCodecTest.kt
+shared/src/commonTest/kotlin/com/singularity/todo/core/richtext/RichTextCodecTest.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/core/ui/rich/EditorObservationTest.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/core/ui/rich/EditorActionsInitializationTest.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/arch/KotlinSourceScanner.kt

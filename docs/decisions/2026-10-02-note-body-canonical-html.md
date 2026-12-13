@@ -195,6 +195,23 @@ indirection without a second use case — the same reason the original ADR gave,
 and the reason `MarkdownHtmlPort` was removed. What replaced the port is a
 package, which is where the dependency was actually leaking from.
 
+## Amendment, 2026-12-13: the codec is not in a UI package
+
+The amendment above put the codec in `core/ui/rich/RichTextCodec.kt`, and the
+domain imported it from there. The library stayed out of the domain — the rule
+this ADR was reaching for held — but the **UI** came in: a model that imports a
+screen's package for a serialiser depends on that screen's package.
+
+The codec moved to `com.singularity.todo.core.richtext`, which is not a UI
+package, and the domain asks it there. `NoteBody.fromMarkdown`,
+`NoteBody.toMarkdown` and `NoteContentMapper` are unchanged — they delegate, and
+they still name no vendor type.
+
+The rule this ADR keeps is unchanged too, and it now has a second half: **the
+Notes domain does not know the editor library, and the Notes domain does not
+depend on the editor's UI.** The gate holds both — see
+[2026-12-13-the-rich-text-conversions-live-below-the-ui.md](2026-12-13-the-rich-text-conversions-live-below-the-ui.md).
+
 ## PR-1 implementation findings (2026-10-02)
 
 ### Bugs fixed in PR-1 (not deferred)

@@ -256,3 +256,34 @@ clipboard, and the composing text that is not yet a character.
 - [2026-12-05-the-task-editor-boundary-is-not-reusable-by-project-editor.md](2026-12-05-the-task-editor-boundary-is-not-reusable-by-project-editor.md) — the Task↔Project editor boundary, which this does not reopen
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/rich/` — the adapter package
 - `shared/src/jvmTest/kotlin/com/singularity/todo/arch/RichTextVendorBoundaryTest.kt` — the gate
+
+## Amendment, 2026-12-13: the adapter is two packages, and the codec moved down
+
+The decision above is right about the boundary and wrong about its shape in one
+place: the codec does not live in `core/ui/rich` any more, and the adapter is not
+one package.
+
+The Notes domain imported `core/ui/rich.RichTextCodec` to convert a body between
+Markdown and HTML. The gate did not catch it — rightly: the domain named no
+library type. What it did was make **the model depend on the screens**, and a
+decision about the editor's UI package became a decision about the domain.
+
+So the codec moved to `com.singularity.todo.core.richtext`, below the UI and
+beneath the rest of `core`. The adapter is two packages now, and the split is by
+what a caller needs:
+
+- `core/richtext` — the engine's own conversions. A **domain** may ask it for a
+  projection; a conversion is not a screen's business.
+- `core/ui/rich` — the session, the surfaces, the toolbar and the link surfaces.
+  A **screen** may ask it for those; it asks `core/richtext` for the conversions.
+
+Both are the only production places that name the library, and the gate grew two
+rules to hold the direction: a production file in a `domain` or a `data` package
+may not reach `core/ui/rich`, and a file in `core/richtext` may not reach it
+either. Both watch the import list *and* the fully qualified use, because a
+package has two doors into it. The gate's scanned roots are now derived from the
+checkout and the build files rather than written down, so a root that is dropped —
+or a source set that appears — fails the gate instead of silently shrinking it.
+
+The full reasoning, and the options that were not taken, are in
+[2026-12-13-the-rich-text-conversions-live-below-the-ui.md](2026-12-13-the-rich-text-conversions-live-below-the-ui.md).

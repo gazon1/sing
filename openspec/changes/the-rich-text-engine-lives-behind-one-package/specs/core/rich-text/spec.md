@@ -9,7 +9,7 @@ navigation.
 
 ## ADDED Requirements
 
-### Requirement: REQ-RT-001 One adapter names the editor implementation
+### Requirement: REQ-RT-001 The adapter names the editor implementation, and nothing else does
 
 Production code outside the shared rich-text adapter SHALL NOT name the editor
 implementation, and the adapter SHALL be the only production place that names
@@ -53,6 +53,64 @@ again — a rule that did not run answers with yesterday's verdict.
 - **Given** a production source set that the rule reads
 - **When** a file in it changes
 - **Then** the rule runs again and reports on the change
+
+### Requirement: REQ-RT-001a The domain does not depend on the rich-text UI
+
+A production file in a domain package or a data package SHALL NOT reach the
+rich-text UI adapter. The model SHALL NOT depend on the screens: a conversion
+that a domain needs SHALL be asked of the engine's own package, which is not a
+UI package.
+
+"Reach" SHALL mean both doors into the package: an import, and a fully
+qualified use that needs no import at all. A rule that watched only the import
+list SHALL NOT be considered sufficient.
+
+The rule SHALL be executable. A production file in a domain or a data package
+that reaches the rich-text UI SHALL fail the build, and the failure SHALL name
+the file that broke it.
+
+#### Scenario: A domain asks for a conversion
+
+- **Given** a production file in a domain package
+- **When** the file imports the rich-text UI
+- **Then** the build fails
+- **And** the failure names the file that broke the rule
+
+#### Scenario: A domain reaches the rich-text UI without an import
+
+- **Given** a production file in a domain package
+- **When** the file names the rich-text UI in full
+- **Then** the build fails
+- **And** the failure names the file that broke the rule
+
+#### Scenario: A screen asks for a session
+
+- **Given** a production file in a presentation package
+- **When** the file imports the rich-text UI
+- **Then** the build does not fail
+
+### Requirement: REQ-RT-001b The engine does not depend on the rich-text UI
+
+A production file in the rich-text engine's package SHALL NOT reach the
+rich-text UI adapter. The engine is BELOW the UI: it holds the conversions, and
+the UI holds the session, the surfaces and the toolbar. The two packages SHALL
+NOT form a cycle.
+
+The rule SHALL be executable, and it SHALL watch both doors into the package —
+an import and a fully qualified use.
+
+#### Scenario: The engine reaches for the UI
+
+- **Given** a production file in the engine's package
+- **When** the file reaches the rich-text UI
+- **Then** the build fails
+- **And** the failure names the file that broke the rule
+
+#### Scenario: The engine holds a conversion
+
+- **Given** a production file in the engine's package
+- **When** the file converts between HTML and Markdown
+- **Then** the build does not fail
 
 ### Requirement: REQ-RT-002 The editing session belongs to one document
 
@@ -222,6 +280,11 @@ conversion that needs the editor's serialiser SHALL live behind the shared
 adapter, and a feature's domain and persistence code SHALL NOT name the
 editor's types to convert content.
 
+The conversion SHALL live in a package that is not a UI package, so that a
+domain may ask for a projection without depending on the screens. The UI
+adapter SHALL ask the same package for the conversions it needs and SHALL NOT
+hold a second one.
+
 Markdown SHALL be a projection of the HTML and not a second persisted source
 of truth: importing a Markdown document SHALL produce the same document the
 import produced before, and the note's persisted body SHALL stay HTML.
@@ -241,6 +304,13 @@ own link targets.
 - **When** it is imported into a note
 - **Then** the note's body holds the same HTML the import produced before
 - **And** the note's persisted body is HTML
+
+#### Scenario: A domain converts a body
+
+- **Given** a domain package
+- **When** the domain converts a body between Markdown and HTML
+- **Then** it asks the engine's package for the conversion
+- **And** it imports no UI package
 
 #### Scenario: The body is projected to plain text
 
