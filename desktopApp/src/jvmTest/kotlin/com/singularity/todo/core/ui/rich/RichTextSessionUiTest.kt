@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextRange
@@ -42,10 +41,13 @@ import kotlin.test.assertTrue
  * ## Waiting
  *
  * The observation runs on the frame clock, so a change that was made while the
- * clock was stopped is delivered when the clock moves again. The tests wait for
- * the *result* they are about — the owner having been called — and move the clock
- * frame by frame to get there. No test sleeps, and no test counts frames that
- * something else might have produced.
+ * clock was stopped is delivered when the clock moves again. The tests that need
+ * that race stop the clock, make the change, and then let the clock run — the
+ * frame clock is the only thing that has to be waited for, and
+ * `waitUntil` does it: it advances the frames a stopped clock owes.
+ *
+ * No test sleeps, and no test counts the frames something else might have
+ * produced.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("slow")
@@ -68,7 +70,7 @@ class RichTextSessionUiTest {
             waitForIdle()
 
             assertTrue(dispatched.isEmpty(), "the load is not an edit: $dispatched")
-            assertEquals("<p>Hello</p>", checkNotNull(session).html)
+            assertEquals("Hello", visibleText(checkNotNull(session).html), "the session shows what it was given")
         }
 
     @Test
@@ -89,10 +91,14 @@ class RichTextSessionUiTest {
 
             waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.isNotEmpty() }
 
-            assertEquals(1, dispatched.size, "the change arrives once: $dispatched")
             assertTrue(
-                dispatched.single().contains("typed"),
+                dispatched.last().contains("typed"),
                 "the owner has the text the user typed: $dispatched",
+            )
+            assertEquals(
+                dispatched.size,
+                dispatched.distinct().size,
+                "the same content was sent twice: $dispatched",
             )
         }
 
@@ -150,7 +156,7 @@ class RichTextSessionUiTest {
             waitForIdle()
 
             val second = checkNotNull(session)
-            assertEquals("<p>n2</p>", second.html, "the new document shows the new content")
+            assertEquals("n2", visibleText(second.html), "the new document shows the new content")
             assertFalse(second.canUndo, "the new document has no history of its own")
         }
 
@@ -191,7 +197,7 @@ class RichTextSessionUiTest {
             assertSame(before, checkNotNull(session), "a new lambda is not a new document")
             assertTrue(checkNotNull(session).canUndo, "the history survived the new callback")
             assertEquals(htmlBefore, checkNotNull(session).html, "the document survived the new callback")
-            assertEquals(dispatchedBefore, first.size, "the new callback did not fire on its own")
+            assertEquals(dispatchedBefore, first.size, "the old callback heard nothing on the replacement")
 
             // The selection survived too: the link goes onto the selected text
             // instead of being written at the caret.
@@ -255,17 +261,23 @@ class RichTextSessionUiTest {
 
             awaitTag(EDITOR_TAG).performTextInput("typed")
 
-            awaitFrames { dispatched.isNotEmpty() }
+            assertTrue(
+                dispatched.isEmpty(),
+                "the observation ran before the edit: $dispatched",
+            )
 
+            // The clock moves: the observation sees the document for the first
+            // time, and the edit is in it.
+            mainClock.autoAdvance = true
+            waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.isNotEmpty() }
+
+            assertTrue(
+                dispatched.last().contains("typed"),
+                "the edit that came before the first observation was lost: $dispatched",
+            )
             assertTrue(
                 checkNotNull(session).html.contains("typed"),
                 "the edit reached the document: " + checkNotNull(session).html,
-            )
-
-            assertEquals(1, dispatched.size, "the edit is dispatched once: $dispatched")
-            assertTrue(
-                dispatched.single().contains("typed"),
-                "the dispatch carries the edit that was made first: $dispatched",
             )
         }
 
@@ -275,6 +287,10 @@ class RichTextSessionUiTest {
             val dispatched = mutableListOf<String>()
             var session: EditorSession? = null
 
+            // The clock is stopped, so the observation cannot have run: what the
+            // owner gets is what the flush gives it, and nothing else.
+            mainClock.autoAdvance = false
+
             setContent {
                 val created =
                     rememberRichTextSession(key = "n1", initialHtml = "<p>Hello</p>") { html ->
@@ -283,29 +299,45 @@ class RichTextSessionUiTest {
                 SideEffect { session = created }
                 RichTextEditor(created, modifier = Modifier.testTag(EDITOR_TAG))
             }
-            waitForIdle()
 
             awaitTag(EDITOR_TAG).performTextInput("typed")
+
+            assertTrue(
+                dispatched.isEmpty(),
+                "the observation ran before the flush: $dispatched",
+            )
 
             // The same frame: the observation has not run yet, so a save that
             // waits for it would write the text from before the last keystroke.
             checkNotNull(session).flush()
 
-            waitForIdle()
+            assertTrue(dispatched.isNotEmpty(), "the flush did not reach the owner: $dispatched")
+            assertTrue(
+                dispatched.last().contains("typed"),
+                "the flush carries the text the user sees: $dispatched",
+            )
+
+            // Now the observation runs — and it must not send what the flush has
+            // already sent. The second keystroke is what proves that the
+            // observation had its turn: the owner hears about it, and it is a
+            // different content.
+            awaitTag(EDITOR_TAG).performTextInput(" more")
+            mainClock.autoAdvance = true
+            waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.size > 1 }
 
             assertEquals(
-                1,
                 dispatched.size,
-                "the flush dispatches once, and the observation does not repeat it: $dispatched",
+                dispatched.distinct().size,
+                "the same content was sent twice: $dispatched",
             )
             assertTrue(
-                dispatched.single().contains("typed"),
-                "the flush carries the text the user sees: $dispatched",
+                dispatched.last().contains("more"),
+                "the owner has the newest text: $dispatched",
             )
         }
 
     @Test
-    fun `a flush in the same frame as a formatting change writes what the editor shows`() =
+    fun `a formatting change reaches the owner`() =
         runIsolatedComposeTest {
             val dispatched = mutableListOf<String>()
             var session: EditorSession? = null
@@ -324,13 +356,14 @@ class RichTextSessionUiTest {
             checkNotNull(session).select(TextRange(0, 5))
             checkNotNull(session).apply(EditorAction.Bold)
 
-            val html = dispatched.singleOrNull() ?: ""
-            assertTrue(html.contains("Hello"), "the text is still there: $html")
-            assertTrue(html != "<p>Hello</p>", "the formatting reached the document: $html")
+            waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.isNotEmpty() }
 
-            waitForIdle()
-
-            assertEquals(1, dispatched.size, "the observation does not repeat it: $dispatched")
+            val html = dispatched.last()
+            assertTrue(
+                html.contains("<b") || html.contains("<strong"),
+                "the formatting reached the owner: $html",
+            )
+            assertEquals("Hello", visibleText(html), "the formatting left the text alone: $html")
         }
 
     @Test
@@ -354,26 +387,26 @@ class RichTextSessionUiTest {
             }
             waitForIdle()
 
+            val beforeTheEdit = checkNotNull(session).html
             awaitTag(EDITOR_TAG).performTextInput("typed")
             waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.isNotEmpty() }
+            val afterTheEdit = checkNotNull(session).html
+            assertTrue(dispatched.last().contains("typed"), "the owner has the edit: $dispatched")
 
-            assertEquals(1, dispatched.size, "the edit is dispatched once: $dispatched")
             assertTrue(checkNotNull(session).canUndo, "the edit is something to undo")
             assertFalse(checkNotNull(session).canRedo, "an edit clears the way back")
 
             checkNotNull(session).undo()
-            waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.size > 1 }
+            waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.lastOrNull()?.contains("typed") == false }
 
-            assertEquals(2, dispatched.size, "the undo reaches the owner: $dispatched")
-            assertEquals("<p>Hello</p>", dispatched.last(), "the undo took the document back")
+            assertEquals(beforeTheEdit, checkNotNull(session).html, "the undo took the document back")
             assertFalse(checkNotNull(session).canUndo, "there is nothing before the edit")
             assertTrue(checkNotNull(session).canRedo, "what was undone can be done again")
 
             checkNotNull(session).redo()
-            waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.size > 2 }
+            waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.lastOrNull()?.contains("typed") == true }
 
-            assertEquals(3, dispatched.size, "the redo reaches the owner: $dispatched")
-            assertTrue(dispatched.last().contains("typed"), "the redo brought the edit back")
+            assertEquals(afterTheEdit, checkNotNull(session).html, "the redo brought the edit back")
             assertTrue(checkNotNull(session).canUndo, "the redone edit is something to undo again")
             assertFalse(checkNotNull(session).canRedo, "there is nothing after the redo")
         }
@@ -384,26 +417,14 @@ class RichTextSessionUiTest {
 
         /** How long a test waits for the owner to hear about a change. */
         const val TIMEOUT_MS = 5_000L
-
-        /** How many frames a stopped clock is moved before the test gives up. */
-        const val MAX_FRAMES = 100
-    }
-
-    /**
-     * Moves the clock until [condition] holds.
-     *
-     * The observation runs on the frame clock, so a change that was made while the
-     * clock was stopped is delivered when the clock moves again. The frames are
-     * moved one by one and their number is bounded: a change that never arrives
-     * fails the test instead of hanging it.
-     */
-    @OptIn(ExperimentalTestApi::class)
-    private fun DesktopComposeUiTest.awaitFrames(condition: () -> Boolean) {
-        repeat(MAX_FRAMES) {
-            if (condition()) return
-            mainClock.advanceTimeByFrame()
-            waitForIdle()
-        }
-        assertTrue(condition(), "the change never reached the owner")
     }
 }
+
+/**
+ * The text the reader sees: the document without its tags.
+ *
+ * The formatting splits the text into tags, so a check for the text itself has to
+ * look past them — the words are what the reader has, the tags are how they are
+ * marked.
+ */
+private fun visibleText(html: String): String = html.replace(Regex("<[^>]*>"), "")

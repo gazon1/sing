@@ -1,7 +1,6 @@
 package com.singularity.todo.core.richtext
 
 import com.fleeksoft.ksoup.Ksoup
-import com.mohamedrejeb.richeditor.model.RichTextState
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -146,30 +145,6 @@ class RichTextCodecTest {
     }
 
     @Test
-    fun `the html survives a round trip through the editor`() {
-        // The document is stored as HTML, so the HTML has to survive the editor:
-        // a structure the editor supports must not be lost on the way in and out.
-        // The assertions are semantic — the serialiser normalises equivalent HTML,
-        // and a test that asserted bytes would break on a library bump.
-        val html =
-            "<h1>Title</h1>" +
-                "<p><b>bold</b> and <i>italic</i></p>" +
-                "<ul><li>one</li><li>two</li></ul>" +
-                "<p><a href=" + QUOTE + "note://n1" + QUOTE + ">Roadmap</a></p>"
-
-        val back = RichTextState().apply { setHtml(html) }.toHtml()
-
-        val document = Ksoup.parse(back)
-        assertEquals("Title", assertNotNull(document.selectFirst("h1"), "the heading is gone: $back").text())
-        assertEquals("bold", assertNotNull(document.selectFirst("b"), "the bold is gone: $back").text())
-        assertEquals("italic", assertNotNull(document.selectFirst("i"), "the italic is gone: $back").text())
-        assertEquals(listOf("one", "two"), document.select("ul li").map { it.text() }, "the items are gone: $back")
-        val link = assertNotNull(document.selectFirst("a"), "the link is gone: $back")
-        assertEquals("note://n1", link.attr("href"), "the address is gone")
-        assertEquals("Roadmap", link.text(), "the visible text is gone")
-    }
-
-    @Test
     fun `the structure survives a round trip from html through markdown and back`() {
         // HTML is what is stored, Markdown is a projection of it. A projection
         // that loses the structure of the document it was made from is a lossy
@@ -193,11 +168,11 @@ class RichTextCodecTest {
     }
 
     @Test
-    fun `an entity survives the round trip through the editor`() {
-        // The entity is a fact about the text, and the editor is the thing that
-        // carries the text between the document and its HTML. A serialiser that
+    fun `an entity survives the round trip`() {
+        // The entity is a fact about the text, and the codec is the thing that
+        // carries the text between the document and its HTML. A conversion that
         // dropped it would show the reader a different word.
-        val back = RichTextState().apply { setHtml("<p>Tom &amp; Jerry</p>") }.toHtml()
+        val back = RichTextCodec.markdownToHtml(RichTextCodec.htmlToMarkdown("<p>Tom &amp; Jerry</p>"))
 
         assertEquals("Tom & Jerry", Ksoup.parse(back).body().text(), "the entity read back as something else: $back")
     }

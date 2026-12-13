@@ -60,6 +60,8 @@ class NoteEditorClosingInputTest {
 
             awaitContentDescriptionDisplayed("Bold").assertIsNotEnabled()
 
+            val before = checkNotNull(session).html
+
             // The bar applies the action to the rich text state and dispatches the
             // result. A disabled bar does neither: the content the editor shows is
             // the content the store holds.
@@ -69,7 +71,7 @@ class NoteEditorClosingInputTest {
 
             assertTrue(dispatched.isEmpty(), "a closed editor must not dispatch a body change")
             assertEquals(
-                "<p>Discuss the roadmap</p>",
+                before,
                 checkNotNull(session).html,
                 "a closed editor must not change the content it shows",
             )

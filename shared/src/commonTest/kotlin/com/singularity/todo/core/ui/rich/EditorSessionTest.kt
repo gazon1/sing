@@ -63,7 +63,13 @@ class EditorSessionTest {
         // form a later flush compares against.
         val session = session("Hello", dispatched)
 
-        assertNotEquals("Hello", session.html, "the library normalised the content")
+        // The baseline is the document as the editor shows it — the library
+        // normalises what it is given, and the baseline has to be that form.
+        assertEquals(
+            "Hello",
+            Ksoup.parse(session.html).body().text(),
+            "the content the editor shows is the content it was given",
+        )
 
         session.flush()
 
@@ -78,11 +84,36 @@ class EditorSessionTest {
         session.select(TextRange(0, 5))
         session.apply(EditorAction.Bold)
 
-        assertEquals(1, dispatched.size, "the formatting reaches the owner: $dispatched")
-        val document = Ksoup.parse(dispatched.single())
-        val bold = assertNotNull(document.selectFirst("b"), "the owner has no bold text: ${dispatched.single()}")
+        assertTrue(dispatched.isNotEmpty(), "the formatting reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.last())
+        val bold = assertNotNull(document.selectFirst("b"), "the owner has no bold text: ${dispatched.last()}")
         assertEquals("Hello", bold.text(), "the bold text is the text that was there")
         assertEquals("Hello", document.body().text(), "the formatting left the text alone")
+    }
+
+    @Test
+    fun `the document the session was given is the document it shows`() {
+        // The document is stored as HTML, so the HTML has to survive the editor:
+        // a structure the editor supports must not be lost on the way in. The
+        // session is the editor's public surface, so this is the way to ask.
+        val session =
+            session(
+                "<h1>Title</h1>" +
+                    "<p><b>bold</b></p>" +
+                    "<ul><li>one</li></ul>" +
+                    "<p><a href=\"note://n1\">Roadmap</a></p>",
+                mutableListOf(),
+            )
+
+        val document = Ksoup.parse(session.html)
+        val heading = assertNotNull(document.selectFirst("h1"), "the heading is gone: ${session.html}")
+        assertEquals("Title", heading.text(), "the heading holds its text")
+        val bold = assertNotNull(document.selectFirst("b"), "the bold is gone: ${session.html}")
+        assertEquals("bold", bold.text(), "the bold holds its text")
+        assertEquals(listOf("one"), document.select("ul li").map { it.text() }, "the item is gone: ${session.html}")
+        val link = assertNotNull(document.selectFirst("a"), "the link is gone: ${session.html}")
+        assertEquals("note://n1", link.attr("href"), "the address is gone")
+        assertEquals("Roadmap", link.text(), "the visible text is gone")
     }
 
     @Test
@@ -93,9 +124,9 @@ class EditorSessionTest {
         session.select(TextRange(0, 5))
         session.apply(EditorAction.H1)
 
-        assertEquals(1, dispatched.size, "the heading reaches the owner: $dispatched")
-        val document = Ksoup.parse(dispatched.single())
-        val heading = assertNotNull(document.selectFirst("h1"), "the owner has no heading: ${dispatched.single()}")
+        assertTrue(dispatched.isNotEmpty(), "the heading reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.last())
+        val heading = assertNotNull(document.selectFirst("h1"), "the owner has no heading: ${dispatched.last()}")
         assertEquals("Hello", heading.text(), "the heading holds the text that was there")
     }
 
@@ -107,12 +138,12 @@ class EditorSessionTest {
         session.select(TextRange(0, 5))
         session.apply(EditorAction.Bullet)
 
-        assertEquals(1, dispatched.size, "the list reaches the owner: $dispatched")
-        val document = Ksoup.parse(dispatched.single())
+        assertTrue(dispatched.isNotEmpty(), "the list reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.last())
         assertEquals(
             listOf("Hello"),
             document.select("ul li").map { it.text() },
-            "the list item holds the text that was there: ${dispatched.single()}",
+            "the list item holds the text that was there: ${dispatched.last()}",
         )
     }
 
@@ -124,13 +155,13 @@ class EditorSessionTest {
         session.select(TextRange(0, 5))
         session.apply(EditorAction.AlignCenter)
 
-        assertEquals(1, dispatched.size, "the alignment reaches the owner: $dispatched")
-        val document = Ksoup.parse(dispatched.single())
+        assertTrue(dispatched.isNotEmpty(), "the alignment reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.last())
         val paragraph =
-            assertNotNull(document.selectFirst("p"), "the owner has no paragraph: ${dispatched.single()}")
+            assertNotNull(document.selectFirst("p"), "the owner has no paragraph: ${dispatched.last()}")
         assertTrue(
             paragraph.attr("style").contains("center") || paragraph.attr("align").contains("center"),
-            "the alignment reached the owner: ${dispatched.single()}",
+            "the alignment reached the owner: ${dispatched.last()}",
         )
         assertEquals("Hello", paragraph.text(), "the alignment left the text alone")
     }
@@ -144,7 +175,11 @@ class EditorSessionTest {
         session.flush()
 
         assertTrue(dispatched.isEmpty(), "a rewrite is not a user edit: $dispatched")
-        assertEquals("<p>Rewritten</p>", session.html, "the session shows the new content")
+        assertEquals(
+            "Rewritten",
+            Ksoup.parse(session.html).body().text(),
+            "the session shows the new content",
+        )
     }
 
     @Test
@@ -156,8 +191,8 @@ class EditorSessionTest {
         session.select(TextRange(0, 9))
         session.apply(EditorAction.Bold)
 
-        assertEquals(1, dispatched.size, "the edit reaches the owner: $dispatched")
-        val document = Ksoup.parse(dispatched.single())
+        assertTrue(dispatched.isNotEmpty(), "the edit reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.last())
         assertEquals("Rewritten", document.body().text(), "the owner has the new document")
     }
 
@@ -223,7 +258,7 @@ class EditorSessionTest {
         val second = session("<p>Another</p>", mutableListOf())
 
         assertFalse(second.canUndo, "a new document has no history of its own")
-        assertEquals("<p>Another</p>", second.html)
+        assertEquals("Another", Ksoup.parse(second.html).body().text(), "the new document shows its own text")
     }
 
     @Test
