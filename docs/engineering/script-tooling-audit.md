@@ -193,8 +193,7 @@ one of:
 | `scripts/check-instrumented-test-floor.py` | check-instrumented-test-floor.py — the instrumented suite's floor, and the ratchet on it. | --report-dir, --floor, --json, --quiet, --update-floor, --allow-drop | android-device-tests.yml; hk.pkl; scripts ×1; other ×1; docs ×4; imported by 1 | yes | KEEP (A3 done) |
 | `scripts/check-maestro-flow-catalogue.py` | check-maestro-flow-catalogue.py — the flow catalogue must match the tree. | --json, --check | ci.yml; hk.pkl; scripts ×1; skills ×1; other ×1; docs ×4; imported by 1 | yes | KEEP |
 | `scripts/check-maestro-flow-qualification.py` | check-maestro-flow-qualification.py — a flow in a blocking scope is qualified. | --json, --check, --root, --catalogue, --baseline, --initial, --evidence, --init-baseline, --init-evidence, --print-initial-digest, --print-baseline-digest | ci.yml; hk.pkl; scripts ×1; other ×2; docs ×18 | yes | KEEP |
-| `scripts/check-maestro-hidekeyboard.py` | check-maestro-hidekeyboard.py — hideKeyboard must follow an input, not precede one. | --flows, --json, --check | ci.yml; hk.pkl; docs ×1 | yes | KEEP (#3365) |
-| `scripts/check-maestro-keyboard-commands.py` | check-maestro-keyboard-commands.py — a `hideKeyboard` must have something to hide. | --json | ci.yml; hk.pkl; docs ×4; imported by 1 | yes | KEEP (#3365) |
+| `scripts/check-maestro-keyboard-commands.py` | check-maestro-keyboard-commands.py — a `hideKeyboard` must have something to hide. | --json | ci.yml; hk.pkl; docs ×4; imported by 1 | yes | KEEP (A7 done) |
 | `scripts/check-maestro-screen-geometry.py` | check-maestro-screen-geometry.py — a flow must not name a pixel. | --json | ci.yml; hk.pkl; skills ×1; other ×1; docs ×4; imported by 1 | yes | KEEP |
 | `scripts/check-maestro-seeded-titles.py` | check-maestro-seeded-titles.py — a seeded fixture title carries no template variable. | --flows, --json, --check, --quiet | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
 | `scripts/check-maestro-smoke-suite.py` | check-maestro-smoke-suite.py — the smoke suite is what the doc says it is. | --list, --json, --check | ci.yml, e2e.yml; hk.pkl; docs ×3; imported by 1 | yes | KEEP |
@@ -556,7 +555,9 @@ issue #3482.
 `check-maestro-hidekeyboard.py` and `check-maestro-keyboard-commands.py` both
 read the Maestro flows to judge `hideKeyboard` placement, from different sides
 (precedes an input vs. has something to hide). This is already **#3365**.
-**Disposition: KEEP, owned by #3365**; do not create a third implementation.
+**Disposition: DONE (#3365)** — `check-maestro-hidekeyboard.py` and its test
+are gone; the YAML-aware, stateful `check-maestro-keyboard-commands.py` owns the
+rule alone. Do not create a third implementation.
 
 ### A8 — The shell surface has its own disposition gate
 

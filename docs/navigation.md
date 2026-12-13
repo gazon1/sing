@@ -208,7 +208,7 @@ keyboard and leaves the screen alone (`ImeAwareBackHandler` /
 `ImeAwareNavigationBackHandler`, ADR `2026-10-28`).
 
 The draft the task detail flushes on the way out is written by
-`TaskDetailDraftWriter` — an application-lifetime scope of its own, not the
+`TaskDraftWriter` — an application-lifetime scope of its own, not the
 screen's. The pop destroys the screen the draft belonged to, so a write on the
 screen's own scope would be cancelled by the very pop that asked for it. Every
 write of that draft rides the writer's scope — the debounced write of an

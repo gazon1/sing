@@ -31,14 +31,14 @@ import kotlin.test.assertTrue
 @Tag("fast")
 @Epic("Tasks")
 @Feature("Presentation")
-class TaskDetailDraftWriterTest {
+class TaskDraftWriterTest {
     @Test
     fun `the write outlives the caller that asked for it`() =
         runTest {
             val scheduler = TestCoroutineScheduler()
             val writerScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
             val callerScope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-            val writer = TaskDetailDraftWriter(writerScope)
+            val writer = TaskDraftWriter(writerScope)
             val written = mutableListOf<String>()
 
             val write = writer.async(TARGET) { written += "written" }
@@ -59,7 +59,7 @@ class TaskDetailDraftWriterTest {
         runTest {
             val scheduler = TestCoroutineScheduler()
             val scope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-            val writer = TaskDetailDraftWriter(scope)
+            val writer = TaskDraftWriter(scope)
             val written = mutableListOf<String>()
             val gate = CompletableDeferred<Unit>()
 
@@ -92,7 +92,7 @@ class TaskDetailDraftWriterTest {
         runTest {
             val scheduler = TestCoroutineScheduler()
             val scope = CoroutineScope(StandardTestDispatcher(scheduler) + Job())
-            val writer = TaskDetailDraftWriter(scope)
+            val writer = TaskDraftWriter(scope)
             val written = mutableListOf<String>()
             val gate = CompletableDeferred<Unit>()
 
@@ -136,7 +136,7 @@ class TaskDetailDraftWriterTest {
                 CoroutineScope(
                     StandardTestDispatcher(scheduler) + SupervisorJob() + CoroutineExceptionHandler { _, _ -> },
                 )
-            val writer = TaskDetailDraftWriter(scope)
+            val writer = TaskDraftWriter(scope)
             val written = mutableListOf<String>()
 
             // The first write fails at the repository.

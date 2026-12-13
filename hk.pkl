@@ -297,11 +297,6 @@ hooks {
         check = "python3 scripts/check-spec-requirement-traceability.py --check"
       }
 
-      ["gate: hideKeyboard follows an input"] {
-        exclusive = true
-        check = "python3 scripts/check-maestro-hidekeyboard.py"
-      }
-
       ["gate: maestro smoke suite matches the doc"] {
         exclusive = true
         check = "python3 scripts/check-maestro-smoke-suite.py"

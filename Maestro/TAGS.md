@@ -132,6 +132,8 @@ non-alphanumeric characters with `_`.
 | `TASK_CONTEXT_MENU_OPEN` | `task_action_open` | |
 | `TASK_CONTEXT_MENU_PIN` | `task_action_pin` | |
 | `TASK_CONTEXT_MENU_SHEET` | `task_context_menu_sheet` | |
+| `TASK_CREATE_DISCARD_PANEL` | `task_create_discard_panel` | |
+| `TASK_CREATE_DISCARD_RETRY` | `task_create_discard_retry` | |
 | `TASK_DETAIL_ADD_RELATED_TASK` | `task_detail_add_related_task` | |
 | `TASK_DETAIL_BAR_TITLE` | `task_detail_bar_title` | |
 | `TASK_DETAIL_COMPLETED_LABEL` | `task_detail_completed_label` | |

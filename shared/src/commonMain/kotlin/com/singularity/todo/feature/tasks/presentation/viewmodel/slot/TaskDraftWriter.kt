@@ -5,8 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 
 /**
- * The writes the task detail's draft owes the repository — ordered by the moment they
- * were asked for, and outliving the entry that asked for them.
+ * The draft writes the tasks feature owes — ordered by the moment they were asked
+ * for, and outliving the entry that asked for them. Task Detail uses it for its
+ * draft; Task Create uses it for the discard clear that must survive navigation.
  *
  * Backed by [KeyedWriteQueue]: the place in the queue is taken synchronously at request time,
  * so a delayed flush cannot land after a newer edit of the same target. Writes of different
@@ -23,9 +24,9 @@ import kotlinx.coroutines.Deferred
  * write is not its owner, and a caller that is cancelled while it waits does not cancel
  * the write.
  */
-class TaskDetailDraftWriter(
+class TaskDraftWriter(
     /** The scope the writes run on. It belongs to the writer, and it is never cancelled. */
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
 ) {
     private val queue = KeyedWriteQueue(scope)
 

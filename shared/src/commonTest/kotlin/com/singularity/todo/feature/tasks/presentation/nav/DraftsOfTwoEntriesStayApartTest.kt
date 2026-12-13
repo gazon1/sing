@@ -10,7 +10,7 @@ import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import kotlinx.coroutines.CoroutineScope
@@ -54,7 +54,7 @@ class DraftsOfTwoEntriesStayApartTest {
             // One writer, as in production: it is the application-wide singleton. What
             // keeps the two details apart is the row each write is addressed to, not
             // the writer.
-            val writer = TaskDetailDraftWriter(backgroundScope)
+            val writer = TaskDraftWriter(backgroundScope)
 
             // Two entries, each with its own screen and its own scope — two stacks
             // that happen to hold a detail at the same time.
@@ -111,7 +111,7 @@ class DraftsOfTwoEntriesStayApartTest {
      */
     private fun TestScope.detail(
         fakes: SlotFakes,
-        writer: TaskDetailDraftWriter,
+        writer: TaskDraftWriter,
         taskId: TaskId,
     ): TaskDetailCoordinator =
         TaskDetailCoordinator(
