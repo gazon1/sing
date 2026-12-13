@@ -792,7 +792,6 @@
     <ID>UnusedPrivateProperty:TaskChildrenSlot.kt:TaskChildrenSlot$private val context: TaskContextDeps</ID>
     <ID>UnusedPrivateProperty:TaskCompletionSlot.kt:TaskCompletionSlot$private val context: TaskContextDeps</ID>
     <ID>UnusedPrivateProperty:TaskDetailCoordinator.kt:TaskDetailCoordinator$/** * The saved agenda view the task was opened from, when there was one. * * It is what a reminder set on this task points back to, so it has to reach the * place where the reminder is written. */ private val sourceViewId: SavedAgendaViewId? = null</ID>
-    <ID>UnusedPrivateProperty:TaskDetailDraftWriter.kt:TaskDetailDraftWriter$/** The scope the writes run on. It belongs to the writer, and it is never cancelled. */ private val scope: CoroutineScope</ID>
     <ID>UnusedPrivateProperty:TaskEntitySlot.kt:TaskEntitySlot$private val taskId: TaskId</ID>
     <ID>UnusedPrivateProperty:TaskLinkPreviewSlot.kt:TaskLinkPreviewSlot$private val draftFlow: StateFlow&lt;TaskDetailDraft&gt;</ID>
     <ID>UnusedPrivateProperty:TaskRepositoryImpl.kt:TaskRepositoryImpl$private val log: Logger = Logger.withTag("TaskRepository")</ID>
