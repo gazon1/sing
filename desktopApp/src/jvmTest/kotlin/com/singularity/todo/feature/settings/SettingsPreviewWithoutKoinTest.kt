@@ -5,14 +5,11 @@ package com.singularity.todo.feature.settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.DesktopComposeUiTest
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.singularity.todo.test.helpers.assertTextDisplayed
+import com.singularity.todo.test.helpers.clickSettingsTab
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
+import com.singularity.todo.test.helpers.unmergedNodeOfText
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 
@@ -32,6 +29,11 @@ import kotlin.test.Test
  * content the section draws. How many nodes carry a word, and where the tree
  * puts them, is the implementation's business, and it changes without the
  * screen changing what the user sees.
+ *
+ * The section is picked through the suite's own settings-tab helper, which
+ * finds the rail row and presses it. The row is located by its test tag — the
+ * tag is how the test finds the control to press, not the evidence: the
+ * evidence is what the screen shows after the press.
  *
  * What this test does NOT claim: that the backup section draws the backup UI.
  * The backup feature publishes no preview shape, so the settings preview names
@@ -58,43 +60,32 @@ class SettingsPreviewWithoutKoinTest {
             assertTextDisplayed(SettingsTab.Agenda.label)
 
             // The section the screen starts on is the section it draws.
-            onNodeWithText("Theme").performScrollTo()
+            assertTextDisplayed("Preview")
+            unmergedNodeOfText("Theme").performScrollTo()
             assertTextDisplayed("Theme")
 
             // The user picks the account section — a section that owns a
             // ViewModel, drawn through the shape its own feature publishes.
-            sectionRow(SettingsTab.Account).performScrollTo().performClick()
-            waitForIdle()
+            clickSettingsTab(SettingsTab.Account.name)
             assertTextDisplayed("Active profile")
 
             // The user picks the tag groups — the other section that owns a
             // ViewModel.
-            sectionRow(SettingsTab.TagGroups).performScrollTo().performClick()
-            waitForIdle()
+            clickSettingsTab(SettingsTab.TagGroups.name)
             assertTextDisplayed("No tag groups yet")
 
             // The user picks the backup section. Nothing is claimed about what
             // it draws: the point is that the screen takes the switch and stays
             // a screen. A substitution that stopped being applied would resolve
             // a ViewModel here, and there is no graph to resolve it from.
-            sectionRow(SettingsTab.Backup).performScrollTo().performClick()
-            waitForIdle()
+            clickSettingsTab(SettingsTab.Backup.name)
+            assertTextDisplayed("Appearance")
 
             // And back to the first section: the screen is still a settings
             // screen after the switches.
-            sectionRow(SettingsTab.Interface).performScrollTo().performClick()
-            waitForIdle()
-            assertTextDisplayed(SettingsTab.Interface.label)
-            onNodeWithText("Theme").performScrollTo()
+            clickSettingsTab(SettingsTab.Interface.name)
+            assertTextDisplayed("Preview")
+            unmergedNodeOfText("Theme").performScrollTo()
             assertTextDisplayed("Theme")
         }
-
-    /**
-     * The rail row of a section.
-     *
-     * The row is matched by its label AND by the fact that it can be clicked:
-     * the content pane can carry the same words as the rail, and a click on a
-     * word is a click on the row only when the row is the clickable one.
-     */
-    private fun DesktopComposeUiTest.sectionRow(tab: SettingsTab) = onNode(hasText(tab.label) and hasClickAction())
 }
