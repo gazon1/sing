@@ -150,6 +150,26 @@ class ColumnDeclarationTest(unittest.TestCase):
             found = entities(pathlib.Path(tmp), "commonMain")
             self.assertEqual(found["t"].columns, ("payload", "note"))
 
+    def test_a_function_type_does_not_swallow_the_next_property(self):
+        """The arrow of a function type is not the end of a generic.
+
+        `val handler: (String) -> Unit` ends with a `>` that closes nothing.
+        Counting it as a closing bracket drives the depth below zero, and the
+        property after the arrow disappears into the one before it — a column
+        that the class declares and the gate never reports.
+        """
+        source = (
+            '@Entity(tableName = "t")\n'
+            'class T(\n'
+            '    val id: Long,\n'
+            '    val handler: (String) -> Unit,\n'
+            '    val title: String,\n'
+            ')\n'
+        )
+        with _tree({ENTITY: source}) as tmp:
+            found = entities(pathlib.Path(tmp), "commonMain")
+            self.assertEqual(found["t"].columns, ("id", "handler", "title"))
+
 
 class EmbeddedTest(unittest.TestCase):
     """An `@Embedded` property is not a column — Room flattens it."""

@@ -90,7 +90,12 @@ def _split_top_level(body: str) -> list[str]:
         if char in "([<{":
             depth += 1
         elif char in ")]>}":
-            depth -= 1
+            # The arrow of a function type (->) is not the end of a generic.
+            # Counting it as a closing bracket drives the depth below zero,
+            # and the property after the arrow is swallowed by the one
+            # before it: a column that is declared and never reported.
+            if not (char == ">" and index > 0 and masked[index - 1] == "-"):
+                depth -= 1
         if char == "," and depth == 0:
             parts.append("".join(current))
             current = []
