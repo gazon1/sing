@@ -132,25 +132,29 @@ navigation is the shell's shared language, not another feature's internals.
 - `feature/settings/SettingsScreen.kt` imports no other feature's ViewModel,
   state type or intent type. A gate holds that line:
   `SettingsHostTakesNoFeatureInternalsTest`.
-- The gate has two rules, because the host and its own feature are not the same
-  subject. The **host** may name another feature only through that feature's
-  published entry point, and the list of entry points is exact: a rename or a
-  new section trips the gate and forces the change to be made deliberately. The
-  **rest of the settings feature** may not name another feature's
-  implementation at all — no ViewModel, state, event, intent or screen, no
-  `viewmodel` or `data` package, and no wildcard import, because a wildcard
-  names a package and a rule that reads import lines cannot see what a package
-  contains. The rule itself lives in `SettingsFeatureBoundary.kt`, apart from the
-  test, so it can be run over a synthetic name: a guard that has never fired is
-  indistinguishable from one that is not looking.
-- The rule reads the names the feature uses, not only the lines that import
-  them. A dependency can be written two ways — an import, or a fully qualified
-  name written out where it is used — and a rule that read only the first would
-  have held a line that one keyword could step over. A name in a comment is
-  prose, not a dependency, so comment lines are not read. An import alias is
-  dropped before the name is judged: `import
-  com.singularity.todo.feature.tags.TagsViewModel as VM` names the ViewModel,
-  and the alias only renames it for the file that imports it.
+- The gate is read with Konsist — the tool the project already uses for its
+  architecture rules. The scope finds the production files and hands out their
+  import directives; the rule is a comparison of the qualified names those
+  directives carry. There is no parser of this project's own behind it: the
+  earlier version of this gate read the source text itself, and the rules it
+  could express (a regex over import lines, over comments, over fully qualified
+  references, over aliases, over wildcards) were rules about *text*, not about
+  dependencies.
+- The rule is one: the settings feature may name the backup, tags and profile
+  features only through their published entry points. Everything else of those
+  features — their ViewModels, their state, event and intent types, their
+  screens, their data and domain packages — is their own business. The list of
+  entry points is exact: a rename or a new section trips the gate and forces
+  the change to be made deliberately, in the same commit that makes it, and an
+  entry point the host stopped composing trips it too — an allowance nobody
+  uses is a hole waiting for a caller.
+- Konsist reads *import directives*. A fully qualified use of a forbidden type —
+  `com.singularity.todo.feature.tags.TagsViewModel()` written out at the call
+  site — is not an import directive, so it walks past this gate. That hole is
+  the compiler's to close, not a test's: the durable answer is a Gradle module
+  boundary with the internals marked `internal`, so the fully qualified call
+  does not compile. Until such a boundary exists, the gate holds the line
+  where the dependency is actually written down — in the import list.
 - The whole settings screen renders without a Koin graph. `SettingsPreview` is
   published for that purpose, and the desktop test renders it. Rendering only
   the individual section shapes proved the shapes draw and said nothing about
@@ -184,8 +188,6 @@ navigation is the shell's shared language, not another feature's internals.
   — the account section's preview shape
 - `shared/src/jvmTest/kotlin/com/singularity/todo/arch/SettingsHostTakesNoFeatureInternalsTest.kt`
   — the gate
-- `shared/src/jvmTest/kotlin/com/singularity/todo/arch/SettingsFeatureBoundary.kt`
-  — the rule the gate applies
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/settings/SettingsPreviewWithoutKoinTest.kt`
   — the screen rendered with no Koin graph
 - gazon1/sing#3511

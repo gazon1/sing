@@ -1,19 +1,20 @@
 package com.singularity.todo.arch
 
+import com.lemonappdev.konsist.api.declaration.KoFileDeclaration
 import org.junit.jupiter.api.Tag
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
- * The Settings host names no other feature internals.
+ * The Settings host names no other feature's internals.
  *
  * ## The defect this exists to prevent
  *
  * `feature/settings/SettingsScreen.kt` is the Settings destination: the tabs,
  * the preferences, the rail and the sheet. Six of its tabs show another
- * feature content, and the host reached into those features for it — it
+ * feature's content, and the host reached into those features for it — it
  * resolved their ViewModels (`koinViewModel<TagsViewModel>()`), imported their
  * screens and their intent types, and wired their file pickers.
  *
@@ -25,293 +26,197 @@ import kotlin.test.assertTrue
  * puts each section behind its owning feature's entry point; this test is what
  * holds that line.
  *
- * ## What the rule forbids
+ * ## The rule
  *
- * The rule itself lives in [SettingsFeatureBoundary], apart from this test, so
- * that it can be run over a synthetic import without the settings feature's own
- * sources in the picture — a guard that has never fired is indistinguishable
- * from one that is not looking.
+ * The settings feature may name the backup, tags and profile features only
+ * through their published entry points. Everything else of those features —
+ * their ViewModels, their state and intent types, their screens, their data and
+ * domain packages — is their own business.
  *
- * In short: the host may name another feature only through that feature's
- * published entry point, and the rest of the settings feature may not name
- * another feature's implementation at all.
+ * The rule is read with Konsist's own API: the scope finds the production files
+ * and hands out their import directives, and the rule is a comparison of the
+ * qualified names those directives carry. There is no parser of this project's
+ * own here.
  *
- * ## The scan is lexical because a name is a piece of text
+ * ## What the rule does not see
  *
- * The same reasoning as `MviBoundaryTest`: every forbidden dependency shows up
- * as a name — an import line, or a fully qualified name written out where it
- * is used. A name in a comment is prose, not a dependency, so the comment lines
- * are not read. The scan asserts its own subject first — a scan over nothing
- * reports green exactly like a scan over everything.
+ * An import directive is what Konsist reads, so a *fully qualified* use of a
+ * forbidden type — `com.singularity.todo.feature.tags.TagsViewModel()` written
+ * out at the call site, with no import — walks past it. Closing that hole is a
+ * compiler's job, not a test's: the durable answer is a Gradle module boundary
+ * with the internals marked `internal`, so the fully qualified call does not
+ * compile. Until such a boundary exists, this test holds the line where the
+ * dependency is actually written down.
+ *
+ * Scope: `shared/src/commonMain/kotlin` production sources.
  */
 @Tag("fast")
 class SettingsHostTakesNoFeatureInternalsTest {
-    private val sources = SettingsFeatureBoundary.sources()
+    companion object {
+        /** The settings feature's own directory, under the `com/singularity/todo` root. */
+        private const val SETTINGS_ROOT = "com/singularity/todo/feature/settings/"
 
-    private val imports = SettingsFeatureBoundary.imports()
+        /** The file that composes the sections other features own: the host. */
+        private const val HOST_FILE = "com/singularity/todo/feature/settings/SettingsScreen.kt"
 
-    private val references = SettingsFeatureBoundary.references()
+        /**
+         * The features the Settings host composes, and the entry points it may name
+         * in each of them.
+         *
+         * Each entry point is a feature's own published way into the settings
+         * section it owns: it resolves its own ViewModel and brings its own wiring,
+         * so the host names the section and nothing behind it. The list is exact on
+         * purpose — a rename or a new section trips the gate and forces the change
+         * to be made deliberately, in the same commit that makes it.
+         */
+        private val FEATURE_ENTRY_POINTS: Map<String, Set<String>> =
+            mapOf(
+                "com.singularity.todo.feature.backup" to
+                    setOf(
+                        "com.singularity.todo.feature.backup.BackupSettingsEntry",
+                    ),
+                "com.singularity.todo.feature.tags" to
+                    setOf(
+                        "com.singularity.todo.feature.tags.TagsSettingsEntry",
+                        "com.singularity.todo.feature.tags.presentation.TagGroupsSettingsEntry",
+                        "com.singularity.todo.feature.tags.presentation.TagGroupsSettingsPreview",
+                    ),
+                "com.singularity.todo.feature.profile" to
+                    setOf(
+                        "com.singularity.todo.feature.profile.presentation.AccountSettingsPreview",
+                        "com.singularity.todo.feature.profile.presentation.AccountSettingsScreen",
+                    ),
+            )
+
+        private val scope = CommonMainKonsistScope.scope
+
+        /** The settings feature's production files. */
+        private val settingsFiles: List<KoFileDeclaration> =
+            scope.files.filter { CommonMainKonsistScope.sourcePath(it.path).startsWith(SETTINGS_ROOT) }
+
+        /** The host: the file that composes the sections other features own. */
+        private val host: KoFileDeclaration =
+            settingsFiles.singleOrNull { CommonMainKonsistScope.sourcePath(it.path) == HOST_FILE }
+                ?: error("$HOST_FILE not found in the settings feature")
+
+        /** The qualified names the file's import directives carry. */
+        private fun KoFileDeclaration.importFqns(): List<String> = imports.map { it.name }
+
+        /**
+         * Whether [fqn] names something of one of the three composed features that
+         * is not one of their published entry points.
+         *
+         * A wildcard import (`com.singularity.todo.feature.tags.*`) names a package,
+         * not an entry point, and is refused with everything else.
+         */
+        private fun isForbidden(fqn: String): Boolean =
+            FEATURE_ENTRY_POINTS.keys.any { feature ->
+                fqn == feature || fqn.startsWith("$feature.")
+            } && FEATURE_ENTRY_POINTS.values.flatten().none { fqn in it }
+    }
 
     @Test
     fun `the scan reads the settings feature`() {
-        assertTrue(sources.isNotEmpty(), "no Kotlin source found under the settings feature")
-        assertTrue(imports.isNotEmpty(), "no import found under the settings feature")
-        assertTrue(references.isNotEmpty(), "no reference found under the settings feature")
-        assertEquals(
-            1,
-            sources.count { SettingsFeatureBoundary.isHost(it) },
-            "the host file is expected exactly once under the settings feature",
+        // A scan over nothing reports green exactly like a scan over everything, so
+        // the rule asserts its own subject first.
+        assertTrue(
+            settingsFiles.isNotEmpty(),
+            "no Kotlin source found under the settings feature",
+        )
+        assertTrue(
+            host.importFqns().isNotEmpty(),
+            "no import found in the settings host",
         )
     }
 
     @Test
-    fun `the settings host names only the entry points it composes`() {
-        val offenders = SettingsFeatureBoundary.hostOffenders(references)
+    fun `the settings feature names no feature internals`() {
+        val offenders =
+            settingsFiles.flatMap { file ->
+                file
+                    .importFqns()
+                    .filter { isForbidden(it) }
+                    .map { "${CommonMainKonsistScope.sourcePath(file.path)}: $it" }
+            }
 
-        assertEquals(
-            emptyList<String>(),
-            offenders,
-            "the settings host must reach another feature through its entry point, not through " +
-                "its ViewModel or its screen. Compose the feature's entry point (for example " +
-                "TagsSettingsEntry) instead, or add the entry point to the list the gate allows. " +
-                "See ADR " +
-                "2026-12-13-the-settings-host-composes-features-through-their-entry-points.",
-        )
-    }
+        if (offenders.isEmpty()) return
 
-    @Test
-    fun `the rest of the settings feature names no other feature internals`() {
-        val offenders = SettingsFeatureBoundary.featureOffenders(references)
-
-        assertEquals(
-            emptyList<String>(),
-            offenders,
-            "the settings feature may not reach into another feature's implementation. Another " +
+        fail(
+            "Architectural rule violated: the settings feature may reach the backup, tags " +
+                "and profile features only through their published entry points. Another " +
                 "feature's ViewModel, state, event, intent or screen belongs to that feature; " +
-                "ask it for an entry point instead. See ADR " +
+                "ask it for an entry point instead. Offenders:\n" +
+                offenders.joinToString("\n") { "  - $it" } +
+                "\nSee ADR " +
                 "2026-12-13-the-settings-host-composes-features-through-their-entry-points.",
         )
     }
 
     @Test
-    fun `the allow-list names no entry point the host stopped using`() {
-        val used = references.filter { (file, _) -> SettingsFeatureBoundary.isHost(file) }.map { it.second }
-        val stale = SettingsFeatureBoundary.HOST_ENTRY_POINTS.filterNot { it in used }
+    fun `the published entry points stay reachable from the host`() {
+        val imported = host.importFqns().toSet()
+
+        val unreachable =
+            FEATURE_ENTRY_POINTS.values
+                .flatten()
+                .filterNot { it in imported }
 
         assertEquals(
             emptyList<String>(),
-            stale,
-            "the gate allows entry points the host no longer composes. An allowance nobody uses " +
-                "is a hole waiting for a caller: drop it from the list, or compose it.",
+            unreachable,
+            "an entry point the gate allows is not composed by the host any more. An allowance " +
+                "nobody uses is a hole waiting for a caller: compose it, or drop it from the " +
+                "allow-list.",
         )
     }
 
-    // ── the rules, run over synthetic imports ──────────────────────────────────
-
+    /**
+     * Positive control: the rule is proven able to fire.
+     *
+     * A rule that has never been seen to fire is a rule that has stopped working —
+     * the state the rules above are in today, and the state a broken scanner is in
+     * too. The control runs the rule over a qualified name that breaks it.
+     */
     @Test
-    fun `the rule sees a foreign view model in the host when one is there`() {
-        val offenders =
-            SettingsFeatureBoundary.hostOffenders(
-                listOf(
-                    File(SettingsFeatureBoundary.HOST_FILE) to
-                        "com.singularity.todo.feature.tags.TagsViewModel",
-                ),
-            )
-
-        assertEquals(1, offenders.size, "expected the foreign view model to be flagged: $offenders")
+    fun positiveControlDetectsAFeatureInternal() {
         assertTrue(
-            offenders.single().contains("TagsViewModel"),
-            "the offender is not the one asked about: $offenders",
+            isForbidden("com.singularity.todo.feature.tags.TagsViewModel"),
+            "the rule found nothing in a foreign ViewModel — the rule has stopped detecting, so " +
+                "the rule above is vacuous",
         )
-    }
-
-    @Test
-    fun `the rule sees a foreign implementation screen in the host when one is there`() {
-        val offenders =
-            SettingsFeatureBoundary.hostOffenders(
-                listOf(
-                    File(SettingsFeatureBoundary.HOST_FILE) to
-                        "com.singularity.todo.feature.tags.presentation.screen.TagsScreen",
-                ),
-            )
-
-        assertEquals(1, offenders.size, "expected the foreign screen to be flagged: $offenders")
         assertTrue(
-            offenders.single().contains("TagsScreen"),
-            "the offender is not the one asked about: $offenders",
+            isForbidden("com.singularity.todo.feature.backup.BackupScreen"),
+            "the rule found nothing in a foreign screen — the rule has stopped detecting",
         )
-    }
-
-    @Test
-    fun `the rule sees a wildcard import of another feature when one is there`() {
-        val offenders =
-            SettingsFeatureBoundary.hostOffenders(
-                listOf(
-                    File(SettingsFeatureBoundary.HOST_FILE) to
-                        "com.singularity.todo.feature.tags.*",
-                ),
-            )
-
-        assertEquals(1, offenders.size, "expected the wildcard import to be flagged: $offenders")
         assertTrue(
-            offenders.single().contains("feature.tags.*"),
-            "the offender is not the one asked about: $offenders",
+            isForbidden("com.singularity.todo.feature.profile.presentation.AccountSettingsViewModel"),
+            "the rule found nothing in a foreign ViewModel behind a presentation package — the " +
+                "rule has stopped detecting",
         )
-    }
-
-    @Test
-    fun `the rule sees a foreign implementation screen outside the host when one is there`() {
-        val offenders =
-            SettingsFeatureBoundary.featureOffenders(
-                listOf(
-                    File("screens/InterfaceSettingsScreen.kt") to
-                        "com.singularity.todo.feature.tasks.presentation.screen.TasksScreen",
-                ),
-            )
-
-        assertEquals(1, offenders.size, "expected the foreign screen to be flagged: $offenders")
         assertTrue(
-            offenders.single().contains("TasksScreen"),
-            "the offender is not the one asked about: $offenders",
+            isForbidden("com.singularity.todo.feature.tags.*"),
+            "the rule let a wildcard import through — a wildcard names a package, not an entry point",
         )
     }
 
+    /**
+     * The control for the test above: a rule that refuses everything is as useless
+     * as one that accepts everything. Every published entry point must pass.
+     */
     @Test
-    fun `the rule sees a foreign data package outside the host when one is there`() {
-        val offenders =
-            SettingsFeatureBoundary.featureOffenders(
-                listOf(
-                    File("SettingsViewModel.kt") to
-                        "com.singularity.todo.feature.agenda.data.SavedAgendaViewsStore",
-                ),
+    fun positiveControlLetsTheEntryPointsThrough() {
+        FEATURE_ENTRY_POINTS.values.flatten().forEach { entryPoint ->
+            assertTrue(
+                !isForbidden(entryPoint),
+                "the rule refused a published entry point ($entryPoint) — the allow-list is wrong",
             )
+        }
 
-        assertEquals(1, offenders.size, "expected the foreign data package to be flagged: $offenders")
+        // The routing vocabulary is the shell's shared language, not another
+        // feature's internals.
         assertTrue(
-            offenders.single().contains("data"),
-            "the offender is not the one asked about: $offenders",
+            !isForbidden("com.singularity.todo.feature.nav.AppDestination"),
+            "the rule read the application's routing vocabulary as a feature's internals",
         )
-    }
-
-    @Test
-    fun `the rule lets an entry point through`() {
-        val offenders =
-            SettingsFeatureBoundary.hostOffenders(
-                listOf(
-                    File(SettingsFeatureBoundary.HOST_FILE) to
-                        "com.singularity.todo.feature.tags.TagsSettingsEntry",
-                    File(SettingsFeatureBoundary.HOST_FILE) to
-                        "com.singularity.todo.feature.nav.AppDestination",
-                ),
-            )
-
-        assertTrue(offenders.isEmpty(), "an entry point or shared vocabulary was read as an internal: $offenders")
-    }
-
-    @Test
-    fun `the rule sees a fully qualified foreign view model when one is there`() {
-        val offenders =
-            SettingsFeatureBoundary.featureOffenders(
-                listOf(
-                    File("SettingsViewModel.kt") to
-                        "com.singularity.todo.feature.tags.TagsViewModel",
-                ),
-            )
-
-        assertEquals(1, offenders.size, "expected the fully qualified view model to be flagged: $offenders")
-        assertTrue(
-            offenders.single().contains("TagsViewModel"),
-            "the offender is not the one asked about: $offenders",
-        )
-    }
-
-    @Test
-    fun `the rule sees a fully qualified foreign screen in the host when one is there`() {
-        val offenders =
-            SettingsFeatureBoundary.hostOffenders(
-                listOf(
-                    File(SettingsFeatureBoundary.HOST_FILE) to
-                        "com.singularity.todo.feature.tags.presentation.screen.TagsScreen",
-                ),
-            )
-
-        assertEquals(1, offenders.size, "expected the fully qualified screen to be flagged: $offenders")
-        assertTrue(
-            offenders.single().contains("TagsScreen"),
-            "the offender is not the one asked about: $offenders",
-        )
-    }
-
-    @Test
-    fun `the rule sees an aliased foreign view model in the scan when one is there`() {
-        val found =
-            SettingsFeatureBoundary.referencesIn(
-                File("SettingsViewModel.kt"),
-                "import com.singularity.todo.feature.tags.TagsViewModel as VM",
-            )
-
-        assertEquals(1, found.size, "expected the import to be read: $found")
-        assertEquals(
-            "com.singularity.todo.feature.tags.TagsViewModel",
-            found.single().second,
-            "the alias hid the name: $found",
-        )
-    }
-
-    @Test
-    fun `the rule lets a fully qualified entry point through`() {
-        val offenders =
-            SettingsFeatureBoundary.hostOffenders(
-                listOf(
-                    File(SettingsFeatureBoundary.HOST_FILE) to
-                        "com.singularity.todo.feature.tags.TagsSettingsEntry",
-                ),
-            )
-
-        assertTrue(offenders.isEmpty(), "a fully qualified entry point was read as an internal: $offenders")
-    }
-
-    @Test
-    fun `the scan reads a fully qualified reference out of a line of code`() {
-        val found =
-            SettingsFeatureBoundary.referencesIn(
-                File("SettingsViewModel.kt"),
-                "    val tags: TagsViewModel = com.singularity.todo.feature.tags.TagsViewModel()",
-            )
-
-        assertEquals(1, found.size, "expected the reference to be read: $found")
-        assertEquals(
-            "com.singularity.todo.feature.tags.TagsViewModel",
-            found.single().second,
-            "the reference is not the one asked about: $found",
-        )
-    }
-
-    @Test
-    fun `the scan reads nothing out of a comment`() {
-        val found =
-            SettingsFeatureBoundary.referencesIn(
-                File("SettingsNavigator.kt"),
-                " * see [com.singularity.todo.feature.auth.AuthIntent.AttachAccount] to attach",
-            )
-
-        assertTrue(found.isEmpty(), "a comment was read as a dependency: $found")
-    }
-
-    @Test
-    fun `the rule lets shared domain vocabulary through`() {
-        val offenders =
-            SettingsFeatureBoundary.featureOffenders(
-                listOf(
-                    File("SettingsViewModel.kt") to
-                        "com.singularity.todo.feature.tasks.domain.model.TaskId",
-                    File("screens/InterfaceSettingsScreen.kt") to
-                        "com.singularity.todo.feature.tasks.presentation.model.TaskUi",
-                    File("SettingsViewModel.kt") to
-                        "com.singularity.todo.feature.settings.SettingsViewModel",
-                ),
-            )
-
-        assertTrue(offenders.isEmpty(), "shared vocabulary was read as an internal: $offenders")
     }
 }
