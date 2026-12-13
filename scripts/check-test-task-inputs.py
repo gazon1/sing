@@ -75,6 +75,7 @@ if _added:
     sys.path.insert(0, _scripts_src)
 
 import click
+
 from sgate.commands.base import run
 from sgate.gatekit.gradle import module_build_files
 

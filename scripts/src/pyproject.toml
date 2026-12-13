@@ -10,9 +10,12 @@ requires-python = ">=3.12"
 dependencies = [
     "click>=8.0",
     "loguru>=0.7",
-    "rich>=13.0",
     "pyyaml>=6.0",
     "pydantic>=2.0",
+    # PostgreSQL syntax belongs to a PostgreSQL parser. The sync allowlist
+    # gate reads top-level statements mechanically; this keeps SQL grammar out
+    # of a hand-written Python lexer.
+    "pglast==8.9",
     # The store screenshot renderer (scripts/store-render.py) draws the
     # compositions: a canvas, a font and a rectangle. Pillow is the whole
     # drawing stack — no design tool, no browser, no rendering engine.
@@ -24,32 +27,27 @@ dependencies = [
     "GitPython==3.2.1",
 ]
 
+[dependency-groups]
+docs = [
+    "ruamel.yaml==0.19.1",
+]
+
 [project.scripts]
 sgate = "sgate.cli:main"
 ensure-emulator = "emulator._cli:main"
 run-maestro = "emulator.maestro._cli:main"
 
-# `scripts/src/` is the project root and the two packages are siblings inside it.
+# `scripts/src/` is the project root and the packages are siblings inside it.
 #
-# This file used to live at `scripts/src/sgate/pyproject.toml` with an empty
-# `packages = []` and a comment claiming `scripts/src/sgate/` was the project
-# root — while CI ran `pip install -e scripts/src/`, a directory with no
-# pyproject.toml at all. That line had never executed: the preflight ahead of it
-# killed the `Static gates` job, so the mismatch went unnoticed. Declaring the
-# packages here makes the install CI actually performs install both of them, and
-# makes `python3 -m traceability` work from a bare checkout with no PYTHONPATH.
-#
-# `traceability.scenarios/` is package data rather than a package. It is not
-# listed in `packages` and is reached through `traceability.SCENARIOS_DIR`.
-# `traceability` joins this list when the scenario layer moves out of
-# `infra/kiwi/`. Listing a package before it exists fails the whole install, so
-# the two land in separate steps.
-[tool.setuptools]
-packages = [
-    "emulator",
-    "emulator.maestro",
-    "scanners",
-    "sgate",
-    "sgate.commands",
-    "traceability",
-]
+# Discovery rather than a hand-maintained package list: an editable install can
+# conceal a missing subpackage by reading the source tree, while a built wheel
+# cannot. `sgate.gatekit` was omitted from the explicit list and only worked in
+# editable installs.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["emulator*", "scanners*", "sgate*", "traceability*"]
+
+# The traceability scenarios are runtime data: the same wheel serves both the
+# checkout and a non-editable installation.
+[tool.setuptools.package-data]
+traceability = ["scenarios/**/*.yaml"]

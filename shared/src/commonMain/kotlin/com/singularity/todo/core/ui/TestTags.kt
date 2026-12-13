@@ -292,6 +292,18 @@ object TestTags {
 
     const val TASK_EDITOR_SAVE = "task_editor_save"
 
+    /**
+     * The panel the create editor shows while the discarded draft is being deleted.
+     *
+     * The editor is not on screen in that state: the person threw the draft away,
+     * and an editor that still takes edits would put the thrown-away text back
+     * into the store (#3380).
+     */
+    const val TASK_CREATE_DISCARD_PANEL = "task_create_discard_panel"
+
+    /** The button that runs the discard cleanup again after it failed. */
+    const val TASK_CREATE_DISCARD_RETRY = "task_create_discard_retry"
+
     /** The in-button spinner the save bar shows while a save is in flight. */
     const val TASK_EDITOR_SAVING = "task_editor_saving"
     const val TASK_EDITOR_MORE_MENU = "task_editor_more_menu"

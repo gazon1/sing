@@ -41,7 +41,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
 import yaml
@@ -51,10 +51,11 @@ SRC = ROOT / "scripts" / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_strict  # noqa: E402
-
 # Reuse gate logic for scope/admission/fingerprint.
 import importlib.util
+
+from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_strict  # noqa: E402
+
 
 def _load_gate():
     spec = importlib.util.spec_from_file_location(

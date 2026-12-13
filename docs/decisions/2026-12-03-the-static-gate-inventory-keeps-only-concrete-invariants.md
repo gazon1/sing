@@ -140,12 +140,12 @@ The disposition of every one of the 89 original gates, by exact display name:
 | 83 | `compose stability contract` | **KEEP** | The Compose stability contract resolves to real types. |
 | 84 | `the mobile build carries no external-agent code` | **KEEP** | The mobile build ships no external agent code. |
 | 85 | `a specification and the tree agree` | **KEEP** | The specification and the tree say the same thing. |
-| 86 | `hideKeyboard follows an input` | **KEEP** | Hiding the keyboard follows an input. |
+| 86 | `hideKeyboard follows an input` | **DELETE** | The YAML-aware, stateful `maestro keyboard commands have something to hide` (#52) already owns the rule: it counts `eraseText` as well as `inputText` and rejects a second hide. Two answers to one question is a defect. |
 | 87 | `maestro smoke suite matches the doc` | **MOVE** | It is a Maestro suite and shard-plan invariant: it runs when its inputs change and in the Maestro workflow, not in the generic static lane. |
 | 88 | `touch targets meet minimum` | **KEEP** | The touch targets meet the minimum. |
 | 89 | `the test profiles agree with the repository` | **KEEP** | The test profiles agree with what the repository runs. |
 
-Summary: **51 KEEP, 10 MOVE, 27 DELETE, 1 REPLACE**.
+Summary: **50 KEEP, 10 MOVE, 28 DELETE, 1 REPLACE**.
 
 ### Amendment (2026-12-04)
 
@@ -153,6 +153,12 @@ The current-tree audit of parent issue #3354 re-read the tree and corrected two
 dispositions above: #15 is deleted (#3366) and #87 moves to the Maestro
 workflow (#3368). The summary counts follow. The audit is recorded in the ADRs
 those issues add; this table stays the inventory.
+
+### Amendment (2026-12-13)
+
+Row 86 is deleted (#3365): the duplicate, line-oriented keyboard validator is
+gone, and the YAML-aware one (#52) owns the rule alone. The summary counts
+follow. The audit is recorded in the ADR that issue adds.
 
 ### The retention rule
 
@@ -203,14 +209,14 @@ with its pointer, and the reachability check that enforces it stays.
 ## Rationale
 
 The retained set is explainable by one question, and the answer is the same
-shape for all 51: *what breaks*. Room schema integrity breaks the data.
+shape for all 50: *what breaks*. Room schema integrity breaks the data.
 Maestro selector validity breaks the tests. Provenance and the licence
 boundary break the release. The detekt rule inventory breaks the promise that
 a rule fires — a rule with no positive control is indistinguishable from a
 rule that cannot fire.
 
 The deleted set answers a different question, and the answer is the same for
-all 27: *who reads this?* Nobody. A gate that reports “the shell registry and
+all 28: *who reads this?* Nobody. A gate that reports “the shell registry and
 the source registry disagree” reports a disagreement that the generator
 creates and `sgate render-static-gates --write` resolves; a gate that reports
 “the tool catalogue does not list a tool” reports a stale list that
@@ -240,7 +246,7 @@ minutes of runner time resolving Gradle configurations, and
 
 ## Consequences
 
-- The static PR lane runs 50 gates instead of 89. `sgate run-all` runs 62.
+- The static PR lane runs 49 gates instead of 89. `sgate run-all` runs 62.
 - Every remaining gate is blocking. The advisory class went away with the
   governance gates — a check that cannot block is a note, and there were no
   notes left worth keeping.

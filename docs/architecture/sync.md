@@ -164,6 +164,31 @@ class SyncEngine(
 }
 ```
 
+## The seed composition
+
+Located: `core/sync/SeedPlanner.kt` (the mechanics), `bootstrap/AppSeedComposition.kt`
+(the product decision).
+
+The one-time upload of the data a device already held before sign-in is two things, and
+they live in two places:
+
+- **the mechanics** — queue every document the device holds, mark the scope seeded only
+  after every one of them is queued, per (owner, profile), resumable after a partial
+  failure. That is `SeedPlanner`, and it knows about `SeedContributor` and nothing else.
+- **the composition** — which features contribute, in which order, and which of them a
+  profile is incomplete without. That is `AppSeedComposition`, and it is where the
+  feature repositories are named.
+
+The order is tasks, notes, projects, tags, tag groups — the order the receiving device
+applies the documents in, so it is kept exactly as it was. All five contributors are
+mandatory: a missing one is not a smaller seed but a permanently incomplete profile, so
+the composition refuses to be built without it. Time entries are deliberately not seeded
+(#177) — the type is appliable and still not uploaded.
+
+The declared type is checked where the documents arrive: a contributor that returns a
+document of another type fails the seed before anything is queued, so the mismatched
+document never reaches the outbox and the scope is not marked seeded.
+
 ## The refresh trigger
 
 Located: `core/refresh/RefreshCoordinator.kt`, `core/refresh/RefreshableContent.kt`.
@@ -279,7 +304,9 @@ class TwoDeviceHarness {
 | `core/sync/SyncShadow.kt` | Confirmed + in-flight state, keyed by (owner, profile, type, id) |
 | `core/sync/SyncOutbox.kt` | Room-backed outbox queue |
 | `core/sync/SyncEngine.kt` | Orchestration: push → pull; per-(owner, profile) state |
-| `core/sync/SeedPlanner.kt` | One-time upload of data that existed before sign-in |
+| `core/sync/SeedPlanner.kt` | The one-time upload itself: queue everything, mark the scope last |
+| `core/sync/SeedContributor.kt` | The seam: what a feature contributes to the seed |
+| `bootstrap/AppSeedComposition.kt` | Which features seed, in which order, and which are mandatory |
 | `core/sync/SyncApi.kt` | Transport interface — no method takes an owner id |
 | `core/sync/SyncRpc.kt` | One-method port the transport is built over |
 | `core/sync/SyncWire.kt` | Wire names and the refusals a malformed response gets |

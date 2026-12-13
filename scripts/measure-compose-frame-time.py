@@ -59,7 +59,7 @@ import statistics
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree as ElementTree
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,8 +80,8 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from emulator.maestro._lock import DeviceLock, DeviceLocked  # noqa: E402
 import frame_time_evidence  # noqa: E402  — one owner of the rule of a complete measurement
+from emulator.maestro._lock import DeviceLock, DeviceLocked  # noqa: E402
 
 APP_ID = "com.singularity.todo"
 MAIN_ACTIVITY = "com.singularity.todo/.MainActivity"
@@ -196,7 +196,7 @@ def dump_ui(serial: str) -> list[dict]:
     return list(dump_tree(serial).iter("node"))
 
 
-def dump_tree(serial: str) -> ElementTree.Element:
+def dump_tree(serial: str) -> ET.Element:
     """The screen's semantics tree, as it is.
 
     The tree is kept as a tree because a node's clickable ancestor is not
@@ -214,7 +214,7 @@ def dump_tree(serial: str) -> ElementTree.Element:
             raw = adb_ok("exec-out", "cat", "/sdcard/frame-time-dump.xml", serial=serial)
             start = raw.find("<?xml")
             if start >= 0:
-                return ElementTree.fromstring(raw[start:])
+                return ET.fromstring(raw[start:])
             last_error = "the UI dump carried no XML"
         else:
             last_error = out.strip()

@@ -67,6 +67,22 @@ import kotlinx.collections.immutable.persistentListOf
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
+internal enum class ProjectEditorBackAction {
+    Ignore,
+    ConfirmDiscard,
+    NavigateBack,
+}
+
+internal fun projectEditorBackAction(
+    isSaving: Boolean,
+    isDirty: Boolean,
+): ProjectEditorBackAction =
+    when {
+        isSaving -> ProjectEditorBackAction.Ignore
+        isDirty -> ProjectEditorBackAction.ConfirmDiscard
+        else -> ProjectEditorBackAction.NavigateBack
+    }
+
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 /**
@@ -86,10 +102,14 @@ fun ProjectEditorScreen(
     var showDiscard by remember { mutableStateOf(false) }
 
     val guardedBack: () -> Unit = {
-        when {
-            state.saving -> nav.back()
-            state.isDirty -> showDiscard = true
-            else -> nav.back()
+        when (projectEditorBackAction(isSaving = state.saving, isDirty = state.isDirty)) {
+            // A user Back during a save is ignored: the save owns the entry until
+            // it settles. The programmatic NavigateBack from the save is separate.
+            ProjectEditorBackAction.Ignore -> Unit
+
+            ProjectEditorBackAction.ConfirmDiscard -> showDiscard = true
+
+            ProjectEditorBackAction.NavigateBack -> nav.back()
         }
     }
 
@@ -114,6 +134,7 @@ fun ProjectEditorScreen(
         viewModel = viewModel,
         modifier = modifier,
         onBack = guardedBack,
+        onNavigateBack = { nav.back() },
     )
 }
 
@@ -125,6 +146,7 @@ fun ProjectEditorContent(
     viewModel: ProjectEditorViewModel,
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
+    onNavigateBack: () -> Unit,
 ) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     val recentEmojis by viewModel.recentEmojis.collectAsStateWithLifecycle(persistentListOf())
@@ -140,7 +162,7 @@ fun ProjectEditorContent(
     NotificationHost(
         events = viewModel.events,
         mapper = { it.toNotification() },
-        onNavigateBack = onBack,
+        onNavigateBack = onNavigateBack,
         modifier = Modifier.testTag(TestTags.PROJECT_EDITOR_NOTIFICATION_HOST),
     )
 

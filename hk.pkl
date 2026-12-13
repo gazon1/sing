@@ -55,11 +55,9 @@ hooks {
       // The steps are exclusive: they run one after another, so the loop does
       // not start fifty interpreters at once, and a failure is the failure of
       // the step that found it.
-      ["gate tooling preflight"] {
+      ["gate: python sources pass ruff"] {
         exclusive = true
-        // Before the checks, not after: a check that cannot run looks exactly
-        // like a check that has nothing to report.
-        check = "python3 scripts/ci/preflight-gate-tools.py"
+        check = "ruff check scripts"
       }
 
       ["gate: version catalog has no literals"] {
@@ -125,11 +123,6 @@ hooks {
       ["gate: ui wait budgets are consistent"] {
         exclusive = true
         check = "python3 scripts/check-ui-wait-budgets.py"
-      }
-
-      ["gate: a git command that reads a tree controls its environment"] {
-        exclusive = true
-        check = "python3 scripts/check-git-environment.py"
       }
 
       ["gate: the checkout can work"] {
@@ -295,11 +288,6 @@ hooks {
       ["gate: a specification and the tree agree"] {
         exclusive = true
         check = "python3 scripts/check-spec-requirement-traceability.py --check"
-      }
-
-      ["gate: hideKeyboard follows an input"] {
-        exclusive = true
-        check = "python3 scripts/check-maestro-hidekeyboard.py"
       }
 
       ["gate: maestro smoke suite matches the doc"] {

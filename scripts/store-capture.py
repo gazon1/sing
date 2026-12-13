@@ -17,12 +17,9 @@ this repository read it.
 
 WHY A SCRIPT AND NOT A COMMAND IN THE `emulator` PACKAGE
 --------------------------------------------------------
-The package is installed as an editable install, and the install belongs to
-whichever checkout ran `pip install -e scripts/src/` last. A capture taken
-against another checkout's flows is a capture of something else, and the
-runner it drives resolves its root from the *installed* package's file. This
-script lives in the tree it captures, and it drives this checkout's runner
-through `./rm`, which refuses to run against a foreign tree.
+The package comes from the checkout-local uv project. This script drives the
+runner through `uv run --project scripts/src`, so the flows and APK belong to
+the tree the capture command was started in.
 
 WHAT IT DELIBERATELY DOES NOT DO
 --------------------------------
@@ -1143,7 +1140,7 @@ def run_flow(flow: str, serial: str, junit_dir: Path, allow_stale: bool, log_pat
     as a black rectangle.
     """
     command = [
-        str(ROOT / "rm"),
+        "uv", "run", "--project", "scripts/src", "run-maestro",
         "--flow", flow,
         "--serial", serial,
         "--skip-install",

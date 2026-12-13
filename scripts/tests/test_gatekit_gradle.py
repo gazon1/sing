@@ -21,8 +21,8 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'src'))
 
 from sgate.gatekit.gradle import (  # noqa: E402
-    build_files_of,
     blocks,
+    build_files_of,
     has_block,
     included_modules,
     module_build_files,

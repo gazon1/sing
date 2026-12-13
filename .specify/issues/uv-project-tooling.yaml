@@ -1,0 +1,30 @@
+# spec-kit issue record - hand-written at change creation.
+# The registry gate fails on a change with no record, so this file is created
+# in the same step as the change itself.
+---
+version: '1.0'
+type: openspec-change
+slug: uv-project-tooling
+date: '2026-12-12'
+title: The repository Python tooling is one uv project
+status: accepted
+change_type: active
+speckit_imported: false
+adr_refs:
+- sequence: '20261212'
+  slug: the-python-tooling-is-one-uv-project
+  title: The repository's Python tooling is one uv project
+  status: accepted
+  notes: Replaces the custom venv lifecycle with the checkout-local scripts/src uv project.
+tags:
+- tooling
+- python
+- gates
+- ci
+documents:
+  proposal: openspec/changes/uv-project-tooling/proposal.md
+  adr: docs/decisions/2026-12-12-the-python-tooling-is-one-uv-project.md
+  tasks: openspec/changes/uv-project-tooling/tasks.md
+specs_dir: openspec/changes/uv-project-tooling/specs
+is_stub: false
+openspec_path: openspec/changes/uv-project-tooling

@@ -1,9 +1,8 @@
 """Tests for `.githooks/pre-commit` — the wrapper hands the commit to hk.
 
-The checks themselves live in `hk.pkl` and are held by
-`scripts/tests/test_hk_config.py`; the compile set has its own tests in
-`test_compile_changed.py`. What is left for this file is the seam between git
-and hk:
+The checks themselves live in `hk.pkl` and run through the real `hk` in the
+pre-commit hook; the compile set has its own tests in `test_compile_changed.py`.
+What is left for this file is the seam between git and hk:
 
   - the hook runs `hk run pre-commit` (not some other hook, not nothing);
   - hk's exit code is the commit's: a verdict of "failed" must keep the commit
@@ -33,12 +32,19 @@ sys.path.insert(0, str(REPO_ROOT / 'scripts' / 'src'))
 from sgate.gatekit.gitenv import sandbox_env  # noqa: E402
 
 HOOK = REPO_ROOT / '.githooks' / 'pre-commit'
+GITENV = REPO_ROOT / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py'
 
 #: The stand-in for hk. It writes down its arguments and decides the verdict
 #: from a marker file, so a test can make the checks fail without hk.
 FAKE_HK = """#!/usr/bin/env bash
 here="$(dirname "$0")"
 echo "$@" >> "$here/hk-calls.txt"
+if [ -n "${HK_TREE_LOG:-}" ]; then
+    git rev-parse --show-toplevel > "$HK_TREE_LOG"
+fi
+if [ -n "${HK_ENV_LOG:-}" ]; then
+    env | grep -E '^GIT_' | sort > "$HK_ENV_LOG"
+fi
 if [ -f "$here/hk-fails" ]; then
     echo "fake hk: the checks failed"
     exit 1
@@ -77,6 +83,10 @@ class PreCommitHookTest(unittest.TestCase):
         _git('config', 'commit.gpgsign', 'false', cwd=self.repo)
         _git('config', 'core.hooksPath', '.githooks', cwd=self.repo)
         self._write('.githooks/pre-commit', HOOK.read_text(encoding='utf-8'), executable=True)
+        self._write(
+            'scripts/src/sgate/gatekit/gitenv.py',
+            GITENV.read_text(encoding='utf-8'),
+        )
         # The stand-in hk lives outside the repository: a file in the tree
         # would be committed by the fixture and would show up in `git status`
         # the way an untracked tool does in a developer's checkout.
@@ -162,7 +172,10 @@ class PreCommitHookTest(unittest.TestCase):
     def test_a_missing_hk_stops_the_commit_and_says_how_to_install_it(self):
         no_hk = self.tmp / 'no-hk'
         no_hk.mkdir()
-        for program in ('bash', 'git'):
+        # `dirname` is part of the hook's own bootstrap: it locates the
+        # checkout the hook lives in. The PATH of this test is about `hk`
+        # being missing, not about the hook's shell utilities.
+        for program in ('bash', 'dirname', 'git', 'python3'):
             (no_hk / program).symlink_to(shutil.which(program))
 
         result = self._commit(self.repo, path=str(no_hk))
@@ -170,6 +183,73 @@ class PreCommitHookTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(_committed(self.repo), 'the commit happened without any check')
         self.assertIn('mise install', result.stdout + result.stderr)
+
+    def test_a_foreign_git_environment_is_cleared_at_the_hook_boundary(self):
+        outer = self.tmp / 'outer'
+        outer.mkdir()
+        _git('init', '-q', '-b', 'main', cwd=outer)
+        tree_log = self.tmp / 'hook-tree.txt'
+        env_log = self.tmp / 'hook-env.txt'
+        env = sandbox_env(self.repo)
+        env.update({
+            'PATH': f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
+            'HK_TREE_LOG': str(tree_log),
+            'HK_ENV_LOG': str(env_log),
+            'GIT_DIR': str(outer / '.git'),
+            'GIT_WORK_TREE': str(outer),
+            'GIT_INDEX_FILE': str(outer / '.git' / 'index'),
+            'GIT_COMMON_DIR': str(outer / '.git'),
+            'GIT_OBJECT_DIRECTORY': str(outer / '.git' / 'objects'),
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES': str(outer / '.git' / 'objects'),
+            'GIT_QUARANTINE_PATH': str(outer / '.git' / 'quarantine'),
+        })
+
+        result = subprocess.run(
+            [str(self.repo / '.githooks' / 'pre-commit')],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(self.repo.resolve(), pathlib.Path(tree_log.read_text().strip()).resolve())
+        self.assertEqual('', _git('status', '--short', cwd=outer).stdout)
+        # Nothing that names a repository reaches the child command: the
+        # cleanup happens before the first git call, not after it.
+        seen = env_log.read_text(encoding='utf-8').split()
+        for name in (
+            'GIT_DIR',
+            'GIT_WORK_TREE',
+            'GIT_INDEX_FILE',
+            'GIT_COMMON_DIR',
+            'GIT_OBJECT_DIRECTORY',
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+            'GIT_QUARANTINE_PATH',
+        ):
+            self.assertFalse(
+                any(line.startswith(f'{name}=') for line in seen),
+                f'{name} reached the child command: {seen}',
+            )
+
+    def test_a_hook_that_cannot_clean_the_environment_refuses_to_run(self):
+        """A guard that cannot see which repository it is in is not a guard.
+
+        The cleanup is what keeps the checks off another repository, so a
+        hook that cannot do it does not run the checks either: it says what
+        happened and stops the commit.
+        """
+        (self.repo / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py').unlink()
+
+        result = self._commit(self.repo)
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse(_committed(self.repo), 'the commit happened without any check')
+        self.assertIn(
+            'the git environment cleanup could not be read',
+            result.stdout + result.stderr,
+        )
 
 
 def _committed(where: pathlib.Path) -> bool:

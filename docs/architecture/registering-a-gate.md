@@ -85,7 +85,7 @@ the snapshot.
 - **The pre-push hook is a separate list.** A gate that must run against the tree
   being pushed is a `PrePushStep` in `PRE_PUSH_STEPS`
   (`scripts/src/sgate/gatekit/pre_push.py`); the hook runs those steps with
-  `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR`,
-  so a rule that reads a tree of its own must build its own environment — see
-  `scripts/src/sgate/gatekit/gitenv.py` (`tree_env()`, the owner of that answer)
-  and `scripts/check-git-environment.py`.
+  the environment `tree_env()` builds — the repository names removed, the
+  object store of the commits being pushed kept — so a rule that reads a tree
+  of its own must build its own environment — see
+  `scripts/src/sgate/gatekit/gitenv.py` (`tree_env()`, the owner of that answer).

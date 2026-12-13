@@ -498,6 +498,19 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             )
             self.assertEqual(self.run_gate(root, conf), 1)
 
+    def test_a_parenthesis_in_a_default_string_does_not_hide_a_var(self):
+        """A string literal cannot close the constructor it is written in."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            conf = build_tree(root, f"{PACKAGE}.Task\n")
+            write(
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
+                f"package {PACKAGE}\n\n"
+                'data class Task(val label: String = ")", var items: MutableList<String> = mutableListOf())\n',
+            )
+            self.assertEqual(self.run_gate(root, conf), 1)
+
     def test_a_contract_type_with_a_private_constructor_is_checked(self):
         """A private constructor is still a constructor, and its class a class.
 

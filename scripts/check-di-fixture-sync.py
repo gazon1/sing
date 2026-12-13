@@ -53,10 +53,10 @@ Exit code is 0 by default and 1 under `--check` when anything is found.
 """
 from __future__ import annotations
 
-import re
 import pathlib
-from pathlib import Path
+import re
 import sys
+from pathlib import Path
 
 # The gate suite is a package of this repository. This script is run as
 # `python3 scripts/check-<name>.py`, and the `sgate` the interpreter finds may

@@ -51,16 +51,8 @@ ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent
 
 
 def tooling_venv() -> pathlib.Path:
-    """The tooling venv of this checkout — the one that has GitPython.
-
-    The installer names the venv after the checkout
-    (`scripts/ci/setup-local-tools.py`), and `SINGULARITY_TOOLS_VENV` says
-    where it puts it when the default place is not wanted.
-    """
-    override = os.environ.get("SINGULARITY_TOOLS_VENV")
-    if override:
-        return pathlib.Path(override)
-    return pathlib.Path.home() / ".venvs" / f"singularity-todo-{ROOT.name}"
+    """The checkout-local uv project environment that has GitPython."""
+    return ROOT / "scripts" / "src" / ".venv"
 
 
 def gitpython_is_importable() -> bool:
@@ -71,12 +63,10 @@ def gitpython_is_importable() -> bool:
 def ensure_gitpython() -> None:
     """Make sure the interpreter that runs this script has GitPython.
 
-    GitPython is a dependency of the tooling venv (`scripts/src/pyproject.toml`),
-    not of the system python. The local hook runs `python3 scripts/lint-changed.py`
-    with whatever python the shell has, so on a machine where the venv is not on
-    PATH the import of `git` fails before the lint even starts. The venv that
-    `scripts/ci/setup-local-tools.py` installs is the one that has it, so this
-    re-runs the script with that interpreter instead of failing on an import.
+    GitPython is a dependency of the `scripts/src` uv project, not of the
+    system python. The local hook runs `python3 scripts/lint-changed.py` with
+    whatever python the shell has, so this re-runs the script with the project
+    environment's interpreter when the import fails.
     """
     if gitpython_is_importable():
         return
@@ -89,8 +79,8 @@ def ensure_gitpython() -> None:
             [str(venv_python), str(pathlib.Path(__file__).resolve()), *sys.argv[1:]],
         )
     raise SystemExit(
-        "lint-changed.py needs GitPython, which lives in the tooling venv:\n"
-        "    python3 scripts/ci/setup-local-tools.py\n"
+        "lint-changed.py needs GitPython, which lives in the uv project environment:\n"
+        "    uv sync --project scripts/src --group docs --locked\n"
         f'    export PATH="{venv / "bin"}:$PATH"'
     )
 

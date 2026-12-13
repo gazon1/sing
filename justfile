@@ -127,67 +127,27 @@ alias baseline := scripts::baseline-composition
 # 🔧 Setup
 # ==============================================================================
 
-[doc('Install git hooks (pre-commit, pre-push, post-checkout)')]
+[doc('Install tools and synchronize the Python project')]
+[group('setup')]
+setup: setup-hooks
+    mise install
+    uv sync --project scripts/src --group docs --locked
+
+[doc('Point Git at the checked-in hooks')]
 [group('setup')]
 setup-hooks:
     #!/bin/bash
     set -euo pipefail
 
-    # Hooks are version-controlled in .githooks/ at the main checkout and shared by
-    # every worktree through core.hooksPath. Pointing core.hooksPath at a directory
-    # that does not exist does NOT error — git silently runs no hooks at all — so
-    # the existence check below is the load-bearing part of this recipe.
-    GITDIR="$(git rev-parse --git-dir)"
-    if [[ "$GITDIR" == */worktrees/* ]]; then
-        # Worktree: --git-dir is <main-root>/.git/worktrees/<name>, so the main
-        # checkout is three levels up from the worktree git-dir.
-        MAIN_ROOT="$(dirname "$(dirname "$(dirname "$GITDIR")")")"
-    else
-        MAIN_ROOT="$(git rev-parse --show-toplevel)"
-    fi
-
-    # Prefer the version-controlled .githooks/; fall back to the live .git/hooks/
-    # until the versioned copy has landed everywhere. Either way, verify the
-    # directory actually holds the hook before pointing core.hooksPath at it —
-    # git silently runs NO hooks when hooksPath does not exist.
-    HOOKS_SOURCE=""
-    for CANDIDATE in "$MAIN_ROOT/.githooks" "$MAIN_ROOT/.git/hooks"; do
-        if [[ -x "$CANDIDATE/pre-commit" ]]; then
-            HOOKS_SOURCE="$CANDIDATE"
-            break
-        fi
-    done
-
-    if [[ -z "$HOOKS_SOURCE" ]]; then
-        echo "ERROR: no hook directory with an executable pre-commit found under $MAIN_ROOT." >&2
-        echo "Refusing to set core.hooksPath: git would silently run NO hooks." >&2
+    # A relative hooks path is resolved against each worktree root. Every
+    # worktree carries the same tracked .githooks directory, so one shared
+    # setting is correct everywhere.
+    if [[ ! -x .githooks/pre-commit || ! -x .githooks/pre-push ]]; then
+        echo "ERROR: .githooks/pre-commit and .githooks/pre-push must be executable." >&2
         exit 1
     fi
-
-    # Resolve to absolute path: a relative core.hooksPath is resolved from the
-    # *repository root* at hook-execution time, not from CWD.  In a worktree,
-    # repository root != MAIN_ROOT, so ".githooks" would silently resolve to
-    # <worktree-root>/.githooks (which does not exist) instead of the shared
-    # <main-root>/.githooks.  Storing an absolute path avoids this entirely.
-    HOOKS_SOURCE="$(realpath "$HOOKS_SOURCE")"
-
-    echo "=== Installing hooks from $HOOKS_SOURCE ==="
-
-    # Set for current repo (works for both main checkout and worktrees)
-    git config core.hooksPath "$HOOKS_SOURCE"
-
-    # Also configure any attached worktrees to use the same hooks path.
-    # This handles the case where `just setup-hooks` is run from the main checkout —
-    # all worktrees get the same shared hooks.
-    for WT in $(git worktree list --porcelain 2>/dev/null | awk '{if ($1=="gitdir") print $2}'); do
-        # For a worktree, .git is a FILE (not a directory) containing
-        # "gitdir: <gitdir-path>", so --git-dir returns the actual gitdir.
-        WT_GITDIR="$(git -C "$WT" rev-parse --git-dir)"
-        git -C "$WT_GITDIR" config core.hooksPath "$HOOKS_SOURCE" 2>/dev/null || true
-    done
-
-    echo "=== Hooks installed: $HOOKS_SOURCE ==="
-    ls -la "$HOOKS_SOURCE"/pre-* "$HOOKS_SOURCE"/post-* | awk '{print "  " $NF}'
+    git config core.hooksPath .githooks
+    echo "core.hooksPath -> .githooks"
 
     # A long pre-push holds git's SSH connection to the remote open and idle.
     # Git opens the connection BEFORE the hook runs, and the detekt verdict in
@@ -212,3 +172,19 @@ setup-hooks:
     else
         echo "core.sshCommand already configured -> left alone (it may carry a binary, port or identity)"
     fi
+
+[group('tooling')]
+sgate *ARGS:
+    uv run --project scripts/src --group docs sgate {{ARGS}}
+
+[group('tooling')]
+maestro *ARGS:
+    uv run --project scripts/src run-maestro {{ARGS}}
+
+[group('tooling')]
+emulator *ARGS:
+    uv run --project scripts/src ensure-emulator {{ARGS}}
+
+[group('tooling')]
+trace *ARGS:
+    uv run --project scripts/src python -m traceability {{ARGS}}

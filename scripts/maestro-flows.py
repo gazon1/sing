@@ -8,9 +8,8 @@ reliable enough to gate a local check on. So they are opt-in: `RUN_MAESTRO=1`
 asks for them, and without it nothing runs at all — not a slow run, not a
 failed one.
 
-`./rm`, not `run-maestro`: the console script is an editable install and
-belongs to whichever checkout was installed last, so it would run this
-checkout's flows against somebody else's tree. `SKIP_INSTALL` is the caller's
+The runner is launched through `uv run --project scripts/src`, so it resolves
+from this checkout's project environment. `SKIP_INSTALL` is the caller's
 decision: it defaults to installing, and suppressing that can green a run
 against a binary the device already held.
 
@@ -115,7 +114,7 @@ def run_maestro(serial: str, tags: str, skip_install: str) -> int:
     environment["SKIP_INSTALL"] = skip_install
     try:
         completed = subprocess.run(
-            [str(ROOT / "rm")],
+            ["uv", "run", "--project", "scripts/src", "run-maestro"],
             cwd=str(ROOT),
             env=environment,
             check=False,

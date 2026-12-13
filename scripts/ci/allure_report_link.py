@@ -61,10 +61,10 @@ from github_api import (  # noqa: E402
     LinkError,
     NotFound,
     Runner,
-    documents as json_documents,
     gh_api,
     json_document,
 )
+from github_api import documents as json_documents
 
 #: The marker that finds our own comment again. It is hidden in the rendered
 #: comment and it is the only thing that identifies it.

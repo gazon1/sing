@@ -1,6 +1,7 @@
 package com.singularity.todo.core.sync
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.bootstrap.AppSeedComposition
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.error.AppError
@@ -52,7 +53,7 @@ import kotlin.time.Instant
  * ## The asymmetry, stated rather than hidden
  *
  * [DocType.TimeEntry] has both a `DELETED` and a `CREATED`/`UPDATED` branch now, but is
- * absent from [SeedPlanner.SEEDED_TYPES]: tracked time is applied when it arrives and is
+ * absent from [AppSeedComposition.SEEDED_TYPES]: tracked time is applied when it arrives and is
  * not uploaded when it is created. Applying a remote document and publishing a local one
  * are separate questions and only the first has been decided — see #177.
  *
@@ -159,7 +160,7 @@ class SyncBootstrapperDispatchTest {
             // and that is what is asserted here. The reverse direction is a product decision,
             // pinned by its own test below.
             val appliable = engine.handlers.keys
-            val missing = SeedPlanner.SEEDED_TYPES - appliable
+            val missing = AppSeedComposition.SEEDED_TYPES.toSet() - appliable
 
             assertTrue(
                 missing.isEmpty(),
@@ -178,8 +179,8 @@ class SyncBootstrapperDispatchTest {
             val unhandled = DocType.entries - bootstrapped(this).handlers.keys
 
             assertTrue(
-                unhandled.intersect(SeedPlanner.SEEDED_TYPES).isEmpty(),
-                "seeded but not appliable: ${unhandled.intersect(SeedPlanner.SEEDED_TYPES)}. " +
+                unhandled.intersect(AppSeedComposition.SEEDED_TYPES.toSet()).isEmpty(),
+                "seeded but not appliable: ${unhandled.intersect(AppSeedComposition.SEEDED_TYPES.toSet())}. " +
                     "Either register a pull handler, or stop enqueueing the type.",
             )
         }
@@ -210,14 +211,14 @@ class SyncBootstrapperDispatchTest {
             // now has `upsert` for the sync path, and the seed still does not enqueue the
             // type. So tracked time does not travel between devices today.
             //
-            // Adding `DocType.TimeEntry` to `SeedPlanner.SEEDED_TYPES` would make it travel.
+            // Adding `DocType.TimeEntry` to `AppSeedComposition.SEEDED_TYPES` would make it travel.
             // That is a product decision, not a correctness one, so it is left open here and
             // stated as its own test — when it is taken, this test changes to assert the
             // equality the dispatch table asserts for the other five.
             val engine = bootstrapped(this)
 
             assertTrue(
-                DocType.TimeEntry !in SeedPlanner.SEEDED_TYPES,
+                DocType.TimeEntry !in AppSeedComposition.SEEDED_TYPES,
                 "TimeEntry is now seeded. Tracked time now syncs between devices, which was " +
                     "decided rather than left open — update this test and the dispatch-table " +
                     "assertion above to say so.",

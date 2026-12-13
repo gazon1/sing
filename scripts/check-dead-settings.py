@@ -61,10 +61,11 @@ Exit code is 1 when anything is reported, so it can gate a check.
 
 from __future__ import annotations
 
-import click
 import pathlib
 import re
 import sys
+
+import click
 
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.
@@ -72,6 +73,7 @@ _SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent / "src")
 if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
+from scanners.source_text import strip_comments
 from sgate.commands.base import run
 
 CLEAN = 0
@@ -139,10 +141,7 @@ def sources() -> dict[pathlib.Path, str]:
         root = ROOT / s
         if root.is_dir():
             for p in root.rglob("*.kt"):
-                text = p.read_text(encoding="utf-8", errors="replace")
-                text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
-                text = re.sub(r"//[^\n]*", " ", text)
-                out[p] = text
+                out[p] = strip_comments(p.read_text(encoding="utf-8", errors="replace"))
     return out
 
 

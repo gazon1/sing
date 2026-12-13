@@ -113,9 +113,12 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 import click  # noqa: E402
-from sgate.commands.base import run  # noqa: E402
 
-from sgate.commands.base import CLEAN, VALIDATION_FAILURE  # noqa: E402
+from sgate.commands.base import (  # noqa: E402
+    CLEAN,
+    VALIDATION_FAILURE,
+    run,  # noqa: E402
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 

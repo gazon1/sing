@@ -8,8 +8,8 @@ import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.SlotFakes
-import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDetailDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftSlot
+import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskDraftWriter
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskSource
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.testSlotScope
@@ -89,7 +89,7 @@ class DraftSurvivesThePopTest {
             val fakes = SlotFakes(taskRepository = { GatedTaskRepository(it) })
             val repo = fakes.taskRepo as GatedTaskRepository
             repo.seed(task("t1", title = "Original"))
-            val writer = TaskDetailDraftWriter(backgroundScope)
+            val writer = TaskDraftWriter(backgroundScope)
 
             // Two details of the same task, one after the other: the first one is
             // typed and left, the second one is typed again. They share the writer,
@@ -145,7 +145,7 @@ class DraftSurvivesThePopTest {
             // test lets it run — the state a busy main thread produces in production.
             val writerScheduler = TestCoroutineScheduler()
             val writerScope = CoroutineScope(StandardTestDispatcher(writerScheduler) + Job())
-            val writer = TaskDetailDraftWriter(writerScope)
+            val writer = TaskDraftWriter(writerScope)
 
             val first = detailSlot(fakes, repo, writer, title = "Edited")
             val second = detailSlot(fakes, repo, writer, title = "Edited again")
@@ -205,7 +205,7 @@ class DraftSurvivesThePopTest {
             val fakes = SlotFakes(taskRepository = { GatedTaskRepository(it) })
             val repo = fakes.taskRepo as GatedTaskRepository
             repo.seed(task("t1", title = "Original"))
-            val writer = TaskDetailDraftWriter(backgroundScope)
+            val writer = TaskDraftWriter(backgroundScope)
 
             // Two details of the same task, one after the other.
             val first = detailSlot(fakes, repo, writer, title = "Edited")
@@ -259,7 +259,7 @@ class DraftSurvivesThePopTest {
                     core = fakes.core(),
                     context = fakes.context(),
                     scope = screenScope,
-                    writer = TaskDetailDraftWriter(backgroundScope),
+                    writer = TaskDraftWriter(backgroundScope),
                     taskFlow = TaskSource(stored).state,
                     onError = {},
                 )
@@ -374,7 +374,7 @@ private fun TestScope.pendingDraft(onSaved: () -> Unit = {}): PendingDraft<Gated
             core = fakes.core(),
             context = fakes.context(),
             scope = screenScope,
-            writer = TaskDetailDraftWriter(backgroundScope),
+            writer = TaskDraftWriter(backgroundScope),
             taskFlow = TaskSource(task("t1", title = "Original")).state,
             onError = {},
             onSaved = onSaved,
@@ -396,7 +396,7 @@ private fun TestScope.pendingDraft(onSaved: () -> Unit = {}): PendingDraft<Gated
 private fun <T : FakeTaskRepository> TestScope.detailSlot(
     fakes: SlotFakes,
     repo: T,
-    writer: TaskDetailDraftWriter,
+    writer: TaskDraftWriter,
     title: String,
 ): PendingDraft<T> {
     val screenScope = screenScope()

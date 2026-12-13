@@ -23,6 +23,22 @@ MODULE = ROOT / 'scripts' / 'pre-push-hook.py'
 
 
 def main() -> int:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    try:
+        from gitenv_loader import load_gitenv
+
+        gitenv = load_gitenv()
+        # The objects of the commits being pushed may live in a store the
+        # caller named — a scratch store, a quarantine. The verdict judges
+        # the tree being pushed and has to see them, so the store survives the
+        # cleanup; the repository the hook would otherwise answer about does
+        # not.
+        gitenv.scrub_environment(keep=gitenv.INHERITED_OBJECT_STORE)
+    except Exception as exc:  # noqa: BLE001 - the hook must not guess
+        print('pre-push FAILED — the git environment cleanup could not be loaded:',
+              str(exc), file=sys.stderr)
+        print('The cleanup is what keeps the hook off another repository.', file=sys.stderr)
+        return 1
     if not MODULE.is_file():
         print('pre-push FAILED — scripts/pre-push-hook.py is missing, and the hook has',
               'nothing to run.', file=sys.stderr)

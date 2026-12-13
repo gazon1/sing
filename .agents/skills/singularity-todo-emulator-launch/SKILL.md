@@ -38,18 +38,16 @@ with the keyboard on and every flow measured after that measured a
 half-covered screen.
 
 **Where the command comes from:** both are console scripts of this repository's
-package (`scripts/src/pyproject.toml` declares them), so they are installed
-into the gate tooling venv of the checkout that installed them —
-`~/.venvs/singularity-todo-<checkout>/bin`. That directory has to be on PATH:
+uv project. Run them through the project recipes:
 
 ```bash
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
+just setup
+just emulator
+just maestro --dry-run
 ```
 
-`python3 scripts/ci/setup-local-tools.py` creates the venv. The command is not on
-PATH by default, and a checkout with no venv of its own has no
-`ensure-emulator` at all — which is the right way round: the command belongs to
-the tree it came from.
+The recipes use `uv run --project scripts/src`, so the command belongs to the
+checkout it was started in.
 
 **Pinning `SERIAL` does not switch recovery off.** A pinned-but-unready *emulator*
 is exactly the crash case recovery exists for, so `SERIAL=emulator-5554
