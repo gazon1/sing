@@ -3,12 +3,8 @@ package com.singularity.todo.core.ui.rich
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
@@ -23,7 +19,6 @@ import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * The read-only surface, as the reader meets it.
@@ -41,12 +36,13 @@ import kotlin.test.assertTrue
  * ## Where the taps land
  *
  * A tap is a coordinate, and a guessed coordinate is a flaky test: a different
- * font, a different width or a wrapped line moves the text under the finger. So
- * the test does not guess. Each surface carries exactly one word, and the same
- * word is measured with the same style right next to it; the tap goes to the
- * middle of the measured word, which is the middle of the word the surface
- * drew. The second surface holds ordinary text, so its tap lands on ordinary
- * text and not on empty space beside it.
+ * font, a different width or a wrapped line moves the text under the finger.
+ *
+ * So the test does not guess and does not measure the text somewhere else. The
+ * surface takes the width of the text it draws, so the middle of the surface is
+ * the middle of the word it drew — the link's own characters for the first
+ * surface, ordinary text for the second. The tap goes there, and the surface's
+ * own layout is what puts it there.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("fast")
@@ -56,8 +52,6 @@ class RichTextContentLinkTapTest {
         runIsolatedComposeTest {
             var opened: String? = null
             var parentClicks = 0
-            var linkWidth = 0
-            var textWidth = 0
             val style = TextStyle(fontSize = TEXT_SIZE)
             val handler =
                 object : UriHandler {
@@ -86,22 +80,6 @@ class RichTextContentLinkTapTest {
                                         .testTag(TEXT_TAG)
                                         .clickable { parentClicks++ },
                             )
-                            // The same words, measured: the tap goes to the middle
-                            // of the word the surface drew, not to a coordinate
-                            // that a different font or width would turn into empty
-                            // space.
-                            Text(
-                                text = LINK_TEXT,
-                                style = style,
-                                color = Color.Transparent,
-                                modifier = Modifier.onSizeChanged { linkWidth = it.width },
-                            )
-                            Text(
-                                text = PLAIN_TEXT,
-                                style = style,
-                                color = Color.Transparent,
-                                modifier = Modifier.onSizeChanged { textWidth = it.width },
-                            )
                         }
                     }
                 }
@@ -110,16 +88,13 @@ class RichTextContentLinkTapTest {
             awaitTag(LINK_TAG)
             awaitTag(TEXT_TAG)
 
-            assertTrue(linkWidth > 0, "the link was not measured")
-            assertTrue(textWidth > 0, "the text was not measured")
-
-            awaitTag(LINK_TAG).performTouchInput { click(Offset(linkWidth / 2f, center.y)) }
+            awaitTag(LINK_TAG).performTouchInput { click(center) }
             runOnIdle {
                 assertEquals(LINK_URL, opened, "the link tap did not open the link")
                 assertEquals(0, parentClicks, "the link tap also entered editing")
             }
 
-            awaitTag(TEXT_TAG).performTouchInput { click(Offset(textWidth / 2f, center.y)) }
+            awaitTag(TEXT_TAG).performTouchInput { click(center) }
             runOnIdle {
                 assertEquals(1, parentClicks, "a tap on ordinary text did not reach the parent")
             }
@@ -141,7 +116,7 @@ class RichTextContentLinkTapTest {
         /** The ordinary text next to it. One word, so that its middle is a letter. */
         const val PLAIN_TEXT = "plain"
 
-        /** The size both the surface and the measurement are drawn in. */
+        /** The size the surface is drawn in. */
         val TEXT_SIZE = 16.sp
     }
 }
