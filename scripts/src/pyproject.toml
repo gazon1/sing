@@ -45,7 +45,7 @@ run-maestro = "emulator.maestro._cli:main"
 # editable installs.
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["emulator*", "scanners*", "sgate*", "traceability*"]
+include = ["emulator*", "evidence*", "scanners*", "sgate*", "traceability*"]
 
 # The traceability scenarios are runtime data: the same wheel serves both the
 # checkout and a non-editable installation.

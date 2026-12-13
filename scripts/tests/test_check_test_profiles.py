@@ -314,8 +314,20 @@ class ProfilesGateTest(unittest.TestCase):
 """
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
-            any("--expect" in v or "expected task" in v for v in violations),
+            any("--expect" in v or "expected task" in v or "manual evidence override" in v for v in violations),
             f"the second list of expectations was not called out: {violations}",
+        )
+
+    def test_a_workflow_may_not_carry_its_own_glob_override(self) -> None:
+        workflow = WORKFLOW + """\
+      - name: index
+        run: |
+          python3 scripts/test-evidence.py --profile fast --glob "**/build/test-results/**/*.xml"
+"""
+        violations = FakeRepo(workflow=workflow).violations()
+        self.assertTrue(
+            any("--glob" in v or "manual evidence override" in v for v in violations),
+            f"the manual glob override was not called out: {violations}",
         )
 
 
