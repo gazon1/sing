@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import com.mohamedrejeb.richeditor.model.RichTextState
 import com.mohamedrejeb.richeditor.ui.BasicRichTextEditor
@@ -80,18 +81,26 @@ fun RichTextEditorField(
  *
  * @param html the document's HTML.
  * @param style the style the document is drawn in.
+ * @param onTextLayout the layout the document was drawn in — where the words
+ *   are, in the surface's own pixels. The seam is here so that a test can ask
+ *   the surface where its text is instead of guessing: a coordinate that is
+ *   read out of the layout is the coordinate the text was drawn at, and a
+ *   coordinate that is guessed is a coordinate that moves with the font, the
+ *   width and the line break.
  */
 @Composable
 fun RichTextContent(
     html: String,
     modifier: Modifier = Modifier,
     style: TextStyle? = null,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
     val state = remember(html) { RichTextState().also { it.setHtml(html) } }
     RichText(
         state = state,
         modifier = modifier,
         style = style ?: LocalTextStyle.current,
+        onTextLayout = onTextLayout,
     )
 }
 

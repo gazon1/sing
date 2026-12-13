@@ -5,12 +5,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
 import com.singularity.todo.core.ui.theme.SingularityTheme
@@ -19,6 +22,7 @@ import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The read-only surface, as the reader meets it.
@@ -35,14 +39,20 @@ import kotlin.test.assertEquals
  *
  * ## Where the taps land
  *
- * A tap is a coordinate, and a guessed coordinate is a flaky test: a different
- * font, a different width or a wrapped line moves the text under the finger.
+ * A tap is a coordinate, and a coordinate that is guessed is a coordinate that
+ * moves: a different font, a different width or a wrapped line puts the text
+ * somewhere else, and the test then presses on nothing.
  *
- * So the test does not guess and does not measure the text somewhere else. The
- * surface takes the width of the text it draws, so the middle of the surface is
- * the middle of the word it drew — the link's own characters for the first
- * surface, ordinary text for the second. The tap goes there, and the surface's
- * own layout is what puts it there.
+ * So the test does not guess. The surface reports the layout it drew the text in
+ * (`onTextLayout`), and the tap goes to the middle of the glyphs that layout
+ * says the word occupies — the link's own word for the first surface, ordinary
+ * text for the second. The layout is the tested surface's own layout, so the
+ * coordinate is where that surface really drew the word.
+ *
+ * The layout's coordinates are the text's own, and the tap is given to the
+ * surface's node, so the test checks that the node is the text's box before it
+ * presses anything: if the surface ever draws its text somewhere else inside
+ * itself, the test says so instead of pressing on the wrong pixels.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("fast")
@@ -60,6 +70,9 @@ class RichTextContentLinkTapTest {
                     }
                 }
 
+            var linkLayout: TextLayoutResult? = null
+            var textLayout: TextLayoutResult? = null
+
             setContent {
                 SingularityTheme {
                     CompositionLocalProvider(LocalUriHandler provides handler) {
@@ -71,6 +84,7 @@ class RichTextContentLinkTapTest {
                                     Modifier
                                         .testTag(LINK_TAG)
                                         .clickable { parentClicks++ },
+                                onTextLayout = { linkLayout = it },
                             )
                             RichTextContent(
                                 html = "<p>$PLAIN_TEXT</p>",
@@ -79,6 +93,7 @@ class RichTextContentLinkTapTest {
                                     Modifier
                                         .testTag(TEXT_TAG)
                                         .clickable { parentClicks++ },
+                                onTextLayout = { textLayout = it },
                             )
                         }
                     }
@@ -88,13 +103,19 @@ class RichTextContentLinkTapTest {
             awaitTag(LINK_TAG)
             awaitTag(TEXT_TAG)
 
-            awaitTag(LINK_TAG).performTouchInput { click(center) }
+            val linkNode = awaitTag(LINK_TAG)
+            linkNode.performTouchInput {
+                click(linkNode.centerOf(checkNotNull(linkLayout), LINK_TEXT))
+            }
             runOnIdle {
                 assertEquals(LINK_URL, opened, "the link tap did not open the link")
                 assertEquals(0, parentClicks, "the link tap also entered editing")
             }
 
-            awaitTag(TEXT_TAG).performTouchInput { click(center) }
+            val textNode = awaitTag(TEXT_TAG)
+            textNode.performTouchInput {
+                click(textNode.centerOf(checkNotNull(textLayout), PLAIN_TEXT))
+            }
             runOnIdle {
                 assertEquals(1, parentClicks, "a tap on ordinary text did not reach the parent")
             }
@@ -119,4 +140,34 @@ class RichTextContentLinkTapTest {
         /** The size the surface is drawn in. */
         val TEXT_SIZE = 16.sp
     }
+}
+
+/**
+ * The middle of the word, in the surface's own pixels.
+ *
+ * The word's box comes out of the layout the surface drew, so it is the box the
+ * word is really in. The layout's coordinates are the text's own, and the tap is
+ * given to the surface's node — so the node has to be the text's box, and the
+ * test checks that rather than assuming it.
+ */
+private fun SemanticsNodeInteraction.centerOf(
+    layout: TextLayoutResult,
+    word: String,
+): Offset {
+    val node = fetchSemanticsNode()
+    assertEquals(
+        layout.size,
+        node.size,
+        "the surface is not the box of the text it drew, so the text's own coordinates " +
+            "are not the surface's: '$word' in ${layout.layoutInput.text.text}",
+    )
+
+    val text = layout.layoutInput.text.text
+    val start = text.indexOf(word)
+    assertTrue(start >= 0, "the word '$word' is not in the drawn text: '$text'")
+
+    // The box of the word's first character, not the box of the whole word: a word
+    // that wrapped across two lines has a union box whose middle falls in the
+    // gap between them, and a tap there is a tap on nothing.
+    return layout.getBoundingBox(start).center
 }
