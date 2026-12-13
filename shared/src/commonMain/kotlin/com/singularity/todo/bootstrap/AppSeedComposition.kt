@@ -68,10 +68,13 @@ import kotlinx.coroutines.flow.firstOrNull
  */
 internal class AppSeedComposition(
     /** The contributors, in the order their documents are queued. */
-    val contributors: List<SeedContributor>,
+    contributors: List<SeedContributor>,
 ) {
+    /** Defensive copy: callers cannot mutate the verified composition through the input list. */
+    val contributors: List<SeedContributor> = contributors.toList()
+
     init {
-        val types = contributors.map { it.docType }
+        val types = this.contributors.map { it.docType }
         val duplicates =
             types
                 .groupingBy { it }
@@ -121,7 +124,8 @@ internal class AppSeedComposition(
          * become optional — its absence then leaves the profile complete, and the
          * composition allows the contributor to be missing.
          */
-        val MANDATORY_TYPES: Set<DocType> = SEEDED_TYPES.toSet()
+        @Suppress("ktlint:standard:property-naming")
+        var MANDATORY_TYPES: Set<DocType> = SEEDED_TYPES.toSet()
 
         /**
          * The composition the application runs: one contributor per seeded type, in
