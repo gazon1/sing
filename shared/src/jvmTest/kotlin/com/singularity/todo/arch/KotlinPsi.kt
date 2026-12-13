@@ -54,33 +54,6 @@ internal object KotlinPsi {
     ): KtFile = psiFactory.createFile(name, text)
 
     /**
-     * Parses inside an environment of its own, and lets that environment go afterwards.
-     *
-     * A scan that reads hundreds of files cannot keep their syntax trees: the trees are
-     * what a memory-limited test worker dies on. An environment of its own is disposed
-     * at the end of the block, and the trees go with it.
-     */
-    fun <T> inOwnEnvironment(block: (KtPsiFactory) -> T): T {
-        val disposable = Disposer.newDisposable("kotlin-psi-scan")
-        try {
-            val configuration =
-                CompilerConfiguration().apply {
-                    setExtensionsStorageIfSupported()
-                }
-            val project =
-                KotlinCoreEnvironment
-                    .createForProduction(
-                        disposable,
-                        configuration,
-                        EnvironmentConfigFiles.JVM_CONFIG_FILES,
-                    ).project
-            return block(KtPsiFactory(project, false))
-        } finally {
-            Disposer.dispose(disposable)
-        }
-    }
-
-    /**
      * Kotlin 2.4 wants an extension storage in the compiler configuration; the setter
      * is internal to the compiler module, so it is reached reflectively.
      */
