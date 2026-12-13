@@ -168,6 +168,7 @@ class GeneratorBenchCommand : CliktCommand(name = "bench") {
      * Prints the report: the phases, the heap, the context of the run, and the
      * two library probes.
      */
+    @Suppress("LongParameterList") // The report names every number it prints, and every place it prints it.
     private fun report(
         archive: SyntheticArchive,
         params: GenerateParams,

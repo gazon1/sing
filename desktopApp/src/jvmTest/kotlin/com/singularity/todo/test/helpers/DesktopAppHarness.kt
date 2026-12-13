@@ -463,6 +463,7 @@ private sealed interface AttemptOutcome {
  * [FailureClassification].
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // The retry loop carries one seam per point of its policy.
 private suspend fun DesktopComposeUiTest.runRetryLoop(
     test: suspend DesktopComposeUiTest.(Koin) -> Unit,
     app: Koin,
@@ -614,6 +615,7 @@ private fun exhaustedOutcome(
  * restore puts back.
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // One attempt carries the whole policy it is run under.
 private suspend fun DesktopComposeUiTest.runAttempt(
     attempt: Int,
     isLastAttempt: Boolean,
@@ -715,6 +717,7 @@ private suspend fun DesktopComposeUiTest.runAttempt(
  * @return Whether the collection was interrupted.
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // The collector names every artifact it may collect.
 private suspend fun collectFailureArtifacts(
     failure: Throwable,
     testInstance: DesktopComposeUiTest,
