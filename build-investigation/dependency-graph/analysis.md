@@ -47,19 +47,19 @@ The decision prerequisites form this DAG; none of these nodes can be skipped to 
 module cut:
 
 ```text
-#3506 search ownership ─┐
-#3507 sync/seed split ──┤
-#3508 profile reset ────┼──> explicit feature entry points
-#3509 repository/tree ──┤            │
-#3511 settings host ────┘            ▼
+#3506 search ownership --+
+#3507 sync/seed split ---+
+#3508 profile reset -----+--> explicit feature entry points
+#3509 repository/tree ---+                 |
+#3511 settings host -----+                 v
                          source-set/platform compatibility
-                                      │
-                                      ▼
+                                           |
+                                           v
                   Koin/Room/KSP migration and ownership plan
-                                      │
-                                      ▼
+                                           |
+                                           v
                          candidate Gradle module cut
 ```
 
-The package-level candidates below are therefore evidence for those decisions, not a proposed
+The package-level candidates above are therefore evidence for those decisions, not a proposed
 module graph.
