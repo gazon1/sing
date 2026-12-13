@@ -1,10 +1,25 @@
 # Script tooling audit
 
 > **Reference, not a procedure.** This is the inventory of the repository's
-> tooling under `scripts/`, taken on 2026-12-12 against commit
-> `fd46b2e285c02b7e36b2c8ac3bb2fdae84568a03` (`origin/main`, clean checkout).
+> tooling under `scripts/`. The row-level inventory below is a snapshot taken
+> on 2026-12-12 against `af40cdc2f46` (the `origin/main` base before #3262).
 > It goes stale whenever the tooling changes; a change to the tooling updates
 > this file in the same commit.
+>
+> **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
+> `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
+> below still says 657 and 205. The package manifest is now the one under
+> `scripts/src/`; `scripts/documentation/requirements.txt` is gone, while
+> `scripts/pyproject.toml` remains as the Ruff-only configuration. Runtime dependencies are
+> `click`, `loguru`, `pyyaml`, `pydantic`, `pglast`, `pillow`, `GitPython` —
+> `rich` is not declared. This patch removes `sg`, `rm`,
+> `scripts/checkout-entry.py`, `scripts/setup-worktree.py`, `scripts/doctor.py`,
+> `scripts/ci/setup-local-tools.py`, `scripts/ci/preflight-gate-tools.py`,
+> `scripts/check-git-environment.py`, `scripts/git-env.sh` and
+> `scripts/git_layout.py`; the rows below that still name them describe the
+> `af40cdc` snapshot, not the current tree. The GitPython diagnostic in
+> `scripts/lint-changed.py` names `uv sync --project scripts/src --group docs
+> --locked` and the resulting PATH export, not only `just setup`.
 >
 > **This revision supersedes the 2026-10-20 audit** (commit `59163997`). That
 > document was written before the 2026-12-04 CI redesign, and its counts and
@@ -133,6 +148,12 @@ is not dead code. The same is true of the gate commands: they are subcommands
 of one Click group, discovered, not statically imported.
 
 ## The invocation surfaces
+
+GitPython reaches the local hooks through the tooling venv: `scripts/lint-changed.py`
+re-runs itself with the venv's interpreter when the `python3` of the shell has no
+`git` module. When that venv is missing, the error names
+`uv sync --project scripts/src --group docs --locked` and the PATH export for
+the project's `bin` directory.
 
 | Surface | Size at this commit | What it owns |
 |---|---|---|

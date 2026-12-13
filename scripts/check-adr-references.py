@@ -24,10 +24,11 @@ Usage:
 
 from __future__ import annotations
 
-import click
 import pathlib
 import re
 import sys
+
+import click
 
 # This script must resolve `sgate` against *this* checkout: an editable
 # install of a sibling worktree is a different tree under the same name.

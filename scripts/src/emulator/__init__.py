@@ -18,6 +18,7 @@ harmless extra name; it is a patch target that silently does nothing.
 from __future__ import annotations
 
 from emulator._cli import main
+
 # Also available as `.cli` for callers that prefer not to shadow the name `main`.
 cli = main
 from emulator._device import (

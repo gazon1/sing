@@ -77,7 +77,8 @@ def _runner_modules():
     except ImportError as exc:
         raise ValueError(
             "the runner's flow discovery could not be imported "
-            f"({exc}). Install the tooling first: pip install -e scripts/src"
+            f"({exc}). Synchronize the project first: "
+            "uv sync --project scripts/src --locked"
         ) from exc
     return collect_flows, select_suite_flows, suite_selection
 

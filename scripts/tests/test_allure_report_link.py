@@ -1,3 +1,5 @@
+"""Tests for Allure report URL resolution and pull-request links."""
+
 import importlib.util
 import json
 import pathlib

@@ -87,6 +87,7 @@ _scripts_src = pathlib.Path(__file__).resolve().parent / "src"
 if str(_scripts_src) not in sys.path:
     sys.path.insert(0, str(_scripts_src))
 
+from scanners.source_text import strip_code  # noqa: E402
 from sgate.commands.base import CLEAN, VALIDATION_FAILURE, run  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -410,10 +411,11 @@ def _body_start(text: str, position: int, indent: int) -> int | None:
     `var` it does not have. The end of the class is where the next
     declaration starts: a line indented no further than the class itself.
     """
+    masked = strip_code(text)
     stack: list[str] = []
     index = position
     while index < len(text):
-        char = text[index]
+        char = masked[index]
         if char == "\n" and not stack:
             following = _next_meaningful_line(text, index + 1)
             if following is None:
@@ -540,12 +542,13 @@ def _top_level_statements(body: str) -> list[str]:
     A property declared in a function body is not a property of the class, and
     a property of a nested class belongs to that class.
     """
+    masked = strip_code(body)
     statements: list[str] = []
     buffer: list[str] = []
     depth = 0
-    for line in body.splitlines():
+    for line, masked_line in zip(body.splitlines(), masked.splitlines(), strict=True):
         buffer.append(line)
-        depth += line.count("{") - line.count("}")
+        depth += masked_line.count("{") - masked_line.count("}")
         if depth <= 0:
             depth = 0
             statements.append("\n".join(buffer))
@@ -1059,9 +1062,10 @@ def read_register(register: pathlib.Path) -> dict[str, dict[str, str]]:
 
 def _matching_paren(text: str, open_paren: int) -> int | None:
     """The index of the parenthesis that closes the one at `open_paren`."""
+    masked = strip_code(text)
     stack: list[str] = []
     for index in range(open_paren, len(text)):
-        char = text[index]
+        char = masked[index]
         if _opens(char, text, index):
             stack.append(_closer_of(char))
         elif _closes(char):
@@ -1228,11 +1232,12 @@ def _split_parameters(body: str) -> list[str]:
     A comma inside a generic argument list or a function type belongs to the
     type, not to the parameter list.
     """
+    masked = strip_code(body)
     parts: list[str] = []
     current: list[str] = []
     stack: list[str] = []
-    for index, char in enumerate(body):
-        if _opens(char, body, index):
+    for index, char in enumerate(masked):
+        if _opens(char, masked, index):
             stack.append(_closer_of(char))
         elif _closes(char) and stack and stack[-1] == char:
             stack.pop()
@@ -1240,7 +1245,7 @@ def _split_parameters(body: str) -> list[str]:
             parts.append("".join(current))
             current = []
             continue
-        current.append(char)
+        current.append(body[index])
     parts.append("".join(current))
     return parts
 

@@ -284,10 +284,6 @@ jobs:
       # runs none of them.
       - name: Set up the Python tooling
         uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-
       # `buildTimeSupabaseConfig()` reads BuildConfig.SUPABASE_URL / ANON_KEY via
       # reflection and returns non-null only when both are set; without them the app
       # opens on an auth screen that cannot initialise an anonymous session, and no

@@ -94,8 +94,8 @@ _added = _scripts_src not in sys.path
 if _added:
     sys.path.insert(0, _scripts_src)
 
-from sgate.commands.base import run  # noqa: E402
 import workflow_gradle as wg  # noqa: E402
+from sgate.commands.base import run  # noqa: E402
 
 if _added:
     sys.path.remove(_scripts_src)

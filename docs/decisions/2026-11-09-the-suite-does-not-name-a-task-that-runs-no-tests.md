@@ -7,6 +7,10 @@ tags: ["ci", "gradle", "gates"]
 
 # The suite does not name a task that runs no tests
 
+Later note: the workflow-shape meta-test was removed. actionlint and the real
+CI workflow are the enforcement; the repository no longer keeps a test that
+re-learns the current YAML shape.
+
 ## Context
 
 `2026-10-07-a-gradle-task-named-by-one-surface.md` measured the Gradle surfaces
@@ -64,7 +68,7 @@ denominator, not a menu of suites to run: a project that is in the denominator
 and has no test source set is the case the gate exists for. The task belongs
 in that list and not in this one.
 
-**The test now pins the absence.** `scripts/tests/test_ci_pr_path.py` asserts
+**The test now pins the absence.** scripts/tests/test_ci_pr_path.py asserts
 that the suite job does not name `:androidApp:test`, so the empty task cannot
 come back unnoticed — the same way the other names are pinned.
 
@@ -84,4 +88,4 @@ come back unnoticed — the same way the other names are pinned.
 - `.github/workflows/ci.yml` — the suite job and the coverage job
 - `.just/ci/mod.just` — the local mirror of the suite job
 - `scripts/src/sgate/commands/_registry.py` — `GRADLE_TASK_PARITY`
-- `scripts/tests/test_ci_pr_path.py` — the assertion that pins the absence
+- scripts/tests/test_ci_pr_path.py — the assertion that pins the absence

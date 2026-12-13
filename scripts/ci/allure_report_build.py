@@ -372,7 +372,8 @@ def resolve_site_url(
     if not repo:
         return configured
     try:
-        from allure_report_link import fetch_pages_site, resolve_site_url as resolve
+        from allure_report_link import fetch_pages_site
+        from allure_report_link import resolve_site_url as resolve
     except ImportError as exc:  # pragma: no cover - the helper sits next to this one
         raise BuildError(f"the Pages address cannot be read: {exc}") from exc
     try:

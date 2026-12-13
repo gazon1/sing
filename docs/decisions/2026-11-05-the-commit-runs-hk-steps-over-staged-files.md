@@ -7,6 +7,9 @@ tags: ["tooling", "hooks", "git"]
 
 # The commit runs hk steps over the staged tree, and the hook keeps no logic of its own
 
+Later note: the former hk-config meta-test was removed. The real pre-commit
+hook runs `hk`, and `hk validate` / the hook execution are the enforcement.
+
 ## Context
 
 The pre-commit hook checked two things: ktlint over the changed Kotlin files,
@@ -76,7 +79,7 @@ with `fix = false` and `stash = "git"` on the hook. `.githooks/pre-commit`
 remains the project's wrapper (`hk run pre-commit`, no `hk install`), and
 `hk.pkl` is still generated from the version pinned in `mise.toml`.
 
-`scripts/tests/test_hk_config.py` holds the declaration: the version matches
+scripts/tests/test_hk_config.py holds the declaration: the version matches
 `mise.toml`, the generated file is the committed one, no absolute path or
 `PATH` export appears in it, the ktlint step uses `{{files}}`, and the hook
 isolates unstaged work. `test_pre_commit_hook.py` holds the wrapper: hk is
@@ -128,7 +131,7 @@ commit that does not.
 ## Links
 
 - `.githooks/pre-commit`, `hk.pkl`, `scripts/generate-hk-pkl.sh`
-- `scripts/tests/test_hk_config.py`, `scripts/tests/test_pre_commit_hook.py`
+- scripts/tests/test_hk_config.py, `scripts/tests/test_pre_commit_hook.py`
 - `scripts/ktlint-lint.py`, `scripts/compile-changed.py`
 - Supersedes `2026-10-24-the-commit-is-checked-on-its-own-tree.md`
 - `2026-10-23-the-commit-compiles-what-the-change-reaches.md`

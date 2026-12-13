@@ -9,6 +9,16 @@
 
 set -e
 
+# Git exports the caller's repository state to every hook. The owner of that
+# list is `sgate.gatekit.gitenv`; child commands must discover the tree
+# themselves, otherwise tests can write into the real repo.
+HOOK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GITENV_UNSET="$(python3 "$HOOK_ROOT/scripts/src/sgate/gatekit/gitenv.py" --shell)" || {
+    echo "pre-commit: the git environment cleanup could not be read, so the hook refuses to run." >&2
+    exit 1
+}
+eval "$GITENV_UNSET"
+
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 

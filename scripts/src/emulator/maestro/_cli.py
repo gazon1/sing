@@ -15,9 +15,9 @@ from loguru import logger as _logger
 from emulator._loguru import setup_logger
 from emulator.maestro._bridge import Bridge
 from emulator.maestro._engine import (
-    ENGINES,
     ENGINE_MAESTRO,
     ENGINE_MAESTRO_RUNNER,
+    ENGINES,
     MAESTRO_RUNNER_VERSION,
     runner_version,
 )

@@ -16,9 +16,9 @@ false positives stops catching the real event it exists for.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
-import contextlib
 import sys
 import tempfile
 import unittest

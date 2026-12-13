@@ -58,9 +58,9 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+import arch_suite  # noqa: PLC0415 — scripts are not a package
 from sgate.commands.base import run
 from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_raw
-import arch_suite  # noqa: PLC0415 — scripts are not a package
 
 CLEAN = 0
 VALIDATION_FAILURE = 1

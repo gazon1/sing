@@ -43,7 +43,14 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Literal
 
 try:
-    from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+    from pydantic import (
+        BaseModel,
+        ConfigDict,
+        Field,
+        ValidationError,
+        field_validator,
+        model_validator,
+    )
 except ImportError as exc:  # pragma: no cover - the dependency is declared in scripts/src
     raise SystemExit(
         "allure_pages.py needs pydantic v2: install it with `pip install 'pydantic>=2'`"

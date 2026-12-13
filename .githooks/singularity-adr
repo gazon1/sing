@@ -43,6 +43,25 @@ DIST_RELATIVE = pathlib.PurePosixPath(
     'adr-cli/build/install/singularity-adr/bin/singularity-adr',
 )
 
+
+def scrub_git_environment() -> None:
+    """Убрать имена репозитория, которые git передаёт hook'у.
+
+    `git rev-parse --show-toplevel` отвечает о том репозитории, на который
+    указывает `GIT_DIR`. Если это чужой репозиторий — обёртка пересоберёт
+    ADR-CLI в чужом дереве и запустит его оттуда. Список имён принадлежит
+    `sgate.gatekit.gitenv`; обёртка достаёт его по пути, как это делает
+    pre-push hook: сам пакет тянет зависимости, которых у ambient `python3`
+    может не быть.
+    """
+    root = pathlib.Path(__file__).resolve().parent.parent
+    scripts = root / 'scripts'
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    from gitenv_loader import load_gitenv
+
+    load_gitenv().scrub_environment()
+
 #: Каталоги исходников — дерево зависимостей модуля `:adr-cli`.
 SOURCE_DIRS = ('adr-cli/src', 'adr-core/src', 'core-base/src')
 
@@ -202,6 +221,14 @@ def main(argv: Sequence[str]) -> int:
     @param argv аргументы, которые получает ADR-CLI.
     @return код возврата ADR-CLI; 2 — вызов не из git-репозитория.
     """
+    try:
+        scrub_git_environment()
+    except Exception as exc:  # noqa: BLE001 - обёртка не должна угадывать
+        print(
+            f'singularity-adr: не удалось очистить git-окружение: {exc}',
+            file=sys.stderr,
+        )
+        return 2
     root = repo_root()
     if root is None:
         print(

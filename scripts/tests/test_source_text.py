@@ -25,6 +25,7 @@ sys.path.insert(0, str(_ROOT / "scripts" / "src"))
 from scanners.source_text import (  # noqa: E402
     block_body,
     line_depths,
+    literal_end,
     matching_brace,
     strip_code,
     strip_comments,
@@ -116,6 +117,12 @@ class TheStripperHandlesTheAwkwardForms(unittest.TestCase):
         out = strip_code('val b = """x"""')
         self.assertIn('"""', out)
 
+    def test_a_quote_inside_a_raw_string_does_not_close_it(self):
+        source = 'val b = """He said "{"."""\nval after = 1'
+        out = strip_code(source)
+        self.assertNotIn("{", out)
+        self.assertIn("val after = 1", out)
+
 
 class TheStripperDoesNotHang(unittest.TestCase):
     """A gate that wedges on one unbalanced quote is a gate nobody runs."""
@@ -187,6 +194,30 @@ class TheBlockEndIsFound(unittest.TestCase):
     def test_matching_brace_reports_the_index(self):
         source = "{\n    val s = \"}\"\n}"
         self.assertEqual(source.rindex("}"), matching_brace(source, 0))
+
+    def test_blanking_comments_keeps_the_original_offsets(self):
+        source = 'val before = 1\n/* { */\nval after = 2'
+        self.assertEqual(source.index("after"), strip_code(source).index("after"))
+
+
+class LiteralEndIsTheSharedStringBoundary(unittest.TestCase):
+    """Callers that walk original text step over literals through one answer."""
+
+    def test_plain_escaped_and_raw_literals(self):
+        source = 'x = "a\\"b" + """raw } text""" + "tail"'
+        plain = source.index('"')
+        raw = source.index('"""raw')
+        tail = source.rindex('"tail"')
+        self.assertEqual(plain + len('"a\\"b"'), literal_end(source, plain))
+        self.assertEqual(raw + len('"""raw } text"""'), literal_end(source, raw))
+        self.assertEqual(tail + len('"tail"'), literal_end(source, tail))
+
+    def test_a_raw_string_is_not_closed_by_its_inner_quotes(self):
+        source = '"""He said "hello" and } stayed""" val after = 1'
+        self.assertEqual(source.index(' val after'), literal_end(source, 0))
+
+    def test_a_non_literal_has_no_end(self):
+        self.assertIsNone(literal_end('val after = 1', 0))
 
 
 class TheDepthIsCountedPerLine(unittest.TestCase):

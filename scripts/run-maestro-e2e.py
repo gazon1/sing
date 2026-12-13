@@ -42,10 +42,10 @@ GRADLEW = ROOT / "gradlew"
 _added = str(SCRIPTS_SRC) not in sys.path
 if _added:
     sys.path.insert(0, str(SCRIPTS_SRC))
-from emulator.maestro._flow import suite_selection  # noqa: E402
-from emulator.maestro._device import resumed_activity_line  # noqa: E402
-from emulator.maestro._types import APP_ID  # noqa: E402
 from emulator._startup import prepare_device  # noqa: E402
+from emulator.maestro._device import resumed_activity_line  # noqa: E402
+from emulator.maestro._flow import suite_selection  # noqa: E402
+from emulator.maestro._types import APP_ID  # noqa: E402
 
 if _added:
     sys.path.remove(str(SCRIPTS_SRC))

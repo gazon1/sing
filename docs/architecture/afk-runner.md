@@ -78,18 +78,18 @@ just added and moves on. It must not leave a claim behind.
 
 A worktree on `agent/issue-<N>`, created from `origin/main`.
 
-**`scripts/setup-worktree.py` must run in it before any other command.** A generic worktree
-extension cannot do what that script does, and this repository needs all of it:
+**Run `just setup` in it before the first check.** That is the same setup command
+used by every developer checkout:
 
 | What | Where |
 |---|---|
-| the `core.bare` repair — a worktree of a bare main checkout is not usable | `scripts/setup-worktree.py` (`write_worktree_configs`) |
-| the per-worktree `core.hooksPath` — the pre-push hook must be this repository's | `scripts/setup-worktree.py` (`write_worktree_configs`) |
-| the `.env` copy — the canonical checkout holds it, a worktree does not | `scripts/setup-worktree.py` (`copy_env`) |
-| the per-checkout venv and the private Gradle home — two builds at once must not share a cache | `scripts/setup-worktree.py` (`ensure_venv`, `report_gradle_home`), `docs/decisions/2026-10-04-gradle-daemon-isolation.md` |
+| external tools | `mise install` from `just setup` |
+| Python environment | `uv sync --project scripts/src --group docs --locked` from `just setup` |
+| hooks | relative `core.hooksPath=.githooks` from `just setup-hooks` |
+| private Gradle home | created lazily by `./gw`, see `docs/decisions/2026-10-04-gradle-daemon-isolation.md` |
 
-The layout of the checkout is resolved through `scripts/git_layout.py`, not re-derived: two scripts
-that need the same facts used to keep separate copies, and they drifted.
+An `.env` file, when a local run needs one, belongs to the runner's secret store or
+to the operator's environment. It is not copied by repository code.
 
 ## The gates the agent runs
 

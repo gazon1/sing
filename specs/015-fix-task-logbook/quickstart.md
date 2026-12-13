@@ -19,7 +19,7 @@
 - Gradle только через `./gw`; два Gradle-вызова одновременно не запускать.
 - Долгий запуск — одна фоновая задача: лог в уникальный файл
   (`build/diagnostics/<что>-<метка>.log`), ожидание одним `./wait-for <лог> <паттерн>`.
-- Перед работой с телефоном — `./sg device-holders` (устройство должно быть свободно).
+- Перед работой с телефоном — `just sgate device-holders` (устройство должно быть свободно).
 - Компиляция — сразу после связной правки: `./gw :shared:compileKotlinJvm`.
 
 ---
@@ -57,7 +57,7 @@
 ## Q4. E2E на подключённом телефоне
 
 ```bash
-./sg device-holders                      # устройство свободно?
+just sgate device-holders                      # устройство свободно?
 ./gw :androidApp:installDebug -Pandroid.device=0O65321F32204DD5
 adb shell am start -a android.intent.action.VIEW -d "todo-debug://seed?reset=content"
 maestro test Maestro/flows/tasks/logbook/TASK-LOG-01.yaml
