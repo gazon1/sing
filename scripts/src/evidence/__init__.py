@@ -5,12 +5,12 @@ remains `scripts/test-evidence.py` (thin wrapper) for compatibility.
 """
 
 from evidence.reporter import (
-    Evidence,
-    Failure,
-    Report,
     RUN_DID_NOT_FINISH,
     TASK_OUTCOMES,
     TESTCASE_OUTCOMES,
+    Evidence,
+    Failure,
+    Report,
     collect,
     diagnostics_dirs,
     main,
