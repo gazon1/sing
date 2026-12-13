@@ -29,12 +29,25 @@ tracked:
 - `hideKeyboard` — the keyboard is hidden again.
 
 A `hideKeyboard` in a state where the keyboard is already hidden is a finding.
+The finding names the line of the command it is about: the line comes from the
+YAML node of that command, not from the first line that happens to hold the
+word.
 
 ## What it cannot see
 
 A helper flow (`runFlow`) that types text would make the state of the calling
 flow wrong. No helper in `Maestro/helpers` types today, and the gate says so
-in its failure message rather than pretending to know.
+in its failure message rather than pretending to know. A test in
+`scripts/tests/test_check_maestro_keyboard_commands.py` keeps that true while
+the helpers change.
+
+That guard reads the helper files themselves: it asks every YAML file under
+`Maestro/helpers` for a keyboard-raising command and stops there. It does not
+follow a `runFlow` out of that directory, and it does not follow a chain of
+helpers — resolving the helper graph would need a Maestro interpreter, which
+this gate does not build. The limit is safe in the direction that matters: a
+helper the gate cannot read is read as "no keyboard was raised", so the
+dismissal after it is reported, never silently accepted.
 
 Usage: python3 scripts/check-maestro-keyboard-commands.py [--json] [flows-dir]
 """
@@ -43,7 +56,7 @@ from __future__ import annotations
 import json
 import pathlib
 import sys
-from typing import Dict, List, NamedTuple
+from typing import Dict, List, NamedTuple, Tuple
 
 import yaml
 
@@ -74,43 +87,35 @@ class Finding(NamedTuple):
     reason: str
 
 
-def _commands(path: pathlib.Path) -> List[dict]:
-    """The command list of a Maestro flow file.
+def _commands(path: pathlib.Path) -> List[Tuple[str, int]]:
+    """The commands of a Maestro flow file: each name with its own line.
 
     A flow is two YAML documents: a header (appId, name, tags) and the
     commands. A file that is not a flow at all is an empty command list.
 
     A command is either a mapping (`tapOn: {...}`) or a bare string
     (`- hideKeyboard`), and both are commands.
+
+    The line is the command's own line, read from the YAML node: a finding
+    that points at the first `hideKeyboard` of the file sends the reader to
+    the wrong command when a flow has more than one.
     """
     with path.open(encoding="utf-8") as handle:
-        documents = [doc for doc in yaml.safe_load_all(handle) if doc is not None]
+        documents = [doc for doc in yaml.compose_all(handle) if doc is not None]
     for document in documents:
-        if isinstance(document, list):
-            return [command for command in document if isinstance(command, (dict, str))]
+        if not isinstance(document, yaml.SequenceNode):
+            continue
+        commands: List[Tuple[str, int]] = []
+        for node in document.value:
+            line = node.start_mark.line + 1
+            if isinstance(node, yaml.ScalarNode):
+                commands.append((str(node.value), line))
+            elif isinstance(node, yaml.MappingNode) and node.value:
+                key = node.value[0][0]
+                name = str(key.value) if isinstance(key, yaml.ScalarNode) else ""
+                commands.append((name, line))
+        return commands
     return []
-
-
-def _command_name(command) -> str:
-    """The name of a command.
-
-    A mapping command is named by its single key; a bare command is its own
-    name.
-    """
-    if isinstance(command, str):
-        return command
-    for name in command:
-        return name
-    return ""
-
-
-def _line_of(path: pathlib.Path, needle: str) -> int:
-    """The 1-based line of the first line that holds `needle`."""
-    with path.open(encoding="utf-8") as handle:
-        for number, line in enumerate(handle, start=1):
-            if needle in line:
-                return number
-    return 0
 
 
 def check_flow(path: pathlib.Path, root: pathlib.Path) -> List[Finding]:
@@ -125,8 +130,7 @@ def check_flow(path: pathlib.Path, root: pathlib.Path) -> List[Finding]:
     """
     findings: List[Finding] = []
     keyboard_may_be_up = False
-    for command in _commands(path):
-        name = _command_name(command)
+    for name, line in _commands(path):
         if name in TEXT_INPUT_COMMANDS:
             keyboard_may_be_up = True
         elif name == "hideKeyboard":
@@ -134,7 +138,7 @@ def check_flow(path: pathlib.Path, root: pathlib.Path) -> List[Finding]:
                 findings.append(
                     Finding(
                         flow=str(path.relative_to(root)),
-                        line=_line_of(path, "hideKeyboard"),
+                        line=line,
                         reason="nothing to hide: no text was typed into before it",
                     ),
                 )
@@ -182,6 +186,10 @@ def main(argv: List[str] | None = None) -> int:
                 "the editors are dialogs, and BACK dismisses them. Follow a text input\n"
                 "with exactly one `hideKeyboard`, and with none at all when the keyboard\n"
                 "was already hidden.\n"
+                "\nA helper flow (`runFlow`) is not resolved: a helper that types would\n"
+                "raise a keyboard this gate cannot see. No helper in Maestro/helpers\n"
+                "types today — the guard reads the helper files, not the helper\n"
+                "graph.\n"
                 "\nSee docs/decisions/2026-10-28-the-keyboard-was-already-down.md.",
                 err=True,
             )

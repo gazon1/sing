@@ -34,6 +34,22 @@ def flow(*commands: str) -> str:
     return HEADER + ''.join(f'- {command}\n' for command in commands)
 
 
+def typing_commands(helpers: pathlib.Path):
+    """The keyboard-raising commands the helper files hold.
+
+    The guard reads the files under the helper directory and stops there: it
+    does not follow a `runFlow` from one helper to another, and it does not
+    read a helper that lives outside the directory. The boundary is the point
+    of this function, not an accident of it.
+    """
+    return [
+        (path, name)
+        for path in sorted(helpers.rglob('*.yaml'))
+        for name, _ in mod._commands(path)
+        if name in mod.TEXT_INPUT_COMMANDS
+    ]
+
+
 class HideKeyboardRuleTest(unittest.TestCase):
     def _findings(self, body: str):
         with tempfile.TemporaryDirectory() as tmp:
@@ -49,6 +65,27 @@ class HideKeyboardRuleTest(unittest.TestCase):
     def test_a_second_hide_keyboard_is_a_finding(self):
         findings = self._findings(flow('inputText: "hello"', 'hideKeyboard', 'hideKeyboard'))
         self.assertEqual(1, len(findings), 'the second hideKeyboard has nothing left to hide')
+
+    def test_a_new_input_raises_the_keyboard_again(self):
+        """The rule is one dismissal per input, not one dismissal per flow."""
+        findings = self._findings(
+            flow('inputText: "hello"', 'hideKeyboard', 'inputText: "again"', 'hideKeyboard'),
+        )
+        self.assertEqual(
+            [],
+            findings,
+            'the second input raises the keyboard again, so the second dismissal has something to hide',
+        )
+
+    def test_a_new_erase_raises_the_keyboard_again(self):
+        findings = self._findings(
+            flow('inputText: "hello"', 'hideKeyboard', 'eraseText', 'hideKeyboard'),
+        )
+        self.assertEqual([], findings, 'erasing raises the keyboard again, so the dismissal has something to hide')
+
+    def test_a_finding_names_the_dismissal_that_has_nothing_to_hide(self):
+        findings = self._findings(flow('inputText: "hello"', 'hideKeyboard', 'hideKeyboard'))
+        self.assertEqual(6, findings[0].line, 'the finding points at the second dismissal, not at the first')
 
     def test_a_hide_keyboard_without_a_text_input_is_a_finding(self):
         findings = self._findings(flow('tapOn:\n    id: tasks_fab', 'hideKeyboard'))
@@ -66,19 +103,102 @@ class HideKeyboardRuleTest(unittest.TestCase):
         findings = self._findings(flow('runFlow: ../../helpers/launch-clean.yaml'))
         self.assertEqual([], findings, 'a helper that types nothing raises no keyboard')
 
+    def test_a_helper_flow_that_raises_the_keyboard_is_not_resolved(self):
+        """The gate does not pretend to know what a helper flow typed."""
+        findings = self._findings(flow('runFlow: ../../helpers/type.yaml', 'hideKeyboard'))
+        self.assertEqual(1, len(findings), 'the helper is not resolved, so there is nothing to hide')
+
+    def test_prose_that_mentions_hide_keyboard_is_not_a_command(self):
+        findings = self._findings(
+            HEADER + '# hideKeyboard here is prose, not a step\n- inputText: "hello"\n',
+        )
+        self.assertEqual([], findings, 'a comment is not a command')
+
+    def test_a_word_that_mentions_hide_keyboard_is_not_a_dismissal(self):
+        findings = self._findings(flow('tapOn:\n    text: "hideKeyboard"'))
+        self.assertEqual([], findings, 'the text of a tap is not a command')
+
 
 class CommandParsingTest(unittest.TestCase):
     def test_a_bare_command_is_read_as_its_own_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / 'probe.yaml'
             path.write_text(flow('hideKeyboard'), encoding='utf-8')
-            self.assertEqual(['hideKeyboard'], [mod._command_name(c) for c in mod._commands(path)])
+            self.assertEqual(['hideKeyboard'], [name for name, _ in mod._commands(path)])
 
     def test_a_mapping_command_is_read_as_its_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / 'probe.yaml'
             path.write_text(flow('tapOn:\n    id: tasks_fab'), encoding='utf-8')
-            self.assertEqual(['tapOn'], [mod._command_name(c) for c in mod._commands(path)])
+            self.assertEqual(['tapOn'], [name for name, _ in mod._commands(path)])
+
+    def test_a_command_carries_its_own_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / 'probe.yaml'
+            path.write_text(flow('tapOn:\n    id: tasks_fab', 'hideKeyboard'), encoding='utf-8')
+            self.assertEqual(
+                [('tapOn', 4), ('hideKeyboard', 6)],
+                mod._commands(path),
+                'a command knows its own line, so a finding can point at it',
+            )
+
+
+class TheHelperAssumptionTest(unittest.TestCase):
+    """The gate does not resolve a helper flow, so no helper may type.
+
+    The gate keeps the keyboard's state across the commands of one flow. A
+    helper flow (`runFlow`) is not resolved: a helper that typed into a field
+    would raise a keyboard the calling flow cannot see, and the gate would
+    report the `hideKeyboard` that follows it as a dismissal with nothing to
+    hide. The gate says so instead of pretending to know — and this test is
+    what keeps that statement true while the helpers change.
+    """
+
+    def test_no_helper_flow_types_into_a_field(self):
+        helpers = mod.ROOT / 'Maestro' / 'helpers'
+        offenders = [
+            f'{path.relative_to(mod.ROOT)}: {name}'
+            for path, name in typing_commands(helpers)
+        ]
+        self.assertEqual(
+            [],
+            offenders,
+            'a helper that types raises a keyboard the gate cannot see — the gate\n'
+            'would call the hideKeyboard that follows it a dismissal with nothing\n'
+            'to hide. Either the gate resolves helper flows, or no helper types.',
+        )
+
+    def test_the_guard_reads_the_helper_files_and_stops_there(self):
+        """The boundary of the guard, pinned by a test.
+
+        The guard asks every YAML file under the helper directory for a
+        keyboard-raising command. It does not follow a `runFlow` out of that
+        directory, and it does not follow a chain of helpers: resolving the
+        helper graph would need a Maestro interpreter, which this change does
+        not build. The limit is safe in the direction that matters — a helper
+        the gate cannot read is read as "no keyboard was raised", so the
+        dismissal after it is reported and never silently accepted.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            helpers = root / 'helpers'
+            helpers.mkdir()
+            outside = root / 'outside.yaml'
+            outside.write_text(flow('inputText: "hello"'), encoding='utf-8')
+            (helpers / 'caller.yaml').write_text(flow('runFlow: ../outside.yaml'), encoding='utf-8')
+            self.assertEqual(
+                [],
+                typing_commands(helpers),
+                'the guard reads the helper files, not the helper graph',
+            )
+            caller = root / 'flow.yaml'
+            caller.write_text(flow('runFlow: outside.yaml', 'hideKeyboard'), encoding='utf-8')
+            findings = mod.check_flow(caller, root)
+            self.assertEqual(
+                1,
+                len(findings),
+                'a helper the gate cannot read is read as no keyboard: the dismissal after it is reported',
+            )
 
 
 class RealTreeTest(unittest.TestCase):

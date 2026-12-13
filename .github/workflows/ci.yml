@@ -466,8 +466,6 @@ jobs:
         run: python3 scripts/check-mobile-isolation.py --check
       - name: a specification and the tree agree
         run: python3 scripts/check-spec-requirement-traceability.py --check
-      - name: hideKeyboard follows an input
-        run: python3 scripts/check-maestro-hidekeyboard.py
       # The smoke suite's size is a Maestro invariant, not a tree invariant:
       # it reads the flows, the shard plan, the timings and the modules that
       # read the flows, so it runs when one of those changes. On the trunk and
