@@ -213,6 +213,28 @@ class EditorSession private constructor(
             )
 
     /**
+     * Dispatches every change of the document to the owner, as it happens.
+     *
+     * This is the one path a change takes out of the editor: the document is
+     * watched, and every change is flushed to the owner. The composable below
+     * runs it for the screen, and the adapter's own tests run it for the
+     * session — so both of them exercise the same observation, and a test
+     * cannot pass while the screen's path is broken.
+     *
+     * The flow watches the session's [observation] and dispatches the document's
+     * HTML. There is no "skip the first emission" guard: the first emission is
+     * the loaded content, and [flush] compares it against the loaded baseline,
+     * so it dispatches nothing. A positional guard (`drop(1)`) would be wrong here —
+     * an edit made before the flow's first emission is a real edit, and dropping
+     * the first emission drops it with the phantom.
+     */
+    internal suspend fun dispatchEveryChange() {
+        snapshotFlow { observation }
+            .distinctUntilChanged()
+            .collect { flush() }
+    }
+
+    /**
      * The editable surface, drawn over the document this session owns.
      *
      * The state is handed to the widget here and to nowhere else, which is what
@@ -359,17 +381,7 @@ fun rememberRichTextSession(
     // change without any snapshot state changing. A flow that watched the HTML alone
     // would never be woken up, and one that watched the text alone would miss every
     // change that leaves the text alone.
-    //
-    // There is no "skip the first emission" guard: the first emission is the loaded
-    // content, and [EditorSession.flush] compares it against the loaded baseline, so
-    // it dispatches nothing. A positional guard (`drop(1)`) would be wrong here — an
-    // edit made before the flow's first emission is a real edit, and dropping the
-    // first emission drops it with the phantom.
-    LaunchedEffect(key, session) {
-        snapshotFlow { session.observation }
-            .distinctUntilChanged()
-            .collect { session.flush() }
-    }
+    LaunchedEffect(key, session) { session.dispatchEveryChange() }
 
     return session
 }

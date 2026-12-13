@@ -1,5 +1,7 @@
 package com.singularity.todo.feature.notes.domain.logic
 
+import androidx.compose.ui.text.TextRange
+import com.mohamedrejeb.richeditor.model.RichTextState
 import com.singularity.todo.core.links.InternalLinkTarget
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -78,6 +80,25 @@ class OutgoingLinksExtractorTest {
     fun `a body without links has no links`() {
         assertTrue(extractOutgoingLinks("<p>Just text</p>").isEmpty())
         assertTrue(extractOutgoingLinks("").isEmpty())
+    }
+
+    @Test
+    fun `the extractor reads the links the editor writes`() {
+        // The extractor matches the editor's serialised shape with a pattern, and
+        // a pattern is only right while the shape is the same. The shape is taken
+        // from the editor itself here: the document is built by the library and
+        // serialised by it, and the links the extractor finds in that HTML are the
+        // links the user made.
+        val state = RichTextState()
+        state.setHtml("<p>Roadmap</p>")
+        state.selection = TextRange(0, 7)
+        state.addLinkToSelection(url = "note://n1")
+
+        assertEquals(
+            listOf(InternalLinkTarget("note", "n1")),
+            extractOutgoingLinks(state.toHtml()),
+            "the extractor does not read the HTML the editor writes: ${state.toHtml()}",
+        )
     }
 
     private companion object {

@@ -59,12 +59,91 @@ class EditorActionsInitializationTest {
         val primary = readList(loader, "getPrimary")
         val overflow = readList(loader, "getOverflow")
 
-        assertEquals(3, primary.size, "the bar lost actions: $primary")
-        assertEquals(13, overflow.size, "the overflow lost actions: $overflow")
+        assertEquals(
+            PRIMARY_ACTIONS,
+            primary.map { it?.javaClass?.simpleName },
+            "the bar lost actions, or changed them",
+        )
+        assertEquals(
+            OVERFLOW_ACTIONS,
+            overflow.map { it?.javaClass?.simpleName },
+            "the overflow lost actions, or changed them",
+        )
         assertTrue(
             primary.none { it == null } && overflow.none { it == null },
             "an action list holds a null: primary=$primary overflow=$overflow",
         )
+    }
+
+    @Test
+    fun `the actions in the lists are the ones the fresh loader loaded`() {
+        // The lists are read through reflection, so they could hold objects the
+        // application loader initialised — and the test would pass while the
+        // order it claims to reproduce is the one that was already resolved.
+        // The objects have to come from the loader that was asked for them.
+        val loader = freshLoader()
+
+        Class.forName(ACTION_CLASS_NAME, true, loader)
+
+        val actions = readList(loader, "getPrimary") + readList(loader, "getOverflow")
+
+        assertTrue(actions.isNotEmpty(), "the lists hold no action at all")
+        assertTrue(
+            actions.all { action -> action?.javaClass?.classLoader === loader },
+            "an action came from another loader: " +
+                actions.map { it?.javaClass?.classLoader.toString() }.joinToString(),
+        )
+    }
+
+    @Test
+    fun `the loader does not need the class path in a particular order`() {
+        // The loader is handed a handful of class path entries, and the order they
+        // are handed in is not a property of the editor. A loader that only works
+        // in one order would be a test that passes by luck, and would fail the
+        // next time the build lays its class path out differently.
+        val urls = classPathUrls()
+
+        val reversed = URLClassLoader(urls.reversed().toTypedArray(), ClassLoader.getPlatformClassLoader())
+        val straight = URLClassLoader(urls.toTypedArray(), ClassLoader.getPlatformClassLoader())
+
+        Class.forName(ACTION_CLASS_NAME, true, reversed)
+        Class.forName(ACTION_CLASS_NAME, true, straight)
+
+        assertEquals(
+            readList(reversed, "getPrimary").map { it?.javaClass?.simpleName },
+            readList(straight, "getPrimary").map { it?.javaClass?.simpleName },
+            "the order of the class path changed what the loader produced",
+        )
+    }
+
+    @Test
+    fun `the loader survives a class path without an optional runtime dependency`() {
+        // The editor's classes need the Kotlin runtime and the `@Stable`
+        // annotation, and nothing else. A loader that reached for anything more
+        // would fail for a reason that has nothing to do with the editor, and the
+        // regression this test pins would be reported as a class path problem.
+        val urls = classPathUrls().filterNot { it.toString().contains(COMPOSE_MARKER) }
+
+        // The annotation is not on the class path. The load may still succeed —
+        // an annotation is not resolved unless it is read — but if it fails, it
+        // has to fail *because* of the missing annotation and not with a link
+        // error, and the action lists have to read the same either way.
+        val loader = URLClassLoader(urls.toTypedArray(), ClassLoader.getPlatformClassLoader())
+
+        val failure =
+            runCatching {
+                Class.forName(ACTION_CLASS_NAME, true, loader)
+                readList(loader, "getPrimary").map { it?.javaClass?.simpleName }
+            }.exceptionOrNull()
+
+        if (failure != null) {
+            assertTrue(
+                failure !is NoClassDefFoundError || failure.message.orEmpty().contains(STABLE_NAME),
+                "the loader failed for an unrelated reason: $failure",
+            )
+        } else {
+            assertEquals(PRIMARY_ACTIONS, readList(loader, "getPrimary").map { it?.javaClass?.simpleName })
+        }
     }
 
     @Test
@@ -105,6 +184,17 @@ class EditorActionsInitializationTest {
      * nothing else from this JVM.
      */
     private fun freshLoader(): ClassLoader {
+        val urls = classPathUrls()
+
+        check(urls.isNotEmpty()) { "no class path was found for the fresh loader" }
+        return URLClassLoader(urls.toTypedArray(), ClassLoader.getPlatformClassLoader())
+    }
+
+    /**
+     * The class path the fresh loader is given: the editor's own classes, the
+     * Kotlin runtime, and the `@Stable` annotation.
+     */
+    private fun classPathUrls(): List<URL> {
         val urls = mutableListOf<URL>()
         listOf(
             EditorAction::class.java,
@@ -116,8 +206,7 @@ class EditorActionsInitializationTest {
         // loader that cannot find it would fail for the wrong reason.
         codeSourceOf(loadOrNull("androidx.compose.runtime.Stable"))?.let { urls.add(it) }
 
-        check(urls.isNotEmpty()) { "no class path was found for the fresh loader" }
-        return URLClassLoader(urls.toTypedArray(), ClassLoader.getPlatformClassLoader())
+        return urls
     }
 
     private fun loadOrNull(name: String): Class<*>? =
@@ -128,5 +217,37 @@ class EditorActionsInitializationTest {
     private companion object {
         const val EDITOR_ACTION_CLASS_NAME = "com.singularity.todo.core.ui.rich.EditorAction"
         const val ACTION_CLASS_NAME = EDITOR_ACTION_CLASS_NAME + "\$H1"
+
+        /** The actions the bar shows, in the order it shows them. */
+        val PRIMARY_ACTIONS =
+            listOf(
+                "Bold",
+                "Italic",
+                "Underline",
+            )
+
+        /** The actions behind the overflow menu, in the order it shows them. */
+        val OVERFLOW_ACTIONS =
+            listOf(
+                "H1",
+                "H2",
+                "H3",
+                "Strike",
+                "Code",
+                "Bullet",
+                "Ordered",
+                "AlignLeft",
+                "AlignCenter",
+                "AlignRight",
+                "ExternalLink",
+                "InternalLink",
+                "RemoveLink",
+            )
+
+        /** The part of the class path entry that holds the `@Stable` annotation. */
+        const val COMPOSE_MARKER = "compose"
+
+        /** The annotation the editor's classes need. */
+        const val STABLE_NAME = "Stable"
     }
 }

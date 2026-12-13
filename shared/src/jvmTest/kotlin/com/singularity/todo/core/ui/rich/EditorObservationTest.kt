@@ -1,16 +1,18 @@
 package com.singularity.todo.core.ui.rich
 
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import com.fleeksoft.ksoup.Ksoup
+import com.fleeksoft.ksoup.nodes.Document
 import com.mohamedrejeb.richeditor.model.HeadingStyle
 import com.mohamedrejeb.richeditor.model.RichTextState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -20,148 +22,236 @@ import org.junit.jupiter.api.Tag
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * The session's observation: what wakes it up.
+ * What the owner of a document hears when the document changes.
  *
- * The session watches the document and dispatches its HTML. What it watches is
- * the whole question, and it is not a detail:
+ * The owner of a document — a ViewModel, a draft, a screen — never sees the
+ * editor's state. It sees the document's HTML, and it sees it when the user
+ * changes the document. This test is about that: what arrives at the owner's
+ * callback, and what does not.
  *
- * - the library's HTML serialiser reads the document's model **in place**, so the
- *   HTML changes without any snapshot state changing. A flow that watched the
- *   HTML would sleep through every keystroke — and the owner would never hear
- *   about the edit.
- * - the text alone is not enough either: an alignment, a list or a heading
- *   changes the document without changing a character of it.
+ * The edits are made the way a keystroke makes them — through the editor
+ * library, on the document the session owns — and the assertion is on the HTML
+ * the owner was given. Nothing here counts emissions, reads the session's
+ * snapshot fields or calls the session's flush: the observation is the
+ * mechanism, and the owner's callback is the contract.
  *
- * What the library announces is the state it keeps in a snapshot state: the
- * annotated string for the text and the span styles, the paragraph style at the
- * caret for an alignment, the heading, the list flags and the link flag for the
- * rest. The observation watches all of them, and this test pins that: each kind
- * of change has to wake the observation up — and the change has to reach the
- * owner as a dispatch of the document's HTML.
+ * ## Why every kind of change has to arrive
  *
- * The observation itself is driven the way a runtime drives it: a flow over the
- * session's observation, and the snapshot notifications that tell the flow that
- * something changed.
+ * The library announces a change by rewriting the parts of the document it keeps
+ * in a snapshot state, and its HTML serialiser reads the document's model in
+ * place — so the HTML can change without any snapshot state changing, and the
+ * text can stay the same while the document changes. An observation that watched
+ * the HTML alone would sleep through every keystroke; one that watched the text
+ * alone would miss every alignment, heading and list. The tests below cover
+ * both kinds, because both are documents the owner has to hear about.
+ *
+ * ## How the session is driven
+ *
+ * The session keeps the library's state private, so the test builds the state
+ * itself and hands it to the session: the test holds the document and edits it,
+ * while the session decides what that edit means. The observation itself is the
+ * session's own — [EditorSession.dispatchEveryChange] — the same one the screen
+ * runs, so a test cannot pass while the screen's path is broken.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Tag("fast")
 class EditorObservationTest {
     @Test
-    fun `a keystroke wakes the observation up`() =
+    fun `a typed text reaches the owner`() =
         runTest {
-            val scenario = observe("<p>Hello</p>") { it.addTextAfterSelection("typed") }
+            val owner = Owner()
 
-            assertTrue(scenario.wokeUp, "the keystroke woke the observation up")
-            assertEquals(1, scenario.dispatched.size, "the keystroke is dispatched: ${scenario.dispatched}")
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) { it.addTextAfterSelection(" typed") }
+
+            assertEquals(1, owner.htmls.size, "the change arrives once: ${owner.htmls}")
+            val document = owner.document()
+            assertEquals("Hello typed", document.body().text(), "the owner has the text the user typed")
+        }
+
+    @Test
+    fun `a bold selection reaches the owner as bold`() =
+        runTest {
+            val owner = Owner()
+
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) {
+                it.selection = TextRange(0, 5)
+                it.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold))
+            }
+
+            val document = owner.document()
+            val bold = assertNotNull(document.selectFirst("b"), "the owner has no bold text: ${owner.htmls}")
+            assertEquals("Hello", bold.text(), "the bold text is the text that was there")
+        }
+
+    @Test
+    fun `an italic selection reaches the owner as italic`() =
+        runTest {
+            val owner = Owner()
+
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) {
+                it.selection = TextRange(0, 5)
+                it.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic))
+            }
+
+            val document = owner.document()
+            val italic =
+                assertNotNull(document.selectFirst("i"), "the owner has no italic text: ${owner.htmls}")
+            assertEquals("Hello", italic.text(), "the italic text is the text that was there")
+        }
+
+    @Test
+    fun `an underlined selection reaches the owner as underlined`() =
+        runTest {
+            val owner = Owner()
+
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) {
+                it.selection = TextRange(0, 5)
+                it.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline))
+            }
+
+            val document = owner.document()
+            val underlined =
+                assertNotNull(document.selectFirst("u"), "the owner has no underlined text: ${owner.htmls}")
+            assertEquals("Hello", underlined.text(), "the underlined text is the text that was there")
+        }
+
+    @Test
+    fun `a heading reaches the owner as a heading`() =
+        runTest {
+            val owner = Owner()
+
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) { it.setHeadingStyle(HeadingStyle.H1) }
+
+            val document = owner.document()
+            val heading =
+                assertNotNull(document.selectFirst("h1"), "the owner has no heading: ${owner.htmls}")
+            assertEquals("Hello", heading.text(), "the heading holds the text that was there")
+        }
+
+    @Test
+    fun `a list reaches the owner as a list`() =
+        runTest {
+            val owner = Owner()
+
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) { it.toggleUnorderedList() }
+
+            val document = owner.document()
+            val item =
+                assertNotNull(document.selectFirst("ul li"), "the owner has no list: ${owner.htmls}")
+            assertEquals("Hello", item.text(), "the list item holds the text that was there")
+        }
+
+    @Test
+    fun `an alignment reaches the owner as an alignment`() =
+        runTest {
+            val owner = Owner()
+
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) {
+                it.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center))
+            }
+
+            val document = owner.document()
+            val paragraph =
+                assertNotNull(document.selectFirst("p"), "the owner has no paragraph: ${owner.htmls}")
             assertTrue(
-                scenario.dispatched.single().contains("typed"),
-                "the dispatch carries the text: ${scenario.dispatched}",
+                paragraph.attr("style").contains("center"),
+                "the alignment reached the owner: ${owner.htmls}",
             )
+            assertEquals("Hello", paragraph.text(), "the alignment left the text alone")
         }
 
     @Test
-    fun `a span style wakes the observation up`() =
+    fun `a link reaches the owner with its address and its text`() =
         runTest {
-            val scenario =
-                observe("<p>Hello</p>") {
-                    it.selection = TextRange(0, 5)
-                    it.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                }
+            val owner = Owner()
 
-            assertTrue(scenario.wokeUp, "the span style woke the observation up")
-            assertEquals(1, scenario.dispatched.size, "the span style is dispatched: ${scenario.dispatched}")
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) {
+                it.selection = TextRange(0, 5)
+                it.addLinkToSelection(url = "note://n1")
+            }
+
+            val document = owner.document()
+            val link = assertNotNull(document.selectFirst("a"), "the owner has no link: ${owner.htmls}")
+            assertEquals("note://n1", link.attr("href"), "the owner has the address of the link")
+            assertEquals("Hello", link.text(), "the owner has the text the link shows")
         }
 
     @Test
-    fun `a list wakes the observation up`() =
+    fun `a document that did not change reaches the owner once`() =
         runTest {
-            val scenario = observe("<p>Hello</p>") { it.toggleUnorderedList() }
+            val owner = Owner()
 
-            assertTrue(scenario.wokeUp, "the list woke the observation up")
-            assertEquals(1, scenario.dispatched.size, "the list is dispatched: ${scenario.dispatched}")
-        }
+            openDocument(owner, "<p>Hello</p>")
+            changeDocument(owner) { it.addTextAfterSelection(" typed") }
+            // The same document is looked at again and nothing changed: the owner
+            // must not hear about a change that did not change the document.
+            changeDocument(owner) { }
 
-    @Test
-    fun `an alignment wakes the observation up`() =
-        runTest {
-            val scenario =
-                observe("<p>Hello</p>") {
-                    it.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center))
-                }
-
-            assertTrue(scenario.wokeUp, "the alignment woke the observation up")
-            assertEquals(1, scenario.dispatched.size, "the alignment is dispatched: ${scenario.dispatched}")
-        }
-
-    @Test
-    fun `a heading wakes the observation up`() =
-        runTest {
-            val scenario = observe("<p>Hello</p>") { it.setHeadingStyle(HeadingStyle.H1) }
-
-            assertTrue(scenario.wokeUp, "the heading woke the observation up")
-            assertEquals(1, scenario.dispatched.size, "the heading is dispatched: ${scenario.dispatched}")
-        }
-
-    @Test
-    fun `a link wakes the observation up`() =
-        runTest {
-            val scenario =
-                observe("<p>Hello</p>") {
-                    it.selection = TextRange(0, 5)
-                    it.addLinkToSelection("https://example.com")
-                }
-
-            assertTrue(scenario.wokeUp, "the link woke the observation up")
-            assertEquals(1, scenario.dispatched.size, "the link is dispatched: ${scenario.dispatched}")
+            assertEquals(1, owner.htmls.size, "the change arrives once: ${owner.htmls}")
         }
 
     /**
-     * One change, one session, one observation.
+     * The owner of a document: the callback the session dispatches to.
      *
-     * The session keeps the library's state private, so the test builds the state
-     * itself and edits the document the way a keystroke does — through the
-     * library — while the session decides what that edit means. The observation
-     * is the flow a runtime runs over the session: it watches the session and
-     * flushes the document, which is what dispatches it.
-     *
-     * The flow is cancelled and awaited before the scenario ends. A flow that is
-     * still alive when the next scenario starts takes the snapshot system's
-     * attention away from it, and the next scenario would miss a change that was
-     * never announced.
+     * The HTML it was given is kept as it arrived — the owner stores what it was
+     * told, and does not go back to the editor for the current state.
      */
-    private suspend fun TestScope.observe(
-        html: String,
-        edit: (RichTextState) -> Unit,
-    ): Scenario {
-        val dispatched = CopyOnWriteArrayList<String>()
-        val state = RichTextState()
-        state.setHtml(html)
-        val session = EditorSession.over(state) { dispatched += it }
+    private class Owner {
+        /** The HTML the owner was given, in the order it arrived. */
+        val htmls: MutableList<String> = CopyOnWriteArrayList()
 
-        val emissions = CopyOnWriteArrayList<EditorObservation>()
-        val job =
-            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                snapshotFlow { session.observation }.collect {
-                    emissions += it
-                    session.flush()
-                }
-            }
+        /** The document the session owns. The owner does not see it. */
+        lateinit var state: RichTextState
 
-        // The change is applied the way a runtime applies it: in a snapshot,
-        // which is what makes the announcement deterministic.
-        Snapshot.withMutableSnapshot { edit(state) }
-        advanceUntilIdle()
-        job.cancelAndJoin()
+        /** The session over that document. */
+        lateinit var session: EditorSession
 
-        return Scenario(dispatched = dispatched, emissions = emissions)
+        /** The document as the owner parses it. */
+        fun document(): Document = Ksoup.parse(htmls.last())
     }
 
-    /** What one scenario saw. */
-    private class Scenario(val dispatched: List<String>, val emissions: List<EditorObservation>) {
-        /** True when the change woke the observation up. */
-        val wokeUp: Boolean get() = emissions.size > 1
+    /**
+     * Opens the document and starts the observation.
+     *
+     * The session is created over a document the test holds, so that the edit
+     * can be made the way a keystroke makes it — through the library. The
+     * observation is the session's own, the one the screen runs.
+     */
+    private suspend fun TestScope.openDocument(
+        owner: Owner,
+        html: String,
+    ) {
+        owner.state = RichTextState().apply { setHtml(html) }
+        owner.session = EditorSession.over(owner.state) { owner.htmls += it }
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            owner.session.dispatchEveryChange()
+        }
+    }
+
+    /**
+     * Changes the document and lets the observation run.
+     *
+     * The change is applied the way a runtime applies it: in a snapshot, which
+     * is what makes the announcement deterministic.
+     */
+    private fun TestScope.changeDocument(
+        owner: Owner,
+        edit: (RichTextState) -> Unit,
+    ) {
+        Snapshot.withMutableSnapshot { edit(owner.state) }
+        advanceUntilIdle()
     }
 }

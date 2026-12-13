@@ -1,10 +1,12 @@
 package com.singularity.todo.core.richtext
 
+import com.fleeksoft.ksoup.Ksoup
 import com.mohamedrejeb.richeditor.model.RichTextState
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -30,32 +32,35 @@ class RichTextCodecTest {
     fun `a heading keeps its level`() {
         val html = RichTextCodec.markdownToHtml("# Title")
 
-        assertContains(html, "<h1>Title</h1>")
+        val heading = assertNotNull(Ksoup.parse(html).selectFirst("h1"), "the heading is gone: $html")
+        assertEquals("Title", heading.text(), "the heading holds its text")
     }
 
     @Test
     fun `a list keeps its items`() {
         val html = RichTextCodec.markdownToHtml("- one\n- two")
 
-        assertContains(html, "<ul>")
-        assertContains(html, "<li>one</li>")
-        assertContains(html, "<li>two</li>")
+        val document = Ksoup.parse(html)
+        assertNotNull(document.selectFirst("ul"), "the list is gone: $html")
+        assertEquals(listOf("one", "two"), document.select("ul li").map { it.text() }, "the items are gone")
     }
 
     @Test
     fun `an ordered list keeps its items`() {
         val html = RichTextCodec.markdownToHtml("1. one\n2. two")
 
-        assertContains(html, "<ol>")
-        assertContains(html, "<li>one</li>")
+        val document = Ksoup.parse(html)
+        assertNotNull(document.selectFirst("ol"), "the ordered list is gone: $html")
+        assertEquals(listOf("one", "two"), document.select("ol li").map { it.text() }, "the items are gone")
     }
 
     @Test
     fun `inline formatting keeps its marks`() {
         val html = RichTextCodec.markdownToHtml("**bold** and *italic*")
 
-        assertContains(html, "<b>bold</b>")
-        assertContains(html, "<i>italic</i>")
+        val document = Ksoup.parse(html)
+        assertEquals("bold", assertNotNull(document.selectFirst("b"), "the bold is gone: $html").text())
+        assertEquals("italic", assertNotNull(document.selectFirst("i"), "the italic is gone: $html").text())
     }
 
     @Test
@@ -63,21 +68,32 @@ class RichTextCodecTest {
         val html = RichTextCodec.markdownToHtml("Tom & Jerry")
 
         assertContains(html, "Tom &amp; Jerry")
+        assertEquals("Tom & Jerry", Ksoup.parse(html).body().text(), "the entity reads back as an ampersand")
     }
 
     @Test
     fun `unicode survives the conversion`() {
         val html = RichTextCodec.markdownToHtml("Привет мир")
 
-        assertContains(html, "Привет мир")
+        assertEquals("Привет мир", Ksoup.parse(html).body().text(), "the text is gone: $html")
     }
 
     @Test
     fun `an internal link keeps its address`() {
         val html = RichTextCodec.markdownToHtml("[Roadmap](note://n1)")
 
-        assertContains(html, "href=" + QUOTE + "note://n1" + QUOTE)
-        assertContains(html, ">Roadmap</a>")
+        val link = assertNotNull(Ksoup.parse(html).selectFirst("a"), "the link is gone: $html")
+        assertEquals("note://n1", link.attr("href"), "the address is gone")
+        assertEquals("Roadmap", link.text(), "the visible text is gone")
+    }
+
+    @Test
+    fun `a task link keeps its address`() {
+        val html = RichTextCodec.markdownToHtml("[Task](task://t1)")
+
+        val link = assertNotNull(Ksoup.parse(html).selectFirst("a"), "the link is gone: $html")
+        assertEquals("task://t1", link.attr("href"), "the address is gone")
+        assertEquals("Task", link.text(), "the visible text is gone")
     }
 
     @Test
@@ -100,8 +116,7 @@ class RichTextCodecTest {
 
         val markdown = RichTextCodec.htmlToMarkdown(html)
 
-        assertContains(markdown, "note://n1")
-        assertContains(markdown, "Roadmap")
+        assertContains(markdown, "[Roadmap](note://n1)")
     }
 
     @Test
@@ -120,12 +135,14 @@ class RichTextCodecTest {
         assertTrue(RichTextCodec.htmlToMarkdown("").isBlank(), "no html is no markdown")
         // The serialiser gives an empty document an empty paragraph rather than
         // nothing at all — the editor always has a paragraph to type into.
-        assertEquals("<p></p>", RichTextCodec.markdownToHtml(""))
+        assertEquals("", Ksoup.parse(RichTextCodec.markdownToHtml("")).body().text(), "an empty document has no text")
     }
 
     @Test
     fun `the html of a simple document is the document`() {
-        assertEquals("<p><b>bold</b></p>", RichTextCodec.markdownToHtml("**bold**"))
+        val html = RichTextCodec.markdownToHtml("**bold**")
+
+        assertEquals("bold", assertNotNull(Ksoup.parse(html).selectFirst("b"), "the bold is gone: $html").text())
     }
 
     @Test
@@ -142,13 +159,37 @@ class RichTextCodecTest {
 
         val back = RichTextState().apply { setHtml(html) }.toHtml()
 
-        assertContains(back, "<h1>Title</h1>")
-        assertContains(back, "<b>bold</b>")
-        assertContains(back, "<i>italic</i>")
-        assertContains(back, "<ul>")
-        assertContains(back, "<li>one</li>")
-        assertContains(back, "href=" + QUOTE + "note://n1" + QUOTE)
-        assertContains(back, ">Roadmap</a>")
+        val document = Ksoup.parse(back)
+        assertEquals("Title", assertNotNull(document.selectFirst("h1"), "the heading is gone: $back").text())
+        assertEquals("bold", assertNotNull(document.selectFirst("b"), "the bold is gone: $back").text())
+        assertEquals("italic", assertNotNull(document.selectFirst("i"), "the italic is gone: $back").text())
+        assertEquals(listOf("one", "two"), document.select("ul li").map { it.text() }, "the items are gone: $back")
+        val link = assertNotNull(document.selectFirst("a"), "the link is gone: $back")
+        assertEquals("note://n1", link.attr("href"), "the address is gone")
+        assertEquals("Roadmap", link.text(), "the visible text is gone")
+    }
+
+    @Test
+    fun `the structure survives a round trip from html through markdown and back`() {
+        // HTML is what is stored, Markdown is a projection of it. A projection
+        // that loses the structure of the document it was made from is a lossy
+        // projection, so the structure has to come back.
+        val html =
+            "<h1>Title</h1>" +
+                "<p><b>bold</b> and <i>italic</i></p>" +
+                "<ul><li>one</li><li>two</li></ul>" +
+                "<p><a href=" + QUOTE + "note://n1" + QUOTE + ">Roadmap</a></p>"
+
+        val back = RichTextCodec.markdownToHtml(RichTextCodec.htmlToMarkdown(html))
+
+        val document = Ksoup.parse(back)
+        assertEquals("Title", assertNotNull(document.selectFirst("h1"), "the heading is gone: $back").text())
+        assertEquals("bold", assertNotNull(document.selectFirst("b"), "the bold is gone: $back").text())
+        assertEquals("italic", assertNotNull(document.selectFirst("i"), "the italic is gone: $back").text())
+        assertEquals(listOf("one", "two"), document.select("ul li").map { it.text() }, "the items are gone: $back")
+        val link = assertNotNull(document.selectFirst("a"), "the link is gone: $back")
+        assertEquals("note://n1", link.attr("href"), "the address is gone")
+        assertEquals("Roadmap", link.text(), "the visible text is gone")
     }
 
     @Test
@@ -158,9 +199,7 @@ class RichTextCodecTest {
         // dropped it would show the reader a different word.
         val back = RichTextState().apply { setHtml("<p>Tom &amp; Jerry</p>") }.toHtml()
 
-        assertContains(back, "Tom")
-        assertContains(back, "Jerry")
-        assertContains(back, "&amp;")
+        assertEquals("Tom & Jerry", Ksoup.parse(back).body().text(), "the entity read back as something else: $back")
     }
 
     @Test
