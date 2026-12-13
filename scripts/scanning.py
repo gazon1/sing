@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """scanning — import the repository scanners from a gate script.
 
-The scanner package lives at `scripts/src/scanners/`, which is the same
-install root as `sgate` and `traceability`. When those are installed (CI runs
-`pip install -e scripts/src/`) a bare `from scanners import test_classes`
-suffices; when they are not — a developer running `python3 scripts/check-test-runs.py`
-straight out of a checkout — this module puts the directory on `sys.path`
-itself, so a gate never has to carry its own bootstrap.
+The scanner package lives at `scripts/src/scanners/`, the same project root as
+`sgate` and `traceability`. When the uv project is synchronized, a bare import
+`from scanners import test_classes` suffices; when it is not, this module puts
+the directory on `sys.path` itself so a gate never carries its own bootstrap.
 
 It replaces a chain of `importlib.util.spec_from_file_location` dances that each
 re-derived the path separately. Four of them existed and they had already drifted
@@ -35,7 +33,7 @@ try:
 except ImportError as exc:  # pragma: no cover — only when the tree is broken
     raise ImportError(
         f"the repository scanner is not available: expected {SRC / 'scanners'}. "
-        f"Install the repo tools with: python -m pip install -e scripts/src/"
+        "Synchronize it with: uv sync --project scripts/src --locked"
     ) from exc
 
 #: The module itself. `test_classes.scan_repository()` is the entry point the

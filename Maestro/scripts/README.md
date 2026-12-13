@@ -13,7 +13,7 @@ These scripts have been removed. Their functionality lives elsewhere.
 
 The single source of truth for device management is `scripts/src/emulator/`:
 
-- `ensure-emulator` → `python3 -m emulator._cli`
-- `run-maestro` → `python3 -m emulator.maestro._cli`
+- `ensure-emulator` → `uv run --project scripts/src ensure-emulator`
+- `run-maestro` → `uv run --project scripts/src run-maestro`
 
 For Maestro flow validation, use `scripts/ci/validate-maestro-selectors.py` (the blocking gate in CI and pre-push hook).

@@ -28,7 +28,7 @@ import math
 import re
 import sys
 from pathlib import Path
-from xml.etree import ElementTree
+from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import frame_time_evidence  # noqa: E402  — one owner of the rule of a complete measurement
@@ -74,7 +74,7 @@ def ran_at(path: Path) -> str:
     report tells them apart; the time of the file does not, because the file
     is copied by hand after each run.
     """
-    tree = ElementTree.fromstring(path.read_text(encoding="utf-8"))
+    tree = ET.fromstring(path.read_text(encoding="utf-8"))
     return tree.get("timestamp", "")
 
 

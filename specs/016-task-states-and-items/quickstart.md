@@ -20,7 +20,7 @@ they are not a second copy of the test suite.
 ./gw --version
 
 # the host, if the Android device is needed for a Maestro flow
-./sg host-load
+just sgate host-load
 ```
 
 | | |

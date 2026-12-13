@@ -36,8 +36,8 @@ _spec = importlib.util.spec_from_file_location('check_baseline_ratchet', SCRIPT)
 ratchet = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ratchet)
 
-from git_sandbox import git as _git, sandbox_env  # noqa: E402
-
+from git_sandbox import git as _git  # noqa: E402
+from git_sandbox import sandbox_env
 
 # A config with one disabled rule, one enabled rule, and a ruleset-level
 # `active:` — the three shapes the parser has to tell apart.

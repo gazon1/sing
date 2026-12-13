@@ -9,15 +9,13 @@
 store-capture flow="" serial="" apk="":
     #!/usr/bin/env bash
     set -euo pipefail
-    # The command is a script in this tree, not a console script: the
-    # `emulator` package is an editable install that belongs to whichever
-    # checkout installed it last, and a capture taken against another
-    # checkout's flows is a capture of something else.
+    # Run the script in this checkout's uv project so it imports the same
+    # runner and dependencies as the flows it launches.
     args=()
     if [ -n {{ quote(flow) }} ]; then args+=(--flow {{ quote(flow) }}); fi
     if [ -n {{ quote(serial) }} ]; then args+=(--serial {{ quote(serial) }}); fi
     if [ -n {{ quote(apk) }} ]; then args+=(--apk {{ quote(apk) }}); fi
-    python3 scripts/store-capture.py "${args[@]+"${args[@]}"}"
+    uv run --project scripts/src --group docs python scripts/store-capture.py "${args[@]+"${args[@]}"}"
 
 # The directories are positional: just only reads a `name=value` argument as
 # an override for a *variable*, so `raw_dir=…` lands in the first positional
@@ -34,4 +32,4 @@ store-render raw_dir="" out_dir="":
     args=()
     if [ -n {{ quote(raw_dir) }} ]; then args+=(--raw-dir {{ quote(raw_dir) }}); fi
     if [ -n {{ quote(out_dir) }} ]; then args+=(--out-dir {{ quote(out_dir) }}); fi
-    python3 scripts/store-render.py "${args[@]+"${args[@]}"}"
+    uv run --project scripts/src --group docs python scripts/store-render.py "${args[@]+"${args[@]}"}"

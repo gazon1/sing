@@ -92,7 +92,8 @@ from pathlib import Path
 #: `scripts/pre-push-verdict.py` does. The loader is the same file for both:
 #: `scripts/gitenv_loader.py`, which sits beside this script and is therefore
 #: importable without a path of its own.
-from gitenv_loader import INHERITED_FROM_HOOK, tree_env as gitenv_tree_env
+from gitenv_loader import INHERITED_FROM_HOOK
+from gitenv_loader import tree_env as gitenv_tree_env
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -374,7 +375,7 @@ def measure_auto_correct(gradle_cmd: str, tasks: tuple[str, ...], repo: Path) ->
 #: The variables git exports to a hook. A git command that reads a tree must
 #: not inherit them: they name the tree the hook runs in, not the tree the
 #: command was pointed at (ADR 2026-10-23-a-test-fixture-must-not-reach-the-
-#: developers-repository.md, and scripts/check-git-environment.py).
+#: developers-repository.md).
 #:
 #: The list is not written here: the owner of that answer is
 #: `sgate.gatekit.gitenv`, and this script reaches it the way a script that

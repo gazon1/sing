@@ -44,7 +44,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
-import datetime
+import datetime as dt
 import hashlib
 import itertools
 import json
@@ -841,9 +841,9 @@ def timestamp_ms(value: str | None) -> int | None:
     if not value:
         return None
     text = value.replace("Z", "+00:00")
-    parsed = datetime.datetime.fromisoformat(text)
+    parsed = dt.datetime.fromisoformat(text)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
     return int(parsed.timestamp() * 1000)
 
 

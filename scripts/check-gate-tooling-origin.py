@@ -32,9 +32,8 @@ verdict.
 
 What this does NOT check
 ------------------------
-Whether the tools are *installed*. That is `scripts/ci/preflight-gate-tools.py`,
-which names the fix for a missing tool. This check is about a tool that is
-installed and points somewhere else — a case a presence check cannot see.
+Whether the tools are *installed*. `mise install` and `uv sync --locked` own
+that. This check is about an installed tool that points somewhere else.
 
 Why this script does not import `sgate`
 ---------------------------------------
@@ -50,7 +49,7 @@ Usage:
     python3 scripts/check-gate-tooling-origin.py --quiet    # findings only
 
 Exit code: 0 when the tooling serves this checkout (or is not importable at
-all — the preflight's business), 1 when it serves another checkout.
+all), 1 when it serves another checkout.
 """
 
 from __future__ import annotations
@@ -95,11 +94,11 @@ def cli(quiet: bool) -> None:
     """Check that the gate CLI serves this checkout."""
     origin = sgate_origin()
     if origin is None:
-        # Not installed at all. The preflight names the fix; this check does
-        # not turn a missing tool into a claim about a foreign one.
+        # Not installed at all. This check does not turn a missing tool into a
+        # claim about a foreign one.
         if not quiet:
             click.echo("check-gate-tooling-origin: sgate is not importable — "
-                       "the preflight says how to install it.")
+                       "run 'uv sync --project scripts/src --group docs --locked'.")
         raise SystemExit(CLEAN)
 
     if origin == LOCAL_SGATE:
@@ -108,7 +107,6 @@ def cli(quiet: bool) -> None:
                        f"({origin}).")
         raise SystemExit(CLEAN)
 
-    venv = pathlib.Path.home() / ".venvs" / f"singularity-todo-{ROOT.name}"
     click.echo("check-gate-tooling-origin: FOREIGN — the gate CLI serves another checkout:")
     click.echo(f"    {origin}")
     click.echo(f"  not this one: {LOCAL_SGATE}")
@@ -117,16 +115,14 @@ def cli(quiet: bool) -> None:
     click.echo("registry and reports about code this one does not contain. The run looks")
     click.echo("green and says nothing about the tree in front of you.")
     click.echo("")
-    click.echo("Give this checkout its own venv (the gate CLI is an editable install of")
-    click.echo("scripts/src/, so a venv made elsewhere measures that other checkout):")
+    click.echo("Use this checkout's uv project environment:")
     click.echo("")
-    click.echo("    python3 scripts/ci/setup-local-tools.py")
-    click.echo(f'    export PATH="{venv}/bin:$PATH"')
+    click.echo("    uv sync --project scripts/src --group docs --locked")
+    click.echo("    uv run --project scripts/src --group docs sgate whereami")
     click.echo("")
-    click.echo("The installer names the venv after this checkout and refuses to take over a")
-    click.echo("venv that serves another one — if it refuses, it says what to do instead.")
+    click.echo("The environment lives under scripts/src/.venv, so a linked worktree")
+    click.echo("cannot install over this checkout's package.")
     click.echo("")
-    click.echo("Then `python3 scripts/ci/preflight-gate-tools.py` reports 'sgate ok'.")
     raise SystemExit(VALIDATION_FAILURE)
 
 

@@ -138,7 +138,7 @@ CPU, the RAM and the Gradle home, but not `shared/build`. A full
 half an hour, and the timeout tests (`CoroutineDiagnosticsTest`) flake from
 the load rather than from the code.
 
-Ask the host, do not remember it: `./sg host-load` (or `--json`). The
+Ask the host, do not remember it: `just sgate host-load` (or `--json`). The
 threshold is **2.0 per core**, measured: on 16 cores, load 16 (1.0/core) gives
 `:shared:jvmTest` in 8 minutes, load 42–52 (2.6–3.2/core) in 24. Busy → run
 the targeted set (`--tests`) or wait; run the full set once the targeted one is
@@ -146,21 +146,16 @@ green.
 
 ## The gate tooling belongs to the checkout
 
-`sgate` is an editable install of `scripts/src/`, so a venv installed for
-another worktree measures *that* worktree: the gate is green and it checked
-somebody else's code. `python3 scripts/ci/preflight-gate-tools.py` prints whose
-checkout it is (the `sgate` line; `FOREIGN` — not yours). Own venv per
-checkout:
+The Python tools are the uv project at `scripts/src`; its environment is
+`scripts/src/.venv`, so each linked worktree has its own.
 
 ```bash
-python3 scripts/ci/setup-local-tools.py
-export PATH="$HOME/.venvs/singularity-todo-$(basename "$PWD")/bin:$PATH"
+just setup
+just sgate whereami
 ```
 
-The installer names the venv after the checkout, so each checkout gets its own.
-It refuses to take over a venv that serves another checkout — the refusal
-names the two ways out. `SINGULARITY_TOOLS_VENV` still chooses the path, but
-naming a venv by hand is a takeover, not a request for a new one.
+`just setup` runs `mise install` and `uv sync --locked`. `just sgate` always
+starts the CLI through this checkout's uv project.
 
 `xvfb-run` is not installed everywhere: `:desktopApp:test` runs headless, and
 `:desktopApp:run` is a GUI and needs an X server (`xvfb-run -a ./gw

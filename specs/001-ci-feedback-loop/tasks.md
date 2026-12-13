@@ -21,7 +21,8 @@ These tasks implement FR-002, FR-003, FR-004 and User Story 2 + 3.
 **Type**: new-file  
 **Owner**: CI infrastructure
 
-**File to create**: [`.github/actions/setup-repo-tools/action.yml`](../../.github/actions/setup-repo-tools/action.yml)
+**File to create**: the former `setup-repo-tools` composite action. It was
+removed by #3262 when `just setup`, mise and uv replaced the preflight.
 
 **What**: A composite GitHub Action that validates the build environment before gates run. Checks for `singularity-adr`, `openspec`, and Python version compatibility. Fails within 5 seconds with a descriptive error if any required tool is missing. Called by `ci.yml` only when the PR touches `scripts/**`, `.github/**`, or `docs/**`.
 
@@ -375,6 +376,9 @@ grep -c "flakyFailure" desktopApp/build/test-results/test/*.xml
 
 ---
 
+> Historical plan: paths below are historical. RetryExtension.kt was removed;
+> the retry behavior now lives in `DesktopRetryPolicyTest.kt` and `RetryCases.kt`.
+
 #### B2 · Create `RetryExtension.kt` (JUnit 5 InvocationInterceptor)
 
 **FR**: FR-005  
@@ -382,7 +386,7 @@ grep -c "flakyFailure" desktopApp/build/test-results/test/*.xml
 **Type**: new-file  
 **Owner**: Desktop test infrastructure
 
-**File to create**: [`desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt`](../../desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt)
+**File planned at the time**: `desktopApp/src/jvmTest/kotlin/com/singularity/todo/test/RetryExtension.kt`
 
 **What**: A JUnit 5 `InvocationInterceptor` that consumes `retry.maxAttempts` (already forwarded by Gradle) and retries failed tests up to that limit. On retry success, logs a visible `::notice` annotation. On persistent failure after all retries, rethrows the last exception.
 
@@ -641,6 +645,9 @@ C5 (preflight fails fast)       ← A1
 
 ## Definition of Done
 
+The retry-extension paths below are historical: RetryExtension.kt was removed
+when the desktop retry policy moved into the test harness.
+
 All tasks complete when:
 
 - [ ] `scripts/ci/static-gates.sh` uses `sgate <command>` for all ~45 Python gates — zero raw `python3 scripts/` invocations remain
@@ -649,7 +656,7 @@ All tasks complete when:
 - [ ] `static` job has preflight step gated by `needs.changes.outputs.scripts == 'true'`
 - [ ] Desktop and JVM test jobs have `junit-annotations.py` step after test execution
 - [ ] HTML test reports are uploaded as artifacts from desktop test job
-- [ ] `RetryExtension.kt` uses `InvocationInterceptor` and consumes `retry.maxAttempts`
+- [ ] The earlier RetryExtension.kt was removed; `DesktopRetryPolicyTest.kt` now owns retry classification and `RetryCases.kt` owns the failing bodies
 - [ ] `RetryExtension` is registered in JUnit 5 service loader
 - [ ] `reports.junitXml.mergeReruns.set(true)` is present in `desktopApp/build.gradle.kts`
 - [ ] `junitparser` is in CI pip install line
@@ -659,6 +666,9 @@ All tasks complete when:
 ---
 
 ## Files Summary
+
+The RetryExtension.kt row below is historical; that file was removed by the
+desktop retry-policy refactor.
 
 | File | Type | Group |
 |------|------|-------|

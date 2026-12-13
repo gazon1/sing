@@ -6,19 +6,29 @@ wrote into one baseline per module. The list of modules AND the list of tasks
 come from the build, and the failure modes that matter are all silent when
 they happen:
 
-  * a baseline that is stale — the committed file no longer matches what the
-    tasks wrote — is not detected, so the gate keeps running against a
-    baseline that no longer describes the tree;
+  * a finding the committed file does not cover is not detected, so the gate
+    keeps running against a baseline that no longer describes the tree;
+  * an entry of the committed file that the run does not report is a finding
+    of another tree, and a file that treats it as a drift is a file that
+    refuses the tree it is written for;
   * a file the build did not name is read as if it were evidence, so a
     leftover of an earlier build decides what the baseline holds;
   * a module the build declares and the script does not know about is not
     written at all, so the gate judges it against the findings of an older
     tree.
 
-So the tests here plant a stale file and a leftover file, and assert that the
-script says so; and they run the generator the way the build does — the build
-names the module and the tasks, so a module that joins the build needs nothing
-written here.
+So the tests here plant a file that does not cover the findings and a leftover
+file, and assert that the script says so; and they run the generator the way
+the build does — the build names the module and the tasks, so a module that
+joins the build needs nothing written here.
+
+The check asks ONE question, and it is the question that holds for every tree:
+does the committed baseline cover every finding of the fresh run? A finding
+the file does not cover is a finding the analysis reports and the build fails
+on. An entry of the file that the run does not report is a finding of ANOTHER
+tree (CI checks out the MERGE RESULT of a pull request, and the file describes
+the branch it was written on): it hides nothing, it is reported, and the
+ratchet governs the size of the file.
 """
 
 import importlib.util
@@ -218,9 +228,10 @@ class GenDetektTypedBaselinesTest(unittest.TestCase):
         self.assertIn('written by hand', written)
         self.assertIn('UseOrEmpty:B.kt:B$fn', written)
 
-    def test_a_hand_written_suppression_does_not_make_the_baseline_stale(self):
-        # The check renders the file the way the merge writes it, so a
-        # baseline with a hand-written section is NOT stale because of it.
+    def test_a_hand_written_suppression_does_not_make_the_check_fail(self):
+        # The check compares FINDINGS with findings: a hand-written
+        # suppression is not a finding of a run, and a file that counts it as
+        # one reports a drift that is not there.
         self._write('shared', 'detektBaselineMainJvm', ['UseOrEmpty:B.kt:B$fn'])
         baseline = self.root / 'config' / 'detekt' / 'baseline-shared-typed.xml'
         baseline.parent.mkdir(parents=True, exist_ok=True)
@@ -232,10 +243,10 @@ class GenDetektTypedBaselinesTest(unittest.TestCase):
         )
         self.assertEqual(0, result.exit_code, result.output)
 
-    def test_a_stale_baseline_is_an_error(self):
-        # The committed file no longer matches what the tasks wrote: the gate
-        # would keep running against a baseline that no longer describes the
-        # tree, and nothing would say so.
+    def test_a_finding_the_committed_baseline_does_not_cover_is_an_error(self):
+        # The committed file does not name a finding of the fresh run: the
+        # analysis reports that finding and the build fails on it, and the
+        # check says which finding it is.
         self._write('shared', 'detektBaselineMainJvm', ['UseOrEmpty:B.kt:B$fn'])
         baseline = self.root / 'config' / 'detekt' / 'baseline-shared-typed.xml'
         baseline.parent.mkdir(parents=True, exist_ok=True)
@@ -246,7 +257,64 @@ class GenDetektTypedBaselinesTest(unittest.TestCase):
             ['--module', 'shared', '--task', 'detektBaselineMainJvm', '--check'],
         )
         self.assertNotEqual(0, result.exit_code)
-        self.assertIn('stale', result.output)
+        self.assertIn('not in', result.output)
+        self.assertIn('UseOrEmpty:B.kt:B$fn', result.output)
+
+    def test_an_entry_the_run_does_not_report_is_reported_and_is_not_an_error(self):
+        # The committed file holds a finding of ANOTHER tree — CI checks out
+        # the MERGE RESULT of a pull request, and the file describes the
+        # branch it was written on. Such an entry hides nothing: the finding
+        # it was written for does not exist, and a finding that does exist is
+        # either covered by the file or reported by the analysis. It is
+        # REPORTED here, so the debt stays visible — and the ratchet is what
+        # governs the size of the file.
+        self._write('shared', 'detektBaselineMainJvm', ['UseOrEmpty:B.kt:B$fn'])
+        baseline = self.root / 'config' / 'detekt' / 'baseline-shared-typed.xml'
+        baseline.parent.mkdir(parents=True, exist_ok=True)
+        baseline.write_text(
+            gen.render(['UseOrEmpty:B.kt:B$fn', 'LongMethod:C.kt:C$fn']),
+            encoding='utf-8',
+        )
+
+        result = CliRunner().invoke(
+            gen.cli,
+            ['--module', 'shared', '--task', 'detektBaselineMainJvm', '--check'],
+        )
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIn('all covered', result.output)
+        self.assertIn('LongMethod:C.kt:C$fn', result.output)
+
+    def test_a_missing_committed_baseline_is_an_error(self):
+        # A module with a detekt task has a typed baseline, and the file says
+        # so even when the findings are none: a file that is not there is a
+        # gate that reads nothing.
+        self._write('shared', 'detektBaselineMainJvm', ['UseOrEmpty:B.kt:B$fn'])
+
+        result = CliRunner().invoke(
+            gen.cli,
+            ['--module', 'shared', '--task', 'detektBaselineMainJvm', '--check'],
+        )
+        self.assertNotEqual(0, result.exit_code)
+        self.assertIn('does not exist', result.output)
+
+    def test_a_fresh_run_that_found_nothing_is_reported_and_is_not_an_error(self):
+        # A tree with no findings of the typed rules is a legitimate state —
+        # the base branch fixed them — and the committed file is then out of
+        # date, not a gate that measured nothing. The check says so, and the
+        # ratchet is what shrinks the file. The ANALYSIS is what fails on a
+        # finding the baseline does not cover, over the same sources in the
+        # same job — so nothing hides behind this case.
+        (self.root / 'shared').mkdir(parents=True)
+        baseline = self.root / 'config' / 'detekt' / 'baseline-shared-typed.xml'
+        baseline.parent.mkdir(parents=True, exist_ok=True)
+        baseline.write_text(gen.render(['UseOrEmpty:B.kt:B$fn']), encoding='utf-8')
+
+        result = CliRunner().invoke(
+            gen.cli,
+            ['--module', 'shared', '--task', 'detektBaselineMainJvm', '--check'],
+        )
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIn('found nothing', result.output)
 
     def test_the_paths_the_build_names_are_the_paths_that_are_used(self):
         # The build knows where the create-baseline tasks wrote and where the

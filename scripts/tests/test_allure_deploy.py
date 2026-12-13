@@ -1,3 +1,5 @@
+"""Tests for the Allure deployment-verification helper."""
+
 import contextlib
 import importlib.util
 import io

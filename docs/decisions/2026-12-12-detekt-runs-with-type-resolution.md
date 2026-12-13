@@ -165,8 +165,12 @@ the module nobody checks.
 **The check is in the gate.** The `detekt` job of `.github/workflows/ci.yml` runs the root
 `checkDetektTypedBaselines` after the analysis it judges. The root task reaches every module
 the build declares, so CI names one task and the list of modules stays in the build — CI does
-not carry a list of modules of its own either. A baseline that is not what a fresh run writes is
-a baseline that stops hiding anything — silently, because the analysis still passes.
+not carry a list of modules of its own either. A finding the committed baseline does not cover is
+a finding the analysis reports and the build fails on.
+
+**The check asks for COVERAGE, not for equality** — and that is a separate decision, made after
+the equality turned out to be unattainable: see
+`2026-12-13-the-typed-baseline-check-asks-for-coverage.md`.
 
 The entries are copied **verbatim**, trailing spaces included. Detekt matches a baseline entry
 against the finding's signature as it stands, and the signature of a KDoc finding carries the
@@ -178,7 +182,7 @@ of a baseline is written by hand: it carries the comment that says WHY each entr
 comment is not data a generator can rebuild. The generator owns the findings and keeps that
 section as it is, byte for byte — a generator that replaces it would silently drop a suppression,
 and a dropped suppression is a finding that comes back with no explanation. The check renders the
-file the way the merge writes it, so a hand-written section does not make the baseline stale.
+file the way the merge writes it, so a hand-written section is not read as a finding of a run.
 
 ### 4. A compilation no typed task analyses fails the build BY NAME
 
@@ -490,7 +494,7 @@ as the contract.
   shrink-only ratchet holds them: the typed baseline may shrink, never grow.
 * The typed baseline of a module is written by a script, not by hand. `scripts/check-baseline-ratchet.py`
   watches it like any other baseline, and `checkDetektTypedBaselines` fails when the committed
-  file no longer matches what the create-baseline tasks wrote.
+  file does not cover what the create-baseline tasks found.
 * The check of that baseline is part of the gate: the `detekt` job of `.github/workflows/ci.yml`
   runs it for every module the build declares, in the same job that judges detekt. The check is
   a second run of the analysis — the price of a baseline that is known to describe the tree

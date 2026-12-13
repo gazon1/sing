@@ -3,6 +3,7 @@ title: The publication says only what it verified
 date: 2026-11-12
 status: open
 tags: [ci, allure, github-pages]
+review-by: 2027-01-12
 supersedes: 2026-11-12-the-published-report-is-linked-on-the-merged-pr
 ---
 

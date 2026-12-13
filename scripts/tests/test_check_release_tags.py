@@ -14,8 +14,8 @@ that contradicts the snapshot has to be rejected.
 """
 import importlib.util
 import pathlib
-import tempfile
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent

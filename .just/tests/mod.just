@@ -206,7 +206,7 @@ cost:
     set -euo pipefail
     # A report, not a verdict: it names what got slower than the recorded baseline
     # and exits zero either way.
-    ./sg gate-costs
+    uv run --project scripts/src --group docs sgate gate-costs
 
 [group('tests')]
 [doc('Clean build artifacts')]
@@ -553,13 +553,8 @@ coverage-markdown:
 ui-maestro flow="Maestro/flows" tags="":
     #!/usr/bin/env bash
     set -euo pipefail
-    # `./rm`, not `run-maestro`: the console script is an editable install, and
-    # it belongs to whichever checkout was installed last. The runner resolves
-    # its root from the installed package's file, so the bare command reads
-    # another checkout's flows and installs another checkout's APK — and reports
-    # the result against this one.
     SERIAL="${SERIAL:-}" FLOW="{{ flow }}" TAGS="{{ tags }}" \
-        ./rm
+        uv run --project scripts/src run-maestro
 
 [group('tests')]
 [doc('Maestro gate: run every flow carrying a tag (positional args!)')]
@@ -573,10 +568,6 @@ gate-maestro tags="agenda" serial="":
     # was never read by the runner (it knows the `--skip-install` flag), so
     # every run paid for two installs and measured the second one.
     #
-    # `./rm` and not `run-maestro`: the console script is an editable install
-    # that belongs to whichever checkout was installed last, and the runner
-    # resolves its root from the installed package's file — so the bare command
-    # runs another checkout's flows against this checkout's report.
     SERIAL="{{serial}}" TAGS="{{tags}}" \
-        ./rm
+        uv run --project scripts/src run-maestro
 

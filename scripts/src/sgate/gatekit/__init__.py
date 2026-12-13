@@ -24,8 +24,8 @@ from sgate.gatekit.findings import (
     blocking_findings,
 )
 from sgate.gatekit.gradle import (
-    build_files_of,
     blocks,
+    build_files_of,
     has_block,
     included_modules,
     module_build_files,

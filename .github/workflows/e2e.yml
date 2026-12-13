@@ -72,15 +72,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v5
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
       - name: Validate Maestro selectors
         run: |
-          # A venv, not the system environment: the runner's /usr is
-          # EXTERNALLY-MANAGED and its user cannot write /usr/local, so a plain
-          # `pip install` exits 1 here. Same shape as the installs in ci.yml.
-          uv venv "$HOME/ci-venv"
-          VIRTUAL_ENV="$HOME/ci-venv" uv pip install pyyaml
-          PATH="$HOME/ci-venv/bin:$PATH" python scripts/ci/validate-maestro-selectors.py
+          uv sync --project scripts/src --locked
+          uv run --project scripts/src python scripts/ci/validate-maestro-selectors.py
 
   # Decides suite and shard count in one place, so the matrix is arithmetic rather
   # than four hand-maintained job entries.
@@ -140,18 +138,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v5
+      - uses: jdx/mise-action@v2
+        with:
+          install: true
       - name: Maestro smoke suite matches the doc
         run: |
-          # A venv, not the system environment: the runner's /usr is
-          # EXTERNALLY-MANAGED and its user cannot write /usr/local, so a
-          # plain `pip install` exits 1 here. Same shape as the selectors
-          # job above.
-          uv venv "$HOME/ci-venv"
-          # The repository's own tooling package: the check imports the gate
-          # runner and the flow reader, which live in scripts/src.
-          VIRTUAL_ENV="$HOME/ci-venv" uv pip install --editable scripts/src/
-          PATH="$HOME/ci-venv/bin:$PATH" python scripts/check-maestro-smoke-suite.py
+          uv sync --project scripts/src --locked
+          uv run --project scripts/src python scripts/check-maestro-smoke-suite.py
 
   # The one place the debug APK the shards install is assembled. ci.yml's
   # `android` free leg used to assemble the same APK for the same commit — one
@@ -321,10 +314,6 @@ jobs:
       # loguru, pydantic and click — the emulator module's own dependencies.
       # Needed by run_maestro_e2e.py which calls `python3 -m emulator`.
       - uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-
       # api-level 36 matches targetSdk in gradle/libs.versions.toml (sdk-target).
       # EMULATOR_GPU_MODE defaults to off (sidesteps gfxstream crash); Maestro
       # drives through the accessibility layer and never composites. SwiftShader
@@ -555,10 +544,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-
       - name: Collect the shards' reports
         uses: actions/download-artifact@v7
         with:
@@ -602,10 +587,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-
       # Advisory: no artifacts is a state, not a failure — a cancelled run may
       # have uploaded none, and a re-run of this job alone has no reports under
       # this attempt. The step below decides what that means.

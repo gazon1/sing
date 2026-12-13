@@ -157,6 +157,9 @@ class TheGraphCannotFallBehindTest(unittest.TestCase):
             BUILD_AREAS=graph.BUILD_AREAS,
             GATE_AREAS=graph.GATE_AREAS,
             PATH_MODULES=graph.PATH_MODULES,
+            MODULES=graph.MODULES,
+            path_owner=graph.path_owner,
+            ownership_gap_for_path=graph.ownership_gap_for_path,
             COMPILE_TASKS={
                 module: tasks for module, tasks in graph.COMPILE_TASKS.items()
                 if module != 'shared'
@@ -172,6 +175,23 @@ class TheGraphCannotFallBehindTest(unittest.TestCase):
         self.assertEqual(1, len(errors), 'the module the graph forgot is an error')
         self.assertIn('shared', errors[0])
 
+    def test_conflicting_ownership_is_an_error_not_an_empty_plan(self):
+        conflicted = types.SimpleNamespace(
+            BUILD_AREAS=graph.BUILD_AREAS,
+            GATE_AREAS=graph.GATE_AREAS,
+            PATH_MODULES=graph.PATH_MODULES,
+            COMPILE_TASKS=graph.COMPILE_TASKS,
+            NOT_COMPILED_LOCALLY=graph.NOT_COMPILED_LOCALLY,
+            consistency_errors=lambda: ['the generated and committed owners disagree'],
+        )
+
+        modules, tasks, _reasons, errors = mod.plan(
+            conflicted, ['shared/src/commonMain/kotlin/A.kt'])
+
+        self.assertEqual([], modules)
+        self.assertEqual([], tasks)
+        self.assertIn('owners disagree', errors[0])
+
     def test_a_broken_graph_stops_the_gate(self):
         """The last line of defence: the plan error stops the commit.
 
@@ -183,6 +203,9 @@ class TheGraphCannotFallBehindTest(unittest.TestCase):
             BUILD_AREAS=graph.BUILD_AREAS,
             GATE_AREAS=graph.GATE_AREAS,
             PATH_MODULES=graph.PATH_MODULES,
+            MODULES=graph.MODULES,
+            path_owner=graph.path_owner,
+            ownership_gap_for_path=graph.ownership_gap_for_path,
             COMPILE_TASKS={
                 module: tasks for module, tasks in graph.COMPILE_TASKS.items()
                 if module != 'shared'
@@ -200,17 +223,15 @@ class TheGraphCannotFallBehindTest(unittest.TestCase):
 
         self.assertEqual(mod.PLAN_FAILED, code)
 
-    def test_a_module_that_is_not_compiled_locally_says_why(self):
-        """An empty compile list needs a reason, or the skip is silent."""
+    def test_an_unowned_module_is_an_error_even_when_it_is_not_compiled_locally(self):
+        """A not-compiled policy does not replace a trustworthy owner."""
         modules, tasks, reasons, errors = self.plan('pro/src/main/kotlin/Thing.kt')
 
         self.assertEqual([], modules)
         self.assertEqual([], tasks)
-        self.assertEqual([], errors)
-        self.assertTrue(
-            any('not compiled locally' in reason for reason in reasons),
-            f'the plan says why it did not compile the module: {reasons}',
-        )
+        self.assertEqual([], reasons)
+        self.assertEqual(1, len(errors))
+        self.assertIn(':pro', errors[0])
 
     def test_the_android_skip_is_written_down(self):
         """A module that leaves the plan takes its reason with it.

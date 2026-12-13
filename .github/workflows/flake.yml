@@ -193,11 +193,6 @@ jobs:
       # tooling.
       - name: Set up gate tooling
         uses: ./.github/actions/setup-python-tools
-        with:
-          with-yaml-lint: 'false'
-          with-action-lint: 'false'
-          with-link-lint: 'false'
-
       # Download every attempt's JUnit XML into attempt-<n>/, so the N directories
       # are in execution order and consecutive-run flips (Flake A) are computed
       # against the right predecessor.

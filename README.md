@@ -115,16 +115,17 @@ neighbour's build. The Gradle distribution, dependency caches and toolchain JDK
 stay shared through symlinks — nothing is re-downloaded. `direnv` users get the
 same thing from the committed `.envrc`.
 
-One command when you create a worktree:
+Prepare a new worktree with the same commands as any other checkout:
 
 ```bash
 git worktree add ../my-worktree -b my-branch
-./scripts/setup-worktree.py   # run inside ../my-worktree
+cd ../my-worktree
+just setup
 ```
 
-It also points `core.hooksPath` at that worktree's own `.githooks`. A single
-absolute value in the shared config otherwise makes every worktree run the hooks
-of one checkout — silently, and in the wrong directory.
+`just setup` installs the mise tools, synchronizes the checkout-local uv
+project, points `core.hooksPath` at the tracked relative `.githooks` directory,
+and preserves an existing SSH command.
 
 Never run `./gradlew --stop` in a shared home; if a daemon must go, stop it
 through `./gw --stop`. See
