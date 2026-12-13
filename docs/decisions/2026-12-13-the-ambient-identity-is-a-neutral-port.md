@@ -101,6 +101,9 @@ answers, which is a change of the rule's behaviour and belongs in a change of
 its own, with its own tests. `ProjectColorCascadeTest` says the answer out
 loud, so the repair shows up there first.
 
+The repair is tracked as #3521, where the expected behaviour and the
+tests it needs are written down.
+
 ## Who needs the port, and who needs the profile
 
 The port is not a replacement for `ProfileAwareCurrentUser`; it is the smaller

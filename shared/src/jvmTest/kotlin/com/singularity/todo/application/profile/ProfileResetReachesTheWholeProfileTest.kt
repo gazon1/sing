@@ -36,6 +36,7 @@ import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncOutboxEntity
+import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.text.FieldOwnedText
@@ -55,6 +56,7 @@ import com.singularity.todo.feature.tags.data.TagGroupRepositoryImpl
 import com.singularity.todo.feature.tags.data.TagsRepositoryImpl
 import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
 import com.singularity.todo.feature.tasks.domain.logic.DependencyValidatorImpl
+import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
@@ -65,6 +67,8 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerializationStrategy
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
@@ -115,6 +119,9 @@ class ProfileResetReachesTheWholeProfileTest {
 
     /** A setting of the app's own, standing in for the preferences the drafts share a file with. */
     private val settingsProbe = stringPreferencesKey("staleness_threshold_days")
+
+    /** A second setting, so the test says that the settings survive as a namespace and not as one key. */
+    private val appearanceProbe = stringPreferencesKey("appearance_theme")
 
     @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
@@ -229,34 +236,152 @@ class ProfileResetReachesTheWholeProfileTest {
      * user-scoped wrapper, over a real file — because the defect is about which keys
      * a clear reaches, and a fake that stores the drafts in a map of its own cannot
      * show that the settings are in the way.
+     *
+     * ## Why the keys come from the app's list
+     *
+     * The list of the keys the editor restores from is
+     * `TaskDraftKeys.EDITOR_RESTORE_PREFIXES`, and this test reads it rather than
+     * writing its own: a test with its own list is a list that drifts, and a new
+     * prefill key would reach the app and not the test — and the reset, which names
+     * the same list, would clear it while the test said nothing about it.
+     *
+     * The section key is a prefix, because the section ids are not known ahead of
+     * time, so several of them are written here: a clear that reaches one section
+     * and not the next is a clear that reaches the prefix by accident.
      */
     @Test
-    fun `the reset clears the drafts and leaves the other preferences alone`(
+    fun `the reset clears every editor draft and leaves the other preferences alone`(
         @TempDir dir: File,
     ) = runTest {
         val dataStore = PreferenceDataStoreFactory.create { File(dir, "user_settings.preferences_pb") }
         val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+        val otherProfile =
+            UserScopedDraftStore(
+                FakeProfileAwareCurrentUser(initialUserId = bob),
+                DataStoreDraftStore(dataStore),
+            )
 
-        store.save(
-            TaskDraftKeys.TASK_CREATE,
-            TaskDraft(title = FieldOwnedText.empty().seeded("leftover")),
-            TaskDraft.serializer(),
-        )
+        val editorKeys = editorDraftKeys()
+
+        editorKeys.forEach { key ->
+            store.save(key, leftoverDraft(), TaskDraft.serializer())
+        }
+
+        // The preferences the drafts share the file with.
         dataStore.edit { it[settingsProbe] = "37" }
+        dataStore.edit { it[appearanceProbe] = "dark" }
+
+        // Another profile's draft: the drafts are scoped to the profile that wrote
+        // them, so the reset of one profile must not reach another one's.
+        otherProfile.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
 
         resetter(draftStore = store).resetContent()
 
-        assertNull(
-            store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
-            "the draft is not in the database, so nothing but the reset's own clear " +
-                "can take it away",
-        )
+        editorKeys.forEach { key ->
+            assertNull(
+                store.load(key, TaskDraft.serializer()),
+                "the draft at $key is not in the database, so nothing but the reset's " +
+                    "own clear can take it away",
+            )
+        }
         assertEquals(
             "37",
             dataStore.data.first()[settingsProbe],
             "an app setting is not a draft and must survive the reset",
         )
+        assertEquals(
+            "dark",
+            dataStore.data.first()[appearanceProbe],
+            "the second setting must survive too — the reset clears named draft keys, " +
+                "not the settings' namespace",
+        )
+        assertNotNull(
+            otherProfile.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+            "another profile's draft is not this profile's content — the reset must " +
+                "not reach it",
+        )
     }
+
+    /**
+     * A failure while clearing the drafts reaches the caller.
+     *
+     * The drafts live outside the database, so the Room transaction cannot cover
+     * them and the reset cannot roll them back. What it can do is fail loudly: a
+     * reset that reports success while its draft cleanup failed is a reset that
+     * says the profile is empty while the editor still restores a draft from it.
+     */
+    @Test
+    fun `a failure while clearing the drafts reaches the caller`() =
+        runTest {
+            val thrown =
+                runCatching { resetter(draftStore = FailingDraftCleanup()).resetContent() }
+                    .exceptionOrNull()
+
+            assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
+            assertTrue(
+                generateSequence(thrown) { it.cause }
+                    .any { it.message?.contains("the draft store is down") == true },
+                "the failure of the draft store must reach the caller, not be swallowed: $thrown",
+            )
+        }
+
+    /**
+     * A draft cleanup that fails halfway behaves as the contract says.
+     *
+     * The clears are separate `DataStore` edits and therefore not atomic: the
+     * prefixes cleared so far stay cleared, the ones after the failure are not
+     * reached, and the reset fails loudly. The contract is deliberate — the drafts
+     * live outside the database, so no Room transaction could cover them anyway,
+     * and a half-cleared draft set is recoverable (the editor just finds no draft)
+     * while a half-wiped database would not be.
+     */
+    @Test
+    fun `a draft cleanup that fails halfway clears the prefixes before it and no further`() =
+        runTest {
+            val store = FailingDraftCleanup(failOn = TaskDraftKeys.CALENDAR_MULTI_DATE)
+            val prefixes = TaskDraftKeys.EDITOR_RESTORE_PREFIXES
+            val failedAt = prefixes.indexOf(TaskDraftKeys.CALENDAR_MULTI_DATE)
+
+            val thrown = runCatching { resetter(draftStore = store).resetContent() }.exceptionOrNull()
+
+            assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
+            assertEquals(
+                prefixes.take(failedAt + 1),
+                store.clearedPrefixes,
+                "the clears are not atomic: the prefix that failed was reached, the " +
+                    "ones after it were not",
+            )
+        }
+
+    /**
+     * The reset pushes the tombstone of every task it removed.
+     *
+     * The task repository's bulk delete carries semantics a DAO delete does not:
+     * it pushes the tombstone of every task it removes, so the server converges on
+     * the same set the device lost. A reset that reached the rows but not the
+     * tombstones would leave the server still holding the tasks the device erased.
+     */
+    @Test
+    fun `the reset pushes the tombstone of every task it removed`() =
+        runTest {
+            seedProfileContent(alice.value)
+
+            val sync = FakeSyncRepository()
+            resetter(taskRepository = taskRepo(syncRepository = sync)).resetContent()
+
+            val tombstone =
+                assertNotNull(
+                    sync.enqueuedEntities
+                        .filterIsInstance<Task>()
+                        .firstOrNull { it.id.value == "task-${alice.value}" },
+                    "the reset must push the tombstone of every task it removed — the " +
+                        "server converges on the same set the device lost",
+                )
+            assertNotNull(
+                tombstone.archivedAt,
+                "the tombstone is the archived copy of the task, not the task itself",
+            )
+        }
 
     /**
      * A failure in the middle of the reset leaves the profile whole.
@@ -958,6 +1083,28 @@ class ProfileResetReachesTheWholeProfileTest {
         )
     }
 
+    /**
+     * The draft keys the editor restores from, expanded into concrete keys.
+     *
+     * The list is the app's own; the section prefix is expanded into several
+     * section ids, because the ids are not known ahead of time and a clear that
+     * reaches one of them and not the others is a clear that reached the prefix
+     * by luck.
+     */
+    private fun editorDraftKeys(): List<String> =
+        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.flatMap { prefix ->
+            if (prefix == TaskDraftKeys.AGENDA_SECTION_PREFIX) {
+                listOf("inbox", "today", "someday").map { section ->
+                    TaskDraftKeys.agendaSection(section)
+                }
+            } else {
+                listOf(prefix)
+            }
+        }
+
+    /** A draft with just enough content to be saved and read back. */
+    private fun leftoverDraft(): TaskDraft = TaskDraft(title = FieldOwnedText.empty().seeded("leftover"))
+
     // ─── The resetter under test ────────────────────────────────────────────────
 
     private fun resetter(
@@ -1051,13 +1198,13 @@ class ProfileResetReachesTheWholeProfileTest {
         return path
     }
 
-    private fun taskRepo() =
+    private fun taskRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
         TaskRepositoryImpl(
             taskDao = db.taskDao(),
             textIndex = db.textIndex(currentUser),
             clock = Clock.System,
             currentUser = currentUser,
-            syncRepository = FakeSyncRepository(),
+            syncRepository = syncRepository,
             dependencyValidator = DependencyValidatorImpl(db.taskDao(), currentUser),
             unitOfWork = FakeUnitOfWork(),
         )
@@ -1081,4 +1228,37 @@ class ProfileResetReachesTheWholeProfileTest {
             syncRepository = FakeSyncRepository(),
             unitOfWork = FakeUnitOfWork(),
         )
+}
+
+/**
+ * A draft store that records the prefixes it was asked to clear, and fails on one.
+ *
+ * The reset's contract says the draft clears are separate `DataStore` edits and
+ * are therefore not atomic: a failure halfway leaves the prefixes cleared so far
+ * cleared, and the reset fails loudly. A store that records what it was asked to
+ * clear is what makes that contract observable — a fake that only succeeded could
+ * show that the reset called it, but not where it stopped.
+ */
+private class FailingDraftCleanup(private val failOn: String? = TaskDraftKeys.EDITOR_RESTORE_PREFIXES.first()) :
+    DraftStore {
+    /** The prefixes the store was asked to clear, in the order it was asked. */
+    val clearedPrefixes = mutableListOf<String>()
+
+    override suspend fun <T> load(
+        key: String,
+        deserializer: DeserializationStrategy<T>,
+    ): T? = null
+
+    override suspend fun <T> save(
+        key: String,
+        value: T,
+        serializer: SerializationStrategy<T>,
+    ) = Unit
+
+    override suspend fun clear(key: String) = Unit
+
+    override suspend fun clearPrefix(prefix: String) {
+        clearedPrefixes += prefix
+        if (prefix == failOn) error("the draft store is down")
+    }
 }

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Tag
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The draft port is declared once in the production sources.
@@ -61,30 +62,152 @@ class DraftStoreDeclarationTest {
         )
     }
 
+    // ─── The controls ──────────────────────────────────────────────────────────
+    //
+    // A rule that has never been seen to fire is a rule that has stopped working.
+    // The two rules above read the tree, so they cannot be shown to fail without
+    // editing the tree — and a tree edit that the rule catches is a tree edit that
+    // has to be undone afterwards. So the counting is a function of the text and of
+    // nothing else, and the controls below feed it a source with two declarations
+    // in it and say what it finds.
+
+    @Test
+    fun `a second declaration inside one module is found`() {
+        val module =
+            """
+            package com.singularity.todo.core.draft
+
+            fun coreDraftModule() = module {
+                single<DraftStore> { DataStoreDraftStore(get()) }
+                single<DraftStore> { UserScopedDraftStore(get(), get()) }
+            }
+            """.trimIndent()
+
+        assertEquals(
+            2,
+            declarationsIn(module).size,
+            "two declarations of the port in one module must both be found - a module " +
+                "holds one mapping per type, so the graph cannot see the second one",
+        )
+    }
+
+    @Test
+    fun `a bind of the port is a declaration of it`() {
+        val module =
+            """
+            package com.singularity.todo.core.draft
+
+            fun coreDraftModule() = module {
+                single { DataStoreDraftStore(get()) } bind<DraftStore>()
+            }
+            """.trimIndent()
+
+        assertEquals(
+            1,
+            declarationsIn(module).size,
+            "a bind of the port onto another definition is a declaration of the port",
+        )
+    }
+
+    @Test
+    fun `a qualified type argument is a declaration of the port`() {
+        val module =
+            """
+            package com.singularity.todo.core.draft
+
+            fun coreDraftModule() = module {
+                single<com.singularity.todo.core.draft.DraftStore> { DataStoreDraftStore(get()) }
+            }
+            """.trimIndent()
+
+        assertEquals(
+            1,
+            declarationsIn(module).size,
+            "the port written out in full is the port written short",
+        )
+    }
+
+    @Test
+    fun `the port named in a comment is not a declaration`() {
+        val module =
+            """
+            package com.singularity.todo.core.draft
+
+            fun coreDraftModule() = module {
+                // single<DraftStore> used to live here, next to the bare store.
+                single { DataStoreDraftStore(get()) }
+            }
+            """.trimIndent()
+
+        assertTrue(
+            declarationsIn(module).isEmpty(),
+            "a declaration named in a comment is prose, not a declaration - the " +
+                "comment must not be counted, or the rule counts the history",
+        )
+    }
+
+    @Test
+    fun `a type whose name merely ends in the port's name is not the port`() {
+        val module =
+            """
+            package com.singularity.todo.core.draft
+
+            fun coreDraftModule() = module {
+                single<LegacyDraftStore> { LegacyDraftStore() }
+            }
+            """.trimIndent()
+
+        assertTrue(
+            declarationsIn(module).isEmpty(),
+            "another type that ends in the port's name is another type - the " +
+                "qualification has to be dotted for the rule to mean the port",
+        )
+    }
+
     /**
      * Every declaration of the port, and where it is written.
      *
      * A declaration is a binding call whose type argument is the port, or a `bind`
-     * of the port onto a definition built as something else. The comments are
-     * stripped first, so a declaration named in a KDoc is not a declaration.
+     * of the port onto some other definition; counting them in the sources counts
+     * every one of them, wherever it is written and in whichever module.
      */
-    private fun declarationsOfThePort(): List<Declaration> {
-        val pattern =
-            Regex(
-                """\b(single|factory|scoped|viewModel|prototype)\s*<\s*DraftStore\s*>|""" +
-                    """\bbind\s*<\s*DraftStore\s*>""",
-            )
-        return SourceScan.productionSources
-            .filter { source -> pattern.containsMatchIn(source.text) }
+    private fun declarationsOfThePort(): List<Declaration> =
+        SourceScan.productionSources
+            .filter { source -> DECLARATION.containsMatchIn(source.text) }
             .flatMap { source ->
                 val relative =
                     source.file.path.replace(File.separatorChar, '/').let { path ->
                         path.substringAfter("/kotlin/com/singularity/todo/", path)
                     }
-                pattern.findAll(source.text).map { match ->
+                DECLARATION.findAll(source.text).map { match ->
                     Declaration(relative, match.value)
                 }
             }.toList()
+
+    /**
+     * The declarations of the port in one piece of source.
+     *
+     * The comments are stripped first, exactly as the tree scan strips them: a
+     * declaration named in a KDoc is prose.
+     */
+    private fun declarationsIn(source: String): List<String> =
+        DECLARATION.findAll(KotlinText.stripComments(source)).map { it.value }.toList()
+
+    /**
+     * A declaration of the port.
+     *
+     * A binding call whose type argument is the port, or a `bind` of the port onto
+     * a definition built as something else. The type argument may be qualified —
+     * `single<com.singularity.todo.core.draft.DraftStore>` is the same declaration
+     * written out — and the qualification must be dotted, so a type whose name
+     * merely ends in `DraftStore` is not mistaken for the port.
+     */
+    private companion object {
+        private val DECLARATION =
+            Regex(
+                """\b(single|factory|scoped|viewModel|prototype)\s*<\s*(?:[\w]+\.)*DraftStore\s*>|""" +
+                    """\bbind\s*<\s*(?:[\w]+\.)*DraftStore\s*>""",
+            )
     }
 
     /** One declaration of the port, and where it is written. */
