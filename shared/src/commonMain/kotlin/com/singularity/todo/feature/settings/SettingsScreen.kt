@@ -566,16 +566,29 @@ private fun AiStatusBadge(
 
 private val previewOverrides: ImmutableMap<SettingsTab, @Composable () -> Unit> =
     mapOf<SettingsTab, @Composable () -> Unit>(
+        // The tags feature publishes no preview shape of the tags list, so the
+        // preview names the section instead of drawing it. This placeholder is
+        // NOT the tags UI: the tags screen is proved by the tags feature's own
+        // tests, and a test that claims otherwise here would prove a word on a
+        // screen.
         SettingsTab.Tags to {
             Text("Tags", modifier = Modifier.padding(16.dp))
         },
+        // The tag groups publish their own shape: the screen, drawn with the
+        // empty state, so the preview shows what the section really looks
+        // like when there is nothing in it yet.
         SettingsTab.TagGroups to {
             TagGroupsSettingsPreview()
         },
+        // The backup feature publishes no preview shape either — the backup
+        // screen resolves its own ViewModel — so the preview names the section.
+        // This placeholder is NOT the backup UI: the backup screen is proved by
+        // the backup feature's own tests.
         SettingsTab.Backup to {
-            // BackupScreen requires BackupViewModel (Koin) - show placeholder in preview
             Text("Backup", modifier = Modifier.padding(16.dp))
         },
+        // The account feature publishes its shape, so the preview shows the
+        // account section as it really draws.
         SettingsTab.Account to {
             AccountSettingsPreview()
         },
@@ -594,16 +607,24 @@ private val previewOverrides: ImmutableMap<SettingsTab, @Composable () -> Unit> 
  * test renders it with no Koin graph, so a substitution that reached for a
  * ViewModel fails there, where a test reads the failure, instead of in the IDE,
  * where nobody is looking.
+ *
+ * [onSelectTab] is the preview's own navigation. A preview holds no state, so
+ * the caller holds the selected tab and hands the selection back; the preview
+ * reports the section the user picked and draws it. The desktop test drives the
+ * screen through it the way a user does, because a section that is never
+ * picked is a section that is never drawn — and a substitution that is never
+ * drawn is a substitution that is never checked.
  */
 @Composable
 fun SettingsPreview(
     selectedTab: SettingsTab,
     modifier: Modifier = Modifier,
+    onSelectTab: (SettingsTab) -> Unit = {},
 ) {
     SettingsContent(
         state = SettingsUiState.Content(),
         selectedTab = selectedTab,
-        onSelectTab = {},
+        onSelectTab = onSelectTab,
         onIntent = {},
         onOpenAttachmentsFolder = {},
         attachmentsPath = "/data/user/0/com.singularity.todo/files/attachments",
