@@ -82,19 +82,6 @@ sealed interface GooglePushAction {
  */
 object GooglePushPlanner {
     /**
-     * The fields the app owns and therefore writes. Everything else in an event is Google's.
-     *
-     * Written as a list so the "keep the rest" rule in [desiredOverShadow] has one place to
-     * name; a new app-owned field has to be added here or it silently never syncs out.
-     *
-     * `endsAt` is not on the list: the app has no field for the length of an event. The
-     * task's own end of the work is its deadline, and that is a promise, not a duration —
-     * writing it as the event's end put a task's deadline on the user's calendar as the end
-     * of a meeting, and read a meeting's end back as a deadline the user never made.
-     */
-    private val APP_OWNED_FIELDS = listOf("title", "description", "startsAt")
-
-    /**
      * The writes [desired] implies, given the [shadows] already recorded.
      *
      * @param desired one [GoogleEvent] per task that should be on the calendar. Its `id` is
@@ -153,6 +140,14 @@ object GooglePushPlanner {
      * Compared against the shadow rather than against Google's current event, because the
      * shadow *is* the agreed ancestor: a difference from it means the task moved since the
      * last time both sides agreed, which is the only thing a push is for.
+     *
+     * The three fields compared here are the app's own: `title`, `description` and
+     * `startsAt`. Everything else in an event is Google's — the app has no field for the
+     * length of an event, and it does not parse `recurrenceRule`. In particular `endsAt` is
+     * not one of them: the task's end of the work is its deadline, a promise about the work
+     * rather than a duration, and writing it as the event's end put a deadline on the user's
+     * calendar as the end of a meeting and read a meeting's end back as a deadline the user
+     * never made.
      */
     private fun differsFromBase(
         want: GoogleEvent,
@@ -190,7 +185,4 @@ object GooglePushPlanner {
             etag = shadow.etag,
         )
     }
-
-    /** The app-owned field names, for tests and for the day someone adds a fourth. */
-    fun appOwnedFields(): List<String> = APP_OWNED_FIELDS
 }

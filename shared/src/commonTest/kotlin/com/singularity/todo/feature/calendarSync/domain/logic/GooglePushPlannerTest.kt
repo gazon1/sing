@@ -226,22 +226,6 @@ class GooglePushPlannerTest {
 
     // ─── The end of the event ─────────────────────────────────────────────────────
 
-    /**
-     * The end is not a field the app owns.
-     *
-     * The task has no field for the length of an event, and the one it used to borrow —
-     * the deadline — is a promise about the work, not a duration. A planner that treated
-     * the end as app-owned would compare the app's idea of a length against the agreed
-     * one and write the difference over a meeting on the user's calendar.
-     */
-    @Test
-    fun `the end of an event is not an app-owned field`() {
-        assertTrue(
-            "endsAt" !in GooglePushPlanner.appOwnedFields(),
-            "the end belongs to the event, not to the task",
-        )
-    }
-
     @Test
     fun `a patch carries the agreed end rather than the task's own`() {
         // The desired event carries the app's default window; the shadow carries the end
