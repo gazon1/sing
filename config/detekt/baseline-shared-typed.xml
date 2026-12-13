@@ -1008,7 +1008,6 @@
     <ID>UseOrEmpty:SavedAgendaViewModel.kt:SavedAgendaViewModel$decodeSections(view.sectionsJson) ?: emptyList()</ID>
     <ID>UseOrEmpty:SavedAgendaViewModel.kt:SavedAgendaViewModel$sections ?: emptyList()</ID>
     <ID>UseOrEmpty:ScreenJourneyTest.kt:this ?: emptyList()</ID>
-    <ID>UseOrEmpty:SearchTextIndexImpl.kt:SearchTextIndexImpl$ranges[task.id.value] ?: emptyList()</ID>
     <ID>UseOrEmpty:SeedEntityModel.kt:SeedEntityModel$relative?.groupValues?.get(1) ?: ""</ID>
     <ID>UseOrEmpty:SeedEntityModel.kt:SeedEntityModel$relative?.groupValues?.get(2) ?: ""</ID>
     <ID>UseOrEmpty:SeedWaitTree.kt:SeedWaitTree$inlineText?.let { listOf(Selector(it, true)) } ?: emptyList()</ID>

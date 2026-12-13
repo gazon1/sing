@@ -1,5 +1,6 @@
-package com.singularity.todo.core.search
+package com.singularity.todo.feature.search.domain
 
+import com.singularity.todo.core.search.TextMatchRange
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 

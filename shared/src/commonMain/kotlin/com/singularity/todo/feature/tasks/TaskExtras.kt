@@ -53,7 +53,20 @@ import kotlinx.coroutines.flow.map
 internal fun TaskDao.withExtras(
     uid: UserId,
     source: Flow<List<TaskEntity>>,
-): Flow<List<Task>> =
+): Flow<List<Task>> = combine(source, observeTaskExtras(uid)) { rows, extras -> rows.enrichedWith(extras) }
+
+/**
+ * The tags and the two dependency projections of a profile's tasks — without the tasks.
+ *
+ * The rows that carry the tasks are the caller's: a reader that reads its own rows
+ * keeps them, and asks this flow for the edges that live in other tables. The search
+ * index is such a reader — its rows carry the position of the match, and the position
+ * belongs to the row it was measured in, so the index cannot read the tasks from here
+ * and pair them up afterwards.
+ *
+ * @param uid the owner of the tasks whose tags and edges are read.
+ */
+internal fun TaskDao.observeTaskExtras(uid: UserId): Flow<TaskExtras> =
     combine(
         observeTagCrossRefs(uid.value),
         // One read of the dependency table, not two: the blocking edges and the
@@ -62,7 +75,7 @@ internal fun TaskDao.withExtras(
         observeDependencyCrossRefs(uid.value),
     ) { tagRows, depRows ->
         taskExtras(tagRows, depRows)
-    }.let { extrasFlow -> combine(source, extrasFlow) { rows, extras -> rows.enrichedWith(extras) } }
+    }
 
 /**
  * The same enrichment, for the rows behind one **selector** — the subtasks of one
@@ -105,22 +118,7 @@ internal fun withScopedExtras(
     }
 
 /** The rows as tasks, carrying the tags and edges [extras] holds for each. */
-private fun List<TaskEntity>.enrichedWith(extras: TaskExtras): List<Task> =
-    map { entity ->
-        entity.toTask(
-            tags = extras.tagsByTask[entity.id].orEmpty().map { TagId.fromString(it) },
-            blockedBy =
-                extras.depsByTask[entity.id]
-                    .orEmpty()
-                    .map { TaskId.fromString(it) }
-                    .toSet(),
-            followsUp =
-                extras.followUpsByTask[entity.id]
-                    .orEmpty()
-                    .map { TaskId.fromString(it) }
-                    .toSet(),
-        )
-    }
+private fun List<TaskEntity>.enrichedWith(extras: TaskExtras): List<Task> = map { entity -> extras.enrich(entity) }
 
 /**
  * Both projections of the dependency edges, indexed by the task that holds the
@@ -176,12 +174,33 @@ private fun taskExtras(
     )
 }
 
-/** The cross-references of a set of tasks, indexed by the task they belong to. */
-private data class TaskExtras(
+/**
+ * The cross-references of a set of tasks, indexed by the task they belong to.
+ *
+ * The edges are one answer about a task, and the task is the reader's own row: the
+ * enrichment answers what the task carries, not what the task looks like.
+ */
+internal data class TaskExtras(
     val tagsByTask: Map<String, List<String>>,
     val depsByTask: Map<String, Set<String>>,
     val followUpsByTask: Map<String, Set<String>>,
-)
+) {
+    /** The task, carrying the tags and the edges this holds for it. */
+    fun enrich(entity: TaskEntity): Task =
+        entity.toTask(
+            tags = tagsByTask[entity.id].orEmpty().map { TagId.fromString(it) },
+            blockedBy =
+                depsByTask[entity.id]
+                    .orEmpty()
+                    .map { TaskId.fromString(it) }
+                    .toSet(),
+            followsUp =
+                followUpsByTask[entity.id]
+                    .orEmpty()
+                    .map { TaskId.fromString(it) }
+                    .toSet(),
+        )
+}
 
 /**
  * The ids of the dependencies of [taskId] that block it — the **blocking

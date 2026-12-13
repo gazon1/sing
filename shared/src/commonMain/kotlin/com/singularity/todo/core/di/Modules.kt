@@ -12,6 +12,7 @@ import com.singularity.todo.feature.nav.deeplink.deepLinkModule
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.profileModule
 import com.singularity.todo.feature.proposals.proposalModule
+import com.singularity.todo.feature.search.searchModule
 import com.singularity.todo.feature.whatsnew.di.whatsNewModule
 import org.koin.core.module.Module
 import org.koin.dsl.module

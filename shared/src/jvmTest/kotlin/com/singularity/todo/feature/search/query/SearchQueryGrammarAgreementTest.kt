@@ -170,10 +170,9 @@ class SearchQueryGrammarAgreementTest {
      * other modules have their own `D1` and `R1` in their comments, and a rule
      * of theirs is not a rule of this grammar.
      *
-     * The rule itself moved to `core/search` — beside the plan it decides and
-     * the port of the index it is asked through — so the core layer is in the
-     * scope too. A citation of a rule belongs next to the rule, and the rule
-     * is here now (#885).
+     * The rule itself lives in `core/search` of `:core-domain` — beside the
+     * plan it decides — so the core layer is in the scope too. A citation of a
+     * rule belongs next to the rule, and the rule is here now (#885).
      */
     private fun searchSources(): List<File> {
         val commonMain =
@@ -191,7 +190,6 @@ class SearchQueryGrammarAgreementTest {
         val roots =
             listOf(
                 File(commonMain, "com/singularity/todo/feature/search"),
-                File(commonMain, "com/singularity/todo/core/search"),
                 File(coreDomain, "com/singularity/todo/core/search"),
             )
         roots.forEach { root ->

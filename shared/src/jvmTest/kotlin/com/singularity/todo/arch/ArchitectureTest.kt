@@ -432,7 +432,7 @@ class ArchitectureTest {
         // a rule the index cannot narrow at all.
         //
         // The rule and the shape it produces live in `core/search`, next to the
-        // plan and the port. Everything else asks the rule.
+        // plan. Everything else asks the rule.
         val offenders =
             scope.files
                 .filter { file -> buildsTheQuestionByHand(file.packageName(), file.codeOnly()) }
