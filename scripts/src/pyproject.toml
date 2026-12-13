@@ -45,7 +45,14 @@ run-maestro = "emulator.maestro._cli:main"
 # editable installs.
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["emulator*", "scanners*", "sgate*", "traceability*"]
+include = ["emulator*", "evidence*", "scanners*", "sgate*", "traceability*"]
+
+# Top-level modules beside the packages: `packages.find` never picks these up,
+# so an explicit py-modules entry is what puts them in a built wheel.
+# `evidence.reporter` imports `workflow_gradle`; the gate scripts import both
+# modules from the checkout. They stay single-file modules, not packages.
+[tool.setuptools]
+py-modules = ["source_roots", "workflow_gradle"]
 
 # The traceability scenarios are runtime data: the same wheel serves both the
 # checkout and a non-editable installation.

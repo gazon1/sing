@@ -19,7 +19,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROJECT = ROOT / 'scripts' / 'src'
 PYPROJECT = PROJECT / 'pyproject.toml'
-PACKAGE_ROOTS = ('emulator', 'scanners', 'sgate', 'traceability')
+PACKAGE_ROOTS = ('emulator', 'evidence', 'scanners', 'sgate', 'traceability')
 
 
 def _runtime_packages() -> tuple[str, ...]:
@@ -137,6 +137,12 @@ class UvProjectTest(unittest.TestCase):
                 '    assert venv in origin.parents, (name, origin)\n'
                 '    print(name, origin)\n'
                 'assert "sgate.gatekit" in packages, packages\n'
+                'assert "evidence" in packages, packages\n'
+                'reporter = __import__("evidence.reporter", fromlist=["*"])\n'
+                'assert callable(reporter.main), reporter.main\n'
+                'workflow = __import__("workflow_gradle", fromlist=["*"])\n'
+                'origin = pathlib.Path(workflow.__file__).resolve()\n'
+                'assert venv in origin.parents, origin\n'
                 'scenario = importlib.resources.files("traceability") / "scenarios/tasks/TASK-01.yaml"\n'
                 'assert scenario.is_file(), scenario\n'
                 'scenario_text = scenario.read_text(encoding="utf-8")\n'

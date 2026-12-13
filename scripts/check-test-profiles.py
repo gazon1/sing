@@ -198,8 +198,14 @@ TEST_SOURCE_SETS = ("test", "jvmTest", "commonTest", "androidTest", "androidHost
 #: The tiers a profile may declare.
 TIERS = ("jvm", "android", "maestro", "all")
 
-#: `--expect module:task` in a workflow's own command line.
-EXPECT_ARG = re.compile(r"--expect[= ]+[\"']?([\w:.-]+)")
+#: Manual override args in a workflow's own command line. The profile is the
+#: declared source of expectations and report locations; a workflow that spells
+#: them out itself carries a second definition that drifts.
+EXPECT_ARG = re.compile(r"--expect(?:=|\s+)[^\s|;&]+")
+GLOB_ARG = re.compile(r"--glob(?:=|\s+)[^\s|;&]+")
+#: The reporter invocation these overrides are forbidden on. A --glob/--expect
+#: flag on an unrelated tool or in a comment is not a test-evidence override.
+REPORTER_INVOCATION = re.compile(r"(^|[\s'\"/])test-evidence\.py(\s|$)")
 
 #: The artifact names that carry the evidence of a run. A step that writes or
 #: uploads one of them has to run even when the job was cancelled: a
@@ -554,13 +560,58 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
     declared_all = set(wg.profile_tasks("all", PROFILES_FILE)) if "all" in declared else set()
     run_tasks: dict[str, list[str]] = {}
     for location, text in _surfaces():
-        # Rule 11: the expectations come from the profile registry.
-        for task in EXPECT_ARG.findall(text):
-            violations.append(
-                f"{location}: the workflow lists the expected task {task!r} of its own "
-                f"— the expectations come from the profile registry, and a second list "
-                f"is a definition that drifts away from it"
+        # Rule 11: the expectations/globs come from the profile registry.
+        # Scan only non-comment lines. A flag is an override only when it
+        # belongs to a test-evidence.py invocation (same line, or a continuation
+        # line of a reporter command started earlier in the same step).
+        in_reporter_cmd = False
+        reporter_cmd_continued = False
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                in_reporter_cmd = False
+                reporter_cmd_continued = False
+                continue
+            # A YAML step/key boundary ends any in-flight shell command.
+            is_yaml_key = bool(
+                re.match(r"-\s+(name|uses|run|if|id|with|env|shell)\s*:", line)
+                or (re.match(r"[A-Za-z_][A-Za-z0-9_-]*\s*:", line) and not line.startswith("-"))
             )
+            if is_yaml_key:
+                in_reporter_cmd = REPORTER_INVOCATION.search(line) is not None
+                reporter_cmd_continued = line.endswith("\\")
+            elif REPORTER_INVOCATION.search(line):
+                in_reporter_cmd = True
+                reporter_cmd_continued = line.endswith("\\")
+            elif in_reporter_cmd and (reporter_cmd_continued or line.startswith("-")):
+                # Continuation of the reporter command: previous line ended with
+                # '\' or this line is a flag/arg token.
+                reporter_cmd_continued = line.endswith("\\")
+            else:
+                in_reporter_cmd = False
+                reporter_cmd_continued = False
+
+            if not in_reporter_cmd:
+                continue
+
+            for match in EXPECT_ARG.findall(line):
+                violations.append(
+                    f"{location}: the workflow carries its own manual evidence override ({match!r}) "
+                    f"— the expectations and report locations come from the profile registry, and "
+                    f"a second definition drifts away from it"
+                )
+            for match in GLOB_ARG.findall(line):
+                violations.append(
+                    f"{location}: the workflow carries its own manual evidence override ({match!r}) "
+                    f"— the expectations and report locations come from the profile registry, and "
+                    f"a second definition drifts away from it"
+                )
+
+            # A non-continued, non-flag-following line ends the command context
+            # unless it was the reporter invocation line itself.
+            if not line.endswith("\\") and not line.startswith("-") and REPORTER_INVOCATION.search(line) is None:
+                in_reporter_cmd = False
+                reporter_cmd_continued = False
         for invocation in wg.iter_invocations(text, location):
             if not invocation.test_capable:
                 continue
