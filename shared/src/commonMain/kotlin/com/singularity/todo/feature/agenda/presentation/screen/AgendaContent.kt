@@ -654,6 +654,10 @@ private fun AgendaTaskRow(
                         null
                     },
                 showDivider = true,
+                // The row is drawn at the depth the group closure gave it: a
+                // child is indented under its parent when the parent is in the
+                // same section, and at the left margin when it is not.
+                indentLevel = taskUi.indentLevel,
             )
         },
     )

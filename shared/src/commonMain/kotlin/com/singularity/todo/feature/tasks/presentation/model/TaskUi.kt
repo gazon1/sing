@@ -61,7 +61,9 @@ data class TaskUi(
     val projectColor: Int? = null,
     val dueLabel: String?, // pre-formatted date: "Сб, 05 сен 2026"
     val parentId: String? = null, // null = top-level, otherwise parent TaskId.value
-    val indentLevel: Int = 0, // 0 for top-level, 1 for direct child
+    // How deep the row sits in its group: 0 for a task that heads a group (or
+    // that stands alone), 1 for its direct child, and so on. A group may nest.
+    val indentLevel: Int = 0,
     val isPinned: Boolean = false, // MR-1: lifted from domainTask to avoid reference
     val priority: TaskPriority = TaskPriority.None,
     val isCompleted: Boolean = false,
