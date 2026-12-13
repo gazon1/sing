@@ -264,6 +264,51 @@ class RichTextSessionUiTest {
             assertEquals(1, dispatched.size, "the observation does not repeat it: $dispatched")
         }
 
+    @Test
+    fun `an undo and a redo change the document and reach the owner`() =
+        runIsolatedComposeTest {
+            // The undo buttons are the toolbar's, and the toolbar reads their state
+            // from the session. What matters for the owner is that the history is
+            // not the library's private business: a document the user undid is a
+            // document the owner has to hear about, or the saved document is the
+            // one the user took back.
+            val dispatched = mutableListOf<String>()
+            var session: EditorSession? = null
+
+            setContent {
+                val created =
+                    rememberRichTextSession(key = "n1", initialHtml = "<p>Hello</p>") { html ->
+                        dispatched += html
+                    }
+                SideEffect { session = created }
+                RichTextEditor(created, modifier = Modifier.testTag(EDITOR_TAG))
+            }
+            waitForIdle()
+
+            awaitTag(EDITOR_TAG).performTextInput("typed")
+            waitForIdle()
+
+            assertEquals(1, dispatched.size, "the edit is dispatched once: $dispatched")
+            assertTrue(checkNotNull(session).canUndo, "the edit is something to undo")
+            assertFalse(checkNotNull(session).canRedo, "an edit clears the way back")
+
+            checkNotNull(session).undo()
+            waitForIdle()
+
+            assertEquals(2, dispatched.size, "the undo reaches the owner: $dispatched")
+            assertEquals("<p>Hello</p>", dispatched.last(), "the undo took the document back")
+            assertFalse(checkNotNull(session).canUndo, "there is nothing before the edit")
+            assertTrue(checkNotNull(session).canRedo, "what was undone can be done again")
+
+            checkNotNull(session).redo()
+            waitForIdle()
+
+            assertEquals(3, dispatched.size, "the redo reaches the owner: $dispatched")
+            assertTrue(dispatched.last().contains("typed"), "the redo brought the edit back")
+            assertTrue(checkNotNull(session).canUndo, "the redone edit is something to undo again")
+            assertFalse(checkNotNull(session).canRedo, "there is nothing after the redo")
+        }
+
     private companion object {
         /** The editor's tag, so that a test can type into it. */
         const val EDITOR_TAG = "rich_editor"

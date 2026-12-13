@@ -1,6 +1,7 @@
 package com.singularity.todo.core.ui.rich
 
 import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextAlign
 import com.mohamedrejeb.richeditor.model.RichTextState
 import org.junit.jupiter.api.Tag
@@ -89,6 +90,77 @@ class EditorSessionTest {
         assertEquals(1, dispatched.size, "an alignment is an edit: $dispatched")
         assertContains(dispatched.single(), "text-align: center")
         assertEquals("Hello", fixture.state.toText(), "the text itself did not change")
+    }
+
+    @Test
+    fun `every formatting action is dispatched even when the text does not change`() {
+        // The owner has to hear about a change that leaves the characters alone: an
+        // alignment, a heading, a list, a span style. A rule that watched the text
+        // would have missed every one of them, and the document the owner saved
+        // would have been the document before the formatting.
+        val formattingActions =
+            listOf(
+                EditorAction.Bold,
+                EditorAction.Italic,
+                EditorAction.Underline,
+                EditorAction.Strike,
+                EditorAction.Code,
+                EditorAction.H1,
+                EditorAction.H2,
+                EditorAction.H3,
+                EditorAction.AlignLeft,
+                EditorAction.AlignCenter,
+                EditorAction.AlignRight,
+            )
+
+        formattingActions.forEach { action ->
+            val dispatched = mutableListOf<String>()
+            val fixture = fixture("<p>Hello</p>", dispatched)
+
+            fixture.session.select(TextRange(0, 5))
+            fixture.session.apply(action)
+
+            assertEquals(1, dispatched.size, "$action is an edit: $dispatched")
+            assertEquals("Hello", fixture.state.toText(), "$action left the characters alone")
+            assertNotEquals(
+                "<p>Hello</p>",
+                dispatched.single(),
+                "$action changed the document",
+            )
+        }
+
+        // A list is a change of the document as well, and it is the one change that
+        // touches the characters: the library writes the list's marker into the
+        // text it holds, so "Hello" becomes "• Hello". The point is the same —
+        // the owner hears about it.
+        val listActions = listOf(EditorAction.Bullet to "<li", EditorAction.Ordered to "<li")
+
+        listActions.forEach { (action, marker) ->
+            val dispatched = mutableListOf<String>()
+            val fixture = fixture("<p>Hello</p>", dispatched)
+
+            fixture.session.select(TextRange(0, 5))
+            fixture.session.apply(action)
+
+            assertEquals(1, dispatched.size, "$action is an edit: $dispatched")
+            assertContains(dispatched.single(), marker, message = "$action made a list")
+            assertContains(dispatched.single(), "Hello", message = "$action kept the words")
+        }
+    }
+
+    @Test
+    fun `a link over the selection is dispatched`() {
+        // A link is a change of the document as well: the characters stay, the
+        // document does not.
+        val dispatched = mutableListOf<String>()
+        val fixture = fixture("<p>Hello</p>", dispatched)
+
+        fixture.session.select(TextRange(0, 5))
+        fixture.session.insertLink(url = "https://example.com", text = "example.com")
+
+        assertEquals(1, dispatched.size, "a link is an edit: $dispatched")
+        assertContains(dispatched.single(), "<a", message = "the link is in the document")
+        assertEquals("Hello", fixture.state.toText(), "the characters stayed the same")
     }
 
     @Test
