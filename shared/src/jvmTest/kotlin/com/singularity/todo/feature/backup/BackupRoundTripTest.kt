@@ -38,6 +38,7 @@ import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -48,6 +49,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * The backup round-trip: what a task was, is what comes back.
@@ -447,11 +449,15 @@ class BackupRoundTripTest {
     private suspend fun seedTaskWithDeadline(owner: UserId) {
         val auth = FakeAuthRepository(Session.Anonymous(owner))
         val currentUser = FakeProfileAwareCurrentUser(auth)
+        // A clock the test owns: the archive's contents are what the test asserts on,
+        // and a timestamp read from the machine would only make the fixture depend on
+        // when the test happens to run.
+        val clock = MutableClock(Instant.fromEpochMilliseconds(1_700_000_000_000))
         val repository =
             TaskRepositoryImpl(
                 taskDao = sourceDb.taskDao(),
                 textIndex = sourceDb.textIndex(currentUser),
-                clock = Clock.System,
+                clock = clock,
                 currentUser = currentUser,
                 syncRepository = FakeSyncRepository(),
                 dependencyValidator = DependencyValidatorImpl(sourceDb.taskDao(), currentUser),
@@ -462,8 +468,8 @@ class BackupRoundTripTest {
                 id = TaskId("deadline-round-trip-task"),
                 title = "Backup round trip with a deadline",
                 userId = owner,
-                createdAt = Clock.System.now(),
-                updatedAt = Clock.System.now(),
+                createdAt = clock.now(),
+                updatedAt = clock.now(),
                 endDate = kotlinx.datetime.LocalDate(2026, 3, 4),
                 endTime = kotlinx.datetime.LocalTime(18, 0),
             ),

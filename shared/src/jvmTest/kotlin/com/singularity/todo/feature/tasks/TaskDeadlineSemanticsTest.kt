@@ -53,7 +53,9 @@ class TaskDeadlineSemanticsTest {
         archivedAt: kotlin.time.Instant? = null,
     ): Task =
         Task(
-            id = TaskId.generate(),
+            // A fixed id: the rules under test do not read it, and a generated one
+            // would make every run of this file a different set of tasks.
+            id = TaskId("deadline-task"),
             title = "Test",
             description = null,
             priority = TaskPriority.None,

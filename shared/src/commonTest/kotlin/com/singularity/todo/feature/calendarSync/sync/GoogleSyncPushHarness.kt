@@ -168,6 +168,15 @@ internal class RecordingSource(private val events: List<GoogleEvent>) : Calendar
     val inserts = mutableListOf<GoogleEvent>()
 
     /**
+     * What each patch was addressed to, and what it was guarded with.
+     *
+     * The guard is the revision Google last gave: a write that presents it cannot
+     * overwrite a change made elsewhere in the meantime, and a write that presents
+     * none overwrites whatever is there.
+     */
+    val patchGuards = mutableListOf<PatchGuard>()
+
+    /**
      * What Google stores after a patch.
      *
      * A hook, because the stored form is not the form that was sent: Google may normalise
@@ -197,6 +206,7 @@ internal class RecordingSource(private val events: List<GoogleEvent>) : Calendar
         event: GoogleEvent,
     ): GoogleEvent {
         patches += event
+        patchGuards += PatchGuard(eventId = eventId, etag = etag)
         return patchResult?.invoke(event) ?: event
     }
 
@@ -211,3 +221,6 @@ internal class RecordingSource(private val events: List<GoogleEvent>) : Calendar
         etag: String?,
     ) = Unit
 }
+
+/** One write to Google: which event, and which revision of it the write was guarded by. */
+internal data class PatchGuard(val eventId: GoogleEventId, val etag: String?)

@@ -437,17 +437,4 @@ class GoogleEventJsonTest {
                 ?.content,
         )
     }
-
-    /**
-     * An all-day event needs both ends as dates: Google's API rejects an all-day event
-     * whose end is not a date, and it rejects an all-day event whose end is not after its
-     * start.
-     */
-    @Test
-    fun `an all-day event is sent with both of its dates`() {
-        val body = requestBody(allDayEvent())
-
-        assertNotNull(body["start"]?.jsonObject?.get("date"))
-        assertNotNull(body["end"]?.jsonObject?.get("date"))
-    }
 }

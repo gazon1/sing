@@ -49,18 +49,6 @@ class BidirectionalMergeTest {
         recurrenceRule: String? = null,
     ) = EventShadow(title, description, startsAt, endsAt, location, recurrenceRule)
 
-    // Field positions in the ordered list `BidirectionalMerge.merge` returns, which
-    // follows `EventShadow`'s declaration order. Named rather than bare numbers so a
-    // reordering shows up as a compile error instead of a silently wrong assertion.
-    private companion object {
-        const val TITLE = 0
-        const val DESCRIPTION = 1
-        const val STARTS_AT = 2
-        const val ENDS_AT = 3
-        const val LOCATION = 4
-        const val RECURRENCE = 5
-    }
-
     // ─── Neither side changed ───────────────────────────────────────────
 
     @Test
@@ -75,14 +63,14 @@ class BidirectionalMergeTest {
     @Test
     fun `a local-only change is pushed`() {
         val result = BidirectionalMerge.merge(event(title = "new title"), event(), shadow())
-        assertEquals(FieldOutcome.Push("new title"), result.fields[TITLE])
+        assertEquals(FieldOutcome.Push("new title"), result.title)
         assertTrue(result.applies.isEmpty())
     }
 
     @Test
     fun `a remote-only change is applied to the task`() {
         val result = BidirectionalMerge.merge(event(), event(title = "their title"), shadow())
-        assertEquals(FieldOutcome.ApplyToTask("their title"), result.fields[TITLE])
+        assertEquals(FieldOutcome.ApplyToTask("their title"), result.title)
         assertTrue(result.pushes.isEmpty())
     }
 
@@ -96,8 +84,8 @@ class BidirectionalMergeTest {
         val theirs = event(title = "base title", startsAt = EventBoundary.Moment(t1))
         val result = BidirectionalMerge.merge(ours, theirs, shadow())
 
-        assertEquals(FieldOutcome.Push("renamed here"), result.fields[TITLE])
-        assertEquals(FieldOutcome.ApplyToTask(EventBoundary.Moment(t1)), result.fields[STARTS_AT])
+        assertEquals(FieldOutcome.Push("renamed here"), result.title)
+        assertEquals(FieldOutcome.ApplyToTask(EventBoundary.Moment(t1)), result.startsAt)
         assertFalse(result.hasConflict, "disjoint fields must not be reported as a conflict")
     }
 
@@ -106,14 +94,14 @@ class BidirectionalMergeTest {
     @Test
     fun `both sides converging on the same value is a no-op, not a conflict`() {
         val result = BidirectionalMerge.merge(event(title = "same"), event(title = "same"), shadow())
-        assertEquals(FieldOutcome.NoOp, result.fields[TITLE])
+        assertEquals(FieldOutcome.NoOp, result.title)
         assertFalse(result.hasConflict)
     }
 
     @Test
     fun `both changed to different values is reported as a conflict`() {
         val result = BidirectionalMerge.merge(event(title = "ours"), event(title = "theirs"), shadow())
-        assertEquals(FieldOutcome.Conflict("ours", "theirs"), result.fields[TITLE])
+        assertEquals(FieldOutcome.Conflict("ours", "theirs"), result.title)
         assertTrue(result.hasConflict)
     }
 
@@ -155,7 +143,7 @@ class BidirectionalMergeTest {
                 event(description = null),
                 base,
             )
-        assertEquals(FieldOutcome.Push(""), result.fields[DESCRIPTION])
+        assertEquals(FieldOutcome.Push(""), result.description)
     }
 
     /**
@@ -174,7 +162,7 @@ class BidirectionalMergeTest {
                 event(description = null),
                 shadow(description = "had one"),
             )
-        assertEquals(FieldOutcome.ApplyToTask(null), result.fields[DESCRIPTION])
+        assertEquals(FieldOutcome.ApplyToTask(null), result.description)
     }
 
     @Test
@@ -185,7 +173,7 @@ class BidirectionalMergeTest {
                 event(description = null),
                 shadow(description = "had one"),
             )
-        assertEquals(FieldOutcome.NoOp, result.fields[DESCRIPTION])
+        assertEquals(FieldOutcome.NoOp, result.description)
     }
 
     // ─── Unknown base ───────────────────────────────────────────────────
@@ -228,9 +216,9 @@ class BidirectionalMergeTest {
                 event(title = "base title", description = "from google"),
                 shadow(),
             )
-        assertEquals(FieldOutcome.Push("pushed"), result.fields[TITLE])
-        assertEquals(FieldOutcome.Push("office"), result.fields[LOCATION])
-        assertEquals(FieldOutcome.ApplyToTask("from google"), result.fields[DESCRIPTION])
+        assertEquals(FieldOutcome.Push("pushed"), result.title)
+        assertEquals(FieldOutcome.Push("office"), result.location)
+        assertEquals(FieldOutcome.ApplyToTask("from google"), result.description)
     }
 
     /**
@@ -248,8 +236,8 @@ class BidirectionalMergeTest {
                 event(),
                 shadow(),
             )
-        assertEquals(FieldOutcome.Push(EventBoundary.Moment(moved)), result.fields[ENDS_AT])
-        assertEquals(FieldOutcome.NoOp, result.fields[STARTS_AT])
+        assertEquals(FieldOutcome.Push(EventBoundary.Moment(moved)), result.endsAt)
+        assertEquals(FieldOutcome.NoOp, result.startsAt)
     }
 
     // ─── Purity ─────────────────────────────────────────────────────────
@@ -298,7 +286,7 @@ class BidirectionalMergeTest {
         val event = event(recurrenceRule = exotic)
         val shadow = event.toShadow()
         val result = BidirectionalMerge.merge(event, event, shadow)
-        assertEquals(FieldOutcome.NoOp, result.fields[RECURRENCE])
+        assertEquals(FieldOutcome.NoOp, result.recurrence)
         assertEquals(exotic, event.toShadow().recurrenceRule)
     }
 }

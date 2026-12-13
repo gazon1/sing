@@ -3,6 +3,7 @@ package com.singularity.todo.feature.calendarSync.sync
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadow
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
 import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
+import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -132,6 +134,92 @@ class GoogleSyncEnginePushTest {
             assertEquals(0, result.pushed)
         }
 
+    // ─── The write is guarded ────────────────────────────────────────────
+
+    /**
+     * A patch is guarded by the revision Google last gave.
+     *
+     * The write carries the revision the app recorded, so a change made on another
+     * device in the meantime is not overwritten silently: Google refuses the write
+     * and the next pass sees the conflict. A write that presented no revision would
+     * win by default, and the other device's edit would simply be gone.
+     */
+    @Test
+    fun `a patch presents the revision Google last gave`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "New title",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+
+            h.engineWith(h.remoteEvent(title = "Old title", endsAt = EventBoundary.Moment(h.onePm))).sync("primary")
+
+            val guard = h.source.patchGuards.single()
+            assertEquals(
+                GoogleEventId("evt-1"),
+                guard.eventId,
+                "the write must address the event Google holds",
+            )
+            assertEquals(
+                "etag-1",
+                guard.etag,
+                "the write must be guarded by the revision Google last gave",
+            )
+        }
+
+    /**
+     * A patch does not rewrite the repeat rule Google holds.
+     *
+     * The app has no RFC 5545 parser, so the rule in the event is the only copy of
+     * it. A write that carried a rewritten rule would change how many occurrences a
+     * series has — silently, on the user's real calendar.
+     */
+    @Test
+    fun `a patch does not rewrite the repeat rule Google holds`() =
+        runTest {
+            val rule = "RRULE:FREQ=WEEKLY;BYDAY=MO"
+            h.taskRepo.seed(
+                h.task(
+                    title = "New title",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                        recurrenceRule = rule,
+                    ),
+            )
+
+            h
+                .engineWith(
+                    h.remoteEvent(title = "Old title", endsAt = EventBoundary.Moment(h.onePm), recurrenceRule = rule),
+                ).sync("primary")
+
+            assertEquals(
+                rule,
+                h.source.patches
+                    .single()
+                    .recurrenceRule,
+                "the rule must come through the write untouched",
+            )
+        }
+
     // ─── Insert: the case the pull walk structurally cannot see ──────────
 
     /**
@@ -141,6 +229,7 @@ class GoogleSyncEnginePushTest {
      * end. So an insert without one is a request that fails — the task never reaches the
      * user's calendar, and every pass reports the same failure again.
      */
+
     @Test
     fun `an inserted event carries a start and an end`() =
         runTest {
@@ -158,6 +247,14 @@ class GoogleSyncEnginePushTest {
                 EventBoundary.Moment(Instant.fromEpochMilliseconds(h.noon.toEpochMilliseconds() + 3_600_000)),
                 inserted.endsAt,
                 "the end comes from the app's own window rule, not from a guess",
+            )
+            assertNull(
+                inserted.location,
+                "a task has no address, so a created event must not invent one",
+            )
+            assertNull(
+                inserted.recurrenceRule,
+                "a task has no calendar rule, so a created event must not invent one",
             )
         }
 
