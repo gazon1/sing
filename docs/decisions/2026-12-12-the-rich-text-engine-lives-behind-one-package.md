@@ -71,6 +71,12 @@ and the roots it reads are the task's inputs: a root that is not an input is a
 root whose change leaves the gate UP-TO-DATE, and a gate that did not run answers
 with yesterday's green.
 
+A qualified name is read the way the compiler reads it. Kotlin lets an identifier
+be written in backticks, and a package segment is an identifier:
+``com.`mohamedrejeb`.richeditor`` names the same package as
+`com.mohamedrejeb.richeditor`. A rule that compared the spelling would read the
+escaped one as a different package, and the use would walk through the gate.
+
 The gate is tagged `fast`, so it runs in the pull request's population and not
 only in the nightly one. A boundary rule that the PR path never executes is a
 rule that reports yesterday's green — the erosion it watches for is exactly the

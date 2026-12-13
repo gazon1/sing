@@ -268,6 +268,27 @@ class RichTextVendorBoundaryTest {
     }
 
     @Test
+    fun `the rule catches a fully qualified use through an escaped package segment`() {
+        // Kotlin lets an identifier be written in backticks, and a package
+        // segment is an identifier. The escaped spelling names the same package,
+        // and a rule that compared the spelling would let it through.
+        val offenders =
+            fixtureFiles().filter { file ->
+                val references = vendorReferences(file)
+                references.isNotEmpty() && isOffender(file.declaredPackage(), references)
+            }
+
+        assertTrue(
+            offenders.any { file ->
+                file.name.removeSuffix(".kt") == "QualifiedVendorUseWithEscapedSegmentFixture"
+            },
+            "the fixture that names the library through an escaped package segment was not " +
+                "caught; the rule compares the spelling of the package, and Kotlin lets an " +
+                "identifier be written in backticks",
+        )
+    }
+
+    @Test
     fun `the rule catches a fully qualified use after a nested raw string`() {
         val offenders =
             fixtureFiles().filter { file ->
@@ -399,6 +420,16 @@ class RichTextVendorBoundaryTest {
         packageName == ADAPTER_PACKAGE || packageName.startsWith("$ADAPTER_PACKAGE.")
 
     /**
+     * The name as the compiler reads it.
+     *
+     * Kotlin lets an identifier be written in backticks, and a package segment is
+     * an identifier: `com.`mohamedrejeb`.richeditor` names the same package as
+     * `com.mohamedrejeb.richeditor`. A rule that compared the spelling would read
+     * the escaped one as a different package — and let it through.
+     */
+    private fun String.withoutBackticks(): String = replace("`", "")
+
+    /**
      * The references to the editor library in one file: its imports, and any fully
      * qualified use in the code.
      *
@@ -410,7 +441,7 @@ class RichTextVendorBoundaryTest {
      * reference.
      */
     private fun vendorReferences(file: KoFileDeclaration): List<String> {
-        val imports = file.imports.map { it.name }.filter { it.startsWith(VENDOR_PREFIX) }
+        val imports = file.imports.map { it.name }.filter { it.withoutBackticks().startsWith(VENDOR_PREFIX) }
         val body = file.scannedCode()
         val namesTheLibrary = VENDOR_QUALIFIED_NAME.containsMatchIn(body)
         val qualified = if (namesTheLibrary) listOf("$VENDOR_PREFIX (fully qualified)") else emptyList()
@@ -513,9 +544,12 @@ class RichTextVendorBoundaryTest {
          *
          * as a file that names nothing — and the use would walk through the gate.
          * So the segments are matched one by one, with whitespace (a line break
-         * included) allowed around the dots.
+         * included) allowed around the dots, and a segment may be written in
+         * backticks — Kotlin allows it, and `com.`mohamedrejeb`.richeditor` is the
+         * same package as `com.mohamedrejeb.richeditor`.
          */
-        val VENDOR_QUALIFIED_NAME = Regex("""\bcom\s*\.\s*mohamedrejeb\s*\.\s*richeditor\b""")
+        val VENDOR_QUALIFIED_NAME =
+            Regex("""\bcom\s*\.\s*`?mohamedrejeb`?\s*\.\s*`?richeditor`?\b""")
 
         /** The one package that may name the library. */
         const val ADAPTER_PACKAGE = "com.singularity.todo.core.ui.rich"
