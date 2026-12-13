@@ -13,5 +13,8 @@ package com.singularity.todo.feature.tasks.fixture
 @Suppress("unused")
 class QualifiedVendorUseAfterNestedRawStringFixture {
     /** The library's state, named in full, after a nested raw string. */
-    val state = "${"""inner"""}" + com.mohamedrejeb.richeditor.model.RichTextState()
+    val state =
+        "${"""inner"""}" +
+            com.mohamedrejeb.richeditor.model
+                .RichTextState()
 }
