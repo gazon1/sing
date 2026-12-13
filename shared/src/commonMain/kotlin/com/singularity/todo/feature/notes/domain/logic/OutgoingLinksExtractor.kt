@@ -28,8 +28,8 @@ private val LINK_REGEX =
  * This is the one place in the project that knows the editor's serialised shape,
  * and it states it in prose rather than in a link to the editor's own types: the
  * format is a fact about the boundary, not about the library that happens to
- * produce it today.  The rich-text adapter package owns the other side of that
- * fact — see [com.singularity.todo.core.ui.rich.RichTextCodec].
+ * produce it today.  The rich-text engine's package owns the other side of that
+ * fact — see [com.singularity.todo.core.richtext.RichTextCodec].
  *
  * ## What is read here and what is read in `core`
  *

@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The rich-text engine is named by one package, and by nothing else.
+ * The rich-text engine is named by the adapter layer, and by nothing else.
  *
  * ## What the rule is protecting
  *
@@ -25,16 +25,24 @@ import kotlin.test.assertTrue
  * local: a ViewModel wants to read the note's text, a repository wants to convert a
  * body, a screen wants to know whether a link is selected. Each one compiles.
  *
- * The shared package `core/ui/rich` is the adapter: `EditorSession` owns the
- * library's state, `RichTextCodec` owns its serialiser, `RichTextSurfaces` owns its
- * composables. A feature asks the adapter for HTML, for Markdown, for a session and
- * for a surface — and never learns what the library calls any of them.
+ * The adapter is two packages, and the split is by what a caller needs:
  *
- * ## The two rules
+ * - `core/richtext` — the engine's own conversions. `RichTextCodec` owns the
+ *   library's serialiser, and a **domain** may ask it for a projection: the
+ *   Notes domain converts a body between Markdown and HTML without importing a
+ *   **UI** package to do it. A conversion is not a screen's business.
+ * - `core/ui/rich` — the Compose adapter. `EditorSession` owns the library's
+ *   state, `RichTextSurfaces` owns its composables, `EditorToolbar` owns the
+ *   formatting vocabulary. A screen asks it for a session and for a surface.
+ *
+ * A feature asks the adapter for HTML, for Markdown, for a session and for a
+ * surface — and never learns what the library calls any of them.
+ *
+ * ## The four rules
  *
  * **One: only the adapter names the library.** A production file outside
- * `core/ui/rich` that imports `com.mohamedrejeb.richeditor.*` — or names a type of
- * it in full — is an offender.
+ * the adapter packages that imports `com.mohamedrejeb.richeditor.*` — or names a
+ * type of it in full — is an offender.
  *
  * **Two: only the adapter reaches for the session's state.** The session keeps the
  * library's state private, and the gate checks that it stays that way: no
@@ -42,6 +50,23 @@ import kotlin.test.assertTrue
  * may not hand it out through any member. Without the second rule, the first one
  * would be a half-measure: a session that exposed its state under any other name
  * would let a feature write to the document behind the session's back.
+ *
+ * **Three: the domain does not depend on the rich-text UI.** A production file in
+ * a `domain` or a `data` package may not reach `core/ui/rich` — neither by an
+ * import nor by a fully qualified name. The first rule
+ * holds the *library* out of the domain; this one holds the **UI** out of it. The
+ * dependency that started this: the Notes domain imported a UI package for a
+ * serialiser, so a decision about the editor's screen reached into the model. The
+ * model does not get to depend on the screens — and the rule is executable, so
+ * the next import of that shape fails the build instead of waiting for a review.
+ *
+ * **Four: the engine does not depend on the UI.** `core/richtext` is *below*
+ * `core/ui/rich`, and "below" has to mean something: a file in the engine's
+ * package may not reach the UI package. The third rule says the model stays out
+ * of the screens; this one says the screens stay out of the engine, so the two
+ * packages cannot drift into a cycle. A conversion that needs the toolbar's
+ * vocabulary would have to move down into the engine instead — and the engine
+ * must not reach up for it.
  *
  * ## Why a package and not a module
  *
@@ -75,7 +100,7 @@ import kotlin.test.assertTrue
 @Tag("fast")
 class RichTextVendorBoundaryTest {
     @Test
-    fun `only the adapter package names the editor library`() {
+    fun `only the adapter packages name the editor library`() {
         val offenders =
             productionFiles().mapNotNull { file ->
                 val references = vendorReferences(file)
@@ -91,8 +116,8 @@ class RichTextVendorBoundaryTest {
         assertEquals(
             emptyList(),
             offenders,
-            "these production files name `$VENDOR_PREFIX outside the adapter package " +
-                "`$ADAPTER_PACKAGE. The library's state, its history and its serialiser are " +
+            "these production files name `$VENDOR_PREFIX outside the adapter packages " +
+                "$ADAPTER_PACKAGES. The library's state, its history and its serialiser are " +
                 "the adapter's business: use EditorSession, RichTextCodec and " +
                 "RichTextContent instead of RichTextState, and let the adapter convert. " +
                 "Offenders:\n" + offenders.joinToString("\n") { "  - $it" },
@@ -100,19 +125,15 @@ class RichTextVendorBoundaryTest {
     }
 
     @Test
-    fun `the adapter package still names the editor library`() {
+    fun `the adapter packages still name the editor library`() {
         // Without this, emptying the adapter would make the rule above vacuously
         // true: no file would be an offender because nothing would import anything.
-        val adapterFiles =
-            productionFiles().filter { file ->
-                val pkg = file.declaredPackage()
-                pkg == ADAPTER_PACKAGE || pkg.startsWith("$ADAPTER_PACKAGE.")
-            }
+        val adapterFiles = productionFiles().filter { file -> isAdapterPackage(file.declaredPackage()) }
 
-        assertTrue(adapterFiles.isNotEmpty(), "no file in `$ADAPTER_PACKAGE was found in the scan")
+        assertTrue(adapterFiles.isNotEmpty(), "no file in $ADAPTER_PACKAGES was found in the scan")
         assertTrue(
             adapterFiles.any { file -> vendorReferences(file).isNotEmpty() },
-            "no file in `$ADAPTER_PACKAGE names `$VENDOR_PREFIX any more, so the adapter is " +
+            "no file in $ADAPTER_PACKAGES names `$VENDOR_PREFIX any more, so the adapter is " +
                 "empty and the rule is not measuring the boundary it claims to hold",
         )
     }
@@ -126,11 +147,11 @@ class RichTextVendorBoundaryTest {
 
         assertTrue(files.size > 100, "the scan read only `${files.size} files")
         assertTrue(
-            files.any { file -> file.declaredPackage() == ADAPTER_PACKAGE },
-            "the adapter package was not found in the scan",
+            files.any { file -> isAdapterPackage(file.declaredPackage()) },
+            "the adapter packages were not found in the scan",
         )
         assertTrue(
-            files.any { file -> file.declaredPackage() != ADAPTER_PACKAGE },
+            files.any { file -> !isAdapterPackage(file.declaredPackage()) },
             "the scan read the adapter and nothing else",
         )
     }
@@ -139,15 +160,48 @@ class RichTextVendorBoundaryTest {
     fun `the scan reads every production root that can name the library`() {
         // A scan over less code reports green exactly like a scan over all of it.
         //
-        // The roots are named HERE, and not read from the property the build
-        // hands over: a root dropped from that property would take the
-        // expectation with it, and the control would watch nothing at all. The
-        // list is the answer the gate is supposed to be measuring against, and
-        // the build's list is the answer it is actually measuring.
+        // The roots are **derived**, not listed: the modules that declare the
+        // editor library are read out of the build files, and their production
+        // source sets are read out of the checkout. A list written down here
+        // would have been a list that could be edited down together with the
+        // build's list, and the gate would report green about less code than the
+        // repository has. Derived, the two lists cannot agree on leaving a root
+        // out: a root that is not scanned is a root that is missing from the
+        // scan, and a source set that appears on disk is a root the gate has to
+        // read before it can say anything about the boundary.
+        //
+        // The comparison is an equality, not a containment. Containment lets a
+        // root out of the scan while the expectation keeps it; equality fails
+        // on both directions — a root that is not scanned, and a root that is
+        // scanned but is not expected.
         val scanned = productionFiles().map { file -> file.path }
         val root = repoRoot()
+        val expected = expectedProductionRoots()
+        // The scope also reads the other modules' commonMain roots — `:mvi`,
+        // `:core-domain`, `:core-database` — which cannot name the library at all.
+        // Only the modules that declare it are compared here.
+        val modules = declaringModules()
+        val read = scannedRoots().filter { path -> modules.any { module -> path.startsWith(module + "/") } }
 
-        EXPECTED_PRODUCTION_ROOTS.forEach { relative ->
+        assertTrue(
+            expected.isNotEmpty(),
+            "no production root that can name the library was found — the modules that " +
+                "declare it are read out of the build files, and nothing was found",
+        )
+
+        val notScanned = expected - read
+        val scannedByMistake = read - expected
+
+        assertTrue(
+            notScanned.isEmpty() && scannedByMistake.isEmpty(),
+            "the roots the gate reads are not the roots that can name the library. A root " +
+                "that is not scanned reports green about less code than the repository has, " +
+                "and a root that is scanned but not expected is a root the gate does not " +
+                "know about. Not scanned: ${notScanned.sorted()}. " +
+                "Scanned by mistake: ${scannedByMistake.sorted()}",
+        )
+
+        expected.forEach { relative ->
             val absolute = root.resolve(relative).path
             assertTrue(
                 scanned.any { path -> path.startsWith(absolute) },
@@ -352,11 +406,7 @@ class RichTextVendorBoundaryTest {
 
     @Test
     fun `a file that declares the adapter package is not an offender`() {
-        val inside =
-            fixtureFiles().filter { file ->
-                val pkg = file.declaredPackage()
-                pkg == ADAPTER_PACKAGE || pkg.startsWith("$ADAPTER_PACKAGE.")
-            }
+        val inside = fixtureFiles().filter { file -> isAdapterPackage(file.declaredPackage()) }
 
         assertTrue(inside.isNotEmpty(), "the fixture that declares the adapter package was not found")
         assertTrue(
@@ -444,8 +494,111 @@ class RichTextVendorBoundaryTest {
 
         assertTrue(
             adapterFiles.any { file -> mentionsStateSeam(file) },
-            "no file in `$ADAPTER_PACKAGE names the session's state any more, so the state rule " +
+            "no file in $ADAPTER_PACKAGES names the session's state any more, so the state rule " +
                 "is not measuring the boundary it claims to hold",
+        )
+    }
+
+    @Test
+    fun `the domain does not depend on the rich-text ui`() {
+        val offenders =
+            productionFiles().filter { file ->
+                isDomainOrData(file.declaredPackage()) && reachesRichTextUi(file)
+            }
+
+        assertEquals(
+            emptyList(),
+            offenders.map { file -> file.path },
+            "these files in a domain or a data package import the rich-text UI. The model " +
+                "does not depend on the screens: a conversion is asked of `core/richtext`, " +
+                "and a session belongs to a screen. Offenders:\n" +
+                offenders.joinToString("\n") { "  - ${it.path}" },
+        )
+    }
+
+    @Test
+    fun `the rule catches a domain that imports the rich-text ui`() {
+        // The positive control for the third rule: the fixture that imports the UI
+        // adapter from a domain package has to be caught, or the rule is not a rule.
+        val offenders =
+            fixtureFiles().filter { file ->
+                isDomainOrData(file.declaredPackage()) && reachesRichTextUi(file)
+            }
+
+        assertTrue(
+            offenders.any { file -> file.name.removeSuffix(".kt") == "RichTextUiImportedByDomainFixture" },
+            "the fixture that imports the rich-text UI from a domain package was not caught; " +
+                "the rule has to see the import in the package that carries the layer",
+        )
+    }
+
+    @Test
+    fun `the ui rule is not vacuous`() {
+        // The rule above has to have something to find, or it measures nothing: the
+        // screens do import the adapter, and the domain does not.
+        val screens = productionFiles().filter { file -> reachesRichTextUi(file) }
+
+        assertTrue(
+            screens.isNotEmpty(),
+            "no production file imports the rich-text UI any more, so the rule is not " +
+                "measuring the boundary it claims to hold",
+        )
+        assertTrue(
+            screens.none { file -> isDomainOrData(file.declaredPackage()) },
+            "a domain or data file imports the rich-text UI: ${screens.map { it.path }}",
+        )
+    }
+
+    @Test
+    fun `the engine does not depend on the rich-text ui`() {
+        // The engine is *below* the UI. "Below" is a claim about the direction of
+        // the dependency, and a claim that no rule holds is a claim in prose only.
+        val offenders =
+            productionFiles().filter { file ->
+                isEnginePackage(file.declaredPackage()) && reachesRichTextUi(file)
+            }
+
+        assertEquals(
+            emptyList(),
+            offenders.map { file -> file.path },
+            "these files in the engine's package reach the rich-text UI. The engine is below " +
+                "the UI: the session, the surfaces and the toolbar belong to a screen, and a " +
+                "conversion that needs them has to move down into the engine instead. " +
+                "Offenders:\n" + offenders.joinToString("\n") { "  - ${it.path}" },
+        )
+    }
+
+    @Test
+    fun `the rule catches an engine that reaches the rich-text ui`() {
+        // The positive control for the fourth rule.
+        val offenders =
+            fixtureFiles().filter { file ->
+                isEnginePackage(file.declaredPackage()) && reachesRichTextUi(file)
+            }
+
+        assertTrue(
+            offenders.any { file -> file.name.removeSuffix(".kt") == "RichTextUiImportedByEngineFixture" },
+            "the fixture that reaches the rich-text UI from the engine's package was not " +
+                "caught; the rule has to see the import in the package that carries the layer",
+        )
+    }
+
+    @Test
+    fun `the rule catches a domain that reaches the rich-text ui by a qualified name`() {
+        // The import list is not the only way in. A fully qualified use needs no
+        // import at all, and a rule that watched only the imports would let it
+        // through — the same second door the vendor rule has to watch.
+        val offenders =
+            fixtureFiles().filter { file ->
+                isDomainOrData(file.declaredPackage()) && reachesRichTextUi(file)
+            }
+
+        assertTrue(
+            offenders.any {
+                it.name.removeSuffix(".kt") == "RichTextUiUsedByQualifiedNameInDomainFixture"
+            },
+            "the fixture that reaches the rich-text UI by a fully qualified name was not " +
+                "caught; the rule has to see a qualified use, not only an import",
         )
     }
 
@@ -461,9 +614,51 @@ class RichTextVendorBoundaryTest {
         references: List<String>,
     ): Boolean = references.isNotEmpty() && !isAdapterPackage(packageName)
 
-    /** Whether a package is the adapter's own — the package, or a package under it. */
+    /** Whether a package is one of the adapter's own — the package, or a package under it. */
     private fun isAdapterPackage(packageName: String): Boolean =
-        packageName == ADAPTER_PACKAGE || packageName.startsWith("$ADAPTER_PACKAGE.")
+        ADAPTER_PACKAGES.any { adapter ->
+            packageName == adapter || packageName.startsWith("$adapter.")
+        }
+
+    /**
+     * Whether a package belongs to a layer that must not depend on the screens.
+     *
+     * The layers are named by the package path the repository already uses:
+     * `feature/<name>/domain` holds the model and the logic, `feature/<name>/data`
+     * holds the persistence. Neither of them may reach up into `core/ui`.
+     */
+    private fun isDomainOrData(packageName: String): Boolean =
+        packageName.split('.').any { segment -> segment == "domain" || segment == "data" }
+
+    /**
+     * Whether a file reaches the rich-text UI adapter.
+     *
+     * Two doors: the import list, which is what a file normally uses, and the
+     * fully qualified use, which needs no import at all. The rule is about the
+     * *package*, not about the library — but a package is reachable by both
+     * doors, and a rule that watched only one of them would let the other
+     * through.
+     */
+    private fun reachesRichTextUi(file: KoFileDeclaration): Boolean {
+        val imported =
+            file.imports.any { import ->
+                val name = import.name.withoutBackticks()
+                name == RICH_TEXT_UI_PACKAGE || name.startsWith("$RICH_TEXT_UI_PACKAGE.")
+            }
+        if (imported) return true
+
+        // A qualified use, read the way the compiler reads it: the segments may
+        // carry the line breaks a qualified expression may carry, and a segment
+        // may be written in backticks.
+        return RICH_TEXT_UI_QUALIFIED_NAME.containsMatchIn(file.scannedCode())
+    }
+
+    /**
+     * Whether a package belongs to the rich-text engine — the package the
+     * conversions live in, and the one that sits below the UI.
+     */
+    private fun isEnginePackage(packageName: String): Boolean =
+        packageName == ENGINE_PACKAGE || packageName.startsWith("$ENGINE_PACKAGE.")
 
     /**
      * The name as the compiler reads it.
@@ -520,6 +715,10 @@ class RichTextVendorBoundaryTest {
             text
                 .lineSequence()
                 .filterNot { it.trimStart().startsWith("import ") }
+                // The package declaration is not a use of anything — it is where the
+                // file says it lives. A rule that matched a package name in it would
+                // read every file of a package as a user of that package.
+                .filterNot { it.trimStart().startsWith("package ") }
                 .joinToString("\n"),
         )
 
@@ -540,6 +739,110 @@ class RichTextVendorBoundaryTest {
      */
     private fun productionFiles(): List<KoFileDeclaration> =
         (CommonMainKonsistScope.scope.files + platformScope().files).distinctBy { it.path }
+
+    /**
+     * The production roots the gate reads, as paths relative to the checkout.
+     *
+     * The commonMain roots come from the shared Konsist scope and the platform
+     * roots from the build; both are read, because a gate that walks one tree says
+     * nothing about the other.
+     */
+    private fun scannedRoots(): Set<String> {
+        val root = repoRoot()
+        val roots =
+            CommonMainKonsistScope.roots + platformScopes.map { it.first }
+
+        return roots
+            .map { path ->
+                root
+                    .toPath()
+                    .relativize(File(path).toPath())
+                    .toString()
+                    .replace('\\', '/')
+            }.toSet()
+    }
+
+    /**
+     * The production roots that can name the editor library, derived from the
+     * checkout.
+     *
+     * The library is reachable from a module's production sources only where the
+     * module declares it. So the roots are: the modules whose build file names the
+     * library, and every production source set those modules have.
+     *
+     * Derived, not written down: a list in this file would be a list that could be
+     * edited down together with the build's list, and the gate would report green
+     * about less code than the repository has. A source set that appears on disk —
+     * a new `nativeMain`, a new `androidMain` — is a root the gate has to read
+     * before it can say anything about the boundary, and the derivation says so
+     * without anybody remembering to add it to a list.
+     */
+    private fun expectedProductionRoots(): Set<String> {
+        val root = repoRoot()
+
+        return modulesThatDeclareTheLibrary(root)
+            .flatMap { module -> productionSourceRoots(module) }
+            .map { path ->
+                root
+                    .toPath()
+                    .relativize(path.toPath())
+                    .toString()
+                    .replace('\\', '/')
+            }.toSet()
+    }
+
+    /**
+     * The modules that declare the editor library, as paths relative to the
+     * checkout — `shared`, `desktopApp`.
+     */
+    private fun declaringModules(): Set<String> {
+        val root = repoRoot()
+
+        return modulesThatDeclareTheLibrary(root)
+            .map { module ->
+                root
+                    .toPath()
+                    .relativize(module.toPath())
+                    .toString()
+                    .replace('\\', '/')
+            }.toSet()
+    }
+
+    /**
+     * The modules whose build file declares the editor library.
+     *
+     * Read out of the build files rather than written down: a module that gains
+     * the dependency gains a gate obligation with it, and the obligation is not
+     * something a human has to remember.
+     */
+    private fun modulesThatDeclareTheLibrary(root: File): List<File> =
+        root
+            .walkTopDown()
+            .maxDepth(3)
+            .filter { file -> file.isFile && file.name == "build.gradle.kts" }
+            .filter { file -> file.readText().contains(LIBRARY_DEPENDENCY) }
+            .map { file -> file.parentFile }
+            .toList()
+
+    /**
+     * The production source sets of a module: the `src/<set>/kotlin` directories
+     * that hold Kotlin files, and that are not a test source set.
+     *
+     * A test source set is exempt by name — `commonTest`, `jvmTest`,
+     * `androidHostTest` — because a test may name the library: a test of the
+     * adapter's behaviour has to reach the document the way a keystroke does.
+     */
+    private fun productionSourceRoots(module: File): List<File> {
+        val sources = File(module, "src")
+        if (!sources.isDirectory) return emptyList()
+
+        return sources
+            .listFiles()
+            .orEmpty()
+            .filter { set -> set.isDirectory && !set.name.endsWith("Test") }
+            .map { set -> File(set, "kotlin") }
+            .filter { root -> root.isDirectory && root.walkTopDown().any { it.extension == "kt" } }
+    }
 
     /**
      * The platform and app-shell production roots, as the build declares them.
@@ -629,29 +932,52 @@ class RichTextVendorBoundaryTest {
         val VENDOR_QUALIFIED_NAME =
             Regex("""\bcom\s*\.\s*`?mohamedrejeb`?\s*\.\s*`?richeditor`?\b""")
 
-        /** The one package that may name the library. */
-        const val ADAPTER_PACKAGE = "com.singularity.todo.core.ui.rich"
+        /**
+         * The packages that make up the rich-text adapter, and the only ones that
+         * may name the library.
+         *
+         * Two of them, and the split is by what a caller needs. `core/richtext`
+         * holds the engine's own conversions — a **domain** may ask it for a
+         * projection, because a conversion is not a screen's business.
+         * `core/ui/rich` holds the Compose adapter — a session, a surface and the
+         * formatting vocabulary, which belong to a screen.
+         */
+        val ADAPTER_PACKAGES =
+            listOf(
+                "com.singularity.todo.core.richtext",
+                "com.singularity.todo.core.ui.rich",
+            )
+
+        /** The rich-text UI adapter — the package a screen may use and a domain may not. */
+        const val RICH_TEXT_UI_PACKAGE = "com.singularity.todo.core.ui.rich"
+
+        /** The rich-text engine — the package below the UI, where the conversions live. */
+        const val ENGINE_PACKAGE = "com.singularity.todo.core.richtext"
+
+        /**
+         * The rich-text UI package as it is written in code — spelled out, with the
+         * line breaks a qualified expression may carry, and with the backticks a
+         * package segment may be written in.
+         *
+         * The same reading the vendor rule uses: a qualified name that spans lines
+         * names the package it names, and a rule that looked for the prefix as one
+         * contiguous string would call such a file a file that names nothing.
+         */
+        val RICH_TEXT_UI_QUALIFIED_NAME =
+            Regex(
+                """\bcom\s*\.\s*`?singularity`?\s*\.\s*`?todo`?\s*\.\s*`?core`?\s*\.\s*`?ui`?\s*\.\s*`?rich`?\b""",
+            )
+
+        /**
+         * The library's coordinate in the build files.
+         *
+         * The gate reads the build files to find the modules that declare the
+         * library: a module that declares it gains a gate obligation, and the
+         * obligation is not something a human has to remember.
+         */
+        const val LIBRARY_DEPENDENCY = "rich.editor.compose"
 
         /** The name of the session's state — the seam the second rule watches. */
         const val STATE_SEAM = "richTextState"
-
-        /**
-         * The production roots that can name the editor library.
-         *
-         * Named here, and not read from the property the build hands over: a root
-         * dropped from that property would take the expectation with it, and the
-         * control would watch nothing. `:shared`'s own source sets see the
-         * library — it is an `implementation` dependency of the module — and
-         * `:desktopApp` declares it for its tests, so its production sources are
-         * scanned as well.
-         */
-        val EXPECTED_PRODUCTION_ROOTS =
-            listOf(
-                "shared/src/commonMain/kotlin",
-                "shared/src/androidMain/kotlin",
-                "shared/src/jvmMain/kotlin",
-                "shared/src/jvmAndroidMain/kotlin",
-                "desktopApp/src/main/kotlin",
-            )
     }
 }

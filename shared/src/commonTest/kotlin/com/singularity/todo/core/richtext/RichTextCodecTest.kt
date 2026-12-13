@@ -1,4 +1,4 @@
-package com.singularity.todo.core.ui.rich
+package com.singularity.todo.core.richtext
 
 import com.mohamedrejeb.richeditor.model.RichTextState
 import org.junit.jupiter.api.Tag
@@ -19,6 +19,10 @@ import kotlin.test.assertTrue
  *
  * The one thing that must not change is the internal link: a `note://` address
  * that survives the conversion is what the backlinks are made of.
+ *
+ * The codec lives in `core/richtext` and not in `core/ui/rich`: a conversion is
+ * not a screen's business, and the Notes domain asks this package for its
+ * projections without importing a UI package to get them.
  */
 @Tag("fast")
 class RichTextCodecTest {

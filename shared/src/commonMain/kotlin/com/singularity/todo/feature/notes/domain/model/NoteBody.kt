@@ -1,6 +1,6 @@
 package com.singularity.todo.feature.notes.domain.model
 
-import com.singularity.todo.core.ui.rich.RichTextCodec
+import com.singularity.todo.core.richtext.RichTextCodec
 import com.singularity.todo.feature.notes.domain.logic.extractOutgoingLinks
 import kotlinx.serialization.Serializable
 
@@ -19,7 +19,12 @@ import kotlinx.serialization.Serializable
  * plain string work, which is what makes [NoteBody] unit-testable in `commonTest`
  * with no fakes and no editor. The two directions that genuinely need the editor's
  * serialiser — markdown ⇄ HTML — are delegated to [RichTextCodec], the rich-text
- * adapter, which is the one package allowed to name the library.
+ * engine's own package, which is the one place allowed to name the library.
+ *
+ * The dependency runs downwards: the domain asks `core/richtext` for a
+ * projection, and it does not import a **UI** package to get one. A model that
+ * reaches up into `core/ui` for a serialiser has the layers the wrong way round,
+ * and every screen that changes then reaches into the model.
  *
  * **Why `fromMarkdown` is a companion method.** A `NoteBodyCodec` abstraction with a
  * single implementation would conflict with two independent constraints:
@@ -27,7 +32,7 @@ import kotlinx.serialization.Serializable
  * natively"), and `kotlin-idioms` / Rule of Three forbids abstractions with single
  * implementations. The companion keeps the call site natural — `NoteBody.fromMarkdown(md)`
  * reads as a constructor — while the implementation stays in [RichTextCodec], the
- * rich-text adapter.
+ * rich-text engine's package.
  *
  * @param html The canonical HTML representation as produced by
  *             [RichTextCodec.markdownToHtml].
@@ -91,8 +96,9 @@ value class NoteBody(val html: String) {
          * - AI tool input, backup restore, template copy
          * NOT on every keystroke — the canonical HTML path is write-only.
          *
-         * The conversion itself lives in [RichTextCodec], the rich-text adapter, so
-         * this file stays free of the editor library.
+         * The conversion itself lives in [RichTextCodec], the rich-text engine's
+         * package, so this file stays free of the editor library — and free of any
+         * UI package.
          */
         fun fromMarkdown(markdown: String): NoteBody = NoteBody(RichTextCodec.markdownToHtml(markdown))
     }

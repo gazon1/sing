@@ -1,6 +1,6 @@
 package com.singularity.todo.feature.notes.domain
 
-import com.singularity.todo.core.ui.rich.RichTextCodec
+import com.singularity.todo.core.richtext.RichTextCodec
 import com.singularity.todo.feature.notes.domain.logic.extractOutgoingLinks
 
 /**
@@ -12,6 +12,10 @@ import com.singularity.todo.feature.notes.domain.logic.extractOutgoingLinks
  * asks for HTML or for Markdown and never learns which library produces either.
  * The conversions themselves live in [RichTextCodec], the one package allowed to
  * name the editor library, so swapping the library does not reach into Notes.
+ *
+ * The codec lives in `core/richtext` and not in a UI package: this mapper is in
+ * the domain, and the domain does not depend on the screens. The dependency runs
+ * from the domain down to the engine, not up from the domain into the UI.
  *
  * ## Why a façade and not direct calls to [RichTextCodec]
  *

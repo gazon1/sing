@@ -565,6 +565,21 @@ val archScannedRoots =
 // leaves the task UP-TO-DATE and reports the answer it gave yesterday.
 val archCommonMainRoot = "shared/src/commonMain/kotlin"
 
+// The other production roots the architecture gates read through the shared
+// Konsist scope — `:core-domain`, `:core-database` and `:mvi`.
+//
+// They are read as *sources* by the gates (the rich-text boundary gate walks them
+// with the rest of the scope), so a change to one of them has to run the gates
+// again. A root that is scanned but not an *input* leaves the task UP-TO-DATE and
+// the gates answer with yesterday's verdict — the stale green, which is the
+// failure mode that costs the most to notice.
+val archScopeRoots =
+    listOf(
+        "core-domain/src/commonMain/kotlin",
+        "core-database/src/commonMain/kotlin",
+        "mvi/src/commonMain/kotlin",
+    )
+
 val archTest =
     tasks.register<Test>("archTest") {
         description = "The architecture gates — the ones that read the whole tree."
@@ -588,6 +603,13 @@ val archTest =
             .dir(rootProject.layout.projectDirectory.dir(archCommonMainRoot))
             .withPropertyName("archCommonMainRoot")
             .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The rest of the scope's roots: read by the gates, so they are inputs too.
+        archScopeRoots.forEachIndexed { index, path ->
+            inputs
+                .dir(rootProject.layout.projectDirectory.dir(path))
+                .withPropertyName("archScopeRoot$index")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
         // The fixtures the positive controls read. They are files on disk that
         // never compile, so nothing else would tell the task that they changed.
         inputs
