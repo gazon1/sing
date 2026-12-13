@@ -245,9 +245,9 @@ class RichTextSessionUiTest {
             val dispatched = mutableListOf<String>()
             var session: EditorSession? = null
 
-            // The clock is stopped: the observation has not run yet, and the edit
-            // is made before it does. A guard that dropped the first emission
-            // would drop the edit with it.
+            // The clock is stopped before anything is put on the screen: the
+            // observation has not started, and the edit is made before it does. A
+            // guard that dropped the first emission would drop the edit with it.
             mainClock.autoAdvance = false
 
             setContent {
@@ -287,8 +287,9 @@ class RichTextSessionUiTest {
             val dispatched = mutableListOf<String>()
             var session: EditorSession? = null
 
-            // The clock is stopped, so the observation cannot have run: what the
-            // owner gets is what the flush gives it, and nothing else.
+            // The clock is stopped before anything is put on the screen, so the
+            // observation cannot have run: what the owner gets is what the flush
+            // gives it, and nothing else.
             mainClock.autoAdvance = false
 
             setContent {
@@ -317,18 +318,23 @@ class RichTextSessionUiTest {
                 "the flush carries the text the user sees: $dispatched",
             )
 
-            // Now the observation runs — and it must not send what the flush has
-            // already sent. The second keystroke is what proves that the
-            // observation had its turn: the owner hears about it, and it is a
-            // different content.
+            // The content the flush sent — this is what the owner has now.
+            val flushed = dispatched.last()
+
+            // Now the observation runs. It must not send what the flush has
+            // already sent: the document has not changed since the flush, so the
+            // observation has nothing new to say.
+            //
+            // The next keystroke is what proves that the observation had its turn:
+            // the owner hears about it, and it is a different content.
             awaitTag(EDITOR_TAG).performTextInput(" more")
             mainClock.autoAdvance = true
             waitUntil(timeoutMillis = TIMEOUT_MS) { dispatched.size > 1 }
 
             assertEquals(
-                dispatched.size,
-                dispatched.distinct().size,
-                "the same content was sent twice: $dispatched",
+                1,
+                dispatched.count { it == flushed },
+                "the observation sent what the flush had already sent: $dispatched",
             )
             assertTrue(
                 dispatched.last().contains("more"),
