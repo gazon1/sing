@@ -9,13 +9,17 @@ import com.singularity.todo.feature.calendarSync.data.CalendarImportEventDao
 import com.singularity.todo.feature.calendarSync.data.CalendarImportEventEntity
 import com.singularity.todo.feature.calendarSync.data.GoogleEventShadowDao
 import com.singularity.todo.feature.calendarSync.data.GoogleEventShadowEntity
+import com.singularity.todo.feature.calendarSync.domain.logic.DefaultEventWindow
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
+import com.singularity.todo.feature.calendarSync.domain.logic.EventWindow
 import com.singularity.todo.feature.calendarSync.domain.logic.GoogleEventTaskMapper
 import com.singularity.todo.feature.calendarSync.domain.logic.MergeResult
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
+import com.singularity.todo.feature.calendarSync.domain.model.isAllDay
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -26,6 +30,7 @@ import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
 import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -199,13 +204,54 @@ class GoogleTaskApplier(
         remote: GoogleEvent,
     ): GoogleEvent? {
         val task = taskRepository.get(taskId) ?: return null
+        val tz = timeZone()
+        // The start of the event the task wants: the same window the device
+        // calendar gives it, so the two paths cannot drift apart.
+        val window = DefaultEventWindow.forTask(task.dueDate, task.dueTime, tz)
+        val start = window?.start ?: remote.startsAt
         return remote.copy(
             title = task.title,
             description = task.description,
-            startsAt = task.dueDate?.atTime(task.dueTime ?: MIDNIGHT)?.toInstant(timeZone()),
-            endsAt = task.endDate?.atTime(task.endTime ?: MIDNIGHT)?.toInstant(timeZone()),
-            allDay = task.dueTime == null,
+            // A task with no date of its own has no opinion about the start: the
+            // event keeps the time Google has, rather than the write asking Google
+            // to move a real appointment to a day the user never chose.
+            startsAt = start,
+            // The event's end is Google's, not the task's. The task has no field for it —
+            // the one it used to borrow is the deadline, and a promise about the work is
+            // not the length of a meeting — so the remote's own end is carried over
+            // untouched. The merge then reads it as "nobody moved it", and the write that
+            // follows cannot shorten the user's meeting.
+            endsAt = desiredEnd(window, remote),
         )
+    }
+
+    /**
+     * The end the app wants the event to have.
+     *
+     * The end of an event is Google's: the task has no field for it, and the one it used
+     * to borrow — the deadline — is a promise about the work, not a length. So Google's end
+     * is carried over, and the merge reads that as "nobody moved it".
+     *
+     * Two cases are not Google's to keep:
+     *
+     * - the event changed kind. An all-day event that became timed (or the other way
+     *   round) cannot keep the old end: a moment is not an exclusive day, and a day is
+     *   not a moment. The window rule is the only end the app knows how to make for the
+     *   new shape.
+     * An event with no end stays without one: the app does not invent an end for a
+     * meeting whose end it was never told about.
+     */
+    private fun desiredEnd(
+        window: EventWindow?,
+        remote: GoogleEvent,
+    ): EventBoundary? {
+        if (window == null) return remote.endsAt
+        val remoteIsAllDay = remote.startsAt?.isAllDay
+        val startIsAllDay = window.start.isAllDay
+        val kindChanged =
+            remoteIsAllDay != null && startIsAllDay != null && remoteIsAllDay != startIsAllDay
+        if (kindChanged) return window.end
+        return remote.endsAt
     }
 
     /**
@@ -215,6 +261,11 @@ class GoogleTaskApplier(
      * worker and the dirty-hash provider. It used to be spelled out here with a comment
      * saying it "deliberately matches" the other two, which is the arrangement that let
      * them drift.
+     *
+     * A task with no date of its own still gets an event: Google needs a start for an
+     * event and rejects a request without one, so the window falls back to the device
+     * calendar's rule for such a task — all-day, today. The rule is the app's own and it
+     * lives in one place, so the two paths cannot drift apart.
      */
     suspend fun desiredEvents(calendarId: String): List<GoogleEvent> =
         taskRepository
@@ -233,6 +284,18 @@ class GoogleTaskApplier(
      */
     private fun Task.asDesiredEvent(calendarId: String): GoogleEvent {
         val tz = timeZone()
+        // The window of an event the app creates. Google's API wants a start and an
+        // end, and it does not invent the end: an event with a start and no end is a
+        // rejected request, not an event. The rule is the app's own — the same window
+        // the device calendar gives a task — and it is in one place, so the two paths
+        // cannot drift apart.
+        val window =
+            DefaultEventWindow.forTaskOrToday(
+                dueDate,
+                dueTime,
+                clock.now().toLocalDateTime(tz).date,
+                tz,
+            )
         return GoogleEvent(
             // A placeholder. Nothing local knows a Google event id: the planner substitutes
             // the stored one for an existing event, and `insert` mints the first real one.
@@ -240,12 +303,11 @@ class GoogleTaskApplier(
             calendarId = calendarId,
             title = title,
             description = description,
-            startsAt = dueDate?.atTime(dueTime ?: MIDNIGHT)?.toInstant(tz),
-            endsAt = endDate?.atTime(endTime ?: MIDNIGHT)?.toInstant(tz),
-            // "No time" is how this model spells an all-day task, and an all-day task has no
-            // moment to be reminded about. Reading it any other way would put every
-            // date-only task on the calendar at midnight.
-            allDay = dueTime == null,
+            startsAt = window.start,
+            // The end of an event the app creates. It is not the task's deadline: a
+            // promise about the work is not the length of a meeting. Once the event
+            // exists, its end is Google's, and every later write carries it over.
+            endsAt = window.end,
             // Never from the task. The app does not parse RFC 5545 and the rule has to
             // round-trip byte-identical, so it stays null and the planner keeps Google's copy.
             location = null,
@@ -308,7 +370,7 @@ class GoogleTaskApplier(
         remote: GoogleEvent,
     ): GoogleEventTaskMapper.TaskEdits? {
         if (!remote.isLive) return null
-        val edits = GoogleEventTaskMapper.editsFor(merge, remote, timeZone())
+        val edits = GoogleEventTaskMapper.editsFor(merge, timeZone())
         return edits.takeIf { !it.isEmpty }
     }
 
@@ -473,8 +535,6 @@ class GoogleTaskApplier(
                 },
             dueDate = if (GoogleEventTaskMapper.TaskField.DueDate in edits.changed) edits.dueDate else dueDate,
             dueTime = if (GoogleEventTaskMapper.TaskField.DueTime in edits.changed) edits.dueTime else dueTime,
-            endDate = if (GoogleEventTaskMapper.TaskField.EndDate in edits.changed) edits.endDate else endDate,
-            endTime = if (GoogleEventTaskMapper.TaskField.EndTime in edits.changed) edits.endTime else endTime,
             updatedAt = clock.now(),
         )
 
@@ -493,9 +553,8 @@ class GoogleTaskApplier(
             calendarId = calendarId,
             title = title,
             description = description,
-            startsAt = startsAt?.let { Instant.fromEpochMilliseconds(it) },
-            endsAt = endsAt?.let { Instant.fromEpochMilliseconds(it) },
-            allDay = allDay,
+            startsAt = startsAt?.let { boundaryOf(it) },
+            endsAt = endsAt?.let { boundaryOf(it) },
             location = location,
             recurrenceRule = recurrenceRule,
             status = GoogleEventStatus.Confirmed,
@@ -503,6 +562,22 @@ class GoogleTaskApplier(
             updatedAt = null,
             taskId = null,
         )
+
+    /**
+     * The boundary a staged row carries.
+     *
+     * The row stores an all-day boundary as the UTC midnight of the day, which is the one
+     * instant that names the day itself; reading it back gives the same calendar day in
+     * every zone.
+     */
+    private fun CalendarImportEventEntity.boundaryOf(millis: Long): EventBoundary {
+        val instant = Instant.fromEpochMilliseconds(millis)
+        return if (allDay) {
+            EventBoundary.Day(instant.toLocalDateTime(TimeZone.UTC).date)
+        } else {
+            EventBoundary.Moment(instant)
+        }
+    }
 
     private companion object {
         val MIDNIGHT = LocalTime(0, 0)

@@ -194,7 +194,13 @@ class TaskCreateViewModel(
             is TaskCreateIntent.SetEndDate -> {
                 updateDraft {
                     val option = intent.date?.let { DueDateOption.Custom(it, it.toString()) } ?: DueDateOption.None
-                    it.copy(endDate = option)
+                    // The deadline's time belongs to the deadline: clearing the date clears
+                    // the time with it, so a draft never carries a time that belongs to
+                    // nothing.
+                    it.copy(
+                        endDate = option,
+                        endTime = if (intent.date == null) null else it.endTime,
+                    )
                 }
             }
 

@@ -8,6 +8,7 @@ import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowRef
 import com.singularity.todo.feature.calendarSync.domain.logic.GooglePushPlanner
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
 import com.singularity.todo.feature.calendarSync.domain.model.ChangePage
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleCalendarSummary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
@@ -157,9 +158,8 @@ class GoogleSyncLifecycleTest {
             calendarId = "primary",
             title = "Dentist",
             description = null,
-            startsAt = noon,
-            endsAt = twoPm,
-            allDay = false,
+            startsAt = EventBoundary.Moment(noon),
+            endsAt = EventBoundary.Moment(twoPm),
             location = null,
             recurrenceRule = null,
             status = status,
@@ -258,7 +258,12 @@ class GoogleSyncLifecycleTest {
                                 calendarId = "primary",
                                 taskId = "task-1",
                                 etag = "etag-1",
-                                base = EventShadow(title = "Dentist", startsAt = noon, endsAt = twoPm),
+                                base =
+                                    EventShadow(
+                                        title = "Dentist",
+                                        startsAt = EventBoundary.Moment(noon),
+                                        endsAt = EventBoundary.Moment(twoPm),
+                                    ),
                                 cancelledAt = t0.toEpochMilliseconds(),
                             ),
                         ),
@@ -305,7 +310,10 @@ class GoogleSyncLifecycleTest {
             reminders.seed(reminder(fireAt = noon.toEpochMilliseconds() - 600_000))
             scheduler.schedule(reminder(fireAt = noon.toEpochMilliseconds() - 600_000))
             seedShadow()
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
             val source = RecordingSource(listOf(moved))
 
             engine(source).sync("primary")
@@ -324,7 +332,10 @@ class GoogleSyncLifecycleTest {
             reminders.seed(original)
             scheduler.schedule(original)
             seedShadow()
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
 
             engine(RecordingSource(listOf(moved))).sync("primary")
 
@@ -360,7 +371,10 @@ class GoogleSyncLifecycleTest {
             scheduler.schedule(original)
             seedShadow()
             val armedBefore = scheduler.scheduled.size
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
 
             engine(RecordingSource(listOf(moved))).sync("primary")
 
@@ -389,7 +403,10 @@ class GoogleSyncLifecycleTest {
             val original = reminder(fireAt = noon.toEpochMilliseconds() - 600_000)
             reminders.seed(original)
             seedShadow()
-            val moved = event(GoogleEventStatus.Confirmed).copy(startsAt = thursdayNoon, endsAt = thursdayNoon)
+            val moved =
+                event(
+                    GoogleEventStatus.Confirmed,
+                ).copy(startsAt = EventBoundary.Moment(thursdayNoon), endsAt = EventBoundary.Moment(thursdayNoon))
             val source = RecordingSource(listOf(moved))
 
             val result =

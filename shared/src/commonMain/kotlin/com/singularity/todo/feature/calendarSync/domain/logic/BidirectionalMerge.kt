@@ -1,9 +1,12 @@
 package com.singularity.todo.feature.calendarSync.domain.logic
 
 import com.singularity.todo.feature.calendarSync.domain.model.CalendarSyncEvent
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 /**
@@ -26,9 +29,15 @@ import kotlin.time.Instant
 data class EventShadow(
     val title: String? = null,
     val description: String? = null,
-    val startsAt: Instant? = null,
-    val endsAt: Instant? = null,
-    val allDay: Boolean? = null,
+    /**
+     * Where the event began, as Google holds it.
+     *
+     * Typed, so an all-day event keeps its calendar day instead of a moment that only
+     * meant that day in the zone it was written in.
+     */
+    val startsAt: EventBoundary? = null,
+    /** Where the event ends, as Google holds it. The end of an all-day event is exclusive. */
+    val endsAt: EventBoundary? = null,
     val location: String? = null,
     /**
      * Google's own RRULE string, stored verbatim.
@@ -101,8 +110,8 @@ data class MergeResult(
      * The named per-field accessors below.
      *
      * `fields` is positional: index 0 is title, 1 description, 2 startsAt, 3 endsAt, 4
-     * allDay, 5 location, 6 recurrence. [EventShadow] declares title, description, startsAt,
-     * endsAt, allDay, location, recurrence. Those indices are bound to that declaration
+     * location, 5 recurrence. [EventShadow] declares title, description, startsAt,
+     * endsAt, location, recurrence. Those indices are bound to that declaration
      * order, which is the order [BidirectionalMerge] emits them in, and they must be changed
      * together with it — a field added to one list and not the other would silently relabel
      * every outcome after it (a rename would start being read as a time change), with no
@@ -126,14 +135,11 @@ data class MergeResult(
     /** The outcome for the end time, or [FieldOutcome.NoOp] when absent. */
     val endsAt: FieldOutcome get() = fields.getOrElse(3) { FieldOutcome.NoOp }
 
-    /** The outcome for the all-day flag, or [FieldOutcome.NoOp] when absent. */
-    val allDay: FieldOutcome get() = fields.getOrElse(4) { FieldOutcome.NoOp }
-
     /** The outcome for the location, or [FieldOutcome.NoOp] when absent. */
-    val location: FieldOutcome get() = fields.getOrElse(5) { FieldOutcome.NoOp }
+    val location: FieldOutcome get() = fields.getOrElse(4) { FieldOutcome.NoOp }
 
     /** The outcome for the repeat rule, or [FieldOutcome.NoOp] when absent. */
-    val recurrence: FieldOutcome get() = fields.getOrElse(6) { FieldOutcome.NoOp }
+    val recurrence: FieldOutcome get() = fields.getOrElse(5) { FieldOutcome.NoOp }
 
     /**
      * True when this merge requires attention before it can be written.
@@ -207,7 +213,6 @@ object BidirectionalMerge {
                 decide(ours.description, theirs.description, base.description, baseKnown),
                 decide(ours.startsAt, theirs.startsAt, base.startsAt, baseKnown),
                 decide(ours.endsAt, theirs.endsAt, base.endsAt, baseKnown),
-                decide(ours.allDay, theirs.allDay, base.allDay, baseKnown),
                 decide(ours.location, theirs.location, base.location, baseKnown),
                 decide(ours.recurrenceRule, theirs.recurrenceRule, base.recurrenceRule, baseKnown),
             )
@@ -264,9 +269,22 @@ fun CalendarSyncEvent.toGoogleEvent(id: GoogleEventId): GoogleEvent =
         calendarId = calendarId,
         title = title,
         description = description,
-        startsAt = Instant.fromEpochMilliseconds(startMs),
-        endsAt = Instant.fromEpochMilliseconds(endMs),
-        allDay = allDay,
+        startsAt =
+            if (allDay) {
+                EventBoundary.Day(
+                    Instant.fromEpochMilliseconds(startMs).toLocalDateTime(TimeZone.UTC).date,
+                )
+            } else {
+                EventBoundary.Moment(Instant.fromEpochMilliseconds(startMs))
+            },
+        endsAt =
+            if (allDay) {
+                EventBoundary.Day(
+                    Instant.fromEpochMilliseconds(endMs).toLocalDateTime(TimeZone.UTC).date,
+                )
+            } else {
+                EventBoundary.Moment(Instant.fromEpochMilliseconds(endMs))
+            },
         location = null,
         recurrenceRule = null,
         status = GoogleEventStatus.Confirmed,
@@ -282,7 +300,6 @@ fun GoogleEvent.toShadow(): EventShadow =
         description = description,
         startsAt = startsAt,
         endsAt = endsAt,
-        allDay = allDay,
         location = location,
         recurrenceRule = recurrenceRule,
     )

@@ -140,6 +140,52 @@ class BackupRoundTripTest {
         }
 
     /**
+     * A deadline survives the real archive, unchanged.
+     *
+     * The deadline is the user's own promise about the work, and a restore that dropped
+     * it would silently change what the app says the task is late for. There is no
+     * migration for the field: the value in the archive is the value that comes back,
+     * because an old archive's value cannot be classified — it may be a deadline the user
+     * set, or the end of a calendar event that the sync once copied here.
+     */
+    @Test
+    fun `a deadline survives export and restore unchanged`() =
+        runTest {
+            val owner = UserId("backup-user")
+            seedTaskWithDeadline(owner)
+
+            val fs = JvmFileSystem()
+            val destPath = File(fixture.directory(), "deadline-round-trip.zip").absolutePath
+
+            val exported =
+                exporter(fs).export(
+                    exportOptions {
+                        this.userId = owner
+                        this.destPath = destPath
+                        includeAttachments = false
+                    },
+                )
+            assertTrue(exported.isSuccess, "export failed: ${exported.exceptionOrNull()}")
+
+            val restored =
+                importer(fs).import(
+                    importOptions {
+                        sourcePath = destPath
+                        targetUserId = owner
+                    },
+                )
+            assertTrue(restored.isSuccess, "import failed: ${restored.exceptionOrNull()}")
+
+            val restoredTask = targetDb.taskDao().listAllForUser(owner.value).single()
+            assertEquals("2026-03-04", restoredTask.endDate, "the deadline must survive the archive")
+            assertEquals(
+                "18:00:00",
+                restoredTask.endTime,
+                "the deadline's time must survive the archive",
+            )
+        }
+
+    /**
      * A project icon survives the real archive, unchanged.
      *
      * `ProjectIconBoundaryTest` proves the DTO mapper; this runs the pipeline the app
@@ -393,6 +439,33 @@ class BackupRoundTripTest {
                 // task that was never claimed would restore as `Open` whether
                 // the field travelled or not.
                 workflowState = TaskWorkflowState.InProgress,
+            ),
+        )
+    }
+
+    /** A task with a deadline: a date and a time, the way the editor writes it. */
+    private suspend fun seedTaskWithDeadline(owner: UserId) {
+        val auth = FakeAuthRepository(Session.Anonymous(owner))
+        val currentUser = FakeProfileAwareCurrentUser(auth)
+        val repository =
+            TaskRepositoryImpl(
+                taskDao = sourceDb.taskDao(),
+                textIndex = sourceDb.textIndex(currentUser),
+                clock = Clock.System,
+                currentUser = currentUser,
+                syncRepository = FakeSyncRepository(),
+                dependencyValidator = DependencyValidatorImpl(sourceDb.taskDao(), currentUser),
+                unitOfWork = FakeUnitOfWork(),
+            )
+        repository.create(
+            Task(
+                id = TaskId("deadline-round-trip-task"),
+                title = "Backup round trip with a deadline",
+                userId = owner,
+                createdAt = Clock.System.now(),
+                updatedAt = Clock.System.now(),
+                endDate = kotlinx.datetime.LocalDate(2026, 3, 4),
+                endTime = kotlinx.datetime.LocalTime(18, 0),
             ),
         )
     }

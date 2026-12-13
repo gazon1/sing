@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.tasks.presentation.components.detail
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import com.singularity.todo.feature.tasks.domain.logic.TaskComputed
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlinx.datetime.LocalDate
@@ -47,7 +48,7 @@ class TaskEditorDeadlineRowTest {
                     deadline = yesterday,
                     // The value the model computes for a completed task.
                     isOverdue =
-                        isDeadlineOverdue(
+                        TaskComputed.isDeadlineOverdue(
                             deadline = yesterday,
                             today = LocalDate(2026, 10, 1),
                             isCompleted = true,

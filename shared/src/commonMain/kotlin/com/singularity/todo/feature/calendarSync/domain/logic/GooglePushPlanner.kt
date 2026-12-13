@@ -67,10 +67,11 @@ sealed interface GooglePushAction {
  *
  * A patch replaces the fields it sends, and Google's `patch` is not a full replace — so
  * anything *not* sent survives while anything sent is overwritten. The app has no model for
- * `location`, and it deliberately does not parse `recurrenceRule`; sending either from a
- * task would blank a real location on the user's calendar and flatten a series. So the
- * payload keeps those two from the shadow and takes only the app-owned fields from the
- * task. That asymmetry is the whole reason [desiredOverShadow] exists.
+ * `location` or for the length of an event, and it deliberately does not parse
+ * `recurrenceRule`; sending any of them from a task would blank a real location on the
+ * user's calendar, shorten a meeting and flatten a series. So the payload keeps those
+ * three from the shadow and takes only the app-owned fields from the task. That
+ * asymmetry is the whole reason [desiredOverShadow] exists.
  *
  * ## No deletes
  *
@@ -85,8 +86,13 @@ object GooglePushPlanner {
      *
      * Written as a list so the "keep the rest" rule in [desiredOverShadow] has one place to
      * name; a new app-owned field has to be added here or it silently never syncs out.
+     *
+     * `endsAt` is not on the list: the app has no field for the length of an event. The
+     * task's own end of the work is its deadline, and that is a promise, not a duration —
+     * writing it as the event's end put a task's deadline on the user's calendar as the end
+     * of a meeting, and read a meeting's end back as a deadline the user never made.
      */
-    private val APP_OWNED_FIELDS = listOf("title", "description", "startsAt", "endsAt", "allDay")
+    private val APP_OWNED_FIELDS = listOf("title", "description", "startsAt")
 
     /**
      * The writes [desired] implies, given the [shadows] already recorded.
@@ -155,15 +161,14 @@ object GooglePushPlanner {
         val base = shadow.base
         return want.title != base.title ||
             want.description != base.description ||
-            want.startsAt != base.startsAt ||
-            want.endsAt != base.endsAt ||
-            (want.allDay ?: false) != (base.allDay ?: false)
+            want.startsAt != base.startsAt
     }
 
     /**
      * The event to send: the task's own fields, and Google's for the rest.
      *
-     * @see GooglePushPlanner for why `location` and `recurrenceRule` come from the shadow.
+     * @see GooglePushPlanner for why `location`, `recurrenceRule` and `endsAt` come from the
+     *   shadow.
      */
     fun desiredOverShadow(
         want: GoogleEvent,
@@ -178,10 +183,14 @@ object GooglePushPlanner {
             // rule would change how many occurrences a series has.
             location = base.location,
             recurrenceRule = base.recurrenceRule,
+            // The event's end is Google's too. The task has no field for it, so the task's
+            // side of the write carries nothing; without this the write would send the
+            // absence of an end and shorten the meeting on the user's real calendar.
+            endsAt = base.endsAt,
             etag = shadow.etag,
         )
     }
 
-    /** The app-owned field names, for tests and for the day someone adds a seventh. */
+    /** The app-owned field names, for tests and for the day someone adds a fourth. */
     fun appOwnedFields(): List<String> = APP_OWNED_FIELDS
 }

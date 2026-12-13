@@ -210,7 +210,34 @@ data class Task(
     val dueTime: kotlinx.datetime.LocalTime? = null, // "HH:mm:ss" via LocalTimeConverters / LocalTimeSerializer
     val startDate: kotlinx.datetime.LocalDate? = null, // when the task becomes active
     val startTime: kotlinx.datetime.LocalTime? = null,
-    val endDate: kotlinx.datetime.LocalDate? = null, // deadline / end of active window
+    /**
+     * The deadline — "крайний срок", the bound by which the work has to be done.
+     *
+     * One field, one meaning. It used to carry two: the end of the task's active window
+     * and the deadline. The deadline row wrote the second while the window rule read the
+     * first, so one date answered two questions — and it answered them in opposite ways:
+     * the row said a task was *late*, the window rule said it was *gone*, and the task that
+     * was late could not be found in the list meant to show it.
+     *
+     * The deadline says by when the work has to be done, and [startDate] says when it may
+     * begin. The app has no third date that closes a window: a bound that has passed makes
+     * the task overdue, not gone — a task leaves the lists when it is finished or trashed,
+     * never because a date went by.
+     *
+     * This is not the end of a calendar event. The Google sync used to read it as the end
+     * of the event it mirrored and to write it back as one, so a meeting's end came back
+     * as a deadline the user never made. The end of an event belongs to the event.
+     *
+     * @see com.singularity.todo.feature.tasks.domain.logic.TaskComputed.hasWorkStarted
+     * @see com.singularity.todo.feature.tasks.domain.logic.TaskComputed.isDeadlineOverdue
+     */
+    val endDate: kotlinx.datetime.LocalDate? = null,
+    /**
+     * The deadline's time, when the value carries one.
+     *
+     * The deadline row picks a date and no time, so everything the app writes leaves this
+     * null; the importer keeps the time the old app had for the same field.
+     */
     val endTime: kotlinx.datetime.LocalTime? = null,
     val accentColor: Long? = null, // ARGB color value, null = use default
     // Task-level emoji; null = none.

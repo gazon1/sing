@@ -21,7 +21,7 @@ data class CalendarTaskUi(
     val isAllDay: Boolean = true,
     /** Start time from Task.dueTime. */
     val startTime: LocalTime? = null,
-    /** End time from Task.endTime (active window end). Null if no end time set. */
+    /** The deadline's time, from Task.endTime. Null when the deadline carries no time. */
     val endTime: LocalTime? = null,
     val status: CalendarTaskStatus = CalendarTaskStatus.PENDING,
     val isRecurring: Boolean = false,

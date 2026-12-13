@@ -1,30 +1,18 @@
 package com.singularity.todo.feature.calendarSync.sync
 
-import com.singularity.todo.core.ids.UuidIdGenerator
-import com.singularity.todo.feature.calendarSync.data.GoogleEventShadowEntity
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadow
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
-import com.singularity.todo.feature.calendarSync.domain.model.ChangePage
-import com.singularity.todo.feature.calendarSync.domain.model.GoogleCalendarSummary
-import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
-import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
-import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
-import com.singularity.todo.feature.calendarSync.domain.model.ImportWindow
-import com.singularity.todo.feature.calendarSync.domain.port.CalendarEventSource
-import com.singularity.todo.test.fakes.FakeAppDatabase
-import com.singularity.todo.test.fakes.FakeReminderRepository
-import com.singularity.todo.test.fakes.FakeReminderScheduler
-import com.singularity.todo.test.fakes.FakeTaskRepository
-import com.singularity.todo.test.fakes.TestUsers
-import com.singularity.todo.test.helpers.MutableClock
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -41,102 +29,7 @@ import kotlin.time.Instant
  */
 @Tag("fast")
 class GoogleSyncEnginePushTest {
-    private val t0 = Instant.fromEpochMilliseconds(1_700_000_000_000)
-    private val clock = MutableClock(t0)
-    private val utc = TimeZone.UTC
-    private val userId = TestUsers.DEFAULT
-
-    private val noon = localDateTime(2026, 3, 4, 12, 0).toInstant(utc)
-
-    private fun localDateTime(
-        y: Int,
-        mo: Int,
-        d: Int,
-        h: Int,
-        mi: Int,
-    ) = kotlinx.datetime.LocalDateTime(LocalDate(y, mo, d), LocalTime(h, mi))
-
-    /** Records what the engine asked Google to do. */
-    private class RecordingSource(private val events: List<GoogleEvent>) : CalendarEventSource {
-        val patches = mutableListOf<GoogleEvent>()
-        val inserts = mutableListOf<GoogleEvent>()
-
-        override suspend fun listCalendars(): List<GoogleCalendarSummary> = emptyList()
-
-        override suspend fun fetchChanges(
-            calendarId: String,
-            syncToken: String?,
-        ) = ChangePage(events = events, nextSyncToken = "token-1")
-
-        override suspend fun insert(
-            calendarId: String,
-            event: GoogleEvent,
-        ): GoogleEvent {
-            inserts += event
-            return event.copy(id = GoogleEventId("generated-${inserts.size}"))
-        }
-
-        override suspend fun patch(
-            calendarId: String,
-            eventId: GoogleEventId,
-            etag: String?,
-            event: GoogleEvent,
-        ): GoogleEvent {
-            patches += event
-            return event
-        }
-
-        override suspend fun get(
-            calendarId: String,
-            eventId: GoogleEventId,
-        ) = GoogleEvent(id = eventId, calendarId = calendarId)
-
-        override suspend fun cancel(
-            calendarId: String,
-            eventId: GoogleEventId,
-            etag: String?,
-        ) = Unit
-    }
-
-    private val db = FakeAppDatabase()
-    private val taskRepo = FakeTaskRepository()
-    private val reminders = FakeReminderRepository()
-    private val scheduler = FakeReminderScheduler()
-    private val source = RecordingSource(emptyList())
-
-    private fun applier() =
-        GoogleTaskApplier(
-            taskRepository = taskRepo,
-            reminderRepository = reminders,
-            reminderScheduler = scheduler,
-            shadowDao = db.googleEventShadowDao(),
-            importDao = db.calendarImportEventDao(),
-            userId = userId,
-            clock = clock,
-            idGenerator = UuidIdGenerator,
-            timeZone = { utc },
-        )
-
-    private fun remoteEvent(
-        title: String? = "Old title",
-        endsAt: Instant? = noon,
-        location: String? = "Clinic",
-        recurrenceRule: String? = null,
-    ) = GoogleEvent(
-        id = GoogleEventId("evt-1"),
-        calendarId = "primary",
-        title = title,
-        description = null,
-        startsAt = noon,
-        endsAt = endsAt,
-        allDay = false,
-        location = location,
-        recurrenceRule = recurrenceRule,
-        status = GoogleEventStatus.Confirmed,
-        etag = "etag-1",
-        updatedAt = null,
-        taskId = null,
-    )
+    private val h = GoogleSyncPushHarness()
 
     // ─── The regression this file exists for ────────────────────────────
 
@@ -146,7 +39,7 @@ class GoogleSyncEnginePushTest {
             // The remote event has a recorded ancestor and an unchanged task id; the local task
             // has moved on. Before the fix `ours` was built from the shadow, so `localChanged`
             // was always false and `patch` was unreachable.
-            taskRepo.seed(
+            h.taskRepo.seed(
                 com.singularity.todo.feature.tasks.domain.model.Task(
                     id =
                         com.singularity.todo.feature.tasks.domain.model
@@ -154,17 +47,29 @@ class GoogleSyncEnginePushTest {
                     title = "New title",
                     dueDate = LocalDate(2026, 3, 4),
                     dueTime = LocalTime(12, 0),
-                    createdAt = t0,
-                    updatedAt = t0,
-                    userId = userId,
+                    createdAt = h.t0,
+                    updatedAt = h.t0,
+                    userId = h.userId,
                 ),
             )
-            writeShadow(base = EventShadow(title = "Old title", startsAt = noon, endsAt = noon))
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.noon),
+                    ),
+            )
 
-            val result = engineWith(remoteEvent(title = "Old title")).sync("primary")
+            val result = h.engineWith(h.remoteEvent(title = "Old title")).sync("primary")
 
             assertEquals(1, result.pushed, "a renamed task must be pushed to Google")
-            assertEquals("New title", source.patches.single().title)
+            assertEquals(
+                "New title",
+                h.source.patches
+                    .single()
+                    .title,
+            )
         }
 
     @Test
@@ -172,31 +77,36 @@ class GoogleSyncEnginePushTest {
         runTest {
             // The task has no location field at all, so a task-derived payload always has
             // `location = null`. Sending that would erase the address on a real entry.
-            taskRepo.seed(
+            h.taskRepo.seed(
                 com.singularity.todo.feature.tasks.domain.model.Task(
                     id =
                         com.singularity.todo.feature.tasks.domain.model
                             .TaskId("task-1"),
                     title = "New title",
-                    createdAt = t0,
-                    updatedAt = t0,
-                    userId = userId,
+                    createdAt = h.t0,
+                    updatedAt = h.t0,
+                    userId = h.userId,
                 ),
             )
-            writeShadow(base = EventShadow(title = "Old title", location = "Clinic"))
-            val event = remoteEvent(title = "Old title", location = "Clinic")
-            val engine = engineWith(event)
+            h.writeShadow(base = EventShadow(title = "Old title", location = "Clinic"))
+            val event = h.remoteEvent(title = "Old title", location = "Clinic")
+            val engine = h.engineWith(event)
 
             engine.sync("primary")
 
-            assertEquals("Clinic", source.patches.single().location)
+            assertEquals(
+                "Clinic",
+                h.source.patches
+                    .single()
+                    .location,
+            )
         }
 
     @Test
     fun `an unchanged task produces no write at all`() =
         runTest {
             // Otherwise every pass bumps the event and then syncs that bump back out.
-            taskRepo.seed(
+            h.taskRepo.seed(
                 com.singularity.todo.feature.tasks.domain.model.Task(
                     id =
                         com.singularity.todo.feature.tasks.domain.model
@@ -204,86 +114,148 @@ class GoogleSyncEnginePushTest {
                     title = "Same",
                     dueDate = LocalDate(2026, 3, 4),
                     dueTime = LocalTime(12, 0),
-                    createdAt = t0,
-                    updatedAt = t0,
-                    userId = userId,
+                    createdAt = h.t0,
+                    updatedAt = h.t0,
+                    userId = h.userId,
                 ),
             )
             // `endsAt` is null on both sides because the task has no end date. The first version
             // of this test put `endsAt = noon` in the shadow while the task implied null — so the
             // push it complained about was correct, and the test was asserting that a real
             // disagreement was not a disagreement.
-            writeShadow(base = EventShadow(title = "Same", startsAt = noon, endsAt = null))
+            h.writeShadow(base = EventShadow(title = "Same", startsAt = EventBoundary.Moment(h.noon), endsAt = null))
 
-            val result = engineWith(remoteEvent(title = "Same", endsAt = null)).sync("primary")
+            val result = h.engineWith(h.remoteEvent(title = "Same", endsAt = null)).sync("primary")
 
-            assertTrue(source.patches.isEmpty(), "an unchanged task must not be written")
+            assertTrue(h.source.patches.isEmpty(), "an unchanged task must not be written")
             assertEquals(0, result.pushed)
         }
 
     // ─── Insert: the case the pull walk structurally cannot see ──────────
 
+    /**
+     * An insert has to carry both a start and an end.
+     *
+     * Google rejects an event that has a start and no end, and it does not invent the
+     * end. So an insert without one is a request that fails — the task never reaches the
+     * user's calendar, and every pass reports the same failure again.
+     */
+    @Test
+    fun `an inserted event carries a start and an end`() =
+        runTest {
+            h.taskRepo.seed(h.task(title = "Brand new", dueDate = LocalDate(2026, 3, 4), dueTime = LocalTime(12, 0)))
+
+            h.engineWith().sync("primary")
+
+            val inserted = h.source.inserts.single()
+            assertEquals(
+                EventBoundary.Moment(h.noon),
+                inserted.startsAt,
+                "the start comes from the task's due date",
+            )
+            assertEquals(
+                EventBoundary.Moment(Instant.fromEpochMilliseconds(h.noon.toEpochMilliseconds() + 3_600_000)),
+                inserted.endsAt,
+                "the end comes from the app's own window rule, not from a guess",
+            )
+        }
+
+    /**
+     * A task with no date of its own still gets a valid event.
+     *
+     * It gets the device calendar's rule for such a task — all-day, today — so the two
+     * paths cannot drift apart, and so the task is not silently dropped from one of the
+     * two calendars the user has.
+     */
+    @Test
+    fun `an inserted event for a task with no date is all-day today`() =
+        runTest {
+            h.taskRepo.seed(h.task(title = "No date"))
+
+            h.engineWith().sync("primary")
+
+            val inserted = h.source.inserts.single()
+            val start = inserted.startsAt
+            val end = inserted.endsAt
+            val startDay =
+                assertNotNull(
+                    start as? EventBoundary.Day,
+                    "a task with no date of its own gets an all-day event: $start",
+                )
+            val endDay = assertNotNull(end as? EventBoundary.Day, "an all-day event ends on a day: $end")
+            assertEquals(
+                startDay.date.plus(1, DateTimeUnit.DAY),
+                endDay.date,
+                "an all-day event ends when the next day begins",
+            )
+        }
+
     @Test
     fun `a task with no Google event yet is inserted`() =
         runTest {
-            taskRepo.seed(
+            h.taskRepo.seed(
                 com.singularity.todo.feature.tasks.domain.model.Task(
                     id =
                         com.singularity.todo.feature.tasks.domain.model
                             .TaskId("task-1"),
                     title = "Brand new",
-                    createdAt = t0,
-                    updatedAt = t0,
-                    userId = userId,
+                    createdAt = h.t0,
+                    updatedAt = h.t0,
+                    userId = h.userId,
                 ),
             )
 
-            val result = engineWith().sync("primary")
+            val result = h.engineWith().sync("primary")
 
             assertEquals(1, result.pushed)
-            assertEquals("Brand new", source.inserts.single().title)
+            assertEquals(
+                "Brand new",
+                h.source.inserts
+                    .single()
+                    .title,
+            )
         }
 
     @Test
     fun `a completed task is not put on the calendar`() =
         runTest {
-            taskRepo.seed(
+            h.taskRepo.seed(
                 com.singularity.todo.feature.tasks.domain.model.Task(
                     id =
                         com.singularity.todo.feature.tasks.domain.model
                             .TaskId("task-1"),
                     title = "Done already",
-                    completedAt = t0,
-                    createdAt = t0,
-                    updatedAt = t0,
-                    userId = userId,
+                    completedAt = h.t0,
+                    createdAt = h.t0,
+                    updatedAt = h.t0,
+                    userId = h.userId,
                 ),
             )
 
-            engineWith().sync("primary")
+            h.engineWith().sync("primary")
 
-            assertTrue(source.inserts.isEmpty(), "a completed task must not be created in Google")
+            assertTrue(h.source.inserts.isEmpty(), "a completed task must not be created in Google")
         }
 
     @Test
     fun `a trashed task is not put on the calendar`() =
         runTest {
-            taskRepo.seed(
+            h.taskRepo.seed(
                 com.singularity.todo.feature.tasks.domain.model.Task(
                     id =
                         com.singularity.todo.feature.tasks.domain.model
                             .TaskId("task-1"),
                     title = "Bin",
-                    archivedAt = t0,
-                    createdAt = t0,
-                    updatedAt = t0,
-                    userId = userId,
+                    archivedAt = h.t0,
+                    createdAt = h.t0,
+                    updatedAt = h.t0,
+                    userId = h.userId,
                 ),
             )
 
-            engineWith().sync("primary")
+            h.engineWith().sync("primary")
 
-            assertTrue(source.inserts.isEmpty(), "a trashed task must not be created in Google")
+            assertTrue(h.source.inserts.isEmpty(), "a trashed task must not be created in Google")
         }
 
     @Test
@@ -291,59 +263,349 @@ class GoogleSyncEnginePushTest {
         runTest {
             // Without one, the next pass sees an event with no recorded ancestor, every field
             // reads as a conflict, and the task is inserted once and never synced again.
-            taskRepo.seed(
+            h.taskRepo.seed(
                 com.singularity.todo.feature.tasks.domain.model.Task(
                     id =
                         com.singularity.todo.feature.tasks.domain.model
                             .TaskId("task-1"),
                     title = "Brand new",
-                    createdAt = t0,
-                    updatedAt = t0,
-                    userId = userId,
+                    createdAt = h.t0,
+                    updatedAt = h.t0,
+                    userId = h.userId,
                 ),
             )
 
-            engineWith().sync("primary")
+            h.engineWith().sync("primary")
 
-            val shadow = db.googleEventShadowDao().get(userId.value, "generated-1")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "generated-1")
             assertEquals("task-1", shadow?.taskId)
         }
 
-    // ─── Helpers ────────────────────────────────────────────────────────
+    // ─── The end of the event, and the deadline of the task ──────────────
 
-    private suspend fun writeShadow(
-        base: EventShadow,
-        taskId: String = "task-1",
-    ) {
-        db.googleEventShadowDao().upsert(
-            GoogleEventShadowEntity(
-                userId = userId.value,
-                eventId = "evt-1",
-                taskId = taskId,
-                calendarId = "primary",
-                etag = "etag-1",
-                baseJson = EventShadowCodec.encode(base),
-                remoteUpdatedAt = null,
-                lastSyncedAt = t0.toEpochMilliseconds(),
-            ),
-        )
-    }
+    /**
+     * A patch carries the end the event has.
+     *
+     * The task has no field for the length of an event, so a payload built from the task
+     * alone carries no end at all — and a write that says "this event has no end" would
+     * shorten the meeting on the user's real calendar.
+     */
+    @Test
+    fun `a patch keeps the end the event has`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "New title",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
 
-    private fun engineWith(vararg events: GoogleEvent) =
-        GoogleSyncEngine(
-            eventSource =
-                object : CalendarEventSource by source {
-                    override suspend fun fetchChanges(
-                        calendarId: String,
-                        syncToken: String?,
-                    ) = ChangePage(events = events.toList(), nextSyncToken = "t1")
-                },
-            importWindow = ImportWindow.DEFAULT,
-            shadowDao = db.googleEventShadowDao(),
-            stateDao = db.calendarSyncStateDao(),
-            importDao = db.calendarImportEventDao(),
-            userId = userId.value,
-            clock = clock,
-            applier = applier(),
-        )
+            h.engineWith(h.remoteEvent(title = "Old title", endsAt = EventBoundary.Moment(h.onePm))).sync("primary")
+
+            assertEquals(
+                EventBoundary.Moment(h.onePm),
+                h.source.patches
+                    .single()
+                    .endsAt,
+                "the end must survive the write",
+            )
+        }
+
+    /**
+     * The end Google holds wins over the last agreed one.
+     *
+     * The user moved the meeting on their laptop; the app has no opinion about the end,
+     * so a write about the title must not move the meeting back.
+     */
+    @Test
+    fun `a patch keeps the end Google moved, not the one the shadow recorded`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "New title",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+
+            h.engineWith(h.remoteEvent(title = "Old title", endsAt = EventBoundary.Moment(h.twoPm))).sync("primary")
+
+            assertEquals(
+                EventBoundary.Moment(h.twoPm),
+                h.source.patches
+                    .single()
+                    .endsAt,
+            )
+        }
+
+    /**
+     * An end that moved in Google does not become the task's deadline.
+     *
+     * The end of a meeting is a fact about the meeting. Reading it back as the deadline
+     * would tell the user they promised to finish by a time they never chose.
+     */
+    @Test
+    fun `an end that moved in Google does not touch the task's deadline`() =
+        runTest {
+            val deadline = LocalDate(2026, 3, 6)
+            h.taskRepo.seed(
+                h.task(
+                    title = "Same",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                    endDate = deadline,
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Same",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+
+            h.engineWith(h.remoteEvent(title = "Same", endsAt = EventBoundary.Moment(h.twoPm))).sync("primary")
+
+            val stored =
+                h.taskRepo.get(
+                    com.singularity.todo.feature.tasks.domain.model
+                        .TaskId("task-1"),
+                )
+            assertEquals(deadline, stored?.endDate, "the deadline is the user's, not the meeting's")
+            assertEquals(null, stored?.endTime, "the meeting's end is not a deadline time")
+            assertTrue(h.source.patches.isEmpty(), "the app has no opinion about the end")
+        }
+
+    /**
+     * A deadline that moved in the app does not move the event's end.
+     *
+     * The deadline is a promise to oneself. Google Calendar has no field for one, and a
+     * promise is not a duration: exporting it as the end of the meeting is what put a
+     * user's deadline on their calendar in the first place.
+     */
+    @Test
+    fun `a deadline that moved in the app does not move the event's end`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "Same",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                    endDate = LocalDate(2026, 3, 6),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Same",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+            val engine = h.engineWith(h.remoteEvent(title = "Same", endsAt = EventBoundary.Moment(h.onePm)))
+
+            engine.sync("primary")
+            // The user moves the deadline. Nothing about the event changed.
+            h.taskRepo.add(
+                h.task(
+                    title = "Same",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                    endDate = LocalDate(2026, 3, 9),
+                ),
+            )
+            engine.sync("primary")
+
+            assertTrue(h.source.patches.isEmpty(), "a deadline is not a calendar field")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "evt-1")
+            val base = EventShadowCodec.decodeOrEmpty(shadow?.baseJson.orEmpty())
+            assertEquals(
+                EventBoundary.Moment(h.onePm),
+                base.endsAt,
+                "the event's end is untouched",
+            )
+        }
+
+    /**
+     * The shadow records what Google stored, not what the app asked for.
+     *
+     * Google may normalise what it is sent. A shadow that recorded the request would make
+     * the next pass compare against a state that is not there — and every pass after that
+     * would see a difference that does not exist.
+     */
+    @Test
+    fun `the shadow records what Google stored after a patch`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "New title",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Old title",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+            h.source.patchResult = { it.copy(title = "New title (normalised)") }
+
+            h.engineWith(h.remoteEvent(title = "Old title", endsAt = EventBoundary.Moment(h.onePm))).sync("primary")
+
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "evt-1")
+            val base = EventShadowCodec.decodeOrEmpty(shadow?.baseJson.orEmpty())
+            assertEquals("New title (normalised)", base.title, "the shadow records Google's state")
+        }
+
+    /**
+     * A second pass with nothing changed writes nothing.
+     *
+     * Otherwise every pass bumps the event and then syncs that bump back out — a permanent
+     * phantom edit on the user's calendar.
+     */
+    @Test
+    fun `a second pass with nothing changed writes nothing`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "Same",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Same",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+            val engine = h.engineWith(h.remoteEvent(title = "Same", endsAt = EventBoundary.Moment(h.onePm)))
+
+            engine.sync("primary")
+            engine.sync("primary")
+
+            assertTrue(h.source.patches.isEmpty(), "a settled task must not be written again")
+            assertTrue(h.source.inserts.isEmpty(), "a settled task must not be created again")
+        }
+
+    /** A changed description reaches Google, and the end comes along untouched. */
+    @Test
+    fun `a changed description reaches Google with the end intact`() =
+        runTest {
+            h.taskRepo.seed(
+                h
+                    .task(
+                        title = "Same",
+                        dueDate = LocalDate(2026, 3, 4),
+                        dueTime = LocalTime(12, 0),
+                    ).copy(description = "A new description"),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Same",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+
+            h.engineWith(h.remoteEvent(title = "Same", endsAt = EventBoundary.Moment(h.onePm))).sync("primary")
+
+            assertEquals(
+                "A new description",
+                h.source.patches
+                    .single()
+                    .description,
+            )
+            assertEquals(
+                EventBoundary.Moment(h.onePm),
+                h.source.patches
+                    .single()
+                    .endsAt,
+            )
+        }
+
+    /** A moved start reaches Google, and the end comes along untouched. */
+    @Test
+    fun `a moved start reaches Google with the end intact`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "Same",
+                    dueDate = LocalDate(2026, 3, 5),
+                    dueTime = LocalTime(9, 0),
+                ),
+            )
+            h.writeShadow(
+                base =
+                    EventShadow(
+                        title = "Same",
+                        startsAt = EventBoundary.Moment(h.noon),
+                        endsAt = EventBoundary.Moment(h.onePm),
+                    ),
+            )
+
+            h.engineWith(h.remoteEvent(title = "Same", endsAt = EventBoundary.Moment(h.onePm))).sync("primary")
+
+            val patch = h.source.patches.single()
+            assertEquals(
+                EventBoundary.Moment(h.localDateTime(2026, 3, 5, 9, 0).toInstant(h.utc)),
+                patch.startsAt,
+            )
+            assertEquals(
+                EventBoundary.Moment(h.onePm),
+                patch.endsAt,
+                "a moved start does not move the end",
+            )
+        }
+
+    /**
+     * An event with no shadow is adopted, not created a second time.
+     *
+     * The shadow is what makes an event two-way. Without one the next pass sees an event
+     * with no recorded ancestor, every field reads as a conflict, and the event is stuck:
+     * imported once, never synced again.
+     */
+    @Test
+    fun `an event with no shadow is adopted rather than created again`() =
+        runTest {
+            h.taskRepo.seed(
+                h.task(
+                    title = "Same",
+                    dueDate = LocalDate(2026, 3, 4),
+                    dueTime = LocalTime(12, 0),
+                ),
+            )
+            // The event carries the task's marker, but no shadow was ever written for it.
+            val orphaned = h.remoteEvent(title = "Same", endsAt = EventBoundary.Moment(h.onePm)).copy(taskId = "task-1")
+
+            h.engineWith(orphaned).sync("primary")
+
+            assertTrue(h.source.inserts.isEmpty(), "an event that exists must not be created again")
+            val shadow = h.db.googleEventShadowDao().get(h.userId.value, "evt-1")
+            assertEquals("task-1", shadow?.taskId, "the orphan is adopted")
+        }
 }

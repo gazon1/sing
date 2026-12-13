@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.calendarSync.domain.logic
 
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import org.junit.jupiter.api.Tag
@@ -24,9 +25,8 @@ class BidirectionalMergeTest {
     private fun event(
         title: String? = "base title",
         description: String? = null,
-        startsAt: Instant? = t0,
-        endsAt: Instant? = t1,
-        allDay: Boolean? = false,
+        startsAt: EventBoundary? = EventBoundary.Moment(t0),
+        endsAt: EventBoundary? = EventBoundary.Moment(t1),
         location: String? = null,
         recurrenceRule: String? = null,
     ) = GoogleEvent(
@@ -36,7 +36,6 @@ class BidirectionalMergeTest {
         description = description,
         startsAt = startsAt,
         endsAt = endsAt,
-        allDay = allDay,
         location = location,
         recurrenceRule = recurrenceRule,
     )
@@ -44,12 +43,11 @@ class BidirectionalMergeTest {
     private fun shadow(
         title: String? = "base title",
         description: String? = null,
-        startsAt: Instant? = t0,
-        endsAt: Instant? = t1,
-        allDay: Boolean? = false,
+        startsAt: EventBoundary? = EventBoundary.Moment(t0),
+        endsAt: EventBoundary? = EventBoundary.Moment(t1),
         location: String? = null,
         recurrenceRule: String? = null,
-    ) = EventShadow(title, description, startsAt, endsAt, allDay, location, recurrenceRule)
+    ) = EventShadow(title, description, startsAt, endsAt, location, recurrenceRule)
 
     // Field positions in the ordered list `BidirectionalMerge.merge` returns, which
     // follows `EventShadow`'s declaration order. Named rather than bare numbers so a
@@ -58,8 +56,9 @@ class BidirectionalMergeTest {
         const val TITLE = 0
         const val DESCRIPTION = 1
         const val STARTS_AT = 2
-        const val ALL_DAY = 4
-        const val RECURRENCE = 6
+        const val ENDS_AT = 3
+        const val LOCATION = 4
+        const val RECURRENCE = 5
     }
 
     // ─── Neither side changed ───────────────────────────────────────────
@@ -93,12 +92,12 @@ class BidirectionalMergeTest {
      */
     @Test
     fun `edits to different fields both survive`() {
-        val ours = event(title = "renamed here", startsAt = t0)
-        val theirs = event(title = "base title", startsAt = t1)
+        val ours = event(title = "renamed here", startsAt = EventBoundary.Moment(t0))
+        val theirs = event(title = "base title", startsAt = EventBoundary.Moment(t1))
         val result = BidirectionalMerge.merge(ours, theirs, shadow())
 
         assertEquals(FieldOutcome.Push("renamed here"), result.fields[TITLE])
-        assertEquals(FieldOutcome.ApplyToTask(t1), result.fields[STARTS_AT])
+        assertEquals(FieldOutcome.ApplyToTask(EventBoundary.Moment(t1)), result.fields[STARTS_AT])
         assertFalse(result.hasConflict, "disjoint fields must not be reported as a conflict")
     }
 
@@ -225,21 +224,40 @@ class BidirectionalMergeTest {
     fun `a mixed set of outcomes is reported per field`() {
         val result =
             BidirectionalMerge.merge(
-                event(title = "pushed", allDay = true, description = null),
-                event(title = "base title", allDay = false, description = "from google"),
+                event(title = "pushed", location = "office", description = null),
+                event(title = "base title", description = "from google"),
                 shadow(),
             )
         assertEquals(FieldOutcome.Push("pushed"), result.fields[TITLE])
-        assertEquals(FieldOutcome.Push(true), result.fields[ALL_DAY])
+        assertEquals(FieldOutcome.Push("office"), result.fields[LOCATION])
         assertEquals(FieldOutcome.ApplyToTask("from google"), result.fields[DESCRIPTION])
+    }
+
+    /**
+     * The end of the event is a field of its own.
+     *
+     * It is not the start and it is not the task's deadline: a change to it is decided on
+     * its own, against its own ancestor, and it can be pushed without the start moving.
+     */
+    @Test
+    fun `the end of an event is decided on its own`() {
+        val moved = Instant.fromEpochMilliseconds(1_700_007_200_000)
+        val result =
+            BidirectionalMerge.merge(
+                event(endsAt = EventBoundary.Moment(moved)),
+                event(),
+                shadow(),
+            )
+        assertEquals(FieldOutcome.Push(EventBoundary.Moment(moved)), result.fields[ENDS_AT])
+        assertEquals(FieldOutcome.NoOp, result.fields[STARTS_AT])
     }
 
     // ─── Purity ─────────────────────────────────────────────────────────
 
     @Test
     fun `the merge is deterministic`() {
-        val ours = event(title = "ours", startsAt = t0)
-        val theirs = event(title = "theirs", startsAt = t1)
+        val ours = event(title = "ours", startsAt = EventBoundary.Moment(t0))
+        val theirs = event(title = "theirs", startsAt = EventBoundary.Moment(t1))
         val first = BidirectionalMerge.merge(ours, theirs, shadow())
         val second = BidirectionalMerge.merge(ours, theirs, shadow())
         assertEquals(first.fields, second.fields)

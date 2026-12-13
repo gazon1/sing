@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.calendarSync.domain.logic
 
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
@@ -28,16 +29,15 @@ class GooglePushPlannerTest {
     private fun desired(
         taskId: String? = "task-1",
         title: String? = "Buy milk",
-        startsAt: Instant? = noon,
-        allDay: Boolean = false,
+        startsAt: EventBoundary? = EventBoundary.Moment(noon),
+        endsAt: EventBoundary? = EventBoundary.Moment(onePm),
     ) = GoogleEvent(
         id = GoogleEventId("__none__"),
         calendarId = "primary",
         title = title,
         description = null,
         startsAt = startsAt,
-        endsAt = onePm,
-        allDay = allDay,
+        endsAt = endsAt,
         location = null,
         recurrenceRule = null,
         status = GoogleEventStatus.Confirmed,
@@ -50,7 +50,8 @@ class GooglePushPlannerTest {
         eventId: String = "evt-1",
         taskId: String? = "task-1",
         title: String? = "Buy milk",
-        startsAt: Instant? = noon,
+        startsAt: EventBoundary? = EventBoundary.Moment(noon),
+        endsAt: EventBoundary? = EventBoundary.Moment(onePm),
         location: String? = null,
         recurrenceRule: String? = null,
         etag: String? = "etag-1",
@@ -64,8 +65,7 @@ class GooglePushPlannerTest {
                 title = title,
                 description = null,
                 startsAt = startsAt,
-                endsAt = onePm,
-                allDay = false,
+                endsAt = endsAt,
                 location = location,
                 recurrenceRule = recurrenceRule,
             ),
@@ -104,10 +104,14 @@ class GooglePushPlannerTest {
     fun `a rescheduled task produces a patch`() {
         val moved = Instant.fromEpochMilliseconds(noon.toEpochMilliseconds() + 86_400_000)
 
-        val plan = GooglePushPlanner.plan(listOf(desired(startsAt = moved)), listOf(shadow()))
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(desired(startsAt = EventBoundary.Moment(moved))),
+                listOf(shadow()),
+            )
 
         val action = plan.single() as GooglePushAction.Patch
-        assertEquals(moved, action.event.startsAt)
+        assertEquals(EventBoundary.Moment(moved), action.event.startsAt)
     }
 
     @Test
@@ -170,6 +174,21 @@ class GooglePushPlannerTest {
         assertNull(action.event.recurrenceRule)
     }
 
+    @Test
+    fun `a patch never blanks the event's end`() {
+        // The task has no field for the length of an event, so the task side of the write
+        // carries no end at all. Sending that absence would shorten the meeting on the
+        // user's real calendar — the end the user set there is Google's to keep.
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(desired(title = "Dentist", endsAt = null)),
+                listOf(shadow(title = "Dentist old")),
+            )
+
+        val action = plan.single() as GooglePushAction.Patch
+        assertEquals(EventBoundary.Moment(onePm), action.event.endsAt)
+    }
+
     // ─── Matching ───────────────────────────────────────────────────────
 
     @Test
@@ -203,5 +222,53 @@ class GooglePushPlannerTest {
 
         assertEquals(1, plan.size)
         assertEquals(TaskId("task-2"), plan.single().let { (it as GooglePushAction.Insert).taskId })
+    }
+
+    // ─── The end of the event ─────────────────────────────────────────────────────
+
+    /**
+     * The end is not a field the app owns.
+     *
+     * The task has no field for the length of an event, and the one it used to borrow —
+     * the deadline — is a promise about the work, not a duration. A planner that treated
+     * the end as app-owned would compare the app's idea of a length against the agreed
+     * one and write the difference over a meeting on the user's calendar.
+     */
+    @Test
+    fun `the end of an event is not an app-owned field`() {
+        assertTrue(
+            "endsAt" !in GooglePushPlanner.appOwnedFields(),
+            "the end belongs to the event, not to the task",
+        )
+    }
+
+    @Test
+    fun `a patch carries the agreed end rather than the task's own`() {
+        // The desired event carries the app's default window; the shadow carries the end
+        // Google actually holds. The write must carry the second.
+        val plan =
+            GooglePushPlanner.plan(
+                listOf(
+                    desired(
+                        title = "Dentist",
+                        endsAt = EventBoundary.Moment(Instant.fromEpochMilliseconds(1_700_009_999_000)),
+                    ),
+                ),
+                listOf(shadow(title = "Dentist old")),
+            )
+
+        val action = plan.single() as GooglePushAction.Patch
+        assertEquals(EventBoundary.Moment(onePm), action.event.endsAt)
+    }
+
+    @Test
+    fun `an insert carries the start and the end it was planned with`() {
+        // Google's API wants a start and an end on a create, and it does not invent the
+        // end. The planner must not drop either on the way to the request.
+        val plan = GooglePushPlanner.plan(listOf(desired()), shadows = emptyList())
+
+        val action = plan.single() as GooglePushAction.Insert
+        assertEquals(EventBoundary.Moment(noon), action.event.startsAt)
+        assertEquals(EventBoundary.Moment(onePm), action.event.endsAt)
     }
 }

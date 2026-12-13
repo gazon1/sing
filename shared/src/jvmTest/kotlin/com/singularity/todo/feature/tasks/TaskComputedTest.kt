@@ -61,93 +61,95 @@ class TaskComputedTest {
             userId = testUserId,
         )
 
-    // ─── isActive ────────────────────────────────────────────────────────────
+    // ─── hasWorkStarted ────────────────────────────────────────────────────────────
 
     @Test
-    fun `isActive true when no startDate or endDate and not completed`() {
+    fun `hasWorkStarted true when no startDate and not completed`() {
         val t = task(completedAt = null, archivedAt = null)
-        assertTrue(TaskComputed.isActive(t, today))
+        assertTrue(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive false when completed`() {
+    fun `hasWorkStarted false when completed`() {
         val t = task(completedAt = kotlin.time.Instant.fromEpochMilliseconds(1))
-        assertFalse(TaskComputed.isActive(t, today))
+        assertFalse(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive false when trashed`() {
+    fun `hasWorkStarted false when trashed`() {
         val t = task(archivedAt = kotlin.time.Instant.fromEpochMilliseconds(1))
-        assertFalse(TaskComputed.isActive(t, today))
+        assertFalse(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive true when today is on or after startDate`() {
+    fun `hasWorkStarted true when today is on or after startDate`() {
         val t = task(startDate = LocalDate(2026, Month.SEPTEMBER, 10))
-        assertTrue(TaskComputed.isActive(t, today))
+        assertTrue(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive false when today is before startDate`() {
+    fun `hasWorkStarted false when today is before startDate`() {
         val t = task(startDate = LocalDate(2026, Month.SEPTEMBER, 20))
-        assertFalse(TaskComputed.isActive(t, today))
+        assertFalse(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive true when today is on or before endDate`() {
+    fun `hasWorkStarted true when the deadline has passed`() {
+        // The deadline is a promise, not a tombstone. A task that is late is still work to
+        // do, and the row that says "late" is the one that has to be able to show it.
         val t = task(endDate = LocalDate(2026, Month.SEPTEMBER, 20))
-        assertTrue(TaskComputed.isActive(t, today))
+        assertTrue(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive false when today is after endDate`() {
+    fun `hasWorkStarted true when the deadline is in the past`() {
         val t = task(endDate = LocalDate(2026, Month.SEPTEMBER, 10))
-        assertFalse(TaskComputed.isActive(t, today))
+        assertTrue(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive true when today is within startDate and endDate`() {
+    fun `hasWorkStarted true when today is within startDate and before the deadline`() {
         val t =
             task(
                 startDate = LocalDate(2026, Month.SEPTEMBER, 10),
                 endDate = LocalDate(2026, Month.SEPTEMBER, 20),
             )
-        assertTrue(TaskComputed.isActive(t, today))
+        assertTrue(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive false when today is before startDate even with endDate`() {
+    fun `hasWorkStarted false when today is before startDate even with a deadline`() {
         val t =
             task(
                 startDate = LocalDate(2026, Month.SEPTEMBER, 20),
                 endDate = LocalDate(2026, Month.SEPTEMBER, 30),
             )
-        assertFalse(TaskComputed.isActive(t, today))
+        assertFalse(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive false when today is after endDate even with startDate`() {
+    fun `hasWorkStarted true when the deadline passed but the work already started`() {
         val t =
             task(
                 startDate = LocalDate(2026, Month.SEPTEMBER, 1),
                 endDate = LocalDate(2026, Month.SEPTEMBER, 10),
             )
-        assertFalse(TaskComputed.isActive(t, today))
+        assertTrue(TaskComputed.hasWorkStarted(t, today))
     }
 
     @Test
-    fun `isActive uses only startDate when endDate is null`() {
+    fun `hasWorkStarted uses only startDate when endDate is null`() {
         // startDate in past → active
-        assertTrue(TaskComputed.isActive(task(startDate = LocalDate(2026, Month.SEPTEMBER, 10)), today))
+        assertTrue(TaskComputed.hasWorkStarted(task(startDate = LocalDate(2026, Month.SEPTEMBER, 10)), today))
         // startDate in future → not active
-        assertFalse(TaskComputed.isActive(task(startDate = LocalDate(2026, Month.SEPTEMBER, 20)), today))
+        assertFalse(TaskComputed.hasWorkStarted(task(startDate = LocalDate(2026, Month.SEPTEMBER, 20)), today))
     }
 
     @Test
-    fun `isActive uses only endDate when startDate is null`() {
+    fun `hasWorkStarted ignores the deadline when startDate is null`() {
         // endDate in future → active
-        assertTrue(TaskComputed.isActive(task(endDate = LocalDate(2026, Month.SEPTEMBER, 20)), today))
-        // endDate in past → not active
-        assertFalse(TaskComputed.isActive(task(endDate = LocalDate(2026, Month.SEPTEMBER, 10)), today))
+        assertTrue(TaskComputed.hasWorkStarted(task(endDate = LocalDate(2026, Month.SEPTEMBER, 20)), today))
+        // endDate in past → still active: the deadline alone never closes the window
+        assertTrue(TaskComputed.hasWorkStarted(task(endDate = LocalDate(2026, Month.SEPTEMBER, 10)), today))
     }
 }

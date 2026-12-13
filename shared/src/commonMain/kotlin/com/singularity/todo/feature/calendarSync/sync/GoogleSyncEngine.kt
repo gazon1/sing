@@ -15,12 +15,16 @@ import com.singularity.todo.feature.calendarSync.domain.logic.GooglePushAction
 import com.singularity.todo.feature.calendarSync.domain.logic.GooglePushPlanner
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
 import com.singularity.todo.feature.calendarSync.domain.model.ChangePage
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.ImportWindow
+import com.singularity.todo.feature.calendarSync.domain.model.isAllDay
 import com.singularity.todo.feature.calendarSync.domain.port.CalendarEventSource
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlin.time.Clock
 
 /**
@@ -260,6 +264,16 @@ class GoogleSyncEngine(
         // Re-issuing it here would race the merge it just resolved, so it is filtered out
         // rather than skipped inside the loop — one exit per loop, not two.
         for (action in plan.filterIsInstance<GooglePushAction.Insert>()) {
+            // Google wants a start *and* an end on an insert, and it does not
+            // invent the end: an event with a start and no end is a rejected
+            // request, not an event. The window comes from the task's own due
+            // date, so this is a guard on the invariant and not a policy of its
+            // own — and it keeps a bug in the window rule from becoming a
+            // rejected request on the user's calendar.
+            if (action.event.startsAt == null || action.event.endsAt == null) {
+                failed++
+                continue
+            }
             // The stored form is authoritative, not what we asked for: Google may normalise a
             // title or a time zone, and writing back what we *sent* would make every later
             // merge see a difference that does not exist.
@@ -330,6 +344,12 @@ class GoogleSyncEngine(
                 base = base,
             )
 
+        // What Google holds after this pass. It starts as the event we read and
+        // becomes the event Google stored after our write — the shadow must
+        // record the second, not the first, or the next pass compares against
+        // a state that is no longer there.
+        var googleState = event
+
         if (merge.requiresAttention) {
             // Both sides changed the repeat rule. The write is held: a local series
             // regeneration changes how many occurrences exist, and that is not ours to
@@ -341,8 +361,25 @@ class GoogleSyncEngine(
                 // Google's, because the app has no model for the first and deliberately does
                 // not parse the second — sending either would blank a real location and
                 // rewrite a series on the user's calendar.
-                eventSource.patch(calendarId, event.id, existing.etag, desiredOverRemote(desired, event))
-                counts.pushed++
+                // A write that fails must not be recorded as a write that happened: the
+                // shadow would then hold a state Google never accepted, and the next pass
+                // would compare against it and see no difference — a change that was
+                // never applied would be invisible from then on.
+                val written =
+                    runCatchingCancellable {
+                        eventSource.patch(
+                            calendarId,
+                            event.id,
+                            existing.etag,
+                            desiredOverRemote(desired, event, base),
+                        )
+                    }.getOrNull()
+                if (written == null) {
+                    counts.failed++
+                } else {
+                    googleState = written
+                    counts.pushed++
+                }
             }
             // The other half of the same merge: fields only Google moved are written *down*
             // to the task. Skipping this is why a title typed on a phone would never reach
@@ -357,9 +394,9 @@ class GoogleSyncEngine(
         // truth rather than re-deciding the same fields against a stale ancestor.
         shadowDao.upsert(
             existing.copy(
-                etag = event.etag,
-                baseJson = EventShadowCodec.encode(event.toShadow()),
-                remoteUpdatedAt = event.updatedAt?.toEpochMilliseconds(),
+                etag = googleState.etag,
+                baseJson = EventShadowCodec.encode(googleState.toShadow()),
+                remoteUpdatedAt = googleState.updatedAt?.toEpochMilliseconds(),
                 lastSyncedAt = clock.now().toEpochMilliseconds(),
             ),
         )
@@ -381,7 +418,6 @@ class GoogleSyncEngine(
             description = base.description,
             startsAt = base.startsAt,
             endsAt = base.endsAt,
-            allDay = base.allDay,
             location = base.location,
             recurrenceRule = base.recurrenceRule,
         )
@@ -393,18 +429,60 @@ class GoogleSyncEngine(
      * leaves the rest alone, so carrying `remote` as the base and overwriting only the five
      * fields the app models is what keeps `location` and `recurrenceRule` intact on the
      * user's real calendar entry.
+     *
+     * The end of the event is not one of the app-owned fields — the task has no field for
+     * it — so the payload carries the end Google holds, and the last agreed end when
+     * Google has none. It never carries an absent end where one was agreed: a write
+     * that says "this event has no end" would shorten a meeting on the user's calendar.
+     * It never carries the app's own idea of a length either: the deadline is a promise,
+     * not a duration.
      */
     private fun desiredOverRemote(
         desired: GoogleEvent,
         remote: GoogleEvent,
+        base: EventShadow,
     ): GoogleEvent =
         remote.copy(
             title = desired.title,
             description = desired.description,
             startsAt = desired.startsAt,
-            endsAt = desired.endsAt,
-            allDay = desired.allDay,
+            endsAt = endForPatch(desired, remote, base),
         )
+
+    /**
+     * The end the patch carries.
+     *
+     * The end of an event is Google's, and the task has no field for it, so a write keeps
+     * the end the event has. Three cases, in order:
+     *
+     * - the event changed kind — an all-day event became timed, or the other way round.
+     *   The old end cannot be carried over: an instant is not an exclusive day, and a
+     *   day is not a moment. The end comes from the window rule instead, which is the
+     *   only end the app knows how to make for the new shape.
+     * - the remote event has an end: it is kept, unchanged. The app has no opinion about
+     *   how long a meeting lasts, and a write that carried a different one would shorten
+     *   or extend a real appointment. A start that moved is not a licence to give the
+     *   event a new length.
+     * - the remote event has no end, but the last agreed one is known: that end is kept.
+     *   A patch that said "this event has no end" would delete the end of a meeting the
+     *   user can see.
+     *
+     * An absent end stays absent: the app does not invent an end for a meeting whose end
+     * it was never told about.
+     */
+    private fun endForPatch(
+        desired: GoogleEvent,
+        remote: GoogleEvent,
+        base: EventShadow,
+    ): EventBoundary? {
+        val desiredIsAllDay = desired.startsAt?.isAllDay
+        val remoteIsAllDay = remote.startsAt?.isAllDay
+        val kindChanged =
+            desiredIsAllDay != null && remoteIsAllDay != null && desiredIsAllDay != remoteIsAllDay
+        if (kindChanged) return desired.endsAt
+        val kept = remote.endsAt ?: base.endsAt
+        return kept
+    }
 
     private suspend fun writeShadow(
         calendarId: String,
@@ -470,14 +548,24 @@ class GoogleSyncEngine(
             title = title,
             description = description,
             location = location,
-            startsAt = startsAt?.toEpochMilliseconds(),
-            endsAt = endsAt?.toEpochMilliseconds(),
-            allDay = allDay == true,
+            // The row has no room for a calendar day, so an all-day boundary is stored as
+            // the UTC midnight of that day — which is the one instant that names the day
+            // itself, and which reads back as the same day in every zone.
+            startsAt = startsAt?.toStoredMillis(),
+            endsAt = endsAt?.toStoredMillis(),
+            allDay = startsAt is EventBoundary.Day,
             recurrenceRule = recurrenceRule,
             etag = etag,
             lastSyncedAt = clock.now().toEpochMilliseconds(),
             importedAt = clock.now().toEpochMilliseconds(),
         )
+
+    /** The millis a boundary is stored as in the import row. */
+    private fun EventBoundary.toStoredMillis(): Long =
+        when (this) {
+            is EventBoundary.Day -> date.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
+            is EventBoundary.Moment -> instant.toEpochMilliseconds()
+        }
 
     private fun newState(calendarId: String) =
         CalendarSyncStateEntity(userId = userId, provider = provider, calendarId = calendarId)

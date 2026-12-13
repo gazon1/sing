@@ -4,6 +4,7 @@ import com.singularity.todo.feature.calendarSync.data.CalendarSyncStateEntity
 import com.singularity.todo.feature.calendarSync.domain.logic.EventShadowCodec
 import com.singularity.todo.feature.calendarSync.domain.logic.toShadow
 import com.singularity.todo.feature.calendarSync.domain.model.ChangePage
+import com.singularity.todo.feature.calendarSync.domain.model.EventBoundary
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
@@ -101,9 +102,8 @@ class GoogleSyncEngineTest {
         calendarId = "primary",
         title = title,
         description = null,
-        startsAt = t0,
-        endsAt = t0,
-        allDay = false,
+        startsAt = EventBoundary.Moment(t0),
+        endsAt = EventBoundary.Moment(t0),
         location = null,
         recurrenceRule = recurrenceRule,
         status = status,
