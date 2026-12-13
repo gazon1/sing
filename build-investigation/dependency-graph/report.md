@@ -1,7 +1,7 @@
 # Dependency inventory
 
-Generated from source commit: `a6fad93909a64ad641bab13811084b8ef27412c9`
-Source input digest: `sha256:c3fdb81fc836b2b089cb0995536570252c7c21805fcf2ad1ddb9b4ce6139b578`
+Generated from source commit: `fe24f42e991e6c0f22a05bd0a56e0d2dac0dd28d`
+Source input digest: `sha256:06bb6fd8f8fa33e3401ca9eebad54f166dbfb6bf320ae3a33cf86056b4a2500b`
 
 Regenerate with `./gw :writeSourceRootsModel -PwithPro=true`, then
 `python3 scripts/package-dependency-graph.py --write --commit HEAD`; verify with `--check`.
