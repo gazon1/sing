@@ -118,12 +118,15 @@ class PackageDependencyGraphTest(unittest.TestCase):
             self.prepare(root, mapped=(":a", ":tasks"), excluded=())
             self.write(
                 root / "a/src/commonMain/kotlin/com/singularity/todo/core/sync/A.kt",
+                "/* package com.singularity.todo.wrong\n"
+                "import com.singularity.todo.feature.tasks.domain.model.Fake */\n"
                 "package com.singularity.todo.core.sync\n"
                 "// com.singularity.todo.feature.tasks.domain.model.Task\n"
                 "/** com.singularity.todo.feature.tasks.domain.model.Task */\n"
                 "/* outer /* nested */ com.singularity.todo.feature.tasks.domain.model.Task */\n"
                 'val plain = "com.singularity.todo.feature.tasks.domain.model.Task"\n'
                 'val raw = """com.singularity.todo.feature.tasks.domain.model.Task"""\n'
+                "import com.singularity.todo.feature.tasks.domain.model.Task\n"
                 "val real = com.singularity.todo.feature.tasks.domain.model.Task\n",
             )
             self.write(
@@ -139,7 +142,12 @@ class PackageDependencyGraphTest(unittest.TestCase):
                 "com.singularity.todo.feature.tasks.domain.model",
             )
 
+            self.assertEqual(1, edges[edge].imports)
             self.assertEqual(1, edges[edge].qualified_usages)
+            self.assertEqual(
+                "com.singularity.todo.core.sync",
+                next(file.package for file in scanned.files if file.module == ":a"),
+            )
 
     def test_unresolved_project_imports_are_reported_without_becoming_edges(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -261,6 +269,13 @@ class PackageDependencyGraphTest(unittest.TestCase):
             self.write(loader_input, "# fixture loader marker\n")
             self.write(source, "package com.singularity.todo.core.sync\nclass AChanged\n")
             dirty_write = self.run_script(script, root, "--write", "--commit", "HEAD")
+            self.write(source, "package com.singularity.todo.core.sync\nclass A\n")
+            untracked = source.parent / "Untracked.kt"
+            self.write(
+                untracked,
+                "package com.singularity.todo.core.sync\nclass Untracked\n",
+            )
+            untracked_write = self.run_script(script, root, "--write", "--commit", "HEAD")
 
             self.assertEqual(0, write.returncode, write.stderr)
             self.assertEqual(0, check.returncode, check.stderr)
@@ -268,6 +283,9 @@ class PackageDependencyGraphTest(unittest.TestCase):
             self.assertIn("stale", stale.stderr)
             self.assertEqual(1, dirty_write.returncode)
             self.assertIn("clean tracked worktree", dirty_write.stderr)
+            self.assertEqual(1, untracked_write.returncode)
+            self.assertIn("untracked dependency-inventory inputs", untracked_write.stderr)
+            self.assertIn("Untracked.kt", untracked_write.stderr)
 
     def test_strongly_connected_reports_only_real_cycles(self):
         groups = graph.strongly_connected(

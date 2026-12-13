@@ -191,6 +191,26 @@ def require_head(root: pathlib.Path, revision: str) -> None:
         )
 
 
+def require_no_untracked_inputs(root: pathlib.Path, scanned: ScanResult) -> None:
+    """Untracked source inputs make a report describe something outside HEAD."""
+    result = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    untracked = {path for path in result.stdout.split("\0") if path}
+    inputs = set(source_input_paths(root, scanned))
+    offending = sorted(untracked & inputs)
+    if offending:
+        joined = "\n".join(f"  {path}" for path in offending)
+        raise ValueError(
+            "--write refuses untracked dependency-inventory inputs; commit them first:\n"
+            + joined,
+        )
+
+
 def package_cluster(package: str) -> str | None:
     """`core.sync`, `feature.tasks`, `test.fakes`, or None outside that tree."""
     if not package.startswith(f"{ROOT_PACKAGE}."):
@@ -351,11 +371,11 @@ def scan(root: pathlib.Path, model_path: pathlib.Path) -> ScanResult:
                 continue
             seen_files.add(relative)
             text = path.read_text(encoding="utf-8")
-            package_match = PACKAGE_RE.search(text)
+            executable = strip_comments_and_strings(text)
+            package_match = PACKAGE_RE.search(executable)
             if package_match is None:
                 package_problems.append(relative)
                 continue
-            executable = strip_comments_and_strings(text)
             without_imports = IMPORT_RE.sub("", executable)
             without_declarations = PACKAGE_RE.sub("", without_imports)
             files.append(
@@ -364,7 +384,9 @@ def scan(root: pathlib.Path, model_path: pathlib.Path) -> ScanResult:
                     module=source_root.module,
                     source_set=source_root.source_set,
                     package=package_match.group(1),
-                    imports=tuple(match.group("path") for match in IMPORT_RE.finditer(text)),
+                    imports=tuple(
+                        match.group("path") for match in IMPORT_RE.finditer(executable)
+                    ),
                     qualified_usages=tuple(
                         match.group(0) for match in QUALIFIED_USAGE_RE.finditer(without_declarations)
                     ),
@@ -998,6 +1020,8 @@ def main() -> int:
             commit = git_commit(root, args.commit)
             require_clean_tracked_tree(root)
             require_head(root, commit)
+            scanned = scan(root, model_path)
+            require_no_untracked_inputs(root, scanned)
         else:
             commit = args.commit or pinned_commit(out)
             if commit is None:
