@@ -32,15 +32,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * property that returns it, so no caller — in this module or in any other — can
  * read the document as a library object or write to it as one.
  *
- * The constructor is private, and the two ways in are named: one takes the HTML a
- * document starts from, the other takes a state the caller built. The second is
- * the adapter's own test seam — a test holds the document, so that it can edit it
- * the way a keystroke does — and it is the one place where a caller names the
- * library's type. Production code cannot: the architecture gate
- * (`RichTextVendorBoundaryTest`) forbids the library's name outside this package,
- * and a caller that cannot name the type cannot build the state that the second way
- * in needs. The two rules together say what the boundary says: production feature
- * code cannot obtain, inspect or replace the document's state.
+ * The constructor is private, and the one way in is named: it takes the HTML a
+ * document starts from. A caller never names the library's type — not a feature,
+ * not a test — so the document's state cannot be obtained, inspected or replaced
+ * from outside this class. The architecture gate (`RichTextVendorBoundaryTest`)
+ * says the same thing about the package: the library's name does not appear
+ * outside the adapter.
  *
  * @param richTextState the library's state. Private: only this class and the
  *   surfaces it draws with ever see it.
@@ -284,19 +281,6 @@ class EditorSession private constructor(
             initialHtml: String,
             onHtmlChange: (String) -> Unit,
         ): EditorSession = EditorSession(RichTextState().also { it.setHtml(initialHtml) }, onHtmlChange)
-
-        /**
-         * A session over a state the caller built.
-         *
-         * The adapter's own tests need it: they hold the document, so that they can
-         * edit it the way a keystroke does, and watch what the session does with it.
-         * Production code has no reason to build the state itself — the gate says
-         * so, and the state is the adapter's business.
-         */
-        fun over(
-            state: RichTextState,
-            onHtmlChange: (String) -> Unit,
-        ): EditorSession = EditorSession(state, onHtmlChange)
     }
 }
 
