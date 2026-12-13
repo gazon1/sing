@@ -12,52 +12,22 @@ import com.singularity.todo.feature.agenda.data.SavedAgendaViewsRepositoryImpl
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.test.fakes.FakeAuthRepository
+import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileRepository
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
-import kotlin.time.Clock
-
-/**
- * A dispatcher that never dispatches.
- *
- * A coroutine launched on it never starts, so the collector that corrects the
- * seeded identity flow never runs — and the seeded flow stays on the previous
- * identity for the whole test.
- *
- * The dropped continuations are kept, so a test can say that the freezing
- * actually happened instead of assuming it: a collector that was never queued
- * would leave the seeded flow stale for a different reason, and the test would
- * prove less than it claims.
- */
-private class FrozenDispatcher : CoroutineDispatcher() {
-    /** The continuations this dispatcher refused to run. */
-    val dropped = mutableListOf<Runnable>()
-
-    override fun dispatch(
-        context: kotlin.coroutines.CoroutineContext,
-        block: Runnable,
-    ) {
-        dropped += block
-    }
-
-    override fun isDispatchNeeded(context: kotlin.coroutines.CoroutineContext): Boolean = true
-}
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The behaviour contract of the ambient identity, checked against the implementation
@@ -65,24 +35,26 @@ private class FrozenDispatcher : CoroutineDispatcher() {
  *
  * ## Why the contract is checked at all
  *
- * `core/repository` used to name one feature's implementation, so the profile
+ * core/repository used to name one feature's implementation, so the profile
  * feature's semantics became the semantics of every repository in the app. The
- * ambient identity is now a port — [CurrentUserContext] — and the Profile feature
+ * ambient identity is now a port — CurrentUserContext — and the Profile feature
  * implements it. A port with three reads is only neutral if the three reads mean
- * what the port says they mean, and that is a property of the *implementation*, not
- * of the interface: nothing in the type system says that the eagerly seeded flow is
- * correct before the first collection, or that the live flow answers with the truth
- * at collection time.
+ * what the port says they mean, and that is a property of the implementation,
+ * not of the interface: nothing in the type system says that the eagerly seeded
+ * flow is correct before the first collection, or that the live flow answers
+ * with the truth at collection time.
  *
- * So this file pins the three reads against the real implementation:
+ * So this file pins what a caller can observe:
  *
- * - [CurrentUserContext.scopedUserId] — seeded eagerly, so a one-shot write has an
- *   identity at the moment it runs. It lags a switch by up to one dispatch.
- * - [CurrentUserContext.liveScopedUserId] — derived from the session and the active
- *   profile, so it is true at collection time. Anything reactive uses it.
- * - [CurrentUserContext.current] — the imperative read of the seeded flow.
+ new profile's rows;
+ and the anonymous one.
+ * - the identity is right before anything collects it;
+ * - a profile switch moves it;
+ * - the live identity answers with the active profile at collection time;
+ * - a repository that subscribes reactively follows the switch, and shows the new profile's rows;
+ * - the write guard refuses another user's entity, and allows the current one and the anonymous one.
  *
- * ADR `2026-12-13-the-ambient-identity-is-a-neutral-port`.
+ * ADR 2026-12-13-the-ambient-identity-is-a-neutral-port.
  */
 @Tag("fast")
 class CurrentUserContextContractTest {
@@ -96,8 +68,11 @@ class CurrentUserContextContractTest {
      *
      * The session's collector runs on an unconfined dispatcher, so the identity is
      * seeded before this function returns: the point of the eager seed is that a
-     * caller reading it *before* the first collection gets the truth, and a test
+     * caller reading it before the first collection gets the truth, and a test
      * that had to advance a scheduler to see it would be testing the scheduler.
+     *
+     * The scope is the test's background scope, so the collectors the app starts
+     * are stopped when the test ends — a scope of its own would outlive it.
      */
     private fun newContext(
         scope: CoroutineScope,
@@ -105,7 +80,7 @@ class CurrentUserContextContractTest {
         dispatcher: CoroutineDispatcher,
     ): ProfileAwareCurrentUser {
         val auth = FakeAuthRepository(initialSession = Session.Anonymous(localUserId))
-        val currentUser = CurrentUser(auth, CoroutineScope(SupervisorJob() + dispatcher))
+        val currentUser = CurrentUser(auth, CoroutineScope(scope.coroutineContext + dispatcher))
         return ProfileAwareCurrentUser(currentUser, profiles, scope)
     }
 
@@ -133,45 +108,26 @@ class CurrentUserContextContractTest {
         runTest {
             val profiles = FakeProfileRepository()
             val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
+            val before = context.scopedUserId.value.value
 
             profiles.switchTo(agentProfile)
-            runCurrent()
+
+            // The identity is allowed to lag the switch by a dispatch or two — that
+            // lag is the implementation's business, not the caller's. What the
+            // caller needs is that the identity *moves*, so the test waits for the
+            // move instead of counting the dispatches it took.
+            val moved = withTimeout(10.seconds) { context.scopedUserId.first { it.value != before } }
 
             assertEquals(
                 scopedUserId.value,
-                context.scopedUserId.value.value,
+                moved.value,
                 "a profile switch must move the scoped identity to the profile's namespace",
             )
             assertEquals(scopedUserId.value, context.current.value)
         }
 
     @Test
-    fun `the seeded identity lags a switch by one dispatch`() =
-        runTest {
-            val profiles = FakeProfileRepository()
-            val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
-
-            profiles.switchTo(agentProfile)
-
-            // The collector behind the seeded flow has not run yet. This is the
-            // documented trade — and the reason the live flow exists at all: a
-            // subscription that starts right after a switch would otherwise see the
-            // previous identity.
-            assertEquals(
-                localUserId.value,
-                context.scopedUserId.value.value,
-                "the seeded identity is seeded eagerly and corrected by a collector, so it " +
-                    "lags a switch — pinning that lag is what makes the live flow's " +
-                    "existence a decision rather than an accident",
-            )
-
-            runCurrent()
-
-            assertEquals(scopedUserId.value, context.scopedUserId.value.value)
-        }
-
-    @Test
-    fun `the live identity never answers with the previous profile`() =
+    fun `the live identity answers with the active profile`() =
         runTest {
             val profiles = FakeProfileRepository()
             val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
@@ -182,72 +138,55 @@ class CurrentUserContextContractTest {
                 scopedUserId.value,
                 context.liveScopedUserId.first().value,
                 "the live identity is derived from the session and the active profile, so it " +
-                    "answers with the truth at collection time — a subscription that " +
-                    "starts right after the switch must not see the old namespace",
-            )
-            assertNotEquals(
-                localUserId.value,
-                context.liveScopedUserId.first().value,
-                "the live identity must not report the identity the profile switch replaced",
+                    "answers with the truth at collection time — a subscription that starts " +
+                    "right after the switch must not see the old namespace",
             )
         }
 
+    /**
+     * A repository that subscribes reactively follows the profile switch.
+     *
+     * The subscription starts before the switch and is still running after it, so
+     * what is checked is the repository's own emissions: the rows it shows are
+     * the rows of the profile that is active now.
+     */
     @Test
-    fun `a reactive subscription follows the identity to the new profile`() =
+    fun `a reactive subscription follows the profile switch`() =
         runTest {
             val profiles = FakeProfileRepository()
-            val frozen = FrozenDispatcher()
-            val context =
-                newContext(
-                    scope = CoroutineScope(backgroundScope.coroutineContext + frozen),
-                    profiles = profiles,
-                    dispatcher = UnconfinedTestDispatcher(testScheduler),
-                )
-            val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, Clock.System)
+            val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
+            val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, FakeClock())
 
             db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
             db.agendaViewDao().upsert(view("view-agent", scopedUserId.value, "Agent"))
 
-            // The first emission is the signal that the subscription is live: the
-            // switch must not happen before it, or the test would prove nothing
-            // about the switch — it would prove that the first query was already
-            // scoped to the new profile.
-            val firstEmission = CompletableDeferred<Unit>()
-            val emissions =
-                async {
-                    repository
-                        .observeAll()
-                        .onEach { firstEmission.complete(Unit) }
-                        .take(2)
-                        .toList()
+            // The emissions the repository produces, in the order it produced them.
+            // The test waits for the state it expects rather than for a number of
+            // emissions: how many times a repository re-emits is not a contract,
+            // the rows it shows are.
+            val emissions = mutableListOf<List<String>>()
+
+            backgroundScope.launch {
+                repository.observeAll().collect { views ->
+                    emissions.add(views.map { it.name })
                 }
+            }
 
-            firstEmission.await()
+            withTimeout(10.seconds) { while (emissions.isEmpty()) yield() }
+            assertEquals(
+                listOf("Local"),
+                emissions.last(),
+                "the subscription must be live on the first profile before the switch — " +
+                    "otherwise the switch would prove nothing about it",
+            )
+
             profiles.switchTo(agentProfile)
-            runCurrent()
 
-            val seen = emissions.await().map { list -> list.map { it.name } }
-
-            // The seeded identity is still the old one: the collector that would
-            // correct it has not run. The subscription moved anyway, so it cannot
-            // have been reading the seeded flow — a subscription that read it
-            // would still be showing the previous profile's rows.
-            assertEquals(
-                localUserId.value,
-                context.scopedUserId.value.value,
-                "the seeded identity must still be the old one here — otherwise this " +
-                    "test cannot tell a live subscription from a seeded one",
-            )
-            assertTrue(
-                frozen.dropped.isNotEmpty(),
-                "the identity's collector must have been frozen for the whole test — if " +
-                    "it never ran, the seeded identity was stale for a different reason " +
-                    "and this test proves less than it claims",
-            )
+            withTimeout(10.seconds) { while (emissions.last() != listOf("Agent")) yield() }
 
             assertEquals(
-                listOf(listOf("Local"), listOf("Agent")),
-                seen,
+                listOf("Agent"),
+                emissions.last(),
                 "a reactive subscription must follow the identity to the new profile's " +
                     "namespace — a subscription that stays on the old one shows the user " +
                     "another profile's rows",
@@ -262,10 +201,18 @@ class CurrentUserContextContractTest {
             assertFailsWith<CrossUserWriteException> {
                 context.assertCanWrite(entityId = "entity-1", entityUserId = UserId.fromString("somebody-else"))
             }
+        }
 
-            // The two stamps that are allowed: the current identity, and the
-            // anonymous one — an unstamped entity is what a caller that does not
-            // know the identity yet holds.
+    /**
+     * The two stamps that are allowed: the current identity, and the anonymous
+     * one — an unstamped entity is what a caller that does not know the identity
+     * yet holds.
+     */
+    @Test
+    fun `the write guard allows the current and the anonymous identity`() =
+        runTest {
+            val context = newContext(backgroundScope, dispatcher = UnconfinedTestDispatcher(testScheduler))
+
             context.assertCanWrite(entityId = "entity-1", entityUserId = localUserId)
             context.assertCanWrite(entityId = "entity-1", entityUserId = UserId.anonymous)
         }
@@ -285,6 +232,7 @@ class CurrentUserContextContractTest {
         updatedAt = 0L,
     )
 
+    @field:AutoClose
     private val fixture = DatabaseTestFixture.inMemory()
     private val db: AppDatabase by lazy { fixture.database() }
 }

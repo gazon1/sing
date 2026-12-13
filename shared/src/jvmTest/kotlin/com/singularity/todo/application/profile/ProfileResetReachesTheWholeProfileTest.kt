@@ -63,6 +63,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
+import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.first
@@ -80,7 +81,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 
 /**
  * The profile reset behind the debug/E2E `reset=content` link, against real SQLite.
@@ -127,6 +127,15 @@ class ProfileResetReachesTheWholeProfileTest {
     private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var db: AppDatabase
     private lateinit var currentUser: ProfileAwareCurrentUser
+
+    /**
+     * The clock the repositories under test read.
+     *
+     * A fixed one: nothing in this test depends on the time of day, and a wall
+     * clock makes the seeded rows differ from run to run — a difference nothing
+     * reads, and one that makes a failing run impossible to reproduce.
+     */
+    private val clock = FakeClock()
 
     @BeforeTest
     fun setUp() {
@@ -506,6 +515,18 @@ class ProfileResetReachesTheWholeProfileTest {
                 1,
                 db.savedSearchDao().listAllForUser(alice.value).size,
                 "the saved searches must still be there",
+            )
+            assertEquals(
+                1,
+                countRowsOfUser("ai_proposal", alice),
+                "the proposals must be back after the rollback — they are wiped inside " +
+                    "the same transaction as the rest of the profile",
+            )
+            assertEquals(
+                1,
+                countRowsOfUser("ai_proposal_item", alice),
+                "the proposal items must be back after the rollback — they are wiped " +
+                    "inside the same transaction as the rest of the profile",
             )
         }
 
@@ -1173,12 +1194,12 @@ class ProfileResetReachesTheWholeProfileTest {
                     SavedAgendaViewsRepositoryImpl(
                         agendaViewDao = db.agendaViewDao(),
                         currentUser = currentUser,
-                        clock = Clock.System,
+                        clock = clock,
                     ),
                 tagsRepository =
                     TagsRepositoryImpl(
                         tagDao = db.tagDao(),
-                        clock = Clock.System,
+                        clock = clock,
                         currentUser = currentUser,
                         syncRepository = FakeSyncRepository(),
                         unitOfWork = FakeUnitOfWork(),
@@ -1189,7 +1210,7 @@ class ProfileResetReachesTheWholeProfileTest {
                         inheritedTagGroupDao = db.projectInheritedTagGroupDao(),
                         projectDao = db.projectDao(),
                         tagDao = db.tagDao(),
-                        clock = Clock.System,
+                        clock = clock,
                         currentUser = currentUser,
                         syncRepository = FakeSyncRepository(),
                         unitOfWork = FakeUnitOfWork(),
@@ -1254,7 +1275,7 @@ class ProfileResetReachesTheWholeProfileTest {
         TaskRepositoryImpl(
             taskDao = db.taskDao(),
             textIndex = db.textIndex(currentUser),
-            clock = Clock.System,
+            clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
             dependencyValidator = DependencyValidatorImpl(db.taskDao(), currentUser),
@@ -1265,7 +1286,7 @@ class ProfileResetReachesTheWholeProfileTest {
         NotesRepositoryImpl(
             noteDao = db.noteDao(),
             textIndex = db.textIndex(currentUser),
-            clock = Clock.System,
+            clock = clock,
             currentUser = currentUser,
             syncRepository = FakeSyncRepository(),
             unitOfWork = FakeUnitOfWork(),
@@ -1275,7 +1296,7 @@ class ProfileResetReachesTheWholeProfileTest {
         ProjectsRepositoryImpl(
             projectDao = db.projectDao(),
             inheritedTagGroupDao = db.projectInheritedTagGroupDao(),
-            clock = Clock.System,
+            clock = clock,
             currentUser = currentUser,
             syncRepository = FakeSyncRepository(),
             unitOfWork = FakeUnitOfWork(),

@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * A node of the chain the cascade walks: an id, the id of its parent, and a value
@@ -95,6 +96,11 @@ class CascadeTest {
      * A chain that loops is a cycle, and a cycle is a failure rather than an
      * endless walk: two nodes pointing at each other would keep the walk going
      * forever.
+     *
+     * The contract is the failure itself — the walk ends with an error instead of
+     * looping — and not the wording of the message: the wording is the
+     * implementation's prose, and a test that pins it breaks when the message is
+     * reworded while the behaviour is unchanged.
      */
     @Test
     fun `a cycle is detected`() {
@@ -105,6 +111,11 @@ class CascadeTest {
             )
 
         val failure = assertFailsWith<IllegalStateException> { chain.cascadeValueFrom(chain.first()) }
-        assertEquals("Cycle detected in cascade chain at key: a", failure.message)
+
+        assertTrue(
+            failure.message?.contains("cycle", ignoreCase = true) == true,
+            "the failure must say what went wrong — a walk that ended for another " +
+                "reason is not a cycle that was detected: ${failure.message}",
+        )
     }
 }

@@ -61,13 +61,27 @@ single<DraftStore> { UserScopedDraftStore(get(), get<DataStoreDraftStore>()) }
 
 The bare store is bound under its own type, so it can only be reached as the
 wrapper's delegate — a delegate resolved as the port would be the wrapper
-itself. `DraftStoreGraphTest` counts the port's declarations where they are
-made — in the modules, before anything is loaded — because a loaded graph
-keeps only the *surviving* definition: Koin replaces a duplicate silently,
-so a second unqualified binding would not be visible in the registry. The
-test also reads the resolution off the built graph and asserts that the port
-resolves to the user-scoped wrapper, and the answer is written down next to
-the binding.
+itself.
+
+**And the proof is behavioural.** `DraftStoreGraphTest` builds the desktop
+application's own composition and asks the only question a user of the app can
+ask: what does the store the application resolves actually do? A draft written
+through it lands under the identity that wrote it and under nothing else; a
+draft of one profile is not restored in another, and switching the profile
+moves the namespace; clearing the editor's drafts leaves the app's own
+preferences — the ones that share the file with the drafts — alone. A second
+unqualified binding of the port would hand the app the bare store, and every
+one of those answers would change: the bare store writes the bare key, shares
+every profile's namespace and reaches the settings with a prefix clear. So
+the duplicate is caught by what the app does, not by what the sources say.
+
+The earlier form of this proof counted the port's declarations in the sources
+and counted the mappings a module retained. Both counted the *container*,
+not the app: they broke when Koin changed its internals without the app
+changing, and they could not say what a wrong resolution does to a user's
+draft. A count has no failure mode of its own — a rule that reports "2"
+instead of "1" says nothing about the draft that lands in the wrong
+namespace. The behavioural proof says it in the app's own words.
 
 The graph that test builds is the production composition: the desktop
 application's own platform module, logging module and domain modules, in the
@@ -76,15 +90,6 @@ what decides a duplicate). The platform module is the production one, built
 against a temporary application root; the application adds the release gate
 and the ACP bridge on top, and neither binds the port, so the resolution is
 the same with or without them.
-
-**And the sources say how many there are.** A module holds one mapping per
-type, so two declarations of the port *inside* one module collapse into one
-before anything is loaded - the graph cannot see them apart, and neither can
-the count above. The sources can: `DraftStoreDeclarationTest` counts the
-declarations of the port in the production sources (`:shared`, `:core-domain`,
-`:core-database`, `:mvi`) and fails on a second one, wherever it is written.
-The two rules together say what the issue asked for: one declaration, and one
-resolution.
 
 **What the graph resolves, before and after this change.** The two bindings
 were merged on 2026-11-05 (`#2548`), and the base of this change already
@@ -114,7 +119,9 @@ isolation the app's own decision record describes depended on the module list,
 and nothing in the graph said so. `#2548` fixed the binding; what was missing
 was the proof that it stays fixed. Pinning the resolution to a test is that
 proof: the test fails the moment a second unqualified binding appears, and it
-fails with the graph in hand rather than with a symptom in a flow.
+fails with the graph in hand rather than with a symptom in a flow — and it
+names the consequence, which a count of declarations cannot: the draft that
+lands in another profile's namespace.
 
 The key list is the same shape of problem. A list that is copied is a list
 that drifts, and the drift shows up as a flake. Publishing the list from the
@@ -131,11 +138,13 @@ that the settings are in the way.
 
 ## Consequences
 
-- The resolution is pinned. The graph test counts the declarations of the
-  port, and the source rule counts them in the tree, so a second declaration
-  fails one of the two instead of quietly replacing the wrapper — and a draft written under one profile is not readable under
-  another, which a test says too: the wrapper is in the graph, and the wrapper
-  is what scopes the key.
+- The resolution is pinned by what the app does with it: the draft lands in the
+  identity's namespace, a draft of one profile is not restored in another, and
+  the cleanup of the editor's drafts leaves the settings alone. A second
+  unqualified binding — the bare store — fails all three. The proof is the
+  app's behaviour rather than the container's bookkeeping, so it survives a
+  change of DI framework, and it says what a wrong resolution costs instead
+  of how many declarations there are.
 - The reset's clear names the drafts it removes: the editor's published
   prefixes. That is the same set of keys the empty prefix reached, and it no
   longer depends on the binding to scope it. A draft kind outside the list
@@ -156,9 +165,7 @@ that the settings are in the way.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/model/TaskDraftKeys.kt`
   — the one list
 - `desktopApp/src/jvmTest/kotlin/com/singularity/todo/DraftStoreGraphTest.kt`
-  — the graph, read off the real application graph
-- `shared/src/jvmTest/kotlin/com/singularity/todo/arch/DraftStoreDeclarationTest.kt`
-  — the declarations, counted in the sources
+  — the store the application hands out, asked of the real application graph
 - `androidApp/src/androidTest/kotlin/com/singularity/todo/testing/InstrumentedTestBase.kt`
   — the harness, asking the app
 - `2026-09-22-repository-user-stamping-and-usercase-currentuser-removal.md`

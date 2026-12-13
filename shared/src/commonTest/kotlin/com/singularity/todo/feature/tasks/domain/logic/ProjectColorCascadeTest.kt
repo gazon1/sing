@@ -39,24 +39,32 @@ private fun task(
     )
 
 /**
- * The colour a task inherits from its ancestor chain.
+ * The colour a task inherits from its ancestor chain - as it behaves today.
  *
- * ## What the rule answers today
+ * ## What this test is, and what it is not
  *
  * The rule is *which* colour is inherited - the nearest ancestor's project's
  * colour - and it says so by leaving the choice to the caller of the walk. The
  * walk itself is neutral: without a predicate it rejects every value, so the
- * answer is `null`. That is the rule's answer today, and it was its answer
- * before the rule moved out of `core.tree`; the move did not change it.
+ * answer is `null`.
  *
- * The test says so out loud rather than asserting a colour the rule does not
- * return: repairing the rule is a change of its own, and this test is where that
- * change will show up first.
+ * That `null` is a **known defect**, not the rule's intent: the rule promises
+ * the nearest ancestor's project colour and delivers nothing. The repair is
+ * tracked on its own (#3521), because repairing it is a change of the business
+ * rule and this change is an ownership move - the rule moved out of `core.tree`
+ * and into the tasks feature, and nothing else about it moved.
+ *
+ * So this test is a **characterisation**, not a correctness claim: it pins what
+ * the rule answers today so that the move can be shown not to have changed it,
+ * and it says out loud that the answer is wrong. A test that asserted a colour
+ * the rule does not return would be a test for a rule that does not exist yet,
+ * and it would fail the day the defect is repaired - which is the day it should
+ * change, in the issue that owns it.
  */
 @Tag("fast")
 class ProjectColorCascadeTest {
     @Test
-    fun `the rule answers nothing while the walk rejects every value`() {
+    fun `the rule still answers nothing after the move to the tasks feature`() {
         val tasks =
             listOf(
                 task(id = "root", projectId = "red"),
@@ -69,6 +77,11 @@ class ProjectColorCascadeTest {
                 project("blue", 0xFF0000FF.toInt()),
             )
 
-        assertNull(tasks.last().cascadeProjectColor(tasks, projects))
+        assertNull(
+            tasks.last().cascadeProjectColor(tasks, projects),
+            "the rule answers nothing today - a known defect, tracked on #3521. This " +
+                "assertion pins the behaviour the move preserved, not the behaviour the " +
+                "rule intends",
+        )
     }
 }
