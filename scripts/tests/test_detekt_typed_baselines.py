@@ -19,8 +19,8 @@ The tests below are the proof:
   finding is GONE from the merged baseline, because the output of the skipped
   task was removed and not read;
 * the check compares the result of the SECOND run: with the sources back, the
-  check says the committed baseline is stale, because the second run found the
-  finding again.
+  check says the committed baseline does not cover the finding, because the
+  second run found it again.
 
 They need Gradle, so they skip when it is not there and say how to turn them
 on: DETEKT_TYPED_FIXTURES_GRADLE=1. The step that runs them sets it — and a
@@ -132,12 +132,12 @@ class DetektTypedBaselinesTest(unittest.TestCase):
         finally:
             shutil.move(moved, FIXTURE_SOURCES)
 
-        # And with the sources back, the check says the baseline is stale —
-        # it compares a fresh run with the file, and the fresh run found the
-        # finding again.
+        # And with the sources back, the check says the committed baseline
+        # does not cover the finding — it compares a fresh run with the file,
+        # and the fresh run found the finding again.
         stale = _gradle(f'{FIXTURE_MODULE}:checkDetektTypedBaselines', FIXTURE_FLAG)
         self.assertNotEqual(stale.returncode, 0, stale.stdout + stale.stderr)
-        self.assertIn('stale', stale.stdout + stale.stderr)
+        self.assertIn('not in', stale.stdout + stale.stderr)
 
 
 if __name__ == '__main__':

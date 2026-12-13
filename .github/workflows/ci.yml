@@ -683,13 +683,19 @@ jobs:
             -Pcoverage.enabled=false \
             2>&1 | tee build.log
 
-      # The typed baselines are current. The analysis that runs with a
-      # classpath has a baseline of its own, and a baseline that is not what a
-      # fresh per-compilation run writes is a baseline that stops hiding
-      # anything — silently, because the analysis still passes. The check is
-      # in THIS job on purpose: the typed baseline is part of the detekt
-      # verdict, and a verdict that lives in another job is a verdict nobody
-      # reads.
+      # The typed baselines COVER the findings of a fresh run. The analysis
+      # that runs with a classpath has a baseline of its own, and a finding
+      # that the committed baseline does not cover is a finding the analysis
+      # reports and the build fails on. The check asks for coverage and not
+      # for equality: CI checks out the MERGE RESULT of the pull request,
+      # while the committed file describes the branch it was written on, so
+      # the file may hold findings of another tree — it hides nothing, it is
+      # printed, and the ratchet governs the size of the file. See
+      # docs/decisions/2026-12-13-the-typed-baseline-check-asks-for-coverage.md.
+      #
+      # The check is in THIS job on purpose: the typed baseline is part of
+      # the detekt verdict, and a verdict that lives in another job is a
+      # verdict nobody reads.
       #
       # The LIST is the build's: every module that has a detekt task adds its
       # own check to the root task `checkDetektTypedBaselines`, so a module

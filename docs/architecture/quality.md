@@ -59,11 +59,22 @@ findings. `scripts/gen-detekt-typed-baselines.py` writes it from the per-compila
 baselines, and `scripts/check-baseline-ratchet.py` ratchets it like any other baseline.
 
 The baseline is written and checked by the build, not by a human remembering a script:
-`mergeDetektTypedBaselines` writes it, `checkDetektTypedBaselines` compares it with what a
-fresh run produces, and the `detekt` job of CI runs the root `checkDetektTypedBaselines`, which
-reaches every module the build declares. The list of modules is the build's — the script takes
-the module and the tasks to read as arguments, so a module that joins the build is in the
-pipeline from the build, and CI does not carry a list of modules of its own either.
+`mergeDetektTypedBaselines` writes it, `checkDetektTypedBaselines` checks that it **covers**
+every finding of a fresh run, and the `detekt` job of CI runs the root
+`checkDetektTypedBaselines`, which reaches every module the build declares. The list of modules
+is the build's — the script takes the module and the tasks to read as arguments, so a module that
+joins the build is in the pipeline from the build, and CI does not carry a list of modules of its
+own either.
+
+**Coverage, not equality.** A finding the committed baseline does not cover is reported by the
+analysis and fails the build — the file has to name it, or the gate fails. The other direction —
+an entry of the file that the run does not report — is a finding of another tree: CI checks out
+the **merge result** of a pull request, while the file describes the branch it was written on, so
+the file is a superset of the measurement. Such an entry hides nothing (the finding it was
+written for does not exist), it is printed by the check, and the ratchet
+(`scripts/check-baseline-ratchet.py`) is what governs the size of the file: a baseline may
+shrink, never grow. ADR `docs/decisions/2026-12-13-the-typed-baseline-check-asks-for-coverage.md`
+has the measurement.
 
 **The gate is the aggregate task, and the typed tasks run with it.** `:module:detekt` runs the
 per-compilation tasks as **finalizers**, not as dependencies: Gradle does not run a task whose

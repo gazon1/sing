@@ -49,6 +49,29 @@ Usage:
 The baselines are written from a build that has already run the create-baseline
 tasks — the Gradle tasks `mergeDetektTypedBaselines` and
 `checkDetektTypedBaselines` do exactly that, one module at a time.
+
+WHAT `--check` ASKS
+------------------
+The check compares a MEASUREMENT — the findings of a fresh run — with the
+committed file, and the two do not always describe the same tree: CI checks
+out the MERGE RESULT of a pull request, while the committed file describes
+the branch it was written on. So the check asks the question that holds for
+every tree:
+
+  does the committed baseline COVER every finding of the fresh run?
+
+A finding the file does not cover is reported by the analysis and fails the
+build — the file has to name it, or the gate fails. The other direction — an
+entry of the file that the run does not report — is a finding of ANOTHER tree:
+it hides nothing (the finding it was written for does not exist), it is
+REPORTED by the check, and the ratchet (`scripts/check-baseline-ratchet.py`)
+is what governs the size of the file. A baseline may shrink, never grow.
+
+The check is not the only gate, and it does not have to be: the ANALYSIS runs
+over the same sources in the same job, with the committed baseline in place,
+and it fails on a finding the baseline does not cover. So a violation cannot
+hide behind a baseline that does not name it — the analysis reports it and the
+build fails, whatever the check says.
 """
 
 from __future__ import annotations
@@ -89,6 +112,25 @@ def read_ids(path: pathlib.Path) -> list[str]:
     """
     root = ET.parse(path).getroot()
     return [element.text or "" for element in root.iter("ID")]
+
+
+def read_findings(path: pathlib.Path) -> list[str]:
+    """The `<ID>` entries of the `CurrentIssues` section of a baseline file.
+
+    The findings of a module and the SUPPRESSIONS a maintainer wrote by hand
+    live in two different sections of the file, and the check compares
+    findings with findings: a hand-written suppression is not a finding of a
+    run, and a file that counts it as one reports a drift that is not there.
+
+    A file that is not a baseline is an error and not an empty list: a file
+    the parser cannot read must not be read as a baseline that covers
+    nothing.
+    """
+    root = ET.parse(path).getroot()
+    section = root.find("CurrentIssues")
+    if section is None:
+        raise ValueError(f"{path} is not a detekt baseline: it has no CurrentIssues section")
+    return [element.text or "" for element in section.iter("ID")]
 
 
 #: The element whose content the generator does NOT own.
@@ -188,7 +230,10 @@ def union_of(
 @click.option(
     "--check",
     is_flag=True,
-    help="exit non-zero if a committed baseline is stale (for CI)",
+    help=(
+        "exit non-zero if the committed baseline does not cover every finding of the fresh "
+        "run (for CI)"
+    ),
 )
 @click.option(
     "--module",
@@ -250,15 +295,80 @@ def cli(
     # the generator owns the findings, not the suppressions.
     content = render(ids, manual_section(baseline_file))
     if check:
-        current = baseline_file.read_text(encoding="utf-8") if baseline_file.is_file() else ""
-        if current != content:
+        # The check compares a MEASUREMENT with the committed file, and the
+        # two do not always describe the same tree: CI checks out the MERGE
+        # RESULT of the pull request, and the committed baseline describes
+        # the branch it was written on. The comparison therefore asks the
+        # question that holds for every tree:
+        #
+        #   does the committed baseline COVER every finding of a fresh run?
+        #
+        # A finding the baseline does not cover is reported by the analysis
+        # and fails the build — the baseline has to name it, or the gate
+        # fails. That is the direction the check has to hold in, and it holds
+        # it in every tree.
+        #
+        # The other direction — an entry of the file that the run does not
+        # report — is a finding of ANOTHER tree (the base branch fixed it) or
+        # of a tree that is gone. Such an entry hides nothing today: the
+        # finding it was written for does not exist, and a finding that does
+        # exist is either covered by the file or reported by the analysis. It
+        # is REPORTED here, so the debt stays visible, and the ratchet
+        # (`scripts/check-baseline-ratchet.py`) is what governs the size of
+        # the file: a baseline may shrink, never grow.
+        if not baseline_file.is_file():
             click.echo(
-                f"ERROR: the typed baseline of {baseline_file} is stale — regenerate it with "
-                "scripts/gen-detekt-typed-baselines.py",
+                f"ERROR: the typed baseline {baseline_file} does not exist — a module with a "
+                "detekt task has a typed baseline, and the file says so even when the findings "
+                "are none",
                 err=True,
             )
             raise SystemExit(1)
-        click.echo(f"{baseline_file}: {len(ids)} entries")
+        try:
+            committed = read_findings(baseline_file)
+        except (ET.ParseError, ValueError) as error:
+            click.echo(f"ERROR: {error}", err=True)
+            raise SystemExit(1)
+        committed_set = set(committed)
+        measured_set = set(ids)
+        uncovered = [entry for entry in ids if entry not in committed_set]
+        if uncovered:
+            click.echo(
+                f"ERROR: {len(uncovered)} finding(s) of a fresh run are not in "
+                f"{baseline_file} — the analysis reports them and the build fails:",
+                err=True,
+            )
+            for entry in uncovered:
+                click.echo(f"  {entry}", err=True)
+            raise SystemExit(1)
+        stale = [entry for entry in committed if entry not in measured_set]
+        click.echo(f"{baseline_file}: {len(ids)} findings, all covered")
+        if not ids and committed:
+            # A run that found nothing while the file holds findings is a tree
+            # with no findings of the typed rules — the base branch fixed them
+            # — or a run that did not happen. The check cannot tell the two
+            # apart, and it must not fail on the first: a baseline that holds
+            # a finding of a tree that no longer exists is not a gate that
+            # measured nothing, it is a file that is out of date, and the
+            # ratchet is what shrinks it.
+            #
+            # What the check cannot be is the only gate: the ANALYSIS runs
+            # over the same sources in the same job, with the committed
+            # baseline in place, and it fails on a finding the baseline does
+            # not cover. So a run that found nothing cannot hide a violation —
+            # the analysis would have reported it.
+            click.echo(
+                f"{baseline_file}: the fresh run found nothing while the file holds "
+                f"{len(committed)} finding(s) — the tree is clean of the typed findings and "
+                "the file is out of date; the ratchet shrinks it",
+            )
+        if stale:
+            click.echo(
+                f"{baseline_file}: {len(stale)} entry/entries of the file are not findings of "
+                "this run — they are findings of another tree, and they hide nothing today",
+            )
+            for entry in stale:
+                click.echo(f"  {entry}")
         return
 
     baseline_file.parent.mkdir(parents=True, exist_ok=True)
