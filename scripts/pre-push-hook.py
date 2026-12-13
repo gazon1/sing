@@ -168,9 +168,10 @@ class Hook:
 
         The names are not written down here — the module that owns them is
         loaded by path, so the hook, the gates and the tests cannot disagree
-        about them.
+        about them. The object store survives: the objects of the commits
+        being pushed live there, and the verdict has to see them.
         """
-        env = self.gitenv.tree_env()
+        env = self.gitenv.tree_env(keep=self.gitenv.INHERITED_OBJECT_STORE)
         if extra:
             env.update(extra)
         return env

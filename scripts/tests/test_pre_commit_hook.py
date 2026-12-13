@@ -42,6 +42,9 @@ echo "$@" >> "$here/hk-calls.txt"
 if [ -n "${HK_TREE_LOG:-}" ]; then
     git rev-parse --show-toplevel > "$HK_TREE_LOG"
 fi
+if [ -n "${HK_ENV_LOG:-}" ]; then
+    env | grep -E '^GIT_' | sort > "$HK_ENV_LOG"
+fi
 if [ -f "$here/hk-fails" ]; then
     echo "fake hk: the checks failed"
     exit 1
@@ -169,7 +172,10 @@ class PreCommitHookTest(unittest.TestCase):
     def test_a_missing_hk_stops_the_commit_and_says_how_to_install_it(self):
         no_hk = self.tmp / 'no-hk'
         no_hk.mkdir()
-        for program in ('bash', 'git', 'python3'):
+        # `dirname` is part of the hook's own bootstrap: it locates the
+        # checkout the hook lives in. The PATH of this test is about `hk`
+        # being missing, not about the hook's shell utilities.
+        for program in ('bash', 'dirname', 'git', 'python3'):
             (no_hk / program).symlink_to(shutil.which(program))
 
         result = self._commit(self.repo, path=str(no_hk))
@@ -183,14 +189,19 @@ class PreCommitHookTest(unittest.TestCase):
         outer.mkdir()
         _git('init', '-q', '-b', 'main', cwd=outer)
         tree_log = self.tmp / 'hook-tree.txt'
+        env_log = self.tmp / 'hook-env.txt'
         env = sandbox_env(self.repo)
         env.update({
             'PATH': f'{self.bin}{os.pathsep}{os.environ["PATH"]}',
             'HK_TREE_LOG': str(tree_log),
+            'HK_ENV_LOG': str(env_log),
             'GIT_DIR': str(outer / '.git'),
             'GIT_WORK_TREE': str(outer),
             'GIT_INDEX_FILE': str(outer / '.git' / 'index'),
             'GIT_COMMON_DIR': str(outer / '.git'),
+            'GIT_OBJECT_DIRECTORY': str(outer / '.git' / 'objects'),
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES': str(outer / '.git' / 'objects'),
+            'GIT_QUARANTINE_PATH': str(outer / '.git' / 'quarantine'),
         })
 
         result = subprocess.run(
@@ -205,6 +216,40 @@ class PreCommitHookTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(self.repo.resolve(), pathlib.Path(tree_log.read_text().strip()).resolve())
         self.assertEqual('', _git('status', '--short', cwd=outer).stdout)
+        # Nothing that names a repository reaches the child command: the
+        # cleanup happens before the first git call, not after it.
+        seen = env_log.read_text(encoding='utf-8').split()
+        for name in (
+            'GIT_DIR',
+            'GIT_WORK_TREE',
+            'GIT_INDEX_FILE',
+            'GIT_COMMON_DIR',
+            'GIT_OBJECT_DIRECTORY',
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+            'GIT_QUARANTINE_PATH',
+        ):
+            self.assertFalse(
+                any(line.startswith(f'{name}=') for line in seen),
+                f'{name} reached the child command: {seen}',
+            )
+
+    def test_a_hook_that_cannot_clean_the_environment_refuses_to_run(self):
+        """A guard that cannot see which repository it is in is not a guard.
+
+        The cleanup is what keeps the checks off another repository, so a
+        hook that cannot do it does not run the checks either: it says what
+        happened and stops the commit.
+        """
+        (self.repo / 'scripts' / 'src' / 'sgate' / 'gatekit' / 'gitenv.py').unlink()
+
+        result = self._commit(self.repo)
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse(_committed(self.repo), 'the commit happened without any check')
+        self.assertIn(
+            'the git environment cleanup could not be read',
+            result.stdout + result.stderr,
+        )
 
 
 def _committed(where: pathlib.Path) -> bool:

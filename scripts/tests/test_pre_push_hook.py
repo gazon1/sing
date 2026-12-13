@@ -726,6 +726,26 @@ class PrePushHookTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn('did not answer for every gate', result.stdout + result.stderr)
 
+    def test_a_tree_without_the_cleanup_refuses_the_push(self):
+        """The cleanup is what keeps the hook off another repository.
+
+        A hook that cannot clear the inherited names does not judge the tree
+        either: it says what happened and stops the push, because a verdict
+        about the wrong repository is worse than no verdict.
+        """
+        self._install_hook()
+        self._install_stubs()
+        self._commit_source(CLEAN_SOURCE, 'a clean file')
+        (self.repo / 'scripts' / 'gitenv_loader.py').unlink()
+
+        result = self._push()
+
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            'the git environment cleanup could not be loaded',
+            result.stdout + result.stderr,
+        )
+
     def test_the_suite_runs_inside_a_hook(self):
         # The gate-suite step of the hook runs the suite in the tree being
         # pushed — so the suite runs inside a hook, and the marker says so.

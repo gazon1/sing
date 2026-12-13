@@ -3,7 +3,11 @@
 set -euo pipefail
 
 HOOK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-eval "$(python3 "$HOOK_ROOT/scripts/src/sgate/gatekit/gitenv.py" --shell)"
+GITENV_UNSET="$(python3 "$HOOK_ROOT/scripts/src/sgate/gatekit/gitenv.py" --shell)" || {
+    echo "post-checkout: the git environment cleanup could not be read, so the hook refuses to run." >&2
+    exit 1
+}
+eval "$GITENV_UNSET"
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"

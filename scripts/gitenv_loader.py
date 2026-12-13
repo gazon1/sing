@@ -49,5 +49,8 @@ def load_gitenv():
 #: The names git exports to a hook, as the owner states them.
 INHERITED_FROM_HOOK = load_gitenv().INHERITED_FROM_HOOK
 
+#: The names that say where the objects live, as the owner states them.
+INHERITED_OBJECT_STORE = load_gitenv().INHERITED_OBJECT_STORE
+
 #: The environment a git command runs in when its caller is a hook.
 tree_env = load_gitenv().tree_env

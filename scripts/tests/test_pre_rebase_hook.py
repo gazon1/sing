@@ -401,6 +401,41 @@ class HookRunTest(unittest.TestCase):
         self.assertEqual(0, result.returncode)
         self.assertEqual('', result.stderr)
 
+    def test_a_foreign_git_environment_cannot_redirect_the_hook(self):
+        """The hook judges the repository it was started in.
+
+        The names git exports to a hook name the repository the hook is
+        about. A hook that inherits them answers about that repository
+        instead of its own, and the answer is wrong in the direction that
+        matters here: a stale `main` looks like an ordinary one, and the
+        rebase goes through.
+        """
+        outer = pathlib.Path(self._tmp.name) / 'outer'
+        outer.mkdir()
+        git('init', '-q', '-b', 'main', cwd=outer, env=self.env)
+        first = self.commit('one')
+        second = self.commit('two')
+        self.set_remote_ref('main', second)
+        self.track('main')
+        git('reset', '--hard', first, cwd=self.repo, env=self.env)
+
+        result = self.run_hook(
+            'main',
+            env={
+                'GIT_DIR': str(outer / '.git'),
+                'GIT_WORK_TREE': str(outer),
+                'GIT_INDEX_FILE': str(outer / '.git' / 'index'),
+                'GIT_COMMON_DIR': str(outer / '.git'),
+            },
+        )
+
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "pre-rebase: WARNING — local 'main' is behind its origin.",
+            result.stderr,
+        )
+        self.assertIn('pre-rebase: ABORTED.', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -22,6 +22,9 @@ HOOKS = ROOT / '.githooks'
 FAKE_HK = """#!/usr/bin/env bash
 tree="$(git rev-parse --show-toplevel)"
 printf '%s|%s|%s\n' "$PWD" "$*" "$tree" >> "$HK_CALLS"
+if [ -n "${HK_ENV_LOG:-}" ]; then
+    env | grep -E '^GIT_' | sort > "$HK_ENV_LOG"
+fi
 exit 0
 """
 
@@ -137,12 +140,17 @@ class LifecycleHookTest(unittest.TestCase):
         outer = self.tmp / 'outer'
         outer.mkdir()
         self._git('init', '-q', '-b', 'main', cwd=outer)
+        env_log = self.tmp / 'env.txt'
         env = self._env(
             self.repo,
             GIT_DIR=str(outer / '.git'),
             GIT_WORK_TREE=str(outer),
             GIT_INDEX_FILE=str(outer / '.git' / 'index'),
             GIT_COMMON_DIR=str(outer / '.git'),
+            GIT_OBJECT_DIRECTORY=str(outer / '.git' / 'objects'),
+            GIT_ALTERNATE_OBJECT_DIRECTORIES=str(outer / '.git' / 'objects'),
+            GIT_QUARANTINE_PATH=str(outer / '.git' / 'quarantine'),
+            HK_ENV_LOG=str(env_log),
         )
 
         result = subprocess.run(
@@ -161,6 +169,22 @@ class LifecycleHookTest(unittest.TestCase):
         self.assertEqual(self.repo.resolve(), cwd.resolve())
         self.assertEqual(self.repo.resolve(), tree.resolve())
         self.assertEqual('', self._git('status', '--short', cwd=outer).stdout)
+        # Nothing that names a repository reaches the child command: the
+        # cleanup happens before the first git call, not after it.
+        seen = env_log.read_text(encoding='utf-8').split()
+        for name in (
+            'GIT_DIR',
+            'GIT_WORK_TREE',
+            'GIT_INDEX_FILE',
+            'GIT_COMMON_DIR',
+            'GIT_OBJECT_DIRECTORY',
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+            'GIT_QUARANTINE_PATH',
+        ):
+            self.assertFalse(
+                any(line.startswith(f'{name}=') for line in seen),
+                f'{name} reached the child command: {seen}',
+            )
 
 
 if __name__ == '__main__':
