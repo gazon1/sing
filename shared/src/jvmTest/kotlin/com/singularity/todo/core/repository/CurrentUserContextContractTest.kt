@@ -16,18 +16,18 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The behaviour contract of the ambient identity, checked against the implementation
@@ -52,6 +52,14 @@ import kotlin.time.Duration.Companion.seconds
  * - a repository that subscribes reactively follows the switch, and shows the new profile's rows;
  * - the write guard refuses another user's entity, and allows the current one and the anonymous one.
  *
+ * ## How the tests wait
+ *
+ * The identity settles through collectors, so the tests wait for the state they
+ * expect — the identity the switch is supposed to produce, the rows the
+ * subscription is supposed to show — instead of counting dispatches or waiting
+ * for a number of emissions. How many times a flow re-emits is not a contract;
+ * what it shows at the end is.
+ *
  * ADR 2026-12-13-the-ambient-identity-is-a-neutral-port.
  */
 @Tag("fast")
@@ -64,13 +72,13 @@ class CurrentUserContextContractTest {
     /**
      * The identity, wired the way the app wires it.
      *
-     * The session's collector runs on an unconfined dispatcher, so the identity is
-     * seeded before this function returns: the point of the eager seed is that a
-     * caller reading it before the first collection gets the truth, and a test
-     * that had to advance a scheduler to see it would be testing the scheduler.
-     *
      * The scope is the test's background scope, so the collectors the app starts
      * are stopped when the test ends — a scope of its own would outlive it.
+     *
+     * @param dispatcher the dispatcher the session's collector runs on. The tests
+     *   use the test's own dispatcher and wait for the state they expect; only
+     *   the test about the eager seed needs the collector to have run before the
+     *   first line of the test body, and that one says so where it asks for it.
      */
     private fun newContext(
         scope: CoroutineScope,
@@ -85,6 +93,10 @@ class CurrentUserContextContractTest {
     @Test
     fun `the scoped identity is seeded before anything collects it`() =
         runTest {
+            // Unconfined on purpose: the point of the test is that the identity is
+            // readable *before* anything collects it. The session's collector has
+            // to have run by the time this line is reached, or the seed would say
+            // nothing about the seed.
             val context = newContext(backgroundScope, dispatcher = UnconfinedTestDispatcher(testScheduler))
 
             assertEquals(
@@ -105,16 +117,15 @@ class CurrentUserContextContractTest {
     fun `a profile switch moves the scoped identity`() =
         runTest {
             val profiles = FakeProfileRepository()
-            val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
-            val before = context.scopedUserId.value.value
+            val context = newContext(backgroundScope, profiles, StandardTestDispatcher(testScheduler))
 
             profiles.switchTo(agentProfile)
 
             // The identity is allowed to lag the switch by a dispatch or two — that
             // lag is the implementation's business, not the caller's. What the
             // caller needs is that the identity *moves*, so the test waits for the
-            // move instead of counting the dispatches it took.
-            val moved = withTimeout(10.seconds) { context.scopedUserId.first { it.value != before } }
+            // identity the switch is supposed to produce.
+            val moved = context.scopedUserId.first { it.value == scopedUserId.value }
 
             assertEquals(
                 scopedUserId.value,
@@ -128,7 +139,7 @@ class CurrentUserContextContractTest {
     fun `the live identity answers with the active profile`() =
         runTest {
             val profiles = FakeProfileRepository()
-            val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
+            val context = newContext(backgroundScope, profiles, StandardTestDispatcher(testScheduler))
 
             profiles.switchTo(agentProfile)
 
@@ -152,49 +163,89 @@ class CurrentUserContextContractTest {
     fun `a reactive subscription follows the profile switch`() =
         runTest {
             val profiles = FakeProfileRepository()
-            val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
+            val context = newContext(backgroundScope, profiles, StandardTestDispatcher(testScheduler))
             val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, FakeClock())
 
             db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
             db.agendaViewDao().upsert(view("view-agent", scopedUserId.value, "Agent"))
 
-            // The emissions the repository produces, in the order it produced them.
-            // The test waits for the state it expects rather than for a number of
-            // emissions: how many times a repository re-emits is not a contract,
-            // the rows it shows are.
-            val emissions = mutableListOf<List<String>>()
-
+            // What the subscription shows, as it shows it. The test waits for the
+            // rows it expects, not for a number of emissions: how many times a
+            // repository re-emits is not a contract, the rows it shows are.
+            val shown = MutableStateFlow<List<String>?>(null)
             backgroundScope.launch {
                 repository.observeAll().collect { views ->
-                    emissions.add(views.map { it.name })
+                    shown.value = views.map { it.name }
                 }
             }
 
-            withTimeout(10.seconds) { while (emissions.isEmpty()) yield() }
             assertEquals(
                 listOf("Local"),
-                emissions.last(),
+                shown.first { it == listOf("Local") },
                 "the subscription must be live on the first profile before the switch — " +
                     "otherwise the switch would prove nothing about it",
             )
 
             profiles.switchTo(agentProfile)
 
-            withTimeout(10.seconds) { while (emissions.last() != listOf("Agent")) yield() }
-
             assertEquals(
                 listOf("Agent"),
-                emissions.last(),
+                shown.first { it == listOf("Agent") },
                 "a reactive subscription must follow the identity to the new profile's " +
                     "namespace — a subscription that stays on the old one shows the user " +
                     "another profile's rows",
             )
         }
 
+    /**
+     * A subscription that starts after a switch shows the profile that is active now.
+     *
+     * The identity a repository reads for a reactive read is allowed to lag a
+     * switch — the cached, eagerly seeded read is exactly that read. A
+     * subscription that starts *now* must not use it: it must show the rows of
+     * the profile that is active now, and not the rows of the one the cache
+     * still names.
+     *
+     * The window is made permanent on purpose. The identity settles through a
+     * collector, and the collector is given a dispatcher whose scheduler this
+     * test never advances — so the cached identity stays where the switch left
+     * it, and the test says what a subscription started in that window shows.
+     * A test that raced the dispatch would prove nothing either way.
+     */
+    @Test
+    fun `a subscription that starts after a switch shows the active profile`() =
+        runTest {
+            val profiles = FakeProfileRepository()
+            val frozen = StandardTestDispatcher()
+            val frozenScope = CoroutineScope(Job() + frozen)
+            val auth = FakeAuthRepository(initialSession = Session.Anonymous(localUserId))
+            val context =
+                ProfileAwareCurrentUser(
+                    CurrentUser(auth, frozenScope),
+                    profiles,
+                    frozenScope,
+                )
+            val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, FakeClock())
+
+            db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
+            db.agendaViewDao().upsert(view("view-agent", scopedUserId.value, "Agent"))
+
+            profiles.switchTo(agentProfile)
+
+            assertEquals(
+                listOf("Agent"),
+                repository.observeAll().first().map { it.name },
+                "a subscription that starts after a switch must show the profile that is " +
+                    "active now — the cached identity is allowed to lag a switch, and a " +
+                    "subscription that reads it shows the previous profile's rows",
+            )
+        }
+
     @Test
     fun `the write guard refuses an entity of another user`() =
         runTest {
-            val context = newContext(backgroundScope, dispatcher = UnconfinedTestDispatcher(testScheduler))
+            val context = newContext(backgroundScope, dispatcher = StandardTestDispatcher(testScheduler))
+            awaitSettledIdentity(context)
 
             assertFailsWith<CrossUserWriteException> {
                 context.assertCanWrite(entityId = "entity-1", entityUserId = UserId.fromString("somebody-else"))
@@ -209,11 +260,23 @@ class CurrentUserContextContractTest {
     @Test
     fun `the write guard allows the current and the anonymous identity`() =
         runTest {
-            val context = newContext(backgroundScope, dispatcher = UnconfinedTestDispatcher(testScheduler))
+            val context = newContext(backgroundScope, dispatcher = StandardTestDispatcher(testScheduler))
+            awaitSettledIdentity(context)
 
             context.assertCanWrite(entityId = "entity-1", entityUserId = localUserId)
             context.assertCanWrite(entityId = "entity-1", entityUserId = UserId.anonymous)
         }
+
+    /**
+     * Waits for the identity the session settled on.
+     *
+     * The guard reads the identity as it is at that moment, so the test waits for
+     * the identity the session produces instead of assuming that a dispatch has
+     * already happened.
+     */
+    private suspend fun awaitSettledIdentity(context: CurrentUserContext) {
+        context.scopedUserId.first { it == localUserId }
+    }
 
     // ─── The database the reactive subscription reads ───────────────────────────
 

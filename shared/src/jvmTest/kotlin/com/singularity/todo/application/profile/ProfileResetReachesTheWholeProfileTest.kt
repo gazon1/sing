@@ -305,19 +305,7 @@ class ProfileResetReachesTheWholeProfileTest {
             "the other profile's draft must be on disk before the reset",
         )
 
-        // The store records what it was asked to clear, so the test can say which
-        // prefixes the reset reached — not only that the drafts are gone.
-        val recording = RecordingDraftStore(store)
-
-        resetter(draftStore = recording).resetContent()
-
-        assertEquals(
-            TaskDraftKeys.EDITOR_RESTORE_PREFIXES,
-            recording.clearedPrefixes,
-            "the reset must clear exactly the prefixes the editor restores from — the " +
-                "app's own list, in its own order. A list of its own would drift from " +
-                "the editor's, and a clear that wandered would take the settings with it",
-        )
+        resetter(draftStore = store).resetContent()
 
         editorKeys.forEach { key ->
             assertNull(
@@ -375,8 +363,15 @@ class ProfileResetReachesTheWholeProfileTest {
     fun `a failure while clearing the drafts reaches the caller`() =
         runTest {
             val thrown =
-                runCatching { resetter(draftStore = FailingDraftCleanup()).resetContent() }
-                    .exceptionOrNull()
+                runCatching {
+                    resetter(
+                        draftStore =
+                            RefusingPrefixDraftStore(
+                                FakeDraftStore(),
+                                failOn = TaskDraftKeys.EDITOR_RESTORE_PREFIXES.first(),
+                            ),
+                    ).resetContent()
+                }.exceptionOrNull()
 
             assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
             assertTrue(
@@ -390,29 +385,72 @@ class ProfileResetReachesTheWholeProfileTest {
      * A draft cleanup that fails halfway behaves as the contract says.
      *
      * The clears are separate `DataStore` edits and therefore not atomic: the
-     * prefixes cleared so far stay cleared, the ones after the failure are not
-     * reached, and the reset fails loudly. The contract is deliberate — the drafts
-     * live outside the database, so no Room transaction could cover them anyway,
-     * and a half-cleared draft set is recoverable (the editor just finds no draft)
-     * while a half-wiped database would not be.
+     * prefixes cleared so far stay cleared, the failing one and the ones after it
+     * are not reached, and the reset fails loudly. The contract is deliberate — the
+     * drafts live outside the database, so no Room transaction could cover them
+     * anyway, and a half-cleared draft set is recoverable (the editor just finds no
+     * draft) while a half-wiped database would not be.
+     *
+     * The store under test is the real one — the real `DataStore` and the real
+     * user-scoped wrapper — so what the test reads back is the state on disk. A
+     * store that only recorded the calls would say that the reset asked for the
+     * right prefixes; it would not say what the user is left with.
      */
     @Test
-    fun `a draft cleanup that fails halfway clears the prefixes before it and no further`() =
-        runTest {
-            val store = FailingDraftCleanup(failOn = TaskDraftKeys.CALENDAR_MULTI_DATE)
-            val prefixes = TaskDraftKeys.EDITOR_RESTORE_PREFIXES
-            val failedAt = prefixes.indexOf(TaskDraftKeys.CALENDAR_MULTI_DATE)
+    fun `a draft cleanup that fails halfway clears the prefixes before it and no further`(
+        @TempDir dir: File,
+    ) = runTest {
+        val prefixes = TaskDraftKeys.EDITOR_RESTORE_PREFIXES
+        val failing = TaskDraftKeys.AGENDA_MULTI_DATE
+        val failedAt = prefixes.indexOf(failing)
 
-            val thrown = runCatching { resetter(draftStore = store).resetContent() }.exceptionOrNull()
+        val dataStore = PreferenceDataStoreFactory.create { File(dir, "user_settings.preferences_pb") }
+        val scoped = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+        // The failure is a refusal of one clear, not a spy on the calls: the
+        // store refuses that prefix and never touches it.
+        val store = RefusingPrefixDraftStore(scoped, failOn = failing)
 
-            assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
-            assertEquals(
-                prefixes.take(failedAt + 1),
-                store.clearedPrefixes,
-                "the clears are not atomic: the prefix that failed was reached, the " +
-                    "ones after it were not",
+        // A draft under every key the editor restores from, so that what the
+        // test reads back is the state of a profile that had drafts.
+        val keys = editorDraftKeys()
+        keys.forEach { key -> scoped.save(key, leftoverDraft(), TaskDraft.serializer()) }
+        dataStore.edit { it[settingsProbe] = "37" }
+
+        val thrown = runCatching { resetter(draftStore = store).resetContent() }.exceptionOrNull()
+
+        assertNotNull(thrown, "the reset must fail when the draft cleanup fails")
+
+        // Before the failure: the drafts are gone. The clears are separate
+        // edits, so a clear that already happened is not undone by the
+        // failure that follows it.
+        prefixes.take(failedAt).forEach { prefix ->
+            val key = keys.first { it == prefix || it.startsWith(prefix) }
+            assertNull(
+                scoped.load(key, TaskDraft.serializer()),
+                "the prefix " + prefix + " was cleared before the failure, and a " +
+                    "clear that already happened is not undone by the failure after it",
             )
         }
+
+        // The failing prefix and the ones after it: not reached.
+        prefixes.drop(failedAt).forEach { prefix ->
+            val key = keys.first { it == prefix || it.startsWith(prefix) }
+            assertNotNull(
+                scoped.load(key, TaskDraft.serializer()),
+                "the clear of " + prefix + " did not happen — the store refused it — " +
+                    "so the draft under it must still be there",
+            )
+        }
+
+        // The settings share the file with the drafts, and a refused clear
+        // must not take them with it.
+        assertEquals(
+            "37",
+            dataStore.data.first()[settingsProbe],
+            "the settings share the file with the drafts — a refused clear must not " +
+                "take them with it",
+        )
+    }
 
     /**
      * The reset pushes the tombstone of every task it removed.
@@ -426,21 +464,37 @@ class ProfileResetReachesTheWholeProfileTest {
     fun `the reset pushes the tombstone of every task it removed`() =
         runTest {
             seedProfileContent(alice.value)
+            // More than one task, so that "every" means every and not "the one".
+            seedTask(alice.value, "task-alice-2")
+            seedTask(alice.value, "task-alice-3")
+            // Another profile's task: the reset must neither delete it nor
+            // tombstone it.
+            seedTask(bob.value, "task-bob")
 
             val sync = FakeSyncRepository()
             resetter(taskRepository = taskRepo(syncRepository = sync)).resetContent()
 
-            val tombstone =
+            val tombstones = sync.enqueuedEntities.filterIsInstance<Task>()
+            assertEquals(
+                setOf("task-alice", "task-alice-2", "task-alice-3"),
+                tombstones.map { it.id.value }.toSet(),
+                "the reset must push a tombstone of every task it removed — the server " +
+                    "converges on the same set the device lost, and a task the server " +
+                    "still holds is a task that comes back",
+            )
+            tombstones.forEach { tombstone ->
                 assertNotNull(
-                    sync.enqueuedEntities
-                        .filterIsInstance<Task>()
-                        .firstOrNull { it.id.value == "task-${alice.value}" },
-                    "the reset must push the tombstone of every task it removed — the " +
-                        "server converges on the same set the device lost",
+                    tombstone.archivedAt,
+                    "the tombstone of " + tombstone.id.value + " is the archived copy of " +
+                        "the task, not the task itself",
                 )
+            }
+
+            // The other profile's task is none of this reset's business.
             assertNotNull(
-                tombstone.archivedAt,
-                "the tombstone is the archived copy of the task, not the task itself",
+                db.taskDao().getById("task-bob"),
+                "another profile's task must survive the reset — the reset is scoped to " +
+                    "the profile that is active",
             )
         }
 
@@ -832,10 +886,14 @@ class ProfileResetReachesTheWholeProfileTest {
         )
     }
 
-    private suspend fun seedTaskGraph(uid: String) {
+    /** One task of a profile, so a test can say "every task" and mean more than one. */
+    private suspend fun seedTask(
+        uid: String,
+        id: String,
+    ) {
         db.taskDao().upsert(
             TaskEntity(
-                id = "task-$uid",
+                id = id,
                 title = "Task",
                 description = null,
                 priority = TaskPriority.None,
@@ -856,6 +914,10 @@ class ProfileResetReachesTheWholeProfileTest {
                 userId = uid,
             ),
         )
+    }
+
+    private suspend fun seedTaskGraph(uid: String) {
+        seedTask(uid, "task-$uid")
         db.taskDao().upsertTagCrossRef(TaskTagCrossRef(taskId = "task-$uid", tagId = "tag-$uid"))
         db.taskDao().upsertDependency(
             TaskDependencyCrossRef(taskId = "task-$uid", dependsOnTaskId = "task-$uid"),
@@ -1304,51 +1366,18 @@ class ProfileResetReachesTheWholeProfileTest {
 }
 
 /**
- * A draft store that records the prefixes it was asked to clear, and fails on one.
+ * A draft store that refuses one prefix and delegates everything else.
  *
  * The reset's contract says the draft clears are separate `DataStore` edits and
  * are therefore not atomic: a failure halfway leaves the prefixes cleared so far
- * cleared, and the reset fails loudly. A store that records what it was asked to
- * clear is what makes that contract observable — a fake that only succeeded could
- * show that the reset called it, but not where it stopped.
- */
-private class FailingDraftCleanup(private val failOn: String? = TaskDraftKeys.EDITOR_RESTORE_PREFIXES.first()) :
-    DraftStore {
-    /** The prefixes the store was asked to clear, in the order it was asked. */
-    val clearedPrefixes = mutableListOf<String>()
-
-    override suspend fun <T> load(
-        key: String,
-        deserializer: DeserializationStrategy<T>,
-    ): T? = null
-
-    override suspend fun <T> save(
-        key: String,
-        value: T,
-        serializer: SerializationStrategy<T>,
-    ) = Unit
-
-    override suspend fun clear(key: String) = Unit
-
-    override suspend fun clearPrefix(prefix: String) {
-        clearedPrefixes += prefix
-        if (prefix == failOn) error("the draft store is down")
-    }
-}
-
-/**
- * A draft store that records the prefixes it was asked to clear, and delegates
- * everything else to the real one.
+ * cleared, and the reset fails loudly.
  *
- * The delegation is the point: the store under test is the real DataStore one,
- * so the drafts really are on disk and the settings really are beside them. The
- * recording only adds the *reach* — which prefixes the reset asked for — to what
- * the test can see.
+ * The refusal is the point — the store is asked to clear a prefix and says no.
+ * The delegate behind it is the real store, so what the test reads back after the
+ * failure is the state on disk: the prefixes before the failure are gone, the
+ * failing one and the ones after it are still there.
  */
-private class RecordingDraftStore(private val delegate: DraftStore) : DraftStore {
-    /** The prefixes the store was asked to clear, in the order it was asked. */
-    val clearedPrefixes = mutableListOf<String>()
-
+private class RefusingPrefixDraftStore(private val delegate: DraftStore, private val failOn: String) : DraftStore {
     override suspend fun <T> load(
         key: String,
         deserializer: DeserializationStrategy<T>,
@@ -1363,7 +1392,7 @@ private class RecordingDraftStore(private val delegate: DraftStore) : DraftStore
     override suspend fun clear(key: String) = delegate.clear(key)
 
     override suspend fun clearPrefix(prefix: String) {
-        clearedPrefixes += prefix
+        if (prefix == failOn) error("the draft store is down")
         delegate.clearPrefix(prefix)
     }
 }

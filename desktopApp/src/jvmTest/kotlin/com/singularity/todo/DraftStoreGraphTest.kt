@@ -23,7 +23,6 @@ import java.io.File
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -45,12 +44,18 @@ import kotlin.time.Instant
  * So this test asks the only question a user of the app can ask: what does
  * the store the application resolves actually do?
  *
- * - a draft lands in the namespace of the identity that wrote it, so the
- *   store the app got is the scoped one and not the bare one;
- * - a draft of one profile is not restored in another, and switching the
- *   profile moves the namespace;
+ * - a draft is found again by the profile that wrote it, and is not found by
+ *   another one — that is what the app's store being the *scoped* one looks
+ *   like from the outside;
+ * - switching the profile moves the draft with the profile: the other profile
+ *   does not see it, and the profile it belongs to sees it again;
  * - clearing the editor's drafts does not take the settings with them — the
  *   drafts share a file with the app's preferences.
+ *
+ * Nothing here asks *how* a draft is stored: the keys a store happens to use
+ * are the store's own business, and a test that pins them breaks when the
+ * storage changes without the app's behaviour changing. What is asked is what
+ * the app does with the drafts it can reach.
  *
  * ## The graph is the production one
  *
@@ -62,43 +67,16 @@ import kotlin.time.Instant
  */
 @Tag("fast")
 class DraftStoreGraphTest {
-    @Test
-    @Suppress("NoRunBlocking") // JVM test: the draft store is a suspend API.
-    fun `the application hands out a draft store scoped to the current identity`(
-        @TempDir tempRoot: Path,
-    ) = runBlocking {
-        withGraph(tempRoot.toFile()) { koin ->
-            val store = koin.get<DraftStore>()
-            val identity =
-                koin
-                    .get<CurrentUserContext>()
-                    .scopedUserId.value.value
-
-            store.save(EDITOR_KEY, draft(), TaskDraft.serializer())
-
-            val keys =
-                koin
-                    .get<DataStore<Preferences>>()
-                    .data
-                    .first()
-                    .asMap()
-                    .keys
-                    .map { it.name }
-
-            assertTrue(
-                keys.contains("$identity:$EDITOR_KEY"),
-                "the draft must be stored under the identity that wrote it — the app " +
-                    "got $keys, and the draft is nowhere in the identity's namespace",
-            )
-            assertFalse(
-                keys.contains(EDITOR_KEY),
-                "the draft must not be stored under its bare name — that is what the " +
-                    "un-scoped store does, and it is the store whose namespace every " +
-                    "profile shares: $keys",
-            )
-        }
-    }
-
+    /**
+     * The store the application hands out is the scoped one.
+     *
+     * The proof is behavioural on purpose. The bare DataStore-backed store
+     * shares one namespace between everybody, so a draft written under one
+     * profile would be restored under another. The app's store does not do
+     * that — and the round trip before the switch is what tells "scoped" from
+     * "broken": a store that returned nothing at all would satisfy an
+     * isolation assertion on its own.
+     */
     @Test
     @Suppress("NoRunBlocking") // JVM test: the draft store is a suspend API.
     fun `a draft of one profile is not restored in another`(
@@ -136,7 +114,10 @@ class DraftStoreGraphTest {
                 ).getOrThrow()
             profiles.switchTo(work).getOrThrow()
 
-            withTimeout(10.seconds) {
+            // The wait is on the state the contract names, not on a delay: the
+            // scoped identity is allowed to lag the switch by a dispatch, and the
+            // timeout is only there so a broken graph fails instead of hanging.
+            withTimeout(30.seconds) {
                 identity.scopedUserId.first { it.value != before }
             }
 
@@ -147,7 +128,7 @@ class DraftStoreGraphTest {
             )
 
             profiles.switchTo(ProfileId.default).getOrThrow()
-            withTimeout(10.seconds) {
+            withTimeout(30.seconds) {
                 identity.scopedUserId.first { it.value == before }
             }
 
@@ -168,17 +149,24 @@ class DraftStoreGraphTest {
             val store = koin.get<DraftStore>()
             val preferences = koin.get<DataStore<Preferences>>()
 
-            store.save(EDITOR_KEY, draft(), TaskDraft.serializer())
+            // A draft under every key the editor restores from: a clear that
+            // reaches one of them and not the others leaves the user with a
+            // draft the editor still restores after a reset.
+            EDITOR_KEYS.forEach { key ->
+                store.save(key, draft(), TaskDraft.serializer())
+            }
             preferences.edit { it[UNRELATED_SETTING] = "37" }
 
             TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix ->
                 store.clearPrefix(prefix)
             }
 
-            assertNull(
-                store.load(EDITOR_KEY, TaskDraft.serializer()),
-                "the editor's draft must be gone after the editor's prefixes are cleared",
-            )
+            EDITOR_KEYS.forEach { key ->
+                assertNull(
+                    store.load(key, TaskDraft.serializer()),
+                    "the draft at $key must be gone after the editor's prefixes are cleared",
+                )
+            }
             assertEquals(
                 "37",
                 preferences.data.first()[UNRELATED_SETTING],

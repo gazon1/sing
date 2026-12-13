@@ -98,8 +98,9 @@ That the answer is `null` is a defect of the rule - the rule is about the
 nearest ancestor's colour and says so in its own documentation. The defect is
 recorded rather than repaired here: repairing it means changing what the rule
 answers, which is a change of the rule's behaviour and belongs in a change of
-its own, with its own tests. `ProjectColorCascadeTest` says the answer out
-loud, so the repair shows up there first.
+its own, with its own tests. No test here pins the wrong answer: a test that
+asserts `null` would enshrine a defect as a contract, and the tests that
+follow the rule are the ones that belong to the repair.
 
 The repair is tracked as #3521, where the expected behaviour and the
 tests it needs are written down.
@@ -221,6 +222,5 @@ rule about tasks and projects sits with the models it talks about.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/tree/Cascade.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/domain/logic/ProjectColorCascade.kt`
 - `shared/src/commonTest/kotlin/com/singularity/todo/core/tree/CascadeTest.kt`
-- `shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/domain/logic/ProjectColorCascadeTest.kt`
 - `2026-09-22-repository-user-stamping-and-usercase-currentuser-removal.md`
 - `2026-10-04-derived-identity-flows.md`
