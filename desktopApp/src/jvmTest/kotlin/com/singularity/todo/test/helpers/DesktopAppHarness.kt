@@ -463,6 +463,7 @@ private sealed interface AttemptOutcome {
  * [FailureClassification].
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // The retry loop keeps each policy seam visible at the call site.
 private suspend fun DesktopComposeUiTest.runRetryLoop(
     test: suspend DesktopComposeUiTest.(Koin) -> Unit,
     app: Koin,
@@ -614,6 +615,7 @@ private fun exhaustedOutcome(
  * restore puts back.
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // One attempt needs the body and the diagnostics it owns.
 private suspend fun DesktopComposeUiTest.runAttempt(
     attempt: Int,
     isLastAttempt: Boolean,
@@ -715,6 +717,7 @@ private suspend fun DesktopComposeUiTest.runAttempt(
  * @return Whether the collection was interrupted.
  */
 @OptIn(ExperimentalTestApi::class)
+@Suppress("LongParameterList") // Artifact collection receives every live scene resource once.
 private suspend fun collectFailureArtifacts(
     failure: Throwable,
     testInstance: DesktopComposeUiTest,
