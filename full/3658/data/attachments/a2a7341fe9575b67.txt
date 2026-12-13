@@ -1,1 +1,0 @@
-[10:36:44.470] Debug SyncRunner: Scheduled sync stopped
