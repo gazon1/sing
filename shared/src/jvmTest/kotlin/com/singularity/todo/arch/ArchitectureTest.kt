@@ -346,7 +346,7 @@ class ArchitectureTest {
                 // protects is kept, and the ownership it asks for is meaningless for
                 // a reset that owns nothing. The tables it reaches and the ones it
                 // leaves are in `docs/architecture/wipe-inventory.md`.
-                "core/wipe/ProfileContentResetter.kt",
+                "application/profile/ProfileContentResetCoordinator.kt",
             )
 
         /**
@@ -832,8 +832,9 @@ class ArchitectureTest {
             scope.files
                 .filterNot { file -> CORE_DAO_WRITE_ALLOWLIST.any { file.path.endsWith(it) } }
                 .map { it.packageName() to it }
-                .filter { (pkg, _) -> pkg.startsWith("$PKG.core.") }
-                .filter { (pkg, _) -> CORE_DAO_OWNER_PACKAGES.none { pkg == it || pkg.startsWith("$it.") } }
+                .filter { (pkg, _) ->
+                    pkg.startsWith("$PKG.core.") || pkg.startsWith("$PKG.application.")
+                }.filter { (pkg, _) -> CORE_DAO_OWNER_PACKAGES.none { pkg == it || pkg.startsWith("$it.") } }
                 .filter { (_, file) -> writesADao(file.codeOnly()) }
                 .filterNot { (_, file) ->
                     Regex("""class\s+(\w+)""")
@@ -844,7 +845,8 @@ class ArchitectureTest {
                 }.map { (_, file) -> file.path }
         assertNoOffenders(
             offenders,
-            "core/ must not write DAOs directly unless it *is* the repository for that DAO, " +
+            "core/ and application/ must not write DAOs directly unless it *is* the " +
+                "repository for that DAO, " +
                 "or it is a documented allowlist entry (BackupImporter restores for an arbitrary " +
                 "userId, which ambient-scoped repositories cannot express; the profile reset is " +
                 "a cross-repository operation that owns nothing and deletes only the profile's " +

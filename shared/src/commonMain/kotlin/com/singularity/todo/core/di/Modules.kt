@@ -1,6 +1,7 @@
 package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.application.di.applicationModule
 import com.singularity.todo.core.appearance.di.appearanceSettingsModule
 import com.singularity.todo.core.settings.settingsContributorsModule
 import com.singularity.todo.core.work.backgroundWorkModule
@@ -64,6 +65,12 @@ fun domainModule(fixedProfileId: ProfileId? = null): List<Module> =
         add(profileModule(fixedProfileId))
         add(coreModule())
         add(syncModule())
+        // The application-level workflows — the ones that coordinate several
+        // features at once. The profile content reset is the first of them: it
+        // reaches the tasks, the notes, the projects, the tags, the agenda views
+        // and the attachments in one transaction, which is a property of the
+        // product and not of any one feature.
+        add(applicationModule())
         // The refresh gesture's owner. Added to this list, NOT included: the
         // coordinator is a singleton that every screen's refresh asks, and an
         // included module would put it in a child scope where the sibling

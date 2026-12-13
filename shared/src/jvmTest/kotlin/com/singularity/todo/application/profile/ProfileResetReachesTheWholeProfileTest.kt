@@ -1,5 +1,8 @@
-package com.singularity.todo.core.wipe
+package com.singularity.todo.application.profile
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.singularity.todo.core.attachments.AttachmentEntity
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEntity
@@ -23,7 +26,10 @@ import com.singularity.todo.core.database.TaskEntity
 import com.singularity.todo.core.database.TaskReminderEntity
 import com.singularity.todo.core.database.TaskTagCrossRef
 import com.singularity.todo.core.database.textIndex
+import com.singularity.todo.core.draft.DataStoreDraftStore
+import com.singularity.todo.core.draft.DraftStore
 import com.singularity.todo.core.draft.FakeDraftStore
+import com.singularity.todo.core.draft.UserScopedDraftStore
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
@@ -32,6 +38,7 @@ import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateEntity
+import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.feature.agenda.data.SavedAgendaViewsRepositoryImpl
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
@@ -48,9 +55,11 @@ import com.singularity.todo.feature.tags.data.TagGroupRepositoryImpl
 import com.singularity.todo.feature.tags.data.TagsRepositoryImpl
 import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
 import com.singularity.todo.feature.tasks.domain.logic.DependencyValidatorImpl
+import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
+import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
@@ -58,9 +67,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -100,6 +112,9 @@ class ProfileResetReachesTheWholeProfileTest {
     private val bob = UserId("bob")
     private val ownerId = "owner-1"
     private val profileId = "profile-1"
+
+    /** A setting of the app's own, standing in for the preferences the drafts share a file with. */
+    private val settingsProbe = stringPreferencesKey("staleness_threshold_days")
 
     @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
@@ -153,8 +168,16 @@ class ProfileResetReachesTheWholeProfileTest {
         runTest {
             seedProfileContent(bob.value)
 
+            val before = rowCounts(wipedTables(bob))
+
             resetter().resetContent()
 
+            assertEquals(
+                before,
+                rowCounts(wipedTables(bob)),
+                "the reset must not reach another profile's rows — not in the tables " +
+                    "it wipes, not in the ones it empties",
+            )
             assertEquals(
                 listOf("task-${bob.value}"),
                 db.taskDao().listAllForUser(bob.value).map { it.id },
@@ -192,6 +215,50 @@ class ProfileResetReachesTheWholeProfileTest {
         }
 
     /**
+     * The reset takes the drafts with it, and leaves the other preferences alone.
+     *
+     * ## What the drafts share with the settings
+     *
+     * The drafts live in the same `DataStore` as the app's settings — one file, two
+     * kinds of key. The reset therefore clears the editor's draft keys by name, and
+     * not the store's whole namespace: the settings are not the profile's content,
+     * and a profile reset that also resets the user's preferences is a reset that
+     * does more than it says.
+     *
+     * The store under test is the real one — the DataStore-backed store behind the
+     * user-scoped wrapper, over a real file — because the defect is about which keys
+     * a clear reaches, and a fake that stores the drafts in a map of its own cannot
+     * show that the settings are in the way.
+     */
+    @Test
+    fun `the reset clears the drafts and leaves the other preferences alone`(
+        @TempDir dir: File,
+    ) = runTest {
+        val dataStore = PreferenceDataStoreFactory.create { File(dir, "user_settings.preferences_pb") }
+        val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+
+        store.save(
+            TaskDraftKeys.TASK_CREATE,
+            TaskDraft(title = FieldOwnedText.empty().seeded("leftover")),
+            TaskDraft.serializer(),
+        )
+        dataStore.edit { it[settingsProbe] = "37" }
+
+        resetter(draftStore = store).resetContent()
+
+        assertNull(
+            store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+            "the draft is not in the database, so nothing but the reset's own clear " +
+                "can take it away",
+        )
+        assertEquals(
+            "37",
+            dataStore.data.first()[settingsProbe],
+            "an app setting is not a draft and must survive the reset",
+        )
+    }
+
+    /**
      * A failure in the middle of the reset leaves the profile whole.
      *
      * ## The defect this pins down
@@ -213,6 +280,8 @@ class ProfileResetReachesTheWholeProfileTest {
         runTest {
             seedProfileContent(alice.value)
 
+            val before = rowCounts(wipedTables(alice))
+
             val failing =
                 object : TaskRepository by taskRepo() {
                     override suspend fun deleteAllForCurrentProfile(): Result<Int> =
@@ -229,6 +298,12 @@ class ProfileResetReachesTheWholeProfileTest {
                 "the failure of the repository must reach the caller, not be swallowed: $thrown",
             )
 
+            assertEquals(
+                before,
+                rowCounts(wipedTables(alice)),
+                "the rollback must leave every table the reset reached as it was — a " +
+                    "delete that ran outside the transaction would not come back",
+            )
             assertEquals(
                 1,
                 db.tagDao().listAllForUser(alice.value).size,
@@ -254,6 +329,68 @@ class ProfileResetReachesTheWholeProfileTest {
                 1,
                 db.savedSearchDao().listAllForUser(alice.value).size,
                 "the saved searches must still be there",
+            )
+        }
+
+    /**
+     * The attachment file is deleted — but only after the transaction committed.
+     *
+     * ## Why the order matters
+     *
+     * A file is not a row, so a rollback cannot bring it back. Deleting the file
+     * inside the transaction would take the attachment's bytes away while the
+     * attachment row survives the rollback — a row pointing at a file that is not
+     * there any more. The file is therefore collected while the rows still exist and
+     * deleted after the commit.
+     */
+    @Test
+    fun `the attachment files are deleted after the reset commits`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path = seedAttachmentFile(storage)
+
+            resetter(attachmentStorage = storage).resetContent()
+
+            assertFalse(
+                storage.fileExists(path),
+                "the attachment file belongs to the profile the reset just emptied",
+            )
+            assertTrue(
+                db.attachmentDao().listAllForUser(alice.value).isEmpty(),
+                "the row and the file go together",
+            )
+        }
+
+    /**
+     * A rollback leaves the attachment files alone.
+     *
+     * The database transaction rolls back; the file cannot. Deleting it anyway
+     * would take the bytes away from a profile that is still there — the profile
+     * the rollback put back, row by row.
+     */
+    @Test
+    fun `a rollback leaves the attachment files alone`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path = seedAttachmentFile(storage)
+
+            val failing =
+                object : TaskRepository by taskRepo() {
+                    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+                        Result.failure(IllegalStateException("the wipe failed"))
+                }
+
+            runCatching { resetter(taskRepository = failing, attachmentStorage = storage).resetContent() }
+
+            assertTrue(
+                storage.fileExists(path),
+                "the transaction rolled back, so the profile is still there — and the file " +
+                    "that belongs to it must be there too",
+            )
+            assertEquals(
+                1,
+                db.attachmentDao().listAllForUser(alice.value).size,
+                "the row is back after the rollback, so the file it points at has to be there",
             )
         }
 
@@ -320,30 +457,42 @@ class ProfileResetReachesTheWholeProfileTest {
      * read through a query that reaches the row — the same reason the wipe is a
      * bulk delete and not a sweep.
      */
-    private fun wipedTables(): List<Pair<String, suspend () -> Int>> =
+    private fun wipedTables(uid: UserId = alice): List<Pair<String, suspend () -> Int>> =
         listOf(
-            "agenda_views" to { db.agendaViewDao().listAllForUser(alice.value).size },
-            "attachments" to { db.attachmentDao().listAllForUser(alice.value).size },
-            "attachment_annotations" to { db.annotationDao().listAllForUser(alice.value).size },
-            "calendar_import_event" to { db.calendarImportEventDao().getAll(alice.value).size },
-            "calendar_sync_task_map" to { db.calendarSyncTaskMapDao().getAll(alice.value).size },
-            "chat_conversations" to { db.chatConversationDao().listAllForUser(alice.value).size },
-            "chat_messages" to { db.chatMessageDao().listAllForUser(alice.value).size },
-            "checklist_items" to { db.checklistDao().listAllForUser(alice.value).size },
-            "google_event_shadow" to { db.googleEventShadowDao().getAll(alice.value).size },
-            "notes" to { db.noteDao().listAllForUser(alice.value).size },
-            "project_reminders" to { db.projectReminderDao().listAllForUser(alice.value).size },
-            "projects" to { db.projectDao().listAllForUser(alice.value).size },
-            "project_tag_groups" to { db.projectInheritedTagGroupDao().listAllForUser(alice.value).size },
-            "saved_searches" to { db.savedSearchDao().listAllForUser(alice.value).size },
-            "tag_groups" to { db.tagGroupDao().listAllForUser(alice.value).size },
-            "tags" to { db.tagDao().listAllForUser(alice.value).size },
-            "task_dependencies" to { db.taskDao().listAllDependenciesForUser(alice.value).size },
-            "task_reminders" to { db.reminderDao().listAllForUser(alice.value).size },
-            "tasks" to { db.taskDao().listAllForUser(alice.value).size },
-            "task_tags" to { db.taskDao().listAllTagsForUser(alice.value).size },
-            "time_entries" to { db.timeEntryDao().listAllForUser(alice.value).size },
+            "agenda_views" to { db.agendaViewDao().listAllForUser(uid.value).size },
+            "ai_proposal" to { countRowsOfUser("ai_proposal", uid) },
+            "ai_proposal_item" to { countRowsOfUser("ai_proposal_item", uid) },
+            "attachments" to { db.attachmentDao().listAllForUser(uid.value).size },
+            "attachment_annotations" to { db.annotationDao().listAllForUser(uid.value).size },
+            "calendar_import_event" to { db.calendarImportEventDao().getAll(uid.value).size },
+            "calendar_sync_task_map" to { db.calendarSyncTaskMapDao().getAll(uid.value).size },
+            "chat_conversations" to { db.chatConversationDao().listAllForUser(uid.value).size },
+            "chat_messages" to { db.chatMessageDao().listAllForUser(uid.value).size },
+            "checklist_items" to { db.checklistDao().listAllForUser(uid.value).size },
+            "google_event_shadow" to { db.googleEventShadowDao().getAll(uid.value).size },
+            "notes" to { db.noteDao().listAllForUser(uid.value).size },
+            "project_reminders" to { db.projectReminderDao().listAllForUser(uid.value).size },
+            "projects" to { db.projectDao().listAllForUser(uid.value).size },
+            "project_tag_groups" to { db.projectInheritedTagGroupDao().listAllForUser(uid.value).size },
+            "saved_searches" to { db.savedSearchDao().listAllForUser(uid.value).size },
+            "tag_groups" to { db.tagGroupDao().listAllForUser(uid.value).size },
+            "tags" to { db.tagDao().listAllForUser(uid.value).size },
+            "task_dependencies" to { db.taskDao().listAllDependenciesForUser(uid.value).size },
+            "task_reminders" to { db.reminderDao().listAllForUser(uid.value).size },
+            "tasks" to { db.taskDao().listAllForUser(uid.value).size },
+            "task_tags" to { db.taskDao().listAllTagsForUser(uid.value).size },
+            "time_entries" to { db.timeEntryDao().listAllForUser(uid.value).size },
         )
+
+    /**
+     * The rows of the tables, counted before and after a reset.
+     *
+     * The counts are a fact about the database, so they are taken from the tables
+     * themselves: a table the reset does not reach and a table it reaches but
+     * cannot roll back both have to show up in the difference.
+     */
+    private suspend fun rowCounts(tables: List<Pair<String, suspend () -> Int>>): Map<String, Int> =
+        tables.map { (table, rows) -> table to rows() }.toMap()
 
     /**
      * The tables the reset must leave alone, and how to tell that it did.
@@ -396,6 +545,48 @@ class ProfileResetReachesTheWholeProfileTest {
         try {
             val statement = connection.prepare("SELECT count(*) FROM $table")
             try {
+                statement.step()
+                return statement.getLong(0).toInt()
+            } finally {
+                statement.close()
+            }
+        } finally {
+            connection.close()
+        }
+    }
+
+    /**
+     * The rows of a table that belong to [uid], counted by the database itself.
+     *
+     * The two proposal tables are the ones the wipe reaches that no DAO counts
+     * by user: a proposal carries its owner, and its items carry the proposal
+     * they hang off. The count is a fact about the tables, so it is asked of
+     * them - the same reason `countRows` asks the table rather than a DAO.
+     */
+    private fun countRowsOfUser(
+        table: String,
+        uid: UserId,
+    ): Int {
+        val sql =
+            when (table) {
+                "ai_proposal" -> {
+                    "SELECT count(*) FROM ai_proposal WHERE user_id = ?"
+                }
+
+                "ai_proposal_item" -> {
+                    "SELECT count(*) FROM ai_proposal_item WHERE proposal_id IN " +
+                        "(SELECT id FROM ai_proposal WHERE user_id = ?)"
+                }
+
+                else -> {
+                    error("no per-user count is defined for $table")
+                }
+            }
+        val connection = fixture.connect()
+        try {
+            val statement = connection.prepare(sql)
+            try {
+                statement.bindText(1, uid.value)
                 statement.step()
                 return statement.getLong(0).toInt()
             } finally {
@@ -769,60 +960,96 @@ class ProfileResetReachesTheWholeProfileTest {
 
     // ─── The resetter under test ────────────────────────────────────────────────
 
-    private fun resetter(taskRepository: TaskRepository = taskRepo()) =
-        ProfileContentResetter(
-            deps =
-                ProfileWipeDeps(
-                    taskRepository = taskRepository,
-                    notesRepository = notesRepo(),
-                    projectsRepository = projectsRepo(),
-                    savedAgendaViewsRepository =
-                        SavedAgendaViewsRepositoryImpl(
-                            agendaViewDao = db.agendaViewDao(),
-                            currentUser = currentUser,
-                            clock = Clock.System,
-                        ),
-                    tagsRepository =
-                        TagsRepositoryImpl(
-                            tagDao = db.tagDao(),
-                            clock = Clock.System,
-                            currentUser = currentUser,
-                            syncRepository = FakeSyncRepository(),
-                            unitOfWork = FakeUnitOfWork(),
-                        ),
-                    tagGroupRepository =
-                        TagGroupRepositoryImpl(
-                            tagGroupDao = db.tagGroupDao(),
-                            inheritedTagGroupDao = db.projectInheritedTagGroupDao(),
-                            projectDao = db.projectDao(),
-                            tagDao = db.tagDao(),
-                            clock = Clock.System,
-                            currentUser = currentUser,
-                            syncRepository = FakeSyncRepository(),
-                            unitOfWork = FakeUnitOfWork(),
-                        ),
-                    reminderDao = db.reminderDao(),
-                    projectReminderDao = db.projectReminderDao(),
-                    timeEntryDao = db.timeEntryDao(),
-                    savedSearchDao = db.savedSearchDao(),
-                    attachmentDao = db.attachmentDao(),
-                    annotationDao = db.annotationDao(),
-                    proposalDao = db.proposalDao(),
-                    proposalItemDao = db.proposalItemDao(),
-                    calendarImportEventDao = db.calendarImportEventDao(),
-                    calendarSyncTaskMapDao = db.calendarSyncTaskMapDao(),
-                    googleEventShadowDao = db.googleEventShadowDao(),
-                    chatConversationDao = db.chatConversationDao(),
-                    chatMessageDao = db.chatMessageDao(),
-                    attachmentStorage = AttachmentStorage(fs = JvmFileSystem(), dir = fixture.directory().absolutePath),
-                    // The real one, so that the reset's own transaction is a real
-                    // transaction: a fake would run the block without a transaction and
-                    // the rollback this test asks about could not happen.
-                    unitOfWork = RoomUnitOfWork(db),
-                ),
-            draftStore = FakeDraftStore(),
-            currentUser = currentUser,
+    private fun resetter(
+        taskRepository: TaskRepository = taskRepo(),
+        draftStore: DraftStore = FakeDraftStore(),
+        attachmentStorage: AttachmentStorage = attachmentStorage(),
+    ) = ProfileContentResetCoordinator(
+        deps =
+            ProfileResetDeps(
+                taskRepository = taskRepository,
+                notesRepository = notesRepo(),
+                projectsRepository = projectsRepo(),
+                savedAgendaViewsRepository =
+                    SavedAgendaViewsRepositoryImpl(
+                        agendaViewDao = db.agendaViewDao(),
+                        currentUser = currentUser,
+                        clock = Clock.System,
+                    ),
+                tagsRepository =
+                    TagsRepositoryImpl(
+                        tagDao = db.tagDao(),
+                        clock = Clock.System,
+                        currentUser = currentUser,
+                        syncRepository = FakeSyncRepository(),
+                        unitOfWork = FakeUnitOfWork(),
+                    ),
+                tagGroupRepository =
+                    TagGroupRepositoryImpl(
+                        tagGroupDao = db.tagGroupDao(),
+                        inheritedTagGroupDao = db.projectInheritedTagGroupDao(),
+                        projectDao = db.projectDao(),
+                        tagDao = db.tagDao(),
+                        clock = Clock.System,
+                        currentUser = currentUser,
+                        syncRepository = FakeSyncRepository(),
+                        unitOfWork = FakeUnitOfWork(),
+                    ),
+                reminderDao = db.reminderDao(),
+                projectReminderDao = db.projectReminderDao(),
+                timeEntryDao = db.timeEntryDao(),
+                savedSearchDao = db.savedSearchDao(),
+                attachmentDao = db.attachmentDao(),
+                annotationDao = db.annotationDao(),
+                proposalDao = db.proposalDao(),
+                proposalItemDao = db.proposalItemDao(),
+                calendarImportEventDao = db.calendarImportEventDao(),
+                calendarSyncTaskMapDao = db.calendarSyncTaskMapDao(),
+                googleEventShadowDao = db.googleEventShadowDao(),
+                chatConversationDao = db.chatConversationDao(),
+                chatMessageDao = db.chatMessageDao(),
+                attachmentStorage = attachmentStorage,
+                // The real one, so that the reset's own transaction is a real
+                // transaction: a fake would run the block without a transaction and
+                // the rollback this test asks about could not happen.
+                unitOfWork = RoomUnitOfWork(db),
+            ),
+        draftStore = draftStore,
+        currentUser = currentUser,
+    )
+
+    /** The storage the reset deletes the attachment files through. */
+    private fun attachmentStorage() = AttachmentStorage(fs = JvmFileSystem(), dir = fixture.directory().absolutePath)
+
+    /**
+     * Seeds an attachment with a file behind it, and says where the file is.
+     *
+     * The row and the file are seeded together, because that is what the reset has
+     * to take away together — and because a row without a file would not tell the
+     * difference between "the reset deleted the file" and "there was never one".
+     */
+    private suspend fun seedAttachmentFile(storage: AttachmentStorage): String {
+        val path =
+            storage
+                .saveBytes(
+                    taskId = "task-${alice.value}",
+                    id = "attachment-file-${alice.value}",
+                    data = "bytes".encodeToByteArray(),
+                    ext = "txt",
+                ).getOrThrow()
+        db.attachmentDao().upsert(
+            AttachmentEntity(
+                id = "attachment-file-${alice.value}",
+                taskId = "task-${alice.value}",
+                userId = alice.value,
+                type = "File",
+                localPath = path,
+                createdAt = 0L,
+                updatedAt = 0L,
+            ),
         )
+        return path
+    }
 
     private fun taskRepo() =
         TaskRepositoryImpl(

@@ -147,6 +147,10 @@ repositories' own writes join it rather than opening a transaction of
 their own, which is what `UnitOfWork` already promises and
 `UnitOfWorkIsAtomicTest` already asserts.
 
+(2026-12-13, #3508: the class is now `ProfileContentResetCoordinator`, and it
+lives in the application layer — `application/profile/`. The transaction
+boundary this decision describes did not move.)
+
 The attachment **files** are the one thing a transaction cannot cover: a
 file is not a row, so a rollback cannot bring it back. They are deleted
 after the commit instead of before it. A file that outlives its row is
@@ -323,7 +327,7 @@ entirely on the sync side of the delete.
 * `shared/src/jvmTest/.../feature/profile/ProfileContentWipeTest.kt` — the
   wipe's real path: the tombstones it queues and the rollback when a chunk of
   them fails.
-* `shared/src/jvmTest/.../core/wipe/ProfileResetReachesTheWholeProfileTest.kt`
+* `shared/src/jvmTest/.../application/profile/ProfileResetReachesTheWholeProfileTest.kt`
   — the reset as a whole, including the rollback of a failed reset.
-* `shared/src/commonMain/.../core/wipe/ProfileContentResetter.kt` — the entry
+* `shared/src/commonMain/.../application/profile/ProfileContentResetCoordinator.kt` — the entry
   point, and the transaction boundary around the reset.

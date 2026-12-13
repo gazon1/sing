@@ -11,7 +11,7 @@ prose long after it stops being true in the code.
 So the list is checked against the two things it can drift from:
 
 * the **Room schema** — the `@Entity` annotations in `shared/src/commonMain`;
-* the **wipe's own list** — `core/wipe/ProfileWipePlan.kt`, the map the reset
+* the **wipe's own list** — `application/profile/ProfileWipePlan.kt`, the map the reset
   is built from;
 * the **inventory** — `docs/architecture/wipe-inventory.md`, the document that
   gives every table a verdict and a reason.
@@ -71,10 +71,10 @@ SHARED_MAIN = Path("shared/src/commonMain/kotlin/com/singularity/todo")
 CORE_DATABASE_MAIN = Path("core-database/src/commonMain/kotlin/com/singularity/todo")
 
 #: The wipe's own list: the map from table to the call that deletes it.
-WIPE_PLAN = SHARED_MAIN / "core/wipe/ProfileWipePlan.kt"
+WIPE_PLAN = SHARED_MAIN / "application/profile/ProfileWipePlan.kt"
 
 #: The implementation: the calls the reset actually makes.
-WIPE_IMPL = SHARED_MAIN / "core/wipe/ProfileContentResetter.kt"
+WIPE_IMPL = SHARED_MAIN / "application/profile/ProfileContentResetCoordinator.kt"
 
 #: The document: the verdicts, and the reasons.
 INVENTORY = Path("docs/architecture/wipe-inventory.md")

@@ -8,8 +8,13 @@ package com.singularity.todo.core.wipe
  * The reset is reached from a debug deep link, but the behaviour it has is
  * production behaviour: the E2E suite depends on it, and so does any future
  * "start this profile from scratch" action. A debug entry point is not a place
- * to keep a list of twenty-one tables, so the list lives here, in the library,
- * and the entry point only says *reset*.
+ * to keep a list of twenty-three tables, so the list lives in the application
+ * layer, next to the code that empties them, and the entry point only says
+ * *reset*.
+ *
+ * What stays here is the contract and nothing else: a neutral port that names
+ * no feature and no table. The participant list is the application's, because
+ * the participants are the application's features.
  *
  * ## The contract
  *
@@ -41,7 +46,7 @@ interface ContentResetter {
  *
  * @param wipedTables the tables the reset reached — the ones it deleted, and the
  *   ones it emptied because the table they index was deleted. The list comes from
- *   [ProfileWipePlan], and `scripts/ci/check-profile-reset-inventory.py`
+ *   the application's wipe plan, and `scripts/ci/check-profile-reset-inventory.py`
  *   is what keeps that list and the calls the reset actually makes in step.
  */
 data class ContentResetResult(val wipedTables: List<String>)

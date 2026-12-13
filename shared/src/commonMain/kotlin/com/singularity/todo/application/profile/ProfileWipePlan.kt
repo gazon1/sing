@@ -1,4 +1,4 @@
-package com.singularity.todo.core.wipe
+package com.singularity.todo.application.profile
 
 /**
  * The tables a profile reset reaches, and the call that reaches each.
@@ -19,7 +19,7 @@ package com.singularity.todo.core.wipe
  *
  * ## How to read it
  *
- * The value is the call exactly as it is written in [ProfileContentResetter], so
+ * The value is the call exactly as it is written in [ProfileContentResetCoordinator], so
  * the gate can check that the reset really makes that call, and that the call
  * really issues a `DELETE FROM` scoped to the profile.
  *

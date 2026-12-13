@@ -2,6 +2,7 @@ package com.singularity.todo.feature.profile
 
 import com.singularity.todo.core.auth.CurrentUser
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -47,7 +48,7 @@ open class ProfileAwareCurrentUser(
     currentUser: CurrentUser,
     profileRepository: ProfileRepository,
     private val scope: CoroutineScope,
-) {
+) : CurrentUserContext {
     /** Computes the scoped userId from the current upstreams — synchronous, no dispatch. */
     private fun computeScopedUserId(
         userId: UserId,
@@ -91,7 +92,7 @@ open class ProfileAwareCurrentUser(
                 profileRepository.activeProfileId.value,
             ),
         )
-    open val scopedUserId: StateFlow<UserId> = _scopedUserId
+    override val scopedUserId: StateFlow<UserId> = _scopedUserId
 
     /**
      * Synchronously retargets the scoped userId to [profileId], so a one-shot
@@ -134,7 +135,7 @@ open class ProfileAwareCurrentUser(
      * Prefer this for every reactive read ([com.singularity.todo.core.repository.observeForCurrentUser]);
      * [scopedUserId] stays for imperative reads, where an eager seed is exactly what you want.
      */
-    val liveScopedUserId: Flow<UserId> =
+    override val liveScopedUserId: Flow<UserId> =
         combine(currentUser.liveUserId, profileRepository.activeProfileId) { userId, profileId ->
             computeScopedUserId(userId, profileId)
         }
@@ -158,5 +159,5 @@ open class ProfileAwareCurrentUser(
      * Lags a switch by up to one dispatch, same as [scopedUserId]; see its KDoc for
      * which reads are safe and which must use [liveScopedUserId] / [liveLocalUserId].
      */
-    val current: UserId get() = scopedUserId.value
+    override val current: UserId get() = scopedUserId.value
 }
