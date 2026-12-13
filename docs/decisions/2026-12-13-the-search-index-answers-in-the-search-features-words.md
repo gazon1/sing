@@ -63,7 +63,14 @@ move comes with a dependency rule that says the same thing the move said.
    direction. #3506 says as much: `TextMatchRange` is not moved merely to
    satisfy package symmetry.
 
-4. **A rule says what the move said.** `CoreDeclaresNoFeatureModelsTest` reads
+4. **A rule says what the move said.**
+
+   > Superseded by `2026-12-13-the-core-does-not-depend-on-the-features`: the
+   > rule is now about packages rather than about four model names, and it is
+   > read with Konsist instead of with the repository's own Kotlin scanner.
+   > The move this point describes stays; the rule below is the old one.
+
+   `CoreDeclaresNoFeatureModelsTest` reads
    the core packages of `:shared`, `:core-domain` and `:core-database` and fails
    when a declaration that the outside world can see names `Task`, `Note`,
    `Project` or `Tag` in its receiver, its parameters or its return type. A

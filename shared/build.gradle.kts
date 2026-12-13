@@ -1289,7 +1289,7 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .asFile.absolutePath,
     )
     // The JVM-Android source set of :shared, and the platform source sets of
-    // :core-database. CoreDeclaresNoFeatureModelsTest reads every core package of
+    // :core-database. CoreDoesNotDependOnFeatureTest reads every core package of
     // the three modules where the application meets the core — a rule that reads
     // only the common source set reads half of the core packages and reports
     // green over the other half.
@@ -1330,7 +1330,7 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
     // reads `coreDomain.root`, and none of them live in the architecture package. A root
     // handed to a task that does not declare it is a dependency Gradle cannot see: the
     // `androidMain` tree of `:core-database` is not on the JVM classpath at all, so
-    // editing it invalidated nothing — and `CoreDeclaresNoFeatureModelsTest`, which
+    // editing it invalidated nothing — and `CoreDoesNotDependOnFeatureTest`, which
     // reads that tree, went UP-TO-DATE and re-reported the previous run's verdict about
     // files it had never re-read.
     //
