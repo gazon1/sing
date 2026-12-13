@@ -48,15 +48,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.singularity.todo.core.files.FilePickPurpose
 import com.singularity.todo.core.files.FileRevealer
-import com.singularity.todo.core.files.SharePort
-import com.singularity.todo.core.files.rememberAppFilePicker
-import com.singularity.todo.core.files.toFilePickerResult
 import com.singularity.todo.core.llm.AiTestResult
 import com.singularity.todo.core.settings.SettingsIntent
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.components.ConfirmActionDialog
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.sheet.BottomSheetHost
@@ -65,15 +60,13 @@ import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.onboarding.OnboardingSettingsRepository
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.theme.AiStatusColors
-import com.singularity.todo.feature.backup.BackupIntent
-import com.singularity.todo.feature.backup.BackupScreen
-import com.singularity.todo.feature.backup.BackupViewModel
+import com.singularity.todo.feature.backup.BackupSettingsEntry
 import com.singularity.todo.feature.calendarSync.presentation.CalendarSyncSettingsScreen
 import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.NavCallbacks
+import com.singularity.todo.feature.profile.presentation.AccountSettingsPreview
 import com.singularity.todo.feature.profile.presentation.AccountSettingsScreen
-import com.singularity.todo.feature.profile.presentation.AccountSettingsScreenPreviewContent
 import com.singularity.todo.feature.settings.screens.AgendaSettingsScreen
 import com.singularity.todo.feature.settings.screens.AiProviderSettingsScreen
 import com.singularity.todo.feature.settings.screens.FilesSettingsScreen
@@ -82,15 +75,9 @@ import com.singularity.todo.feature.settings.screens.NotificationSettingsScreen
 import com.singularity.todo.feature.settings.screens.TasksSettingsScreen
 import com.singularity.todo.feature.settings.screens.WorkScheduleSettingsScreen
 import com.singularity.todo.feature.sync.presentation.SyncSettingsScreen
-import com.singularity.todo.feature.tags.TagsScreen
-import com.singularity.todo.feature.tags.TagsViewModel
-import com.singularity.todo.feature.tags.presentation.screen.TagGroupsScreen
-import com.singularity.todo.feature.tags.presentation.viewmodel.TagGroupsIntent
-import com.singularity.todo.feature.tags.presentation.viewmodel.TagGroupsUiState
-import com.singularity.todo.feature.tags.presentation.viewmodel.TagGroupsViewModel
-import com.singularity.todo.preview.PreviewSamples
-import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
-import io.github.vinceglb.filekit.dialogs.compose.rememberFileSaverLauncher
+import com.singularity.todo.feature.tags.TagsSettingsEntry
+import com.singularity.todo.feature.tags.presentation.TagGroupsSettingsEntry
+import com.singularity.todo.feature.tags.presentation.TagGroupsSettingsPreview
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.persistentSetOf
@@ -173,8 +160,8 @@ fun SettingsScreen(
  * `SettingsContent`/`SettingsContentPreview` pair did (they duplicated the
  * entire eleven-branch `when` with only the callbacks swapped for `{}`).
  *
- * Tabs whose body needs its own ViewModel (Tags, TagGroups, Backup) resolve it
- * internally via [koinViewModel] when [previewOverrides] doesn't supply one;
+ * Tabs whose body belongs to another feature (Tags, TagGroups, Backup) come
+ * from that feature's own entry point, which resolves its ViewModel itself;
  * previews pass fixed content for those tabs through [previewOverrides]
  * instead of trying to fake a ViewModel.
  */
@@ -258,76 +245,6 @@ private fun SettingsContent(
 }
 
 @Composable
-private fun BackupScreenWrapper(onBack: () -> Unit) {
-    val backupVm: BackupViewModel = koinViewModel()
-    val backupState by backupVm.stateFlow.collectAsStateWithLifecycle()
-
-    // The restore / settings-import flows need the *path* the user picked, not just the
-    // fact that they picked. `rememberAppFilePicker` hands the path straight to the
-    // intent, so the launcher callback and the VM stay in step with no intermediate state.
-    var pendingRestorePath by remember { mutableStateOf<String?>(null) }
-    val pickBackup =
-        rememberAppFilePicker(FilePickPurpose.Backup) { picked ->
-            val path = picked?.path ?: return@rememberAppFilePicker
-            pendingRestorePath = path
-        }
-    val saveBackup =
-        rememberFileSaverLauncher(FileKitDialogSettings()) { file ->
-            val path = file?.toFilePickerResult()?.path ?: return@rememberFileSaverLauncher
-            backupVm.onIntent(BackupIntent.CreateBackupTo(path))
-        }
-    val pickSettings =
-        rememberAppFilePicker(FilePickPurpose.SettingsJson) { picked ->
-            val source = picked?.path ?: return@rememberAppFilePicker
-            backupVm.onIntent(BackupIntent.ImportSettingsFrom(source))
-        }
-    val sharePort: SharePort = koinInject()
-
-    BackupScreen(
-        state = backupState,
-        events = backupVm.events,
-        onBack = onBack,
-        onCreateBackup = {
-            saveBackup.launch(
-                // FileKit appends the extension itself; a name ending in `.zip`
-                // here produced `singularity_backup_<ts>.zip.zip` on the device.
-                "singularity_backup_${System.currentTimeMillis()}",
-                "zip",
-            )
-        },
-        onSelectRestoreFile = pickBackup,
-        onRestore = { path -> backupVm.onIntent(BackupIntent.Restore(path)) },
-        onDelete = { id -> backupVm.onIntent(BackupIntent.Delete(id)) },
-        onPush = { id, password -> backupVm.onIntent(BackupIntent.Push(id, password)) },
-        onSaveToFile = { id -> backupVm.onIntent(BackupIntent.SaveToFile(id)) },
-        onExportSettings = { backupVm.onIntent(BackupIntent.ExportSettingsSnapshot) },
-        onSelectSettingsFile = pickSettings,
-        onShareSettingsJson = { json -> sharePort.shareText("Singularity settings", json) },
-        onImportSettings = { json -> backupVm.onIntent(BackupIntent.ImportSettingsSnapshot(json)) },
-        onLoadRemoteBackups = { backupVm.onIntent(BackupIntent.LoadRemoteBackups) },
-        onRestoreFromCloud = { ref, password ->
-            backupVm.onIntent(BackupIntent.RestoreFromCloud(ref, password))
-        },
-        onAuthorizeScheduledBackup = { password ->
-            backupVm.onIntent(BackupIntent.AuthorizeScheduledBackup(password))
-        },
-    )
-
-    pendingRestorePath?.let { path ->
-        ConfirmActionDialog(
-            title = "Restore backup",
-            text = "Restore will overwrite current data. Are you sure?",
-            confirmButtonText = "Restore",
-            onConfirm = {
-                pendingRestorePath = null
-                backupVm.onIntent(BackupIntent.Restore(path))
-            },
-            onDismiss = { pendingRestorePath = null },
-        )
-    }
-}
-
-@Composable
 private fun SettingsTabBody(
     selectedTab: SettingsTab,
     state: SettingsUiState.Content,
@@ -373,9 +290,7 @@ private fun SettingsTabBody(
         }
 
         SettingsTab.Tags -> {
-            val tagsVm: TagsViewModel = koinViewModel()
-            TagsScreen(
-                viewModel = tagsVm,
+            TagsSettingsEntry(
                 onOpenTag = { tagId ->
                     navCallbacks?.navigate(
                         AppDestination.AgendaGraph(AgendaStartRoute.Tag(tagId)),
@@ -385,12 +300,7 @@ private fun SettingsTabBody(
         }
 
         SettingsTab.TagGroups -> {
-            val tagGroupsVm: TagGroupsViewModel = koinViewModel()
-            val tagGroupsState by tagGroupsVm.stateFlow.collectAsStateWithLifecycle()
-            TagGroupsScreen(
-                state = tagGroupsState,
-                onDelete = { id -> tagGroupsVm.onIntent(TagGroupsIntent.Delete(id)) },
-            )
+            TagGroupsSettingsEntry()
         }
 
         SettingsTab.Tasks -> {
@@ -407,7 +317,7 @@ private fun SettingsTabBody(
         }
 
         SettingsTab.Backup -> {
-            BackupScreenWrapper(onBack = { onSelectTab(SettingsTab.Interface) })
+            BackupSettingsEntry(onBack = { onSelectTab(SettingsTab.Interface) })
         }
 
         SettingsTab.Account -> {
@@ -646,45 +556,80 @@ private fun AiStatusBadge(
 // second, hand-copied `when` over SettingsTab — the two previously drifted
 // apart because every real-screen change had to be hand-mirrored here.
 //
-// Tabs whose body normally resolves its own ViewModel via koinViewModel()
-// (Tags, TagGroups, Backup, Account) aren't wired to Koin in a @Preview, so
-// those four are substituted through `previewOverrides` with fixed/fake state.
+// Tabs whose body normally comes from another feature's entry point and
+// resolves its own ViewModel (Tags, TagGroups, Backup, Account) aren't wired
+// to Koin in a @Preview, so those four are substituted through
+// `previewOverrides` with fixed/fake state.
 // Every other tab (Interface, Agenda, Notifications, AIProvider,
 // WorkSchedule, Calendar, Files) renders through the exact same branch the
 // real screen uses.
 
 private val previewOverrides: ImmutableMap<SettingsTab, @Composable () -> Unit> =
     mapOf<SettingsTab, @Composable () -> Unit>(
+        // The tags feature publishes no preview shape of the tags list, so the
+        // preview names the section instead of drawing it. This placeholder is
+        // NOT the tags UI: the tags screen is proved by the tags feature's own
+        // tests, and a test that claims otherwise here would prove a word on a
+        // screen.
         SettingsTab.Tags to {
             Text("Tags", modifier = Modifier.padding(16.dp))
         },
+        // The tag groups publish their own shape: the screen, drawn with the
+        // empty state, so the preview shows what the section really looks
+        // like when there is nothing in it yet.
         SettingsTab.TagGroups to {
-            TagGroupsScreen(state = TagGroupsUiState.Empty, onDelete = {})
+            TagGroupsSettingsPreview()
         },
+        // The backup feature publishes no preview shape either — the backup
+        // screen resolves its own ViewModel — so the preview names the section.
+        // This placeholder is NOT the backup UI: the backup screen is proved by
+        // the backup feature's own tests.
         SettingsTab.Backup to {
-            // BackupScreen requires BackupViewModel (Koin) - show placeholder in preview
             Text("Backup", modifier = Modifier.padding(16.dp))
         },
+        // The account feature publishes its shape, so the preview shows the
+        // account section as it really draws.
         SettingsTab.Account to {
-            AccountSettingsScreenPreviewContent(
-                activeProfile = PreviewSamples.previewProfile,
-                onNavigateToProfileSwitcher = {},
-                onChangePassword = {},
-                onSignOut = {},
-            )
+            AccountSettingsPreview()
         },
     ).toImmutableMap()
 
+/**
+ * The settings screen as it draws without a Koin graph.
+ *
+ * The screen itself resolves its ViewModel, so it cannot be rendered outside an
+ * app. This is the published shape of the screen for the sections whose bodies
+ * come from another feature: it renders the same [SettingsContent] the real
+ * screen renders, with those sections substituted through [previewOverrides] by
+ * the features that own them.
+ *
+ * It is public because a preview nobody can reach is not a preview. The desktop
+ * test renders it with no Koin graph, so a substitution that reached for a
+ * ViewModel fails there, where a test reads the failure, instead of in the IDE,
+ * where nobody is looking.
+ *
+ * [onSelectTab] is the preview's own navigation. A preview holds no state, so
+ * the caller holds the selected tab and hands the selection back; the preview
+ * reports the section the user picked and draws it. The desktop test drives the
+ * screen through it the way a user does, because a section that is never
+ * picked is a section that is never drawn — and a substitution that is never
+ * drawn is a substitution that is never checked.
+ */
 @Composable
-private fun SettingsScreenPreview(selectedTab: SettingsTab) {
+fun SettingsPreview(
+    selectedTab: SettingsTab,
+    modifier: Modifier = Modifier,
+    onSelectTab: (SettingsTab) -> Unit = {},
+) {
     SettingsContent(
         state = SettingsUiState.Content(),
         selectedTab = selectedTab,
-        onSelectTab = {},
+        onSelectTab = onSelectTab,
         onIntent = {},
         onOpenAttachmentsFolder = {},
         attachmentsPath = "/data/user/0/com.singularity.todo/files/attachments",
         previewOverrides = previewOverrides,
+        modifier = modifier,
     )
 }
 
@@ -692,12 +637,12 @@ private fun SettingsScreenPreview(selectedTab: SettingsTab) {
 @Composable
 private fun SettingsScreenLightPreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
-        SettingsScreenPreview(selectedTab = SettingsTab.Interface)
+        SettingsPreview(selectedTab = SettingsTab.Interface)
     }
 
 @Preview
 @Composable
 private fun SettingsScreenDarkPreview() =
     PreviewThemed(darkTheme = true, useSurface = false) {
-        SettingsScreenPreview(selectedTab = SettingsTab.Account)
+        SettingsPreview(selectedTab = SettingsTab.Account)
     }

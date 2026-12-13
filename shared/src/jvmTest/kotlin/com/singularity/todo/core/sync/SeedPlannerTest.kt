@@ -203,8 +203,7 @@ class SeedPlannerTest {
                             object : SeedContributor {
                                 override val docType = DocType.Task
 
-                                override suspend fun collect(): List<SyncableEntity> =
-                                    throw IllegalStateException("the table is gone")
+                                override suspend fun collect(): List<SyncableEntity> = error("the table is gone")
                             },
                         ),
                 )
