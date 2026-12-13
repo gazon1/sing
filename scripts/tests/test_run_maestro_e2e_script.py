@@ -231,6 +231,94 @@ class EngineArgvTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--engine") + 1], "maestro-runner")
 
 
+class TheDeviceLivenessTest(unittest.TestCase):
+    """The runner's liveness probe preserves its legacy ADB interpretation."""
+
+    def _completed(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
+        return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+
+    def test_a_device_is_alive_only_when_get_state_and_ping_contain_expected_markers(self):
+        # Maestro runner intentionally keeps substring matching / legacy semantics.
+        import emulator._device as device_mod
+        calls: list[list[str]] = []
+
+        def fake(args, **kwargs):
+            calls.append(list(args))
+            if args[3] == "get-state":
+                return self._completed("device\n")
+            if args[3:6] == ["shell", "echo", "ping"]:
+                return self._completed("ping\n")
+            raise AssertionError(args)
+
+        with unittest.mock.patch.object(device_mod, "subprocess") as sp:
+            sp.PIPE = subprocess.PIPE
+            sp.run = unittest.mock.Mock(side_effect=lambda args, **kw: fake(args, **kw))
+            sp.TimeoutExpired = subprocess.TimeoutExpired
+            self.assertTrue(self.mod.device_alive("emulator-5554"))
+
+        self.assertEqual(
+            calls,
+            [
+                ["adb", "-s", "emulator-5554", "get-state"],
+                ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
+            ],
+        )
+
+    def test_legacy_substring_semantics_are_preserved(self):
+        # This is the documented legacy behaviour (substring match), not the
+        # stricter exact-match contract used by the Android runner.
+        import emulator._device as device_mod
+
+        def fake(args, **kwargs):
+            if args[3] == "get-state":
+                return self._completed("some wrapper says: device ok\n")
+            return self._completed("noise ping noise\n")
+
+        with unittest.mock.patch.object(device_mod, "subprocess") as sp:
+            sp.PIPE = subprocess.PIPE
+            sp.run = unittest.mock.Mock(side_effect=lambda args, **kw: fake(args, **kw))
+            sp.TimeoutExpired = subprocess.TimeoutExpired
+            self.assertTrue(self.mod.device_alive("emulator-5554"))
+
+    def test_a_timeout_does_not_make_the_device_look_alive(self):
+        import emulator._device as device_mod
+        with unittest.mock.patch.object(device_mod, "subprocess") as sp:
+            sp.PIPE = subprocess.PIPE
+            sp.run = unittest.mock.Mock(side_effect=subprocess.TimeoutExpired(cmd=["adb"], timeout=5))
+            sp.TimeoutExpired = subprocess.TimeoutExpired
+            self.assertFalse(self.mod.device_alive("emulator-5554"))
+
+    def test_oserror_does_not_make_the_device_look_alive(self):
+        import emulator._device as device_mod
+        with unittest.mock.patch.object(device_mod, "subprocess") as sp:
+            sp.PIPE = subprocess.PIPE
+            sp.run = unittest.mock.Mock(side_effect=OSError("adb missing"))
+            sp.TimeoutExpired = subprocess.TimeoutExpired
+            self.assertFalse(self.mod.device_alive("emulator-5554"))
+
+
+class TheAcquisitionTest(unittest.TestCase):
+    """Acquisition failure is diagnostic, not silent."""
+
+    def test_ensure_device_forwards_emulator_stderr_and_returns_none(self):
+        err = io.StringIO()
+        cp_err = subprocess.CalledProcessError(2, ["python3", "-m", "emulator"], stderr="boom\n")
+        with contextlib.redirect_stderr(err), unittest.mock.patch.object(
+            self.mod.subprocess, "run", side_effect=cp_err
+        ):
+            serial = self.mod.ensure_device("emulator-5554")
+        self.assertIsNone(serial)
+        self.assertIn("boom", err.getvalue())
+
+    def test_ensure_device_returns_none_when_the_cli_cannot_be_started(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), unittest.mock.patch.object(
+            self.mod.subprocess, "run", side_effect=OSError("no python")
+        ):
+            serial = self.mod.ensure_device("emulator-5554")
+        self.assertIsNone(serial)
+
+
 class AppCrashEvidenceTest(unittest.TestCase):
     """The dialogs are hidden, so the crash has to be read out of the log.
 

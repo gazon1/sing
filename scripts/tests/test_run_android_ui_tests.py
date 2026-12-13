@@ -16,11 +16,15 @@ asking for it rather than writing a second copy of it.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import pathlib
+import subprocess
 import threading
 import time
 import unittest
+import unittest.mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "run-android-ui-tests.py"
 
@@ -90,6 +94,87 @@ class ThePreparationTest(unittest.TestCase):
 
 class TheKeeperTest(unittest.TestCase):
     """The preparation is asked for again and again while the suite runs."""
+
+
+class TheDeviceLivenessTest(unittest.TestCase):
+    """The runner's liveness probe is a public behavior contract."""
+
+    def _completed(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
+        return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+
+    def test_a_device_is_alive_only_when_get_state_and_ping_succeed(self):
+        calls: list[list[str]] = []
+        import emulator._device as device_mod
+
+        def fake(args, **kwargs):
+            calls.append(list(args))
+            if args[3] == "get-state":
+                return self._completed("device\n")
+            if args[3:6] == ["shell", "echo", "ping"]:
+                return self._completed("ping\n")
+            raise AssertionError(args)
+
+        with unittest.mock.patch.object(device_mod, "try_run", side_effect=fake):
+            self.assertTrue(runner.device_alive("emulator-5554"))
+
+        self.assertEqual(
+            calls,
+            [
+                ["adb", "-s", "emulator-5554", "get-state"],
+                ["adb", "-s", "emulator-5554", "shell", "echo", "ping"],
+            ],
+        )
+
+    def test_a_non_device_state_is_not_ready(self):
+        import emulator._device as device_mod
+
+        def fake(args, **kwargs):
+            if args[3] == "get-state":
+                return self._completed("offline\n")
+            return self._completed("ping\n")
+
+        with unittest.mock.patch.object(device_mod, "try_run", side_effect=fake):
+            self.assertFalse(runner.device_alive("emulator-5554"))
+
+    def test_a_failed_ping_is_not_ready(self):
+        import emulator._device as device_mod
+
+        def fake(args, **kwargs):
+            if args[3] == "get-state":
+                return self._completed("device\n")
+            return self._completed("", returncode=1, stderr="error: closed")
+
+        with unittest.mock.patch.object(device_mod, "try_run", side_effect=fake):
+            self.assertFalse(runner.device_alive("emulator-5554"))
+
+    def test_a_timeout_or_oserror_does_not_make_the_device_look_alive(self):
+        # try_run returns None for TimeoutExpired/OSError; the runner must treat
+        # that as "not ready", not as evidence of liveness.
+        import emulator._device as device_mod
+        with unittest.mock.patch.object(device_mod, "try_run", return_value=None):
+            self.assertFalse(runner.device_alive("emulator-5554"))
+
+
+class TheAcquisitionTest(unittest.TestCase):
+    """Acquisition failure is diagnostic, not silent."""
+
+    def test_ensure_device_forwards_emulator_stderr_and_returns_none(self):
+        err = io.StringIO()
+        cp_err = subprocess.CalledProcessError(2, ["python3", "-m", "emulator"], stderr="boom\n")
+        with contextlib.redirect_stderr(err), unittest.mock.patch.object(
+            runner.subprocess, "run", side_effect=cp_err
+        ):
+            serial = runner.ensure_device("emulator-5554")
+        self.assertIsNone(serial)
+        self.assertIn("boom", err.getvalue())
+
+    def test_ensure_device_returns_none_when_the_cli_cannot_be_started(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), unittest.mock.patch.object(
+            runner.subprocess, "run", side_effect=OSError("no python")
+        ):
+            serial = runner.ensure_device("emulator-5554")
+        self.assertIsNone(serial)
 
     def test_the_keeper_prepares_the_device_repeatedly(self):
         """A screen that goes off in the middle of the run is recovered.

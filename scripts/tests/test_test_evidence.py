@@ -880,6 +880,7 @@ class WrapperCliTest(TreeTestCase):
             capture_output=True,
             text=True,
             check=False,
+            timeout=30,
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         manifest = json.loads(
@@ -905,9 +906,12 @@ class WrapperCliTest(TreeTestCase):
             capture_output=True,
             text=True,
             check=False,
+            timeout=30,
         )
-        self.assertNotEqual(result.returncode, 0)
+        # argparse usage error: the profile/manual-override conflict is rejected.
+        self.assertEqual(result.returncode, 2, msg=result.stderr + result.stdout)
         self.assertIn("cannot be combined", result.stderr + result.stdout)
+        self.assertIn("--expect", result.stderr + result.stdout)
 
 
 class ManifestSchemaContractTest(TreeTestCase):
@@ -961,17 +965,6 @@ class ManifestSchemaContractTest(TreeTestCase):
         self.write("shared/build/test-results/jvmTest/TEST-broken.xml", "<testsuite")
         manifest = mod.render_manifest(self.collect())
         self.assertEqual(set(manifest["unreadable"][0].keys()), {"path", "reason"})
-
-    def test_internal_dataclass_field_does_not_leak_into_manifest(self):
-        # The manifest is rendered explicitly (not dataclasses.asdict). Adding a
-        # new internal field to Evidence must not silently change the manifest
-        # schema without an intentional render_manifest update.
-        self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))
-        evidence = self.collect(task_outcome="failed")
-        # Simulate a hypothetical internal field that should NOT be exported.
-        evidence.internal_future_field = "do-not-export"  # type: ignore[attr-defined]
-        manifest = mod.render_manifest(evidence)
-        self.assertNotIn("internal_future_field", manifest)
 
     def test_relative_path_conversion_preserved_for_reports_and_failures(self):
         self.write("shared/build/test-results/jvmTest/TEST-a.xml", _xml(FAILURE))

@@ -119,7 +119,8 @@ class FakeRepo:
         runner: str | None = RUNNER_SCRIPT,
         source_sets: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
-        self.root = pathlib.Path(tempfile.mkdtemp(prefix="test-profiles-"))
+        self._tmp = tempfile.TemporaryDirectory(prefix="test-profiles-")
+        self.root = pathlib.Path(self._tmp.name)
         (self.root / "config").mkdir()
         (self.root / ".github" / "workflows").mkdir(parents=True)
         (self.root / "scripts").mkdir()
@@ -136,9 +137,19 @@ class FakeRepo:
         for module, sets in (source_sets or DEFAULT_SOURCE_SETS).items():
             for name in sets:
                 (self.root / module.replace(":", "/") / "src" / name).mkdir(parents=True, exist_ok=True)
+        self._saved_globals: dict[str, object] | None = None
 
     def point_the_gate_at(self) -> None:
         """Repoint the gate's module-level paths at this repository."""
+        if self._saved_globals is None:
+            self._saved_globals = {
+                "ROOT": mod.ROOT,
+                "WORKFLOWS": mod.WORKFLOWS,
+                "LOCAL_SURFACE": mod.LOCAL_SURFACE,
+                "SETTINGS": mod.SETTINGS,
+                "PROFILES_FILE": mod.PROFILES_FILE,
+                "POPULATIONS_FILE": mod.POPULATIONS_FILE,
+            }
         mod.ROOT = self.root
         mod.WORKFLOWS = self.root / ".github" / "workflows"
         mod.LOCAL_SURFACE = self.root / "hk.pkl"
@@ -146,10 +157,30 @@ class FakeRepo:
         mod.PROFILES_FILE = self.root / "config" / "test-profiles.properties"
         mod.POPULATIONS_FILE = self.root / "config" / "test-populations.properties"
 
+    def restore(self) -> None:
+        """Restore module globals and clean up the temporary repository."""
+        if self._saved_globals is not None:
+            for name, value in self._saved_globals.items():
+                setattr(mod, name, value)
+            self._saved_globals = None
+        try:
+            self._tmp.cleanup()
+        except FileNotFoundError:
+            pass
+
+    def __enter__(self) -> "FakeRepo":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.restore()
+
     def violations(self) -> list[str]:
-        self.point_the_gate_at()
-        violations, _notes, _listing = mod.evaluate()
-        return violations
+        try:
+            self.point_the_gate_at()
+            violations, _notes, _listing = mod.evaluate()
+            return violations
+        finally:
+            self.restore()
 
 
 class ProfilesGateTest(unittest.TestCase):
@@ -314,8 +345,8 @@ class ProfilesGateTest(unittest.TestCase):
 """
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
-            any("--expect" in v or "expected task" in v or "manual evidence override" in v for v in violations),
-            f"the second list of expectations was not called out: {violations}",
+            any("--expect" in v for v in violations),
+            f"the --expect override was not called out: {violations}",
         )
 
     def test_a_workflow_may_not_carry_its_own_glob_override(self) -> None:
@@ -326,8 +357,47 @@ class ProfilesGateTest(unittest.TestCase):
 """
         violations = FakeRepo(workflow=workflow).violations()
         self.assertTrue(
-            any("--glob" in v or "manual evidence override" in v for v in violations),
+            any("--glob" in v for v in violations),
             f"the manual glob override was not called out: {violations}",
+        )
+
+    def test_a_workflow_glob_override_is_detected_with_equals_syntax(self) -> None:
+        workflow = WORKFLOW + """\
+      - name: index
+        run: |
+          python3 scripts/test-evidence.py --profile fast --glob="**/build/test-results/**/*.xml"
+"""
+        violations = FakeRepo(workflow=workflow).violations()
+        self.assertTrue(
+            any("--glob" in v for v in violations),
+            f"the --glob=value override was not called out: {violations}",
+        )
+
+    def test_a_workflow_may_mention_glob_for_another_tool(self) -> None:
+        # The rule targets manual overrides of the evidence reporter, not every
+        # --glob flag in a workflow.
+        workflow = WORKFLOW + """\
+      - name: index
+        run: |
+          python3 scripts/other-tool.py --glob "**/*.xml"
+"""
+        violations = FakeRepo(workflow=workflow).violations()
+        self.assertFalse(
+            any("--glob" in v for v in violations),
+            f"an unrelated --glob flag was misreported as an evidence override: {violations}",
+        )
+
+    def test_a_comment_mentioning_glob_is_not_a_violation(self) -> None:
+        workflow = WORKFLOW + """\
+      - name: index
+        # python3 scripts/test-evidence.py --profile fast --glob "**/build/test-results/**/*.xml"
+        run: |
+          python3 scripts/test-evidence.py --profile fast
+"""
+        violations = FakeRepo(workflow=workflow).violations()
+        self.assertFalse(
+            any("--glob" in v for v in violations),
+            f"a commented-out --glob was misreported as an evidence override: {violations}",
         )
 
 
@@ -355,73 +425,91 @@ class AndroidHostTestTargetTest(unittest.TestCase):
         repo.point_the_gate_at()
         return repo
 
+    def _assert_missing_target(
+        self,
+        expected_missing: bool,
+        build_file: str | None,
+        message: str,
+        *,
+        file_name: str = "build.gradle.kts",
+    ) -> None:
+        repo = self._repo(build_file, file_name=file_name)
+        try:
+            missing = mod._missing_target("lib", "testAndroidHostTest")
+            if expected_missing:
+                self.assertIsNotNone(missing, message)
+            else:
+                self.assertIsNone(missing, message)
+        finally:
+            repo.restore()
+
     def test_common_test_alone_does_not_imply_the_host_test_task(self) -> None:
-        self._repo(None)
-        self.assertIsNotNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            True,
+            None,
             "a module with a commonTest source set and no Android target has no host-test task",
         )
 
     def test_a_declared_host_test_target_provides_the_task(self) -> None:
-        self._repo("android {\n    withHostTest {}\n}\n")
-        self.assertIsNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            False,
+            "android {\n    withHostTest {}\n}\n",
             "the module declares the target, so the task exists",
         )
 
     def test_the_builder_variant_declares_the_target_too(self) -> None:
-        self._repo("android {\n    withHostTestBuilder {}\n}\n")
-        self.assertIsNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            False,
+            "android {\n    withHostTestBuilder {}\n}\n",
             "the builder variant is the same declaration written another way",
         )
 
     def test_a_groovy_declaration_provides_the_task(self) -> None:
-        self._repo("android {\n    withHostTest()\n}\n", file_name="build.gradle")
-        self.assertIsNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            False,
+            "android {\n    withHostTest()\n}\n",
             "the Groovy DSL spells the same declaration, so it must be read the same way",
+            file_name="build.gradle",
         )
 
     def test_a_groovy_builder_declaration_provides_the_task(self) -> None:
-        self._repo("android {\n    withHostTest {}\n}\n", file_name="build.gradle")
-        self.assertIsNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            False,
+            "android {\n    withHostTest {}\n}\n",
             "the Groovy DSL spells the same declaration, so it must be read the same way",
+            file_name="build.gradle",
         )
 
     def test_a_comment_is_not_a_declaration(self) -> None:
-        self._repo("// the host test used to be declared here\n")
-        self.assertIsNotNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            True,
+            "// the host test used to be declared here\n",
             "a comment says what somebody wished the module did, not what it does",
         )
 
     def test_a_string_literal_is_not_a_declaration(self) -> None:
-        self._repo('val note = "the host test used to be declared here"\n')
-        self.assertIsNotNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            True,
+            'val note = "the host test used to be declared here"\n',
             "a string literal is text, not a declaration — a note that names the task must not "
             "make the gate believe the module declares it",
         )
 
     def test_a_string_literal_naming_the_declaration_is_not_a_declaration(self) -> None:
-        self._repo('val note = "we should call withHostTest here"\n')
-        self.assertIsNotNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
+        self._assert_missing_target(
+            True,
+            'val note = "we should call withHostTest here"\n',
             "a string literal is text, not a declaration — the word inside it is not the word "
             "in the code",
         )
 
     def test_a_groovy_string_literal_is_not_a_declaration(self) -> None:
-        self._repo(
+        self._assert_missing_target(
+            True,
             "def note = 'we should call withHostTest here'\n",
-            file_name="build.gradle",
-        )
-        self.assertIsNotNone(
-            mod._missing_target("lib", "testAndroidHostTest"),
             "a string literal is text, not a declaration — the word inside it is not the word "
             "in the code",
+            file_name="build.gradle",
         )
 
     def test_a_host_test_task_in_a_module_without_the_target_is_a_finding(self) -> None:
