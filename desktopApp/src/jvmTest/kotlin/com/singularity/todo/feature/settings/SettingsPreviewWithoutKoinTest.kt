@@ -5,11 +5,9 @@ package com.singularity.todo.feature.settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.performScrollTo
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.clickSettingsTab
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
-import com.singularity.todo.test.helpers.unmergedNodeOfText
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 
@@ -61,7 +59,6 @@ class SettingsPreviewWithoutKoinTest {
 
             // The section the screen starts on is the section it draws.
             assertTextDisplayed("Preview")
-            unmergedNodeOfText("Theme").performScrollTo()
             assertTextDisplayed("Theme")
 
             // The user picks the account section — a section that owns a
@@ -85,7 +82,6 @@ class SettingsPreviewWithoutKoinTest {
             // screen after the switches.
             clickSettingsTab(SettingsTab.Interface.name)
             assertTextDisplayed("Preview")
-            unmergedNodeOfText("Theme").performScrollTo()
             assertTextDisplayed("Theme")
         }
 }
