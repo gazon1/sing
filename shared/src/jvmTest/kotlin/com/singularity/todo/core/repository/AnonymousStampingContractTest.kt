@@ -32,6 +32,9 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import com.singularity.todo.feature.tags.Tag as DomainTag
@@ -90,6 +93,16 @@ class AnonymousStampingContractTest {
                 "the notes repository writes the stamp it was given on create — the " +
                     "caller owns the stamp there",
             )
+            assertNotNull(
+                db.noteDao().getByIdForUser("note-1", UserId.anonymous.value),
+                "the row itself must be under the anonymous stamp — a returned entity " +
+                    "that says so while the row says otherwise is a lie the caller " +
+                    "cannot see",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser("note-1", current.value),
+                "the row must not be under the current identity's namespace either",
+            )
         }
 
     @Test
@@ -106,6 +119,15 @@ class AnonymousStampingContractTest {
                 "the notes repository re-stamps an anonymous entity on update — the row " +
                     "would otherwise land in a namespace nobody reads",
             )
+            assertNotNull(
+                db.noteDao().getByIdForUser("note-1", current.value),
+                "the re-stamped row must be under the current identity — the update is " +
+                    "where the stamp moves",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser("note-1", UserId.anonymous.value),
+                "the row must not be left under the anonymous namespace as well",
+            )
         }
 
     // ─── Projects: the same shape as the notes ─────────────────────────────────
@@ -120,6 +142,14 @@ class AnonymousStampingContractTest {
                 created.userId.value,
                 "the projects repository writes the stamp it was given on create",
             )
+            assertNotNull(
+                db.projectDao().getByIdForUser("project-1", UserId.anonymous.value),
+                "the row itself must carry the anonymous stamp the entity reported",
+            )
+            assertNull(
+                db.projectDao().getByIdForUser("project-1", current.value),
+                "the row must not be under the current identity's namespace either",
+            )
         }
 
     @Test
@@ -131,6 +161,10 @@ class AnonymousStampingContractTest {
             val updated = repository.update(created.copy(userId = UserId.anonymous)).getOrThrow()
 
             assertEquals(current.value, updated.userId.value)
+            assertNotNull(
+                db.projectDao().getByIdForUser("project-1", current.value),
+                "the re-stamped row must be under the current identity",
+            )
         }
 
     // ─── Tags: the stamp it was given, on both paths ───────────────────────────
@@ -144,6 +178,15 @@ class AnonymousStampingContractTest {
                 UserId.anonymous.value,
                 created.userId.value,
                 "the tags repository writes the entity under the stamp it was given",
+            )
+            assertEquals(
+                1,
+                db.tagDao().listAllForUser(UserId.anonymous.value).size,
+                "the row itself must be under the anonymous stamp",
+            )
+            assertTrue(
+                db.tagDao().listAllForUser(current.value).isEmpty(),
+                "the row must not be under the current identity's namespace either",
             )
         }
 
@@ -161,6 +204,11 @@ class AnonymousStampingContractTest {
                 "the tags repository writes the entity under the stamp it was given — on " +
                     "the update path as well",
             )
+            assertEquals(
+                1,
+                db.tagDao().listAllForUser(UserId.anonymous.value).size,
+                "the row must still be under the anonymous stamp after the update",
+            )
         }
 
     // ─── Saved agenda views: re-stamped ──────────────────────────────────────
@@ -176,6 +224,11 @@ class AnonymousStampingContractTest {
                 "the saved agenda views repository stamps the entity with the current " +
                     "identity",
             )
+            assertEquals(
+                1,
+                db.agendaViewDao().listAllForUser(current.value).size,
+                "the row itself must be under the current identity",
+            )
         }
 
     // ─── Saved searches: re-stamped, under the repository's own guard ─────────
@@ -190,6 +243,15 @@ class AnonymousStampingContractTest {
                 created.userId.value,
                 "the saved searches repository stamps the entity with the current identity",
             )
+            assertEquals(
+                1,
+                db.savedSearchDao().listAllForUser(current.value).size,
+                "the row itself must be under the current identity",
+            )
+            assertTrue(
+                db.savedSearchDao().listAllForUser(UserId.anonymous.value).isEmpty(),
+                "the row must not be left under the anonymous namespace",
+            )
         }
 
     @Test
@@ -197,10 +259,19 @@ class AnonymousStampingContractTest {
         runTest {
             val failure = savedSearchRepository().upsert(search(userId = UserId.fromString("somebody-else")))
 
-            assertEquals(
-                true,
+            assertTrue(
                 failure.isFailure,
                 "the saved searches repository guards its writes with its own check",
+            )
+            assertTrue(
+                db.savedSearchDao().listAllForUser(UserId.fromString("somebody-else").value).isEmpty(),
+                "a refused write must leave no row behind — in the writer's namespace " +
+                    "or in the caller's",
+            )
+            assertTrue(
+                db.savedSearchDao().listAllForUser(current.value).isEmpty(),
+                "a refused write must leave no row behind — in the writer's namespace " +
+                    "or in the caller's",
             )
         }
 
@@ -216,6 +287,11 @@ class AnonymousStampingContractTest {
                 created.userId.value,
                 "the tasks repository stamps the entity with the current identity on create",
             )
+            assertEquals(
+                1,
+                db.taskDao().listAllForUser(current.value).size,
+                "the row itself must be under the current identity",
+            )
         }
 
     @Test
@@ -227,6 +303,11 @@ class AnonymousStampingContractTest {
             val updated = repository.update(created.copy(userId = UserId.anonymous)).getOrThrow()
 
             assertEquals(current.value, updated.userId.value)
+            assertEquals(
+                1,
+                db.taskDao().listAllForUser(current.value).size,
+                "the re-stamped row must be under the current identity",
+            )
         }
 
     // ─── The repositories ──────────────────────────────────────────────────────

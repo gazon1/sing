@@ -275,7 +275,40 @@ class ProfileResetReachesTheWholeProfileTest {
         // them, so the reset of one profile must not reach another one's.
         otherProfile.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
 
-        resetter(draftStore = store).resetContent()
+        // The preconditions. A reset test that asserts "the draft is gone" without
+        // asserting "the draft was there" passes when the save never happened —
+        // and a save that silently does nothing is exactly what a broken store
+        // looks like from here.
+        editorKeys.forEach { key ->
+            assertNotNull(
+                store.load(key, TaskDraft.serializer()),
+                "the draft at $key must be on disk before the reset — a reset that " +
+                    "finds nothing proves nothing",
+            )
+        }
+        assertEquals(
+            "37",
+            dataStore.data.first()[settingsProbe],
+            "the setting must be on disk before the reset, or its survival proves nothing",
+        )
+        assertNotNull(
+            otherProfile.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+            "the other profile's draft must be on disk before the reset",
+        )
+
+        // The store records what it was asked to clear, so the test can say which
+        // prefixes the reset reached — not only that the drafts are gone.
+        val recording = RecordingDraftStore(store)
+
+        resetter(draftStore = recording).resetContent()
+
+        assertEquals(
+            TaskDraftKeys.EDITOR_RESTORE_PREFIXES,
+            recording.clearedPrefixes,
+            "the reset must clear exactly the prefixes the editor restores from — the " +
+                "app's own list, in its own order. A list of its own would drift from " +
+                "the editor's, and a clear that wandered would take the settings with it",
+        )
 
         editorKeys.forEach { key ->
             assertNull(
@@ -299,6 +332,25 @@ class ProfileResetReachesTheWholeProfileTest {
             otherProfile.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
             "another profile's draft is not this profile's content — the reset must " +
                 "not reach it",
+        )
+
+        // And nothing of this profile's draft namespace is left, whatever key it
+        // was written under: the drafts above are the ones the test wrote, and a
+        // draft the editor wrote under a key the test does not know about would
+        // still be there.
+        val leftovers =
+            dataStore.data
+                .first()
+                .asMap()
+                .keys
+                .map { it.name }
+                .filter { name ->
+                    TaskDraftKeys.EDITOR_RESTORE_PREFIXES.any { prefix -> name.startsWith("${alice.value}:$prefix") }
+                }
+        assertTrue(
+            leftovers.isEmpty(),
+            "the reset must leave no draft of this profile behind, not even one written " +
+                "under a key the test did not write: $leftovers",
         )
     }
 
@@ -1260,5 +1312,37 @@ private class FailingDraftCleanup(private val failOn: String? = TaskDraftKeys.ED
     override suspend fun clearPrefix(prefix: String) {
         clearedPrefixes += prefix
         if (prefix == failOn) error("the draft store is down")
+    }
+}
+
+/**
+ * A draft store that records the prefixes it was asked to clear, and delegates
+ * everything else to the real one.
+ *
+ * The delegation is the point: the store under test is the real DataStore one,
+ * so the drafts really are on disk and the settings really are beside them. The
+ * recording only adds the *reach* — which prefixes the reset asked for — to what
+ * the test can see.
+ */
+private class RecordingDraftStore(private val delegate: DraftStore) : DraftStore {
+    /** The prefixes the store was asked to clear, in the order it was asked. */
+    val clearedPrefixes = mutableListOf<String>()
+
+    override suspend fun <T> load(
+        key: String,
+        deserializer: DeserializationStrategy<T>,
+    ): T? = delegate.load(key, deserializer)
+
+    override suspend fun <T> save(
+        key: String,
+        value: T,
+        serializer: SerializationStrategy<T>,
+    ) = delegate.save(key, value, serializer)
+
+    override suspend fun clear(key: String) = delegate.clear(key)
+
+    override suspend fun clearPrefix(prefix: String) {
+        clearedPrefixes += prefix
+        delegate.clearPrefix(prefix)
     }
 }

@@ -30,7 +30,34 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlin.time.Clock
+
+/**
+ * A dispatcher that never dispatches.
+ *
+ * A coroutine launched on it never starts, so the collector that corrects the
+ * seeded identity flow never runs — and the seeded flow stays on the previous
+ * identity for the whole test.
+ *
+ * The dropped continuations are kept, so a test can say that the freezing
+ * actually happened instead of assuming it: a collector that was never queued
+ * would leave the seeded flow stale for a different reason, and the test would
+ * prove less than it claims.
+ */
+private class FrozenDispatcher : CoroutineDispatcher() {
+    /** The continuations this dispatcher refused to run. */
+    val dropped = mutableListOf<Runnable>()
+
+    override fun dispatch(
+        context: kotlin.coroutines.CoroutineContext,
+        block: Runnable,
+    ) {
+        dropped += block
+    }
+
+    override fun isDispatchNeeded(context: kotlin.coroutines.CoroutineContext): Boolean = true
+}
 
 /**
  * The behaviour contract of the ambient identity, checked against the implementation
@@ -169,7 +196,13 @@ class CurrentUserContextContractTest {
     fun `a reactive subscription follows the identity to the new profile`() =
         runTest {
             val profiles = FakeProfileRepository()
-            val context = newContext(backgroundScope, profiles, UnconfinedTestDispatcher(testScheduler))
+            val frozen = FrozenDispatcher()
+            val context =
+                newContext(
+                    scope = CoroutineScope(backgroundScope.coroutineContext + frozen),
+                    profiles = profiles,
+                    dispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
             val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, Clock.System)
 
             db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
@@ -194,6 +227,23 @@ class CurrentUserContextContractTest {
             runCurrent()
 
             val seen = emissions.await().map { list -> list.map { it.name } }
+
+            // The seeded identity is still the old one: the collector that would
+            // correct it has not run. The subscription moved anyway, so it cannot
+            // have been reading the seeded flow — a subscription that read it
+            // would still be showing the previous profile's rows.
+            assertEquals(
+                localUserId.value,
+                context.scopedUserId.value.value,
+                "the seeded identity must still be the old one here — otherwise this " +
+                    "test cannot tell a live subscription from a seeded one",
+            )
+            assertTrue(
+                frozen.dropped.isNotEmpty(),
+                "the identity's collector must have been frozen for the whole test — if " +
+                    "it never ran, the seeded identity was stale for a different reason " +
+                    "and this test proves less than it claims",
+            )
 
             assertEquals(
                 listOf(listOf("Local"), listOf("Agent")),

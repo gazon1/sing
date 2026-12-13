@@ -42,6 +42,12 @@ class ApplicationModuleCompositionTest {
                 "cannot see it — and the profile content reset, which the E2E suite " +
                 "reaches through the debug deep link, would not be in the graph at all.",
         )
+        assertEquals(
+            1,
+            Regex("add\\s*\\(\\s*applicationModule\\s*\\(\\s*\\)\\s*\\)").findAll(source).count(),
+            "the application module must be added exactly once — a second add is a " +
+                "second copy of the same bindings",
+        )
         assertFalse(
             source.contains("includes("),
             "domainModule() must not include() any module: an included module creates a " +
@@ -71,10 +77,30 @@ class ApplicationModuleCompositionTest {
                 name + " must load the domain module list — without it the application " +
                     "layer's bindings are not in the graph.",
             )
-            assertFalse(
-                source.contains("includes("),
-                name + " must not include() a module: an included module creates a child " +
-                    "scope whose bindings the sibling modules cannot see.",
+
+            // The call, not the file: `modules(...)` is where the root scope is
+            // built, and an `includes(` inside one of those calls is the child
+            // scope trap. Reading the whole file instead would fail on an
+            // `includes(` that belongs to some other scope in it — or pass on one
+            // that is inside the root's own call.
+            val calls = modulesCalls(source)
+            assertTrue(
+                calls.isNotEmpty(),
+                name + " must build its root scope with a modules(...) call — there is " +
+                    "nothing to check otherwise",
+            )
+            calls.forEach { call ->
+                assertFalse(
+                    call.contains("includes("),
+                    name + " must not include() a module inside its root scope: an " +
+                        "included module creates a child scope whose bindings the sibling " +
+                        "modules cannot see. The call was: $call",
+                )
+            }
+            assertTrue(
+                calls.any { it.contains("domainModule()") },
+                name + " must load the domain module list inside its modules(...) call — " +
+                    "without it the application layer's bindings are not in the graph",
             )
         }
     }
@@ -124,6 +150,43 @@ class ApplicationModuleCompositionTest {
     }
 
     // ─── The sources ───────────────────────────────────────────────────────────
+
+    /**
+     * The argument of every `modules(...)` call in the source.
+     *
+     * The parentheses are matched over the code only: a parenthesis inside a
+     * string is text, not structure, and counting it would end the argument in
+     * the wrong place.
+     */
+    private fun modulesCalls(source: String): List<String> {
+        val code = KotlinText.stripCode(source)
+        val calls = mutableListOf<String>()
+        var index = code.indexOf("modules(")
+        while (index >= 0) {
+            val open = index + "modules".length
+            var depth = 0
+            var end = -1
+            for (i in open until code.length) {
+                when (code[i]) {
+                    '(' -> {
+                        depth++
+                    }
+
+                    ')' -> {
+                        depth--
+                        if (depth == 0) {
+                            end = i
+                            break
+                        }
+                    }
+                }
+            }
+            if (end < 0) break
+            calls += source.substring(open + 1, end)
+            index = code.indexOf("modules(", end)
+        }
+        return calls
+    }
 
     private fun modulesSource(): String = KotlinText.stripComments(SourceScan.file("core/di/Modules.kt").readText())
 

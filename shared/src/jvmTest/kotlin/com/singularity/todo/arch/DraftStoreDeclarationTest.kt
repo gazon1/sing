@@ -50,6 +50,70 @@ class DraftStoreDeclarationTest {
         )
     }
 
+    /**
+     * The rule itself, and the tree it reads.
+     *
+     * The rule is "exactly one declaration". A rule that only counts has no way
+     * of saying what a violation looks like, and a rule whose violation cannot
+     * be produced is a rule that has never been seen to fire. So the violation is
+     * a value here — the same function the production test reads the tree with —
+     * and the controls below produce it.
+     */
+    @Test
+    fun `the rule reports a violation when the port is declared twice`() {
+        val violations =
+            violationsIn(
+                listOf(
+                    source(
+                        "synthetic/CoreDiModule.kt",
+                        """
+                        package com.singularity.todo.core.draft
+
+                        fun coreDraftModule() = module {
+                            single<DraftStore> { DataStoreDraftStore(get()) }
+                            single<DraftStore> { UserScopedDraftStore(get(), get()) }
+                        }
+                        """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertEquals(
+            1,
+            violations.size,
+            "the rule must report a violation when the port is declared twice — a rule " +
+                "that cannot fail is a rule that has stopped working",
+        )
+        assertTrue(
+            violations.single().contains("2"),
+            "the violation must say how many declarations it found: ${violations.single()}",
+        )
+    }
+
+    @Test
+    fun `the rule reports no violation for a single declaration`() {
+        val violations =
+            violationsIn(
+                listOf(
+                    source(
+                        "synthetic/CoreDiModule.kt",
+                        """
+                        package com.singularity.todo.core.draft
+
+                        fun coreDraftModule() = module {
+                            single<DraftStore> { UserScopedDraftStore(get(), get()) }
+                        }
+                        """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertTrue(
+            violations.isEmpty(),
+            "one declaration is not a violation: ${violations.joinToString()}",
+        )
+    }
+
     @Test
     fun `the one declaration of the draft port is the user-scoped wrapper`() {
         val declaration = declarationsOfThePort().single()
@@ -59,6 +123,11 @@ class DraftStoreDeclarationTest {
             declaration.file,
             "the draft port belongs to the core module - the store itself is a core " +
                 "primitive and the wrapper is what scopes it to the current identity",
+        )
+        assertTrue(
+            declaration.line.contains("UserScopedDraftStore"),
+            "the one declaration must bind the user-scoped wrapper — the bare store would " +
+                "let a caller write a draft into another identity's namespace: ${declaration.line}",
         )
     }
 
@@ -171,8 +240,13 @@ class DraftStoreDeclarationTest {
      * of the port onto some other definition; counting them in the sources counts
      * every one of them, wherever it is written and in whichever module.
      */
-    private fun declarationsOfThePort(): List<Declaration> =
-        SourceScan.productionSources
+    private fun declarationsOfThePort(): List<Declaration> = declarationsIn(SourceScan.productionSources)
+
+    /**
+     * Every declaration of the port in the given sources, and where it is written.
+     */
+    private fun declarationsIn(sources: List<SourceScan.StrippedSource>): List<Declaration> =
+        sources
             .filter { source -> DECLARATION.containsMatchIn(source.text) }
             .flatMap { source ->
                 val relative =
@@ -180,9 +254,44 @@ class DraftStoreDeclarationTest {
                         path.substringAfter("/kotlin/com/singularity/todo/", path)
                     }
                 DECLARATION.findAll(source.text).map { match ->
-                    Declaration(relative, match.value)
+                    Declaration(relative, match.value, lineAt(source.text, match.range.first))
                 }
             }.toList()
+
+    /** The source line the character at [index] sits on. */
+    private fun lineAt(
+        source: String,
+        index: Int,
+    ): String {
+        val start = source.lastIndexOf('\n', index).let { if (it < 0) 0 else it + 1 }
+        val end = source.indexOf('\n', index).let { if (it < 0) source.length else it }
+        return source.substring(start, end).trim()
+    }
+
+    /**
+     * The violations of the rule over the given sources.
+     *
+     * Empty when the port is declared exactly once. One entry otherwise — the
+     * rule is about the count, so a tree with three declarations is one
+     * violation, not two.
+     */
+    private fun violationsIn(sources: List<SourceScan.StrippedSource>): List<String> {
+        val declarations = declarationsIn(sources)
+        return if (declarations.size == 1) {
+            emptyList()
+        } else {
+            listOf(
+                "the draft port is declared ${declarations.size} times: " +
+                    declarations.joinToString { "${it.file} (${it.call})" },
+            )
+        }
+    }
+
+    /** A source that is not on disk — the controls feed the rule a text. */
+    private fun source(
+        path: String,
+        text: String,
+    ): SourceScan.StrippedSource = SourceScan.StrippedSource(File(path), KotlinText.stripComments(text))
 
     /**
      * The declarations of the port in one piece of source.
@@ -211,5 +320,5 @@ class DraftStoreDeclarationTest {
     }
 
     /** One declaration of the port, and where it is written. */
-    private data class Declaration(val file: String, val call: String)
+    private data class Declaration(val file: String, val call: String, val line: String)
 }
