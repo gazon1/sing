@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.notes.domain.model
 
+import com.fleeksoft.ksoup.Ksoup
 import com.singularity.todo.core.links.InternalLinkSchemes
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -165,8 +166,12 @@ class NoteBodyTest {
     @Test
     fun `fromMarkdown converts markdown to HTML`() {
         val body = NoteBody.fromMarkdown("# Hello\n\n**bold**")
-        // RichTextState produces HTML with heading tag and bold tag
-        assertTrue(body.html.contains("<h1>") || body.html.contains("<h2>") || body.html.contains("Hello"))
+
+        // The structure, not the bytes: the serialiser is free to write the
+        // heading and the bold as it likes, as long as they are still there.
+        val document = Ksoup.parse(body.html)
+        assertEquals("Hello", document.selectFirst("h1")?.text(), "the heading is gone: ${body.html}")
+        assertEquals("bold", document.selectFirst("b")?.text(), "the bold is gone: ${body.html}")
         assertFalse(body.isEmpty)
     }
 

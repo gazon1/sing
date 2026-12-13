@@ -1,8 +1,8 @@
 package com.singularity.todo.feature.notes.domain.logic
 
 import androidx.compose.ui.text.TextRange
-import com.mohamedrejeb.richeditor.model.RichTextState
 import com.singularity.todo.core.links.InternalLinkTarget
+import com.singularity.todo.core.ui.rich.EditorSession
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -86,18 +86,17 @@ class OutgoingLinksExtractorTest {
     fun `the extractor reads the links the editor writes`() {
         // The extractor matches the editor's serialised shape with a pattern, and
         // a pattern is only right while the shape is the same. The shape is taken
-        // from the editor itself here: the document is built by the library and
-        // serialised by it, and the links the extractor finds in that HTML are the
-        // links the user made.
-        val state = RichTextState()
-        state.setHtml("<p>Roadmap</p>")
-        state.selection = TextRange(0, 7)
-        state.addLinkToSelection(url = "note://n1")
+        // from the editor itself here: the document is built and serialised by the
+        // shared session — the adapter every feature uses — and the links the
+        // extractor finds in that HTML are the links the user made.
+        val session = EditorSession.over("<p>Roadmap</p>") { }
+        session.select(TextRange(0, 7))
+        session.insertLink(url = "note://n1", text = "note://n1")
 
         assertEquals(
             listOf(InternalLinkTarget("note", "n1")),
-            extractOutgoingLinks(state.toHtml()),
-            "the extractor does not read the HTML the editor writes: ${state.toHtml()}",
+            extractOutgoingLinks(session.html),
+            "the extractor does not read the HTML the editor writes: ${session.html}",
         )
     }
 

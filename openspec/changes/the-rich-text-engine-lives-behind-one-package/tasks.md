@@ -7,7 +7,7 @@
   of changes, the dispatch, the external replacement and the synchronous
   report.
   Test: `shared/src/commonTest/.../core/ui/rich/EditorSessionTest.kt`,
-  `shared/src/jvmTest/.../core/ui/rich/EditorObservationTest.kt`.
+  `desktopApp/src/jvmTest/.../core/ui/rich/RichTextSessionUiTest.kt`.
 - [x] **shared/core/ui/**: the formatting vocabulary computed on every read, so
   that a static initialiser cannot read an action that is still being
   initialised.

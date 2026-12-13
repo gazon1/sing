@@ -50,8 +50,9 @@ import it — the compiler refuses. `:desktopApp` declares it for its **tests** 
 tests drive the library's surfaces; its production sources name nothing of it).
 The architecture gate `RichTextVendorBoundaryTest`
 (`shared/src/jvmTest/.../arch/`) holds the rule inside `:shared`: **in production,
-only `core/richtext` and `core/ui/rich` may name the library.** Tests may name it
-— a test of the adapter's behaviour has to.
+only `core/richtext` and `core/ui/rich` may name the library.** A test inside the
+adapter's own packages may name it; a test outside them goes through the session
+or the codec, like any other caller.
 
 The gate holds two more directions too: **a production file in a `domain` or a
 `data` package may not reach `core/ui/rich`**, and **a file in `core/richtext`

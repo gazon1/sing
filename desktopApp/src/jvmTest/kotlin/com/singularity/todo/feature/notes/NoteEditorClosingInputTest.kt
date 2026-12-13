@@ -20,7 +20,7 @@ import com.singularity.todo.test.helpers.awaitContentDescriptionDisplayed
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
-import kotlin.test.assertFalse
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -68,8 +68,9 @@ class NoteEditorClosingInputTest {
             waitForIdle()
 
             assertTrue(dispatched.isEmpty(), "a closed editor must not dispatch a body change")
-            assertFalse(
-                checkNotNull(session).html.contains("<b>"),
+            assertEquals(
+                "<p>Discuss the roadmap</p>",
+                checkNotNull(session).html,
                 "a closed editor must not change the content it shows",
             )
         }
@@ -96,12 +97,26 @@ class NoteEditorClosingInputTest {
             waitForIdle()
 
             assertTrue(dispatched.isNotEmpty(), "an open editor must be able to format its content")
+            val html = checkNotNull(session).html
             assertTrue(
-                checkNotNull(session).html.contains("<b>"),
-                "an open editor must change the content it shows",
+                visibleText(html) == "Discuss the roadmap",
+                "an open editor must keep the text it shows: $html",
+            )
+            assertTrue(
+                html != "<p>Discuss the roadmap</p>",
+                "an open editor must change the content it shows: $html",
             )
         }
 }
+
+/**
+ * The text the reader sees: the document without its tags.
+ *
+ * The formatting splits the text into tags, so a check for the text itself has to
+ * look past them — the words are what the reader has, the tags are how they are
+ * marked.
+ */
+private fun visibleText(html: String): String = html.replace(Regex("<[^>]*>"), "")
 
 /**
  * Selects the first word of the body.

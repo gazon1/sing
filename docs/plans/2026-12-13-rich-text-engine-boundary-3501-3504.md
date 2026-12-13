@@ -231,9 +231,8 @@ fun rememberRichTextSession(
 |---|---|
 | `shared/src/commonTest/.../core/ui/rich/EditorSessionTest.kt` | identity сессии, baseline, `replaceContent` (чистит историю), `flush()` ровно один раз, `canUndo`/`canRedo` по переходам, замена колбэка не пересоздаёт документ |
 | `shared/src/commonTest/.../core/ui/rich/EditorSessionLinkTest.kt` | вставка ссылки на выделение и на схлопнутый каретка (в т. ч. пустой документ), обновление существующей ссылки без потери текста, снятие форматирования ссылки |
-| `shared/src/jvmTest/.../core/ui/rich/EditorObservationTest.kt` | keystroke, span-style, список, выравнивание, заголовок и ссылка каждая будят наблюдение и диспатчат один раз |
 | `shared/src/jvmTest/.../core/ui/rich/EditorActionsInitializationTest.kt` | порядок инициализации списков действий (свой class loader) |
-| `desktopApp/src/jvmTest/.../core/ui/rich/RichTextSessionUiTest.kt` | поверхности рисуют документ, read-only открывает ссылку через URI-обработчик вызывающего |
+| `desktopApp/src/jvmTest/.../core/ui/rich/RichTextSessionUiTest.kt` | ввод, форматирование и undo/redo доходят до владельца документа; смена документа и смена колбэка не теряют состояние |
 | `desktopApp/src/jvmTest/.../core/ui/rich/RichTextContentLinkTapTest.kt` | тап по ссылке в read-only поверхности уходит в URI вызывающего |
 | `shared/src/commonTest/.../feature/notes/NoteEditorClosingInputTest.kt`, `NoteEditorClosingProposalTest.kt`, `NoteEditorPickerRestorationUiTest.kt` | правки под новый API; порядок close/write заметки не изменился |
 | `desktopApp/src/jvmTest/.../feature/tasks/.../RichTextLinkTapTest.kt`, `TaskDescriptionFieldRestoreTest.kt` | ссылка и восстановление описания задачи не изменились |
@@ -324,8 +323,8 @@ object RichTextCodec {
 | Требование issue | Тест |
 |---|---|
 | Начальный HTML грузится и не даёт фантомной правки | `EditorSessionTest` — «load is not an edit» |
-| Правка до первого emission наблюдателя всё равно диспатчится | `EditorSessionTest` — «an edit before the first emission is dispatched» |
-| Форматирование без изменения текста диспатчится | `EditorObservationTest` — alignment/heading/list |
+| Правка до первого emission наблюдателя всё равно диспатчится | `RichTextSessionUiTest` — «an edit made before the first observation is not lost» |
+| Форматирование без изменения текста диспатчится | `EditorSessionTest` — «a formatting change reaches the owner», «a heading reaches the owner», «a list reaches the owner», «an alignment reaches the owner» |
 | Внешняя перезапись двигает baseline и не эхо | `EditorSessionTest` — «replacement moves the baseline» |
 | Правка после перезаписи диспатчит новое, а не устаревшее | `EditorSessionTest` — «an edit after a replacement dispatches the new document» |
 | Новый ключ документа = новое состояние и новая история | `EditorSessionTest` — «a new key is a new document» |
@@ -461,7 +460,6 @@ shared/src/commonMain/kotlin/com/singularity/todo/core/richtext/RichTextCodec.kt
 shared/src/commonTest/kotlin/com/singularity/todo/core/ui/rich/EditorSessionTest.kt
 shared/src/commonTest/kotlin/com/singularity/todo/core/ui/rich/EditorSessionLinkTest.kt (перенесён)
 shared/src/commonTest/kotlin/com/singularity/todo/core/richtext/RichTextCodecTest.kt
-shared/src/jvmTest/kotlin/com/singularity/todo/core/ui/rich/EditorObservationTest.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/core/ui/rich/EditorActionsInitializationTest.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/arch/KotlinReferences.kt
 shared/src/jvmTest/kotlin/com/singularity/todo/arch/RichTextVendorBoundaryTest.kt

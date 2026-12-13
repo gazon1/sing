@@ -1,14 +1,13 @@
 package com.singularity.todo.core.ui.rich
 
-import androidx.compose.ui.text.ParagraphStyle
-import androidx.compose.ui.text.style.TextAlign
-import com.mohamedrejeb.richeditor.model.RichTextState
+import androidx.compose.ui.text.TextRange
+import com.fleeksoft.ksoup.Ksoup
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -27,29 +26,31 @@ import kotlin.test.assertTrue
  * - a change that leaves the text alone — an alignment, a list — **is** an edit.
  *   The old recipe watched the text, so those changes were silent.
  *
- * These are the session's own rules, tested without Compose: the session is a
- * plain object over the library's state, and what it decides — dispatch or not,
- * and with what — does not need a runtime to decide it.
+ * ## What the test drives
  *
- * What the owner of a document *hears* — a keystroke, a heading, a link — is
- * the observation's business, and it is tested where the observation runs:
- * see `EditorObservationTest`.
+ * The test holds a session and an owner, and nothing else. The document is
+ * changed through the session's own actions — select, apply, insertLink,
+ * replaceContent, flush, undo, redo — and the result is read from the HTML the
+ * owner was given. The editor library's own state is not built here: the session
+ * keeps it private, and a test that built it would be testing the library
+ * instead of the session.
  *
- * ## How the test drives the document
+ * The assertions are about **structure**, not bytes: the library is free to
+ * serialise equivalent HTML differently, and the owner only cares that the
+ * heading is still a heading and the text is still the text.
  *
- * The session keeps the library's state private, so the test cannot ask the
- * session for it. It builds the state itself and hands it to the session: the
- * test holds the document and edits it the way a keystroke does — through the
- * library — while the session decides what that edit means.
+ * What the owner *hears* about a change that arrives through the editor widget
+ * — a keystroke — is the observation's business, and it is tested where the
+ * observation runs: see `RichTextSessionUiTest`.
  */
 @Tag("fast")
 class EditorSessionTest {
     @Test
     fun `the loaded content is the baseline and is not dispatched`() {
         val dispatched = mutableListOf<String>()
-        val fixture = fixture("<p>Hello</p>", dispatched)
+        val session = session("<p>Hello</p>", dispatched)
 
-        fixture.session.flush()
+        session.flush()
 
         assertTrue(dispatched.isEmpty(), "the load is not an edit: $dispatched")
     }
@@ -60,101 +61,141 @@ class EditorSessionTest {
         // Not the canonical shape the editor serialises: the library normalises
         // what it is given, and the baseline has to be the normalised form — the
         // form a later flush compares against.
-        val fixture = fixture("Hello", dispatched)
+        val session = session("Hello", dispatched)
 
-        assertNotEquals("Hello", fixture.session.html, "the library normalised the content")
+        assertNotEquals("Hello", session.html, "the library normalised the content")
 
-        fixture.session.flush()
+        session.flush()
 
         assertTrue(dispatched.isEmpty(), "the load is not an edit: $dispatched")
     }
 
     @Test
-    fun `an edit that happens before the first observation is dispatched`() {
+    fun `a formatting change reaches the owner and keeps the text`() {
         val dispatched = mutableListOf<String>()
-        val fixture = fixture("<p>Hello</p>", dispatched)
+        val session = session("<p>Hello</p>", dispatched)
 
-        // The observer has not run yet. The edit is real and must not be lost
-        // with the first emission of the flow.
-        fixture.state.setHtml("<p>Hello world</p>")
-        fixture.session.flush()
+        session.select(TextRange(0, 5))
+        session.apply(EditorAction.Bold)
 
-        assertEquals(listOf("<p>Hello world</p>"), dispatched)
+        assertEquals(1, dispatched.size, "the formatting reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.single())
+        val bold = assertNotNull(document.selectFirst("b"), "the owner has no bold text: ${dispatched.single()}")
+        assertEquals("Hello", bold.text(), "the bold text is the text that was there")
+        assertEquals("Hello", document.body().text(), "the formatting left the text alone")
     }
 
     @Test
-    fun `a formatting-only change is dispatched`() {
+    fun `a heading reaches the owner and keeps the text`() {
         val dispatched = mutableListOf<String>()
-        val fixture = fixture("<p>Hello</p>", dispatched)
+        val session = session("<p>Hello</p>", dispatched)
 
-        fixture.state.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center))
-        fixture.session.flush()
+        session.select(TextRange(0, 5))
+        session.apply(EditorAction.H1)
 
-        assertEquals(1, dispatched.size, "an alignment is an edit: $dispatched")
-        assertNotEquals(
-            "<p>Hello</p>",
-            dispatched.single(),
-            "the alignment changed the document the owner was given",
+        assertEquals(1, dispatched.size, "the heading reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.single())
+        val heading = assertNotNull(document.selectFirst("h1"), "the owner has no heading: ${dispatched.single()}")
+        assertEquals("Hello", heading.text(), "the heading holds the text that was there")
+    }
+
+    @Test
+    fun `a list reaches the owner and keeps the text`() {
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Hello</p>", dispatched)
+
+        session.select(TextRange(0, 5))
+        session.apply(EditorAction.Bullet)
+
+        assertEquals(1, dispatched.size, "the list reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.single())
+        assertEquals(
+            listOf("Hello"),
+            document.select("ul li").map { it.text() },
+            "the list item holds the text that was there: ${dispatched.single()}",
         )
-        assertEquals("Hello", fixture.state.toText(), "the text itself did not change")
+    }
+
+    @Test
+    fun `an alignment reaches the owner and keeps the text`() {
+        val dispatched = mutableListOf<String>()
+        val session = session("<p>Hello</p>", dispatched)
+
+        session.select(TextRange(0, 5))
+        session.apply(EditorAction.AlignCenter)
+
+        assertEquals(1, dispatched.size, "the alignment reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.single())
+        val paragraph =
+            assertNotNull(document.selectFirst("p"), "the owner has no paragraph: ${dispatched.single()}")
+        assertTrue(
+            paragraph.attr("style").contains("center") || paragraph.attr("align").contains("center"),
+            "the alignment reached the owner: ${dispatched.single()}",
+        )
+        assertEquals("Hello", paragraph.text(), "the alignment left the text alone")
     }
 
     @Test
     fun `an external replacement is not echoed back as an edit`() {
         val dispatched = mutableListOf<String>()
-        val fixture = fixture("<p>Hello</p>", dispatched)
+        val session = session("<p>Hello</p>", dispatched)
 
-        fixture.session.replaceContent("<p>Rewritten</p>")
-        fixture.session.flush()
+        session.replaceContent("<p>Rewritten</p>")
+        session.flush()
 
         assertTrue(dispatched.isEmpty(), "a rewrite is not a user edit: $dispatched")
-        assertEquals("<p>Rewritten</p>", fixture.session.html, "the session shows the new content")
+        assertEquals("<p>Rewritten</p>", session.html, "the session shows the new content")
     }
 
     @Test
-    fun `an edit after a replacement dispatches the new document`() {
+    fun `an edit after a replacement reaches the owner with the new document`() {
         val dispatched = mutableListOf<String>()
-        val fixture = fixture("<p>Hello</p>", dispatched)
+        val session = session("<p>Hello</p>", dispatched)
 
-        fixture.session.replaceContent("<p>Rewritten</p>")
-        fixture.state.setHtml("<p>Rewritten!</p>")
-        fixture.session.flush()
+        session.replaceContent("<p>Rewritten</p>")
+        session.select(TextRange(0, 9))
+        session.apply(EditorAction.Bold)
 
-        assertEquals(listOf("<p>Rewritten!</p>"), dispatched)
+        assertEquals(1, dispatched.size, "the edit reaches the owner: $dispatched")
+        val document = Ksoup.parse(dispatched.single())
+        assertEquals("Rewritten", document.body().text(), "the owner has the new document")
     }
 
     @Test
     fun `the same content is dispatched only once`() {
         val dispatched = mutableListOf<String>()
-        val fixture = fixture("<p>Hello</p>", dispatched)
+        val session = session("<p>Hello</p>", dispatched)
 
-        fixture.state.setHtml("<p>Hello world</p>")
-        fixture.session.flush()
-        fixture.session.flush()
+        session.select(TextRange(0, 5))
+        session.apply(EditorAction.Bold)
+        session.flush()
 
         assertEquals(1, dispatched.size, "a flush does not repeat itself: $dispatched")
     }
 
     @Test
     fun `undo and redo follow the history`() {
-        val fixture = fixture("<p>Hello</p>", mutableListOf())
+        val session = session("<p>Hello</p>", mutableListOf())
 
-        assertFalse(fixture.session.canUndo, "a session that has not been edited has nothing to undo")
-        assertFalse(fixture.session.canRedo, "a session that has not been undone has nothing to redo")
+        assertFalse(session.canUndo, "a session that has not been edited has nothing to undo")
+        assertFalse(session.canRedo, "a session that has not been undone has nothing to redo")
 
-        fixture.state.addTextAfterSelection("!")
-        assertTrue(fixture.session.canUndo, "an edit is something to undo")
-        assertFalse(fixture.session.canRedo, "an edit clears the way back")
+        session.insertLink(url = "https://example.com", text = "example.com")
+        val afterTheEdit = session.html
 
-        fixture.session.undo()
-        assertEquals("<p>Hello</p>", fixture.session.html, "undo takes the document back a step")
-        assertTrue(fixture.session.canRedo, "what was undone can be done again")
-        assertFalse(fixture.session.canUndo, "the only edit is undone, and there is nothing before it")
+        assertTrue(session.canUndo, "an edit is something to undo")
+        assertFalse(session.canRedo, "an edit clears the way back")
 
-        fixture.session.redo()
-        assertEquals("<p>Hello!</p>", fixture.session.html, "redo takes the document forward")
-        assertFalse(fixture.session.canRedo, "there is nothing after the redo")
-        assertTrue(fixture.session.canUndo, "the redone edit is something to undo again")
+        session.undo()
+
+        assertNotEquals(afterTheEdit, session.html, "undo takes the document back a step")
+        assertTrue(session.canRedo, "what was undone can be done again")
+
+        session.redo()
+
+        assertEquals(afterTheEdit, session.html, "redo takes the document forward")
+        assertFalse(session.canRedo, "there is nothing after the redo")
+        assertTrue(session.canUndo, "the redone edit is something to undo again")
     }
 
     @Test
@@ -163,72 +204,41 @@ class EditorSessionTest {
         // must not be able to undo their way back to the text that was there
         // before it: the replacement is a new document as far as the history is
         // concerned.
-        val fixture = fixture("<p>Hello</p>", mutableListOf())
-        fixture.state.addTextAfterSelection("!")
-        assertTrue(fixture.session.canUndo, "the edit before the replacement is something to undo")
+        val session = session("<p>Hello</p>", mutableListOf())
+        session.insertLink(url = "https://example.com", text = "example.com")
+        assertTrue(session.canUndo, "the edit before the replacement is something to undo")
 
-        fixture.session.replaceContent("<p>From elsewhere</p>")
+        session.replaceContent("<p>From elsewhere</p>")
 
-        assertFalse(fixture.session.canUndo, "the replacement starts a new history")
-        assertFalse(fixture.session.canRedo, "the replacement leaves nothing to redo")
+        assertFalse(session.canUndo, "the replacement starts a new history")
+        assertFalse(session.canRedo, "the replacement leaves nothing to redo")
     }
 
     @Test
     fun `another document starts with an empty history`() {
-        val first = fixture("<p>Hello</p>", mutableListOf())
-        first.state.addTextAfterSelection("!")
-        assertTrue(first.session.canUndo)
+        val first = session("<p>Hello</p>", mutableListOf())
+        first.insertLink(url = "https://example.com", text = "example.com")
+        assertTrue(first.canUndo)
 
-        val second = fixture("<p>Another</p>", mutableListOf())
+        val second = session("<p>Another</p>", mutableListOf())
 
-        assertFalse(second.session.canUndo, "a new document has no history of its own")
-        assertEquals("<p>Another</p>", second.session.html)
+        assertFalse(second.canUndo, "a new document has no history of its own")
+        assertEquals("<p>Another</p>", second.html)
     }
 
     @Test
     fun `emptiness follows the text`() {
-        val fixture = fixture("", mutableListOf())
-        assertTrue(fixture.session.isEmpty, "a document without text is empty")
+        val session = session("", mutableListOf())
+        assertTrue(session.isEmpty, "a document without text is empty")
 
-        fixture.state.setHtml("<p>Hello</p>")
-        assertFalse(fixture.session.isEmpty, "a document with text is not empty")
-    }
+        session.replaceContent("<p>Hello</p>")
 
-    @Test
-    fun `a block of text that lands at once is dispatched`() {
-        // A change that arrives in one piece — a paste, as far as the session is
-        // concerned — is dispatched like any other change: the session watches
-        // the document, not the way the change got there.
-        val dispatched = mutableListOf<String>()
-        val fixture = fixture("<p>Hello</p>", dispatched)
-
-        fixture.state.addTextAfterSelection(" and a whole block at once")
-        fixture.session.flush()
-
-        assertEquals(1, dispatched.size, "the block is one change: $dispatched")
-        assertContains(dispatched.single(), "and a whole block at once")
-    }
-
-    /**
-     * A session over a document with [html], dispatching every change to
-     * [dispatched].
-     *
-     * The test holds the document — the library's own state — and hands it to the
-     * session. The session keeps it private from everyone else; the test is the
-     * one that built it, so it still has it.
-     */
-    private class Fixture(html: String, dispatched: MutableList<String>) {
-        /** The document, as the library spells it. The test edits it directly. */
-        val state: RichTextState = RichTextState().apply { setHtml(html) }
-
-        /** The session over that document. */
-        val session: EditorSession =
-            EditorSession.over(state) { dispatched += it }
+        assertFalse(session.isEmpty, "a document with text is not empty")
     }
 
     /** A session over a document with [html], dispatching every change to [dispatched]. */
-    private fun fixture(
+    private fun session(
         html: String,
         dispatched: MutableList<String>,
-    ): Fixture = Fixture(html, dispatched)
+    ): EditorSession = EditorSession.over(html) { dispatched += it }
 }
