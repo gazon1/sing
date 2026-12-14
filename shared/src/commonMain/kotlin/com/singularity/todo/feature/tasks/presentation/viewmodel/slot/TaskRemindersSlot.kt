@@ -13,6 +13,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskRemindersIntent
 import com.singularity.todo.feature.tasks.domain.util.dueInstant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -156,13 +157,10 @@ class TaskRemindersSlot(
                 )
             // Reuse existing reminder id so last_fired_at is preserved (avoids resetting the
             // recurring fire-count on every offset change)
-            val existingId =
-                _state.value.reminders
-                    .firstOrNull()
-                    ?.id ?: ReminderId.generate()
+            val previousReminder = _state.value.reminders.firstOrNull()
             val reminder =
                 Reminder(
-                    id = existingId,
+                    id = previousReminder?.id ?: ReminderId.generate(),
                     taskId = task.id,
                     userId = userId,
                     type = ReminderType.Gentle,
@@ -171,10 +169,46 @@ class TaskRemindersSlot(
                     recurringPattern = null,
                     viewId = sourceViewId,
                 )
-            scheduling.reminderRepo
-                .upsert(reminder)
-                .onSuccess { scheduling.reminderScheduler.schedule(reminder) }
-                .onFailure { onError("Failed to set reminder") }
+            val upserted = scheduling.reminderRepo.upsert(reminder)
+            if (upserted.isFailure) {
+                onError("Failed to set reminder")
+                return@launch
+            }
+
+            try {
+                scheduling.reminderScheduler.schedule(reminder)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                if (previousReminder == null) {
+                    val rollback = scheduling.reminderRepo.delete(reminder.id)
+                    if (rollback.isFailure) {
+                        onError("Failed to set reminder and failed to roll back saved reminder")
+                    } else {
+                        onError("Failed to set reminder")
+                    }
+                } else {
+                    val restore = scheduling.reminderRepo.upsert(previousReminder)
+                    val restoreScheduleError =
+                        if (restore.isSuccess) {
+                            try {
+                                scheduling.reminderScheduler.schedule(previousReminder)
+                                null
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (restoreError: Throwable) {
+                                restoreError
+                            }
+                        } else {
+                            null
+                        }
+                    if (restore.isFailure || restoreScheduleError != null) {
+                        onError("Failed to set reminder and failed to restore previous reminder")
+                    } else {
+                        onError("Failed to set reminder")
+                    }
+                }
+            }
         }
 
     private fun clearReminder() =

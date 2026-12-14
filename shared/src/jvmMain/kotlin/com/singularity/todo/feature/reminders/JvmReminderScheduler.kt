@@ -77,17 +77,18 @@ class JvmReminderScheduler(
     override suspend fun schedule(reminder: Reminder) {
         if (!armable) throw RemindersUnsupportedException("schedule a reminder")
 
-        // Same guard as `AlarmManagerReminderScheduler.schedule`: a reminder whose time has
-        // already passed is not armed, because there is nothing to arm it for. Android
-        // returns silently here too — this is not the "silently lies" case the throw
-        // exists for, since the caller is not being told a future alarm exists.
+        val unit = unitName(reminder.userId, reminder.id)
         val now = clock.now().toEpochMilliseconds()
         if (reminder.fireAt <= now) {
-            logger.d { "Reminder ${reminder.id.value} is already due; not arming" }
+            // Replacing an armed future reminder with a past-due time must still remove the
+            // previously scheduled unit. Leaving it behind would fire a reminder the user no
+            // longer asked for. This is not a silent "successfully armed" case: no future
+            // alarm exists and no new timer is created.
+            stopUnit(unit)
+            logger.d { "Reminder ${reminder.id.value} is already due; removed stale unit and did not arm" }
             return
         }
 
-        val unit = unitName(reminder.userId, reminder.id)
         // Replacing an existing timer must drop the old unit first: systemd-run refuses
         // to create a transient unit whose name is already taken. The same reminder id is
         // reused when the user changes the offset (same id, new fireAt), and a re-arm can
@@ -170,10 +171,11 @@ class JvmReminderScheduler(
             .forEach { cancel(it.id, it.userId) }
     }
 
-    private companion object {
+    internal companion object {
         val logger = Logger.withTag("JvmReminderScheduler")
 
         const val SYSTEMD_RUN = "systemd-run"
+        const val SYSTEMCTL = "systemctl"
 
         const val MILLIS_PER_SECOND = 1000L
 
@@ -188,19 +190,18 @@ class JvmReminderScheduler(
             System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { "unix:path=$it/bus" }
 
         /**
-         * Whether `systemd-run --user` exists on this host.
+         * Whether a `systemd --user` manager is actually reachable on this host.
          *
-         * `--version` prints and exits without contacting a bus, so it cannot hang on a
-         * host with no user session — which a real `systemd-run` invocation could.
-         *
-         * Through [Subprocess] like every other subprocess in this module. This probe once
-         * had its own inline `ProcessBuilder`, complete with the early `close()` that kills
-         * the child with SIGPIPE and returns 141 — which read as "this host cannot schedule
-         * anything", and turned the entire Desktop reminder feature off on a machine that
-         * was perfectly capable. See
-         * `docs/decisions/2026-10-07-closing-child-streams-sends-sigpipe.md`.
+         * `systemd-run --user --version` proves the binary exists but does not contact the
+         * user manager. `systemctl --user show-environment` is a read-only request that does
+         * contact the manager, so it distinguishes "binary installed" from "user session
+         * unavailable" (container/SSH session without a user manager).
          */
-        fun probeUserSystemd(): Boolean = Subprocess.runQuietly(listOf(SYSTEMD_RUN, "--user", "--version")) == 0
+        internal fun probeUserSystemd(
+            runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it) },
+        ): Boolean =
+            runCommand(listOf(SYSTEMD_RUN, "--user", "--version")) == 0 &&
+                runCommand(listOf(SYSTEMCTL, "--user", "show-environment")) == 0
     }
 }
 

@@ -335,7 +335,7 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         // `JvmNotifier` probes `notify-send` once, lazily, so `isSupported` reflects the
         // host rather than a constant. The scheduler's own capability is the conjunction of
         // this and systemd's, so a headless box correctly reports no reminders.
-        single<Notifier> { JvmNotifier(get()) }
+        single<Notifier> { JvmNotifier() }
 
         // The desktop has no system notification settings to open — the permission is
         // never refused there — so the port reports that it has nothing to open.

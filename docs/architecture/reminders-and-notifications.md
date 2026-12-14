@@ -118,7 +118,10 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
 `JvmReminderScheduler` is backed by `systemd --user` transient timers:
 
 - `isSupported = userSystemdAvailable() && notifier.isSupported` (real capability probe).
-- `schedule()` stops any existing unit with the same name, then runs `systemd-run --user --unit=... --on-calendar=@<epoch-seconds> ... <launcher> fire-reminder <reminderId> <userId>`.
+- `userSystemdAvailable()` requires both `systemd-run --user --version` (binary present) and a successful `systemctl --user show-environment` (reachable user manager). An installed binary without a usable user manager is reported as unsupported.
+- `JvmNotifier.isSupported` probes `notify-send --version` (binary present). It is **not** a guarantee that a notification daemon/D-Bus session can display notifications; delivery errors are detected at fire time.
+- `schedule()` stops any existing unit with the same name before arming a future reminder. If the reminder time is already past due, it stops any existing same-name unit and returns without creating a new timer (no immediate notification fallback).
+- Future scheduling runs `systemd-run --user --unit=... --on-calendar=@<epoch-seconds> ... <launcher> fire-reminder <reminderId> <userId>`.
 - `cancel()`/`cancelByTask()` stop named units only (no host-wide enumeration).
 - `JvmReminderFireCommand.parse()` parses the fire command from argv; `JvmReminderFireRunner`
   resolves the active profile before firing so profile-scoped repository reads see the row.
@@ -130,6 +133,7 @@ Limitations (current, by implementation):
 - Reminders whose time passed while the user manager/app was gone are skipped and are **not** delivered automatically.
 - JVM Desktop has no Android `BOOT_COMPLETED`-style catch-up for missed reminders.
 - Starting the app again does not replay missed notifications; it only re-arms future ones.
+- Reschedule is not atomic: the old unit is stopped before the replacement is created. If replacement `systemd-run` fails, the scheduler throws; the UI compensates by deleting/restoring the reminder row, but the old timer may already have been removed.
 
 Supported desktop target is Linux with a systemd user session and `notify-send`/notification daemon.
 

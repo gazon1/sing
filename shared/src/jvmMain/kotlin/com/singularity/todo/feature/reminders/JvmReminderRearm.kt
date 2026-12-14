@@ -11,8 +11,9 @@ import com.singularity.todo.core.error.runCatchingCancellable
  * `systemctl --user daemon-reload` all leave the reminder rows in the database with no
  * timer behind them. Without a re-arm pass, a Desktop reminder works exactly once.
  *
- * This is the Desktop counterpart to Android's `ACTION_BOOT_COMPLETED` catch-up, and it is
- * the reason the feature survives a restart rather than merely appearing to work.
+ * This is the Desktop launch-time re-arm pass. It is **not** the same as Android's
+ * `ACTION_BOOT_COMPLETED` catch-up: it arms only reminders whose `fireAt` is still in the
+ * future and skips reminders that became due while the user manager/app was gone.
  *
  * ## Why it is a function and not a call inside `main`
  *

@@ -49,7 +49,7 @@ class ReminderDeliveryTest {
     private fun delivery(
         reminderRepo: FakeReminderRepository = FakeReminderRepository(),
         taskRepo: FakeTaskRepository = FakeTaskRepository(),
-        notifier: FakeNotifier = FakeNotifier(supported = true),
+        notifier: com.singularity.todo.core.notifications.Notifier = FakeNotifier(supported = true),
     ) = ReminderDelivery(reminderRepo, taskRepo, notifier)
 
     /**
@@ -295,5 +295,34 @@ class ReminderDeliveryTest {
 
             assertEquals(ReminderDelivery.Outcome.Posted, outcome)
             assertEquals(1, notifier.posts.size)
+        }
+
+    @Test
+    fun `notification failure does not delete one-shot reminder`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val reminder = reminder(recurring = null)
+            reminderRepo.seed(reminder)
+            val notifier =
+                object : com.singularity.todo.core.notifications.Notifier {
+                    override val isSupported: Boolean = true
+
+                    override fun post(
+                        tag: String,
+                        title: String,
+                        body: String,
+                        viewId: String?,
+                    ) {
+                        throw IllegalStateException("notify-send exited 1")
+                    }
+                }
+
+            val outcome = delivery(reminderRepo, notifier = notifier).fire(reminder.id, reminder.userId)
+
+            assertEquals(ReminderDelivery.Outcome.NoNotifier, outcome)
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(reminder.id.value),
+                "a one-shot row must survive when notification delivery failed",
+            )
         }
 }

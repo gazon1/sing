@@ -1,9 +1,8 @@
 package com.singularity.todo.core.notifications
 
 import com.singularity.todo.core.process.Subprocess
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
@@ -29,7 +28,6 @@ import kotlin.coroutines.CoroutineContext
  * itself can.
  */
 class JvmNotifier(
-    private val scope: CoroutineScope,
     private val runCommand: suspend (List<String>) -> Int = { argv -> Subprocess.runQuietly(argv) },
     /** Where the blocking subprocess runs. Injected so a test can run it inline. */
     private val ioContext: CoroutineContext = Dispatchers.IO,
@@ -54,29 +52,33 @@ class JvmNotifier(
         body: String,
         viewId: String?,
     ) {
-        // Fire-and-forget: `post` is not suspending because it is called from
-        // `AlarmReceiver.handleReminderFire`'s analogue — a process that exists only to
-        // say one thing and exit. Blocking a non-suspending call here would stall a
-        // worker thread for the length of a subprocess.
-        scope.launch {
-            if (!available) return@launch
-            withContext(ioContext) {
-                runCommand(
-                    // `viewId` is ignored: `notify-send` has no tap-through action, so
-                    // the deeplink the notification would carry cannot be delivered here.
-                    // Recorded as the one field of the port this platform cannot honour.
-                    listOf(
-                        NOTIFY_SEND,
-                        // `--replace` makes the tag a replacement key rather than an
-                        // always-stacked new notification. A reminder that fires twice
-                        // (a reboot catch-up after a real fire, say) then shows once.
-                        "--replace=$tag",
-                        "--app-name=Singularity",
-                        title,
-                        body,
-                    ),
-                )
+        if (!available) return
+        // Desktop fire is a one-shot process: the notification must be delivered (or fail)
+        // before the caller treats the reminder as posted. Running the command here makes
+        // delivery observable and lets ReminderDelivery keep one-shot rows when notify-send
+        // fails.
+        val exit =
+            runBlocking {
+                withContext(ioContext) {
+                    runCommand(
+                        // `viewId` is ignored: `notify-send` has no tap-through action, so
+                        // the deeplink the notification would carry cannot be delivered here.
+                        // Recorded as the one field of the port this platform cannot honour.
+                        listOf(
+                            NOTIFY_SEND,
+                            // `--replace` makes the tag a replacement key rather than an
+                            // always-stacked new notification. A reminder that fires twice
+                            // (a reboot catch-up after a real fire, say) then shows once.
+                            "--replace=$tag",
+                            "--app-name=Singularity",
+                            title,
+                            body,
+                        ),
+                    )
+                }
             }
+        if (exit != 0) {
+            error("notify-send exited $exit; reminder notification was not delivered")
         }
     }
 

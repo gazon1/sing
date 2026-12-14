@@ -366,6 +366,84 @@ class TaskRemindersSlotTest {
             assertEquals(listOf(TaskId("t1")), fakes.scheduler.cancelledTasks)
             assertTrue(errors.isEmpty(), "clearing must not surface an error")
         }
+
+    @Test
+    fun `schedule failure on new reminder deletes the saved row and reports error`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.scheduler.scheduleError = IllegalStateException("systemd-run failed")
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+
+            assertTrue(fakes.reminderRepo.reminders.value.isEmpty(), "failed arm must not leave a fake-armed row")
+            assertEquals(listOf("Failed to set reminder"), errors)
+            assertEquals(1, fakes.scheduler.scheduled.size, "scheduler was attempted once")
+        }
+
+    @Test
+    fun `schedule failure on reminder change restores previous row and rearms it`() =
+        runTest {
+            val fakes = SlotFakes()
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+            val original = fakes.reminderRepo.reminders.value.values.single()
+
+            fakes.scheduler.scheduleErrors = mutableListOf(IllegalStateException("new timer failed"), null)
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_HOUR))
+            runCurrent()
+
+            val restored = fakes.reminderRepo.reminders.value.values.single()
+            assertEquals(original.id, restored.id)
+            assertEquals(original.offsetMinutes, restored.offsetMinutes)
+            assertEquals(original.fireAt, restored.fireAt)
+            assertEquals(listOf("Failed to set reminder"), errors)
+            assertEquals(3, fakes.scheduler.scheduled.size, "initial arm + failed replacement + restored re-arm")
+            assertEquals(original.fireAt, fakes.scheduler.scheduled.last().fireAt)
+        }
+
+    @Test
+    fun `compensation failure is reported explicitly`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.scheduler.scheduleError = IllegalStateException("systemd-run failed")
+            fakes.reminderRepo.deleteOverride = Result.failure(IllegalStateException("db delete failed"))
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+
+            assertEquals(listOf("Failed to set reminder and failed to roll back saved reminder"), errors)
+            assertTrue(fakes.reminderRepo.reminders.value.isNotEmpty(), "rollback failed, row remains")
+        }
+
+    @Test
+    fun `cancellation during scheduling is not reported as a reminder error`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.scheduler.scheduleError = kotlinx.coroutines.CancellationException("cancelled")
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+
+            assertTrue(errors.isEmpty(), "cancellation must propagate, not be surfaced as user error")
+        }
 }
 
 private val DUE = kotlinx.datetime.LocalDate(2026, 10, 1)

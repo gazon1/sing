@@ -1,15 +1,19 @@
 package com.singularity.todo.feature.reminders
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.notifications.Notifier
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotifier
 import com.singularity.todo.test.fakes.FakeReminderRepository
+import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.TestUsers
+import com.singularity.todo.test.fakes.testTask
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -161,5 +165,47 @@ class JvmReminderFireCommandTest {
 
             assertEquals(reminderId, parsed?.reminderId, "the reminder id must survive the round trip")
             assertEquals(userId, parsed?.userId, "the profile id must survive the round trip")
+        }
+
+    @Test
+    fun `delivery fails when notifier command fails and one-shot row stays`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val taskRepo = FakeTaskRepository()
+            val reminder =
+                Reminder(
+                    id = ReminderId("r1"),
+                    taskId = TaskId("t1"),
+                    userId = TestUsers.DEFAULT,
+                    type = ReminderType.Gentle,
+                    offsetMinutes = 15,
+                    fireAt = 1_800_000_000_000L,
+                    recurringPattern = null,
+                )
+            reminderRepo.seed(reminder)
+            taskRepo.seed(testTask(id = reminder.taskId, title = "Pay bills"))
+
+            val notifier =
+                object : Notifier {
+                    override val isSupported: Boolean = true
+
+                    override fun post(
+                        tag: String,
+                        title: String,
+                        body: String,
+                        viewId: String?,
+                    ) {
+                        throw IllegalStateException("notify-send exited 1")
+                    }
+                }
+            val delivery = ReminderDelivery(reminderRepo, taskRepo, notifier)
+
+            val outcome = delivery.fire(reminder.id, reminder.userId)
+
+            assertEquals(ReminderDelivery.Outcome.NoNotifier, outcome)
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(reminder.id.value),
+                "one-shot row must not be deleted when notification delivery fails",
+            )
         }
 }

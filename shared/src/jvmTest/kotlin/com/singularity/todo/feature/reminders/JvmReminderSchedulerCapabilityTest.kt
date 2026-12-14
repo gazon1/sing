@@ -9,8 +9,6 @@ import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.TestUsers
 import com.singularity.todo.test.helpers.binaryIsOnPath
 import com.singularity.todo.test.helpers.commandSucceeds
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -125,7 +123,7 @@ class JvmReminderSchedulerCapabilityTest {
      * the assertion still holds and still says something, so it skips nothing.
      */
     @Test
-    fun `the real capability probe agrees with the host's systemd and notifier`() {
+    fun `the real capability probe agrees with the host's systemd user manager and notifier`() {
         val expectedSystemd = systemdAvailable()
         val expectedNotifier = notifySendAvailable()
         val expected = expectedSystemd && expectedNotifier
@@ -133,7 +131,7 @@ class JvmReminderSchedulerCapabilityTest {
             JvmReminderScheduler(
                 clock = clock,
                 reminderRepo = FakeReminderRepository(),
-                notifier = JvmNotifier(scope = CoroutineScope(Dispatchers.Unconfined)),
+                notifier = JvmNotifier(),
             ).isSupported
 
         assertEquals(
@@ -141,15 +139,49 @@ class JvmReminderSchedulerCapabilityTest {
             probed,
             "the scheduler probe answered $probed but the host oracle answered " +
                 "systemd=$expectedSystemd notifier=$expectedNotifier (combined=$expected). " +
-                "Expected values are derived by PATH lookup and independent version queries " +
-                "for systemd-run (--user --version) and notify-send (--version), not by the " +
-                "production probe helper.",
+                "Expected values are derived by PATH lookup and independent queries for " +
+                "systemd-run (--user --version) plus systemctl --user show-environment, and " +
+                "notify-send (--version), not by the production probe helper.",
         )
     }
 
+    @Test
+    fun `systemd binary without a usable user manager is not supported`() =
+        runTest {
+            val runner = RecordingRunner()
+            val scheduler =
+                JvmReminderScheduler(
+                    clock = clock,
+                    reminderRepo = FakeReminderRepository(),
+                    notifier = FakeNotifier(supported = true),
+                    sessionBusAddress = "unix:path=/run/user/1000/bus",
+                    launcherPath = REMINDER_LAUNCHER_PATH,
+                    runCommand = { argv -> runner.run(argv) },
+                    userSystemdAvailable = {
+                        JvmReminderScheduler.probeUserSystemd { argv ->
+                            when (argv) {
+                                listOf("systemd-run", "--user", "--version") -> 0
+                                listOf("systemctl", "--user", "show-environment") -> 1
+                                else -> 1
+                            }
+                        }
+                    },
+                )
+
+            assertFalse(
+                scheduler.isSupported,
+                "an installed systemd-run binary is not enough when the user manager is unavailable",
+            )
+            val thrown = assertFailsWith<RemindersUnsupportedException> { scheduler.schedule(reminder()) }
+            assertEquals("schedule a reminder", thrown.operation)
+            assertTrue(runner.calls.isEmpty(), "unsupported host must not arm timers")
+        }
+
     private fun systemdAvailable(): Boolean =
         binaryIsOnPath("systemd-run") &&
-            commandSucceeds("systemd-run", "--user", "--version")
+            binaryIsOnPath("systemctl") &&
+            commandSucceeds("systemd-run", "--user", "--version") &&
+            commandSucceeds("systemctl", "--user", "show-environment")
 
     private fun notifySendAvailable(): Boolean =
         binaryIsOnPath("notify-send") && commandSucceeds("notify-send", "--version")
@@ -256,17 +288,55 @@ class JvmReminderSchedulerCapabilityTest {
      *
      * Same rule and same silence as `AlarmManagerReminderScheduler`: there is no future
      * moment to arm a timer for. The caller is not being told an alarm exists, so this is
-     * not the "silently lies" case the throw guards.
+     * not the "silently lies" case the throw guards. A stale unit with the same name is
+     * still stopped so a past-due reschedule cannot leave an old timer behind.
      */
     @Test
     fun `a reminder already due is not armed`() =
         runTest {
             val runner = RecordingRunner()
             val scheduler = scheduler(runner = runner)
+            val pastDue = reminder(fireAt = clock.now().toEpochMilliseconds() - 1)
 
-            scheduler.schedule(reminder(fireAt = clock.now().toEpochMilliseconds() - 1))
+            scheduler.schedule(pastDue)
 
-            assertTrue(runner.calls.isEmpty(), "nothing to arm, so nothing may be run")
+            val unit = unitName(pastDue.userId, pastDue.id)
+            assertEquals(
+                listOf(
+                    listOf("systemctl", "--user", "stop", "$unit.timer"),
+                    listOf("systemctl", "--user", "stop", "$unit.service"),
+                ),
+                runner.calls,
+                "past-due scheduling must only remove any stale unit, never create a timer",
+            )
+        }
+
+    @Test
+    fun `rescheduling to a past-due time stops the old timer and does not create a new one`() =
+        runTest {
+            val runner = RecordingRunner()
+            val scheduler = scheduler(runner = runner)
+            val reminder = reminder(fireAt = 1_800_000_000_000L)
+
+            scheduler.schedule(reminder)
+            scheduler.schedule(reminder.copy(fireAt = clock.now().toEpochMilliseconds() - 1))
+
+            val unit = unitName(reminder.userId, reminder.id)
+            val startIndices = runner.calls.indices.filter { runner.calls[it].firstOrNull() == "systemd-run" }
+            assertEquals(1, startIndices.size, "only the original future reminder may be armed")
+            val startIndex = startIndices.single()
+            val stopsAfterStart =
+                runner.calls.drop(startIndex + 1).filter {
+                    it.take(3) == listOf("systemctl", "--user", "stop")
+                }
+            assertEquals(
+                listOf(
+                    listOf("systemctl", "--user", "stop", "$unit.timer"),
+                    listOf("systemctl", "--user", "stop", "$unit.service"),
+                ),
+                stopsAfterStart,
+                "the stale timer/service must be removed when the new time is already past due",
+            )
         }
 
     // ─── Cancelling stays silent ───────────────────────────────────────────────

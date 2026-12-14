@@ -75,9 +75,14 @@ internal class RecordingReminderScheduler(override val isSupported: Boolean = tr
     val scheduled = mutableListOf<Reminder>()
     val cancelledIds = mutableListOf<ReminderId>()
     val cancelledTasks = mutableListOf<TaskId>()
+    var scheduleError: Throwable? = null
+    var scheduleErrors: MutableList<Throwable?> = mutableListOf()
 
     override suspend fun schedule(reminder: Reminder) {
+        val configured = if (scheduleErrors.isNotEmpty()) scheduleErrors.removeAt(0) else null
         scheduled += reminder
+        val error = configured ?: scheduleError
+        if (error != null) throw error
     }
 
     override suspend fun cancel(

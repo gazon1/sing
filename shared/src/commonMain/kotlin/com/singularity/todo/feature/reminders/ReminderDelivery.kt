@@ -97,7 +97,11 @@ class ReminderDelivery(
                 return Outcome.NotFound
             }
 
-        post(reminder, userId)
+        val posted = post(reminder, userId)
+        if (!posted) {
+            logger.w { "Failed to post reminder ${reminderId.value}; keeping row for retry" }
+            return Outcome.NoNotifier
+        }
 
         if (ReminderFireLogic.shouldDeleteAfterFire(reminder)) {
             // `runCatchingCancellable`, not `runCatching`: the latter also swallows
@@ -125,7 +129,11 @@ class ReminderDelivery(
             return Outcome.NoNotifier
         }
 
-        post(reminder, reminder.userId)
+        val posted = post(reminder, reminder.userId)
+        if (!posted) {
+            logger.w { "Failed to post reminder ${reminder.id.value}; keeping row for retry" }
+            return Outcome.NoNotifier
+        }
 
         if (ReminderFireLogic.shouldDeleteAfterFire(reminder)) {
             runCatchingCancellable { reminderRepo.delete(reminder.id, reminder.userId) }
@@ -144,14 +152,18 @@ class ReminderDelivery(
     private suspend fun post(
         reminder: Reminder,
         userId: UserId,
-    ) {
+    ): Boolean {
         val taskTitle = taskRepo.get(reminder.taskId)?.title
         val outcome = ReminderFireLogic.execute(reminder, taskTitle)
-        notifier.post(
-            AlarmContract.tagFor(userId, reminder.id),
-            outcome.title,
-            outcome.body,
-            reminder.viewId?.raw,
-        )
+        return runCatchingCancellable {
+            notifier.post(
+                AlarmContract.tagFor(userId, reminder.id),
+                outcome.title,
+                outcome.body,
+                reminder.viewId?.raw,
+            )
+        }.onFailure { error ->
+            logger.w(error) { "Notifier failed for reminder ${reminder.id.value}" }
+        }.isSuccess
     }
 }

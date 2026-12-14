@@ -2,11 +2,13 @@ package com.singularity.todo.core.notifications
 
 import com.singularity.todo.test.helpers.binaryIsOnPath
 import com.singularity.todo.test.helpers.commandSucceeds
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Tag
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -50,10 +52,8 @@ class JvmNotifierTest {
         runner: RecordingRunner,
         hostCanDisplay: Boolean = true,
     ) = JvmNotifier(
-        scope = CoroutineScope(Dispatchers.Unconfined),
         runCommand = { argv -> runner.run(argv) },
-        // Unconfined so the launched body runs inline; with the default `Dispatchers.IO`
-        // the assertion below would race the subprocess and pass vacuously.
+        // Unconfined so the command body runs inline in tests that do not need real threads.
         ioContext = Dispatchers.Unconfined,
         hostCanDisplay = { hostCanDisplay },
     )
@@ -65,6 +65,37 @@ class JvmNotifierTest {
             notifier(RecordingRunner(), hostCanDisplay = false).isSupported,
             "a host without notify-send must not claim it can show notifications",
         )
+    }
+
+    @Test
+    fun `post waits for notify-send completion and reports nonzero exit`() {
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val notifier = JvmNotifier(
+            runCommand = { _ ->
+                started.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                finished.countDown()
+                7
+            },
+            ioContext = Dispatchers.IO,
+            hostCanDisplay = { true },
+        )
+
+        val worker = Thread {
+            assertFailsWith<IllegalStateException> {
+                notifier.post(tag = "reminder:u1:r1", title = "t", body = "b", viewId = null)
+            }
+        }
+        worker.start()
+
+        assertTrue(started.await(2, TimeUnit.SECONDS), "notify-send must be started")
+        assertFalse(finished.await(100, TimeUnit.MILLISECONDS), "post must not return before notify-send exits")
+        release.countDown()
+        worker.join(2000)
+        assertFalse(worker.isAlive, "post must return after notify-send exits")
+        assertTrue(finished.await(2, TimeUnit.SECONDS))
     }
 
     /**
@@ -109,6 +140,25 @@ class JvmNotifierTest {
         )
     }
 
+    @Test
+    fun `nonzero notify-send exit is reported as failure`() {
+        val runner = RecordingRunner()
+        val notifier = JvmNotifier(
+            runCommand = {
+                runner.run(it)
+                1
+            },
+            ioContext = Dispatchers.Unconfined,
+            hostCanDisplay = { true },
+        )
+
+        val error = assertFailsWith<IllegalStateException> {
+            notifier.post(tag = "t", title = "x", body = "y", viewId = null)
+        }
+        assertTrue(error.message?.contains("notify-send exited 1") == true)
+        assertEquals(1, runner.calls.size)
+    }
+
     /**
      * The real probe must not wobble between calls.
      *
@@ -128,7 +178,7 @@ class JvmNotifierTest {
     fun `the real capability probe is stable across repeated fresh instances`() {
         val answers =
             (1..PROBE_RUNS).map {
-                JvmNotifier(scope = CoroutineScope(Dispatchers.Unconfined)).isSupported
+                JvmNotifier().isSupported
             }
 
         assertEquals(
@@ -162,7 +212,7 @@ class JvmNotifierTest {
     @Test
     fun `the real probe agrees with the host's notify-send`() {
         val expected = binaryIsOnPath("notify-send") && commandSucceeds("notify-send", "--version")
-        val probed = JvmNotifier(scope = CoroutineScope(Dispatchers.Unconfined)).isSupported
+        val probed = JvmNotifier().isSupported
 
         assertEquals(
             expected,
