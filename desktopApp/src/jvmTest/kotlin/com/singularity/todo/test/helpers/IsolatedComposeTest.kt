@@ -2,14 +2,13 @@ package com.singularity.todo.test.helpers
 
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import java.util.Locale
 
 /**
  * A lightweight harness for desktop Compose UI tests that do **not** require Koin.
  *
  * Unlike [runDesktopAppTest] which mounts the full application graph (Koin, database,
- * all ports), this wraps only `runDesktopComposeUiTest` with two things:
+ * all ports), this wraps only [runDesktopComposeTest] with two things:
  * 1. A suppressed [AssertionError] carrying the unmerged semantics tree on failure.
  * 2. A `@OptIn(ExperimentalTestApi::class)` on the caller's behalf.
  *
@@ -44,7 +43,7 @@ fun runIsolatedComposeTest(
     height: Int = 768,
     locale: Locale = Locale.ENGLISH,
     test: suspend DesktopComposeUiTest.() -> Unit,
-) = runDesktopComposeUiTest(width = width, height = height) {
+) = runDesktopComposeTest(width = width, height = height) {
     // The locale the JVM had before this mount: what goes back when the mount is
     // done. A test that reads the Russian bundle must not leave the Russian
     // bundle behind for the tests after it.

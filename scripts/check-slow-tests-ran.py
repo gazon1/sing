@@ -118,7 +118,7 @@ def _scanner():
 #: The tag that makes a class slow. A slow class carries the primary tag
 #: `slow` — that is the one the full population (`-Ptest.population=full`) selects
 #: it by — and, since 2026-10-22, a second tag from a dictionary: `slow:konsist`,
-#: `slow:migration`, `slow:data`, `slow:compose`, `slow:platform`. The sub-tag
+#: `slow:migration`, `slow:data`, `slow:compose`, `slow:load`, `slow:platform`. The sub-tag
 #: says what is slow; the primary tag says that the class is.
 SLOW_TAG = "slow"
 

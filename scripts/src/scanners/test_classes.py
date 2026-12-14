@@ -142,7 +142,7 @@ def read_tags(source: str, class_name: str | None = None) -> list[str]:
 
     Класс может нести больше одного тега: с 2026-10-22 медленный класс носит
     и основной тег `slow`, и под-тег из словаря — `slow:konsist`,
-    `slow:migration`, `slow:data`, `slow:compose`, `slow:platform`. Под-тег
+    `slow:migration`, `slow:data`, `slow:compose`, `slow:load`, `slow:platform`. Под-тег
     говорит, ЧТО медленно; основной тег выбирает прогон
     (`-Ptest.tags=fast,slow` включает класс по нему).
 

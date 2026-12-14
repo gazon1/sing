@@ -40,6 +40,10 @@ class TaskDetailViewModelTest {
 }
 ```
 
+A class whose wall-clock budget can expire under host load also carries
+`@Tag("slow:load")`. Run that slice with `-Ptest.tags=slow:load`; the primary
+`slow` tag stays present because the named populations select on it.
+
 **Where to put the import:** after the JUnit 5 platform imports, before the class declaration:
 
 ```kotlin

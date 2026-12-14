@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.singularity.todo.App
 import com.singularity.todo.core.di.coreLoggingModule
 import com.singularity.todo.core.di.domainModule
@@ -139,7 +138,7 @@ private fun MountedApp(
 
 /**
  * Mounts the production [App] composable inside a headless
- * [runDesktopComposeUiTest] — the desktop mirror of a Maestro flow.
+ * [runDesktopComposeTest] — the desktop mirror of a Maestro flow.
  *
  * The Koin graph is assembled per test rather than through `startKoin`, so no
  * process-wide singleton leaks between test classes. It mirrors
@@ -255,7 +254,7 @@ fun runDesktopAppTest(
     // on the way to the caller.
     var originalFailure: Throwable? = null
     try {
-        runDesktopComposeUiTest(width = width, height = height) {
+        runDesktopComposeTest(width = width, height = height) {
             // Before the composition exists: `composeResources` resolves on the JVM from
             // the default locale, so a `ru` host would render Russian and fail every
             // assertion written against the base strings. See [useEnglishTestLocale].
