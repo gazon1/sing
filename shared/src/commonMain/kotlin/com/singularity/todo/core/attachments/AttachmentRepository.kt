@@ -107,6 +107,11 @@ class AttachmentRepositoryImpl(
             AttachmentStorage.pathLock.withLock {
                 // Stamp with the current user so a caller cannot inject attachments on behalf of another user.
                 val owned = attachment.copy(userId = currentUser.scopedUserId.value)
+                // A rebound path must still point at a file that exists on disk;
+                // otherwise a cleanup that already removed it would leave a dangling row.
+                owned.localPath?.takeIf { it.isNotBlank() }?.let { path ->
+                    require(storage.fileExists(path)) { "attachment file missing: $path" }
+                }
                 dao.upsert(owned.toEntity())
                 owned
             }

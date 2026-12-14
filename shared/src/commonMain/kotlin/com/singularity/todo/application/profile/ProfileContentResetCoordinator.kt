@@ -1,6 +1,7 @@
 package com.singularity.todo.application.profile
 
 import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
 import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
@@ -209,7 +210,9 @@ class ProfileContentResetCoordinator(
         for (row in rows) {
             try {
                 processCleanupRow(row)
-            } catch (error: Throwable) {
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 if (firstError == null) firstError = error
             }
         }

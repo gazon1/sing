@@ -76,7 +76,7 @@ interface AttachmentDao {
     suspend fun listAllForUser(userId: String): List<AttachmentEntity>
 
     @Query(
-        "SELECT * FROM attachments WHERE local_path = :localPath AND deleted_at IS NULL",
+        "SELECT * FROM attachments WHERE local_path = :localPath",
     )
     suspend fun listByLocalPath(localPath: String): List<AttachmentEntity>
 
