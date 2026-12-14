@@ -301,7 +301,7 @@ fun runDesktopAppTest(
             // -Dretry.maxAttempts=0 where "no retry" was meant, and all 45 desktopApp
             // tests failed on every push while the pull_request event, using 2, stayed
             // green and hid it.
-            val requestedAttempts = (System.getProperty("retry.maxAttempts") ?: "1").toIntOrNull() ?: 1
+            val requestedAttempts = (System.getProperty(RETRY_ATTEMPTS_PROPERTY) ?: "1").toIntOrNull() ?: 1
             val maxAttempts = requestedAttempts.coerceAtLeast(1)
             val failOnPassedAfterRetry = (System.getProperty("retry.failOnPassedAfterRetry") ?: "true").toBoolean()
 

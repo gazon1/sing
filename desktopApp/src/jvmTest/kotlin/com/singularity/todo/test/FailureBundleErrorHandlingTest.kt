@@ -6,6 +6,7 @@ import com.singularity.todo.test.helpers.DiagnosticsDirs
 import com.singularity.todo.test.helpers.FailureBundle
 import com.singularity.todo.test.helpers.FailureBundleCollector
 import com.singularity.todo.test.helpers.runDesktopAppTest
+import com.singularity.todo.test.helpers.withRetryAttempts
 import kotlinx.coroutines.CancellationException
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -146,13 +147,20 @@ class FailureBundleErrorHandlingTest {
                 }
 
             val failure =
-                assertFailsWith<AssertionError> {
-                    runDesktopAppTest(
-                        width = TEST_WINDOW_WIDTH,
-                        height = TEST_WINDOW_HEIGHT,
-                        bundleCollector = collector,
-                    ) {
-                        fail(THE_ORIGINAL_FAILURE)
+                // One attempt: the policy of the run is the environment's (CI runs
+                // a pull request with two attempts), and a retry would get a
+                // directory of its own — the refusal of the foreign one is what
+                // this test is about, and the failure the caller sees is the one
+                // of the last attempt.
+                withRetryAttempts(1) {
+                    assertFailsWith<AssertionError> {
+                        runDesktopAppTest(
+                            width = TEST_WINDOW_WIDTH,
+                            height = TEST_WINDOW_HEIGHT,
+                            bundleCollector = collector,
+                        ) {
+                            fail(THE_ORIGINAL_FAILURE)
+                        }
                     }
                 }
 
