@@ -1980,6 +1980,7 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
     // ─── Configurable results (for failure-path tests) ────────────────────
     var upsertOverride: Result<Unit>? = null
     var deleteOverride: Result<Unit>? = null
+    var deleteException: Throwable? = null
     var deleteWithUserIdOverride: Result<Unit>? = null
     var deleteByTaskOverride: Result<Unit>? = null
     var markFiredOverride: Result<Unit>? = null
@@ -2018,6 +2019,7 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
     }
 
     override suspend fun delete(id: ReminderId): Result<Unit> {
+        deleteException?.let { throw it }
         deleteOverride?.let { return it }
         return runCatchingCancellable {
             reminders.value = reminders.value.filterKeys { it != id.value }

@@ -84,7 +84,7 @@ class JvmReminderScheduler(
             // previously scheduled unit. Leaving it behind would fire a reminder the user no
             // longer asked for. This is not a silent "successfully armed" case: no future
             // alarm exists and no new timer is created.
-            stopUnit(unit)
+            stopUnitOrThrow(unit)
             logger.d { "Reminder ${reminder.id.value} is already due; removed stale unit and did not arm" }
             return
         }
@@ -94,7 +94,7 @@ class JvmReminderScheduler(
         // reused when the user changes the offset (same id, new fireAt), and a re-arm can
         // meet a leftover unit from a previous run that did not exit cleanly. Stopping a
         // unit that does not exist is harmless; we ignore the exit code.
-        stopUnit(unit)
+        stopUnitOrThrow(unit)
 
         // `@<epoch-seconds>`: systemd resolves this against the **realtime** clock, so a
         // machine that suspends wakes up and still fires at the wall-clock time the user
@@ -149,13 +149,37 @@ class JvmReminderScheduler(
 
     /**
      * Stops the timer and its service. Ignores exit codes: a missing unit is already
-     * stopped, and a stop failure must not block a reschedule or a cleanup path.
+     * stopped, and a stop failure must not block cleanup paths.
      */
     private suspend fun stopUnit(unit: String) {
         runCommand(listOf("systemctl", "--user", "stop", "$unit.timer"))
         // The service may already be running even after its timer is stopped — a stop of
         // the timer alone would let a due reminder fire after the user cancelled it.
         runCommand(listOf("systemctl", "--user", "stop", "$unit.service"))
+    }
+
+    /**
+     * Stops the timer and its service before arming a replacement.
+     *
+     * A non-zero exit is not always fatal (`stop` can fail for a missing unit), so we
+     * only fail closed when the old unit still appears active after the stop attempt.
+     * This preserves safe re-cancel of missing units while preventing a false-positive
+     * "rescheduled" result when systemd refused to stop a still-present old unit.
+     */
+    private suspend fun stopUnitOrThrow(unit: String) {
+        val timerExit = runCommand(listOf("systemctl", "--user", "stop", "$unit.timer"))
+        val serviceExit = runCommand(listOf("systemctl", "--user", "stop", "$unit.service"))
+        if (timerExit == 0 && serviceExit == 0) return
+
+        val timerActive = runCommand(listOf("systemctl", "--user", "is-active", "$unit.timer")) == 0
+        val serviceActive = runCommand(listOf("systemctl", "--user", "is-active", "$unit.service")) == 0
+        if (!timerActive && !serviceActive) return
+
+        error(
+            "systemctl stop failed for '$unit' (timerExit=$timerExit, serviceExit=$serviceExit, " +
+                "timerActive=$timerActive, serviceActive=$serviceActive). The reminder was NOT " +
+                "rescheduled because the old unit may still be armed.",
+        )
     }
 
     /** Enumerates via the repository, then cancels each unit. Same shape as Android. */

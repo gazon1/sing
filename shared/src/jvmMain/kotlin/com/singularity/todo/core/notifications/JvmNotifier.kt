@@ -46,6 +46,7 @@ class JvmNotifier(
 
     override val isSupported: Boolean get() = available
 
+    @Suppress("NoRunBlocking")
     override fun post(
         tag: String,
         title: String,

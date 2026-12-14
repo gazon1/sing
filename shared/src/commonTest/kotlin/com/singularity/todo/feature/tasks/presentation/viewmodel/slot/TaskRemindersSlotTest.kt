@@ -601,7 +601,7 @@ class TaskRemindersSlotTest {
         runTest {
             val fakes = SlotFakes()
             fakes.scheduler.scheduleError = IllegalStateException("systemd-run failed")
-            fakes.reminderRepo.deleteError = kotlinx.coroutines.CancellationException("db cancelled")
+            fakes.reminderRepo.deleteException = kotlinx.coroutines.CancellationException("db cancelled")
             val source = TaskSource(task("t1").copy(dueDate = DUE))
             val errors = mutableListOf<String>()
             val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
@@ -613,12 +613,143 @@ class TaskRemindersSlotTest {
                     runCurrent()
                 }.exceptionOrNull()
 
-            assertTrue(thrown is kotlinx.coroutines.CancellationException, "compensation cancellation must propagate")
+            val cancellation =
+                thrown as? kotlinx.coroutines.CancellationException
+                    ?: error("compensation cancellation must propagate, got: $thrown")
             assertTrue(
-                thrown.suppressedExceptions.any { it is IllegalStateException && it.message == "systemd-run failed" },
+                cancellation.suppressedExceptions.any {
+                    it is IllegalStateException &&
+                        it.message == "systemd-run failed"
+                },
                 "original schedule failure must not be lost when compensation is cancelled",
             )
             assertTrue(errors.isEmpty(), "cancellation must not be reported as a normal reminder error")
+        }
+
+    @Test
+    fun `cancellation during compensation keeps original cancellation primary`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.scheduler.scheduleError = kotlinx.coroutines.CancellationException("schedule cancelled")
+            fakes.reminderRepo.deleteOverride = Result.failure(IllegalStateException("db delete failed"))
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            val thrown =
+                runCatching {
+                    slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+                    runCurrent()
+                }.exceptionOrNull()
+
+            val cancellation =
+                thrown as? kotlinx.coroutines.CancellationException
+                    ?: error("expected cancellation, got: $thrown")
+            assertEquals("schedule cancelled", cancellation.message)
+            assertTrue(
+                cancellation.suppressedExceptions.any {
+                    it is IllegalStateException && it.message == "db delete failed"
+                },
+                "compensation error must be preserved as suppressed, not promoted to primary",
+            )
+            assertTrue(errors.isEmpty())
+        }
+
+    @Test
+    fun `failed reschedule does not overwrite newer reminder from concurrent change`() =
+        runTest {
+            val fakes = SlotFakes()
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+            val first =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+
+            val firstScheduleStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val allowFirstScheduleToFail = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var scheduleCalls = 0
+            fakes.scheduler.onSchedule = { reminder ->
+                scheduleCalls += 1
+                if (scheduleCalls == 2) {
+                    firstScheduleStarted.complete(Unit)
+                    allowFirstScheduleToFail.await()
+                    error("old reschedule failed")
+                }
+            }
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_HOUR))
+            runCurrent()
+            assertTrue(firstScheduleStarted.isCompleted, "first reschedule should be blocked in scheduler")
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_DAY))
+            runCurrent()
+
+            allowFirstScheduleToFail.complete(Unit)
+            runCurrent()
+
+            val finalReminder =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+            assertEquals(first.id, finalReminder.id, "reminder id must remain stable across offset changes")
+            assertEquals(
+                -1440,
+                finalReminder.offsetMinutes,
+                "newer user choice must win over stale failed compensation",
+            )
+            assertTrue(
+                errors.any { it == "Failed to set reminder" },
+                "failed stale operation should report its own failure",
+            )
+            val lastScheduled = fakes.scheduler.scheduled.last()
+            assertEquals(-1440, lastScheduled.offsetMinutes, "last armed alarm must match the latest user choice")
+        }
+
+    @Test
+    fun `failed reschedule does not resurrect reminder after concurrent clear`() =
+        runTest {
+            val fakes = SlotFakes()
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+
+            val firstScheduleStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val allowFirstScheduleToFail = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var scheduleCalls = 0
+            fakes.scheduler.onSchedule = {
+                scheduleCalls += 1
+                if (scheduleCalls == 2) {
+                    firstScheduleStarted.complete(Unit)
+                    allowFirstScheduleToFail.await()
+                    error("old reschedule failed")
+                }
+            }
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_HOUR))
+            runCurrent()
+            assertTrue(firstScheduleStarted.isCompleted)
+
+            slot.onIntent(TaskDetailIntent.Domain.DeleteReminder)
+            runCurrent()
+
+            allowFirstScheduleToFail.complete(Unit)
+            runCurrent()
+
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isEmpty(),
+                "stale failed reschedule must not restore a cleared reminder",
+            )
+            assertTrue(fakes.scheduler.cancelledTasks.contains(TaskId("t1")), "clear must cancel task reminders")
         }
 }
 

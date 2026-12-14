@@ -20,7 +20,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -102,6 +105,7 @@ class TaskRemindersSlot(
     override val state: StateFlow<TaskRemindersState> = _state.asStateFlow()
 
     private val parentTask: StateFlow<Task?> = taskFlow
+    private val reminderMutationMutex = Mutex()
 
     init {
         scope.launch {
@@ -121,73 +125,80 @@ class TaskRemindersSlot(
     private fun setReminder(offset: ReminderOffset) =
         scope.launch {
             val task = parentTask.value ?: return@launch
-            if (offset == ReminderOffset.AT_DUE) {
-                clearReminders(task)
-                return@launch
-            }
-            // Checked before the write, not after: the row is the half the user can see, and a
-            // stored row renders as a live reminder forever while the alarm stays unarmed.
-            if (!scheduling.reminderScheduler.isSupported) {
-                onError(UNSUPPORTED_MESSAGE)
-                return@launch
-            }
-            // The second gate: the platform can arm the alarm, but cannot show a
-            // notification. The alarm would fire into nothing, and the stored row
-            // would still render as a live reminder — the same lie as an unarmed
-            // alarm, one step later. The permission can be revoked while the app
-            // runs, so the answer is read per write.
-            if (!scheduling.notifier.isSupported) {
-                onError(NOTIFICATIONS_OFF_MESSAGE)
-                return@launch
-            }
-            // The third gate: a relative reminder counts back from the due
-            // moment, and a task without a date has no such moment. Created
-            // anyway, it would fire at once — "15 minutes before" would arrive
-            // now, and the row would show a live reminder for a moment the
-            // person never chose.
-            val dueDate = task.dueDate
-            if (dueDate == null) {
-                onError(MISSING_DUE_DATE_MESSAGE)
-                return@launch
-            }
-            val userId = core.taskRepo.currentUserId()
-            val fireAt =
-                dueInstant(
-                    dueDate,
-                    task.dueTime,
-                    offset,
-                    scheduling.timeZoneProvider.current(),
-                )
-            // Reuse existing reminder id so last_fired_at is preserved (avoids resetting the
-            // recurring fire-count on every offset change)
-            val previousReminder = _state.value.reminders.firstOrNull()
-            val reminder =
-                Reminder(
-                    id = previousReminder?.id ?: ReminderId.generate(),
-                    taskId = task.id,
-                    userId = userId,
-                    type = ReminderType.Gentle,
-                    offsetMinutes = -offset.minutes,
-                    fireAt = fireAt,
-                    recurringPattern = null,
-                    viewId = sourceViewId,
-                )
-            val upserted = scheduling.reminderRepo.upsert(reminder)
-            if (upserted.isFailure) {
-                onError("Failed to set reminder")
-                return@launch
-            }
+            reminderMutationMutex.withLock {
+                if (offset == ReminderOffset.AT_DUE) {
+                    clearReminders(task)
+                    return@withLock
+                }
+                // Checked before the write, not after: the row is the half the user can see, and a
+                // stored row renders as a live reminder forever while the alarm stays unarmed.
+                if (!scheduling.reminderScheduler.isSupported) {
+                    onError(UNSUPPORTED_MESSAGE)
+                    return@withLock
+                }
+                // The second gate: the platform can arm the alarm, but cannot show a
+                // notification. The alarm would fire into nothing, and the stored row
+                // would still render as a live reminder — the same lie as an unarmed
+                // alarm, one step later. The permission can be revoked while the app
+                // runs, so the answer is read per write.
+                if (!scheduling.notifier.isSupported) {
+                    onError(NOTIFICATIONS_OFF_MESSAGE)
+                    return@withLock
+                }
+                // The third gate: a relative reminder counts back from the due
+                // moment, and a task without a date has no such moment. Created
+                // anyway, it would fire at once — "15 minutes before" would arrive
+                // now, and the row would show a live reminder for a moment the
+                // person never chose.
+                val dueDate = task.dueDate
+                if (dueDate == null) {
+                    onError(MISSING_DUE_DATE_MESSAGE)
+                    return@withLock
+                }
+                val userId = core.taskRepo.currentUserId()
+                val fireAt =
+                    dueInstant(
+                        dueDate,
+                        task.dueTime,
+                        offset,
+                        scheduling.timeZoneProvider.current(),
+                    )
+                // Read the previous row under the same lock that performs the mutation.
+                // StateFlow can lag behind repository writes and must not drive compensation.
+                val previousReminder =
+                    scheduling.reminderRepo
+                        .watchByTask(taskId)
+                        .first()
+                        .firstOrNull()
+                val reminder =
+                    Reminder(
+                        id = previousReminder?.id ?: ReminderId.generate(),
+                        taskId = task.id,
+                        userId = userId,
+                        type = ReminderType.Gentle,
+                        offsetMinutes = -offset.minutes,
+                        fireAt = fireAt,
+                        recurringPattern = null,
+                        viewId = sourceViewId,
+                    )
+                val upserted = scheduling.reminderRepo.upsert(reminder)
+                if (upserted.isFailure) {
+                    onError("Failed to set reminder")
+                    return@withLock
+                }
 
-            try {
-                scheduling.reminderScheduler.schedule(reminder)
-            } catch (ce: CancellationException) {
-                val compensationError = compensateScheduleCancellation(previousReminder, reminder, userId)
-                if (compensationError != null) ce.addSuppressed(compensationError)
-                throw ce
-            } catch (e: Exception) {
-                when (val compensation = compensateScheduleFailure(previousReminder, reminder, userId, e)) {
-                    is CompensationResult.Restored -> onError("Failed to set reminder")
-                    is CompensationResult.CompensationFailed -> onError(compensation.message)
+                try {
+                    scheduling.reminderScheduler.schedule(reminder)
+                } catch (ce: CancellationException) {
+                    val compensationError = compensateScheduleCancellation(previousReminder, reminder, userId)
+                    if (compensationError != null) ce.addSuppressed(compensationError)
+                    throw ce
+                } catch (e: Exception) {
+                    @Suppress("TooGenericExceptionCaught")
+                    when (val compensation = compensateScheduleFailure(previousReminder, reminder, userId, e)) {
+                        is CompensationResult.Restored -> onError("Failed to set reminder")
+                        is CompensationResult.CompensationFailed -> onError(compensation.message)
+                    }
                 }
             }
         }
@@ -205,25 +216,24 @@ class TaskRemindersSlot(
     ): Throwable? =
         withContext(NonCancellable) {
             if (previousReminder == null) {
-                val deleteError = scheduling.reminderRepo.delete(reminder.id).exceptionOrNull()
+                val deleteError = captureResultError { scheduling.reminderRepo.delete(reminder.id) }
                 val cancelError =
-                    runCatchingCancellableValue {
+                    captureCompensationError {
                         scheduling.reminderScheduler.cancel(reminder.id, userId)
                     }
-                deleteError ?: cancelError
-            } else {
-                val restoreError = scheduling.reminderRepo.upsert(previousReminder).exceptionOrNull()
-                if (restoreError != null) {
-                    val cancelError =
-                        runCatchingCancellableValue {
-                            scheduling.reminderScheduler.cancel(reminder.id, userId)
-                        }
-                    if (cancelError != null) restoreError.addSuppressed(cancelError)
-                    return@withContext restoreError
-                }
-                runCatchingCancellableValue {
-                    scheduling.reminderScheduler.schedule(previousReminder)
-                }
+                return@withContext combineCompensationErrors(primary = deleteError, secondary = cancelError)
+            }
+
+            val restoreError = captureResultError { scheduling.reminderRepo.upsert(previousReminder) }
+            if (restoreError != null) {
+                val cancelError =
+                    captureCompensationError {
+                        scheduling.reminderScheduler.cancel(reminder.id, userId)
+                    }
+                return@withContext combineCompensationErrors(primary = restoreError, secondary = cancelError)
+            }
+            captureCompensationError {
+                scheduling.reminderScheduler.schedule(previousReminder)
             }
         }
 
@@ -235,73 +245,77 @@ class TaskRemindersSlot(
     ): CompensationResult =
         withContext(NonCancellable) {
             if (previousReminder == null) {
-                val deleteError = scheduling.reminderRepo.delete(reminder.id).exceptionOrNull()
+                val deleteError = captureResultError { scheduling.reminderRepo.delete(reminder.id) }
                 val cancelError =
-                    runCatchingCancellableValue {
+                    captureCompensationError {
                         scheduling.reminderScheduler.cancel(reminder.id, userId)
                     }
-                val compensationError = deleteError ?: cancelError
-                return@withContext when (compensationError) {
-                    null -> {
-                        CompensationResult.Restored
-                    }
-
-                    is CancellationException -> {
-                        compensationError.addSuppressed(original)
-                        throw compensationError
-                    }
-
-                    else -> {
-                        original.addSuppressed(compensationError)
-                        CompensationResult.CompensationFailed(
-                            message = "Failed to set reminder and failed to roll back saved reminder",
-                        )
-                    }
-                }
+                val compensationError = combineCompensationErrors(primary = deleteError, secondary = cancelError)
+                return@withContext compensationResult(
+                    compensationError = compensationError,
+                    original = original,
+                    failureMessage = "Failed to set reminder and failed to roll back saved reminder",
+                )
             }
 
-            val restoreError = scheduling.reminderRepo.upsert(previousReminder).exceptionOrNull()
+            val restoreError = captureResultError { scheduling.reminderRepo.upsert(previousReminder) }
             if (restoreError != null) {
                 val cancelError =
-                    runCatchingCancellableValue {
+                    captureCompensationError {
                         scheduling.reminderScheduler.cancel(reminder.id, userId)
                     }
-                if (cancelError is CancellationException) {
-                    cancelError.addSuppressed(original)
-                    cancelError.addSuppressed(restoreError)
-                    throw cancelError
-                }
-                if (cancelError != null) original.addSuppressed(cancelError)
-                original.addSuppressed(restoreError)
-                return@withContext CompensationResult.CompensationFailed(
-                    message = "Failed to set reminder and failed to restore previous reminder",
+                val compensationError = combineCompensationErrors(primary = restoreError, secondary = cancelError)
+                return@withContext compensationResult(
+                    compensationError = compensationError,
+                    original = original,
+                    failureMessage = "Failed to set reminder and failed to restore previous reminder",
                 )
             }
 
             val rearmError =
-                runCatchingCancellableValue {
+                captureCompensationError {
                     scheduling.reminderScheduler.schedule(previousReminder)
                 }
-            when (rearmError) {
-                null -> {
-                    CompensationResult.Restored
-                }
-
-                is CancellationException -> {
-                    rearmError.addSuppressed(original)
-                    throw rearmError
-                }
-
-                else -> {
-                    original.addSuppressed(rearmError)
-                    CompensationResult.CompensationFailed(
-                        message = "Failed to set reminder and failed to restore previous reminder",
-                    )
-                }
-            }
+            compensationResult(
+                compensationError = rearmError,
+                original = original,
+                failureMessage = "Failed to set reminder and failed to restore previous reminder",
+            )
         }
 
-    private suspend fun runCatchingCancellableValue(block: suspend () -> Unit): Throwable? =
+    private fun compensationResult(
+        compensationError: Throwable?,
+        original: Exception,
+        failureMessage: String,
+    ): CompensationResult {
+        if (compensationError == null) return CompensationResult.Restored
+        if (compensationError is CancellationException) {
+            compensationError.addSuppressedDistinct(original)
+            throw compensationError
+        }
+        original.addSuppressedDistinct(compensationError)
+        return CompensationResult.CompensationFailed(failureMessage)
+    }
+
+    private fun combineCompensationErrors(
+        primary: Throwable?,
+        secondary: Throwable?,
+    ): Throwable? =
+        when {
+            primary == null -> secondary
+            secondary == null -> primary
+            primary is CancellationException -> primary.also { it.addSuppressedDistinct(secondary) }
+            secondary is CancellationException -> secondary.also { it.addSuppressedDistinct(primary) }
+            else -> primary.also { it.addSuppressedDistinct(secondary) }
+        }
+
+    private fun Throwable.addSuppressedDistinct(other: Throwable) {
+        if (this === other || suppressedExceptions.any { it === other }) return
+        addSuppressed(other)
+    }
+
+    @Suppress("TooGenericExceptionCaught", "NoSwallowedCancellation")
+    private suspend fun captureCompensationError(block: suspend () -> Unit): Throwable? =
         try {
             block()
             null
@@ -313,10 +327,22 @@ class TaskRemindersSlot(
             e
         }
 
+    @Suppress("TooGenericExceptionCaught", "NoSwallowedCancellation")
+    private suspend fun captureResultError(block: suspend () -> Result<Unit>): Throwable? =
+        try {
+            block().exceptionOrNull()
+        } catch (ce: CancellationException) {
+            ce
+        } catch (e: Exception) {
+            e
+        }
+
     private fun clearReminder() =
         scope.launch {
             val task = parentTask.value ?: return@launch
-            clearReminders(task)
+            reminderMutationMutex.withLock {
+                clearReminders(task)
+            }
         }
 
     private suspend fun clearReminders(task: Task) {
