@@ -54,6 +54,13 @@ for the fields the merge wanted to apply — so the next merge still sees the re
 and tries again. A write to a task that no longer exists, and a write that changed nothing,
 are not failures: there is nothing left to write to, and the ancestor moves on.
 
+A change that nobody could write is a failure. The engine's record-only mode has no
+applier, so a remote change that the merge wants to apply to a task has nowhere to go; it
+is neither a refused write nor a successful one. The ancestor keeps the value it had, the
+pass reports the failure, and the change is delivered again and applied once an applier is
+wired in. Events without a task are not in this case: there is no task-side write to wait
+for.
+
 The shadow may still record what Google holds for the fields that were pushed — Google did
 accept those. The ancestor is per field, so a pass can write Google's state for one field
 and keep the old ancestor for another. That is the point: the ancestor is the *common
