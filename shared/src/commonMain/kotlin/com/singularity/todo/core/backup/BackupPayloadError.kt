@@ -100,4 +100,40 @@ sealed class BackupPayloadError(message: String, cause: Throwable? = null) : Bac
      */
     class InvalidChatTranscript(val reason: String) :
         BackupPayloadError("the archive's transcript does not hold together: $reason")
+
+    /**
+     * The archive does not hold together.
+     *
+     * Two things can be wrong with an archive that was assembled, and both are
+     * refused the same way:
+     *
+     * - a link names a row the archive does not carry;
+     * - the bytes of a file are not the bytes its row describes.
+     *
+     * ## The links that are checked
+     *
+     * The row that **owns** a link:
+     *
+     * - the task of a task's tag;
+     * - the task of a task's dependency;
+     * - the project of a project's inherited tag group.
+     *
+     * The far end of a link is not checked, and neither is the task of an
+     * attachment: an attachment is read by its owner, and a row that hangs off
+     * a task the account does not have is a state an account may have.
+     *
+     * ## Why the refusal
+     *
+     * The tables that hold the links carry no foreign key, so a link can name
+     * a row the archive does not carry — and the restore writes the link as it
+     * is, a row that hangs off nothing, without saying so. The export refuses
+     * the archive instead.
+     *
+     * The refusal is visible: the export fails, and the archive that was there
+     * before stays there.
+     */
+    class InconsistentSnapshot(val problems: List<String>) :
+        BackupPayloadError(
+            "the archive does not hold together: " + problems.joinToString("; "),
+        )
 }

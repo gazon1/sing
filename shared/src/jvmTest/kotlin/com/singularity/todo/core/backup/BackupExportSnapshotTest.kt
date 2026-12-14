@@ -19,10 +19,13 @@ import kotlin.test.assertTrue
  * ## What is in here
  *
  * The two tables that hold the transcript are read in one transaction, so the
- * export cannot read them at two different moments. This is a promise about
- * the transcript only: the rest of the archive's tables are read outside the
- * snapshot, and the archive is not one atomic picture of the account. What the
- * snapshot promises is spelled out in `ReadSnapshot`.
+ * export cannot read them at two different moments. The account around them
+ * is read in the same transaction — the archive is a picture of one moment of
+ * the account (see
+ * `docs/decisions/2026-12-14-the-export-reads-the-account-in-one-snapshot.md`)
+ * — and this test pins the transcript's part of that: the two tables are read
+ * together, inside the snapshot, and in one snapshot. What the snapshot
+ * promises is spelled out in `ReadSnapshot`.
  *
  * The chat transcript is where that bites hardest, because a message hangs
  * off a conversation by a foreign key: the two tables have to be read

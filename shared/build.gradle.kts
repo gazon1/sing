@@ -1630,6 +1630,12 @@ afterEvaluate {
             // silent non-execution that `AndroidFileSourceTest`'s own row in
             // `docs/testing/android-test-inventory.md` recorded as `investigate` (#3087).
             "com/singularity/todo/core/files/AndroidFileSourceTest.class",
+            // The phone's document branch. The export publishes into a document of
+            // somebody else's provider, and two things about that branch are the
+            // app's business: the deletion of a document the export created and
+            // failed to fill, and the size the provider reports for a document that
+            // is there.
+            "com/singularity/todo/core/files/AndroidFileSystemSafTest.class",
             // The E2E build starts after the spotlight tour (#2819). The module lives
             // in androidMain, so the JVM lane cannot reach it.
             "com/singularity/todo/test/stubs/TestOnboardingModuleTest.class",
