@@ -129,6 +129,30 @@ module boundary that falls inside such a package cannot be drawn without
 splitting the package itself, which is a source change and not a build-graph
 change.
 
+### The pending follow-ups put their own constraints on a cut
+
+The behaviour and recovery follow-ups (#3521, #3526, #3527) are not
+prerequisites for this decision — the issue says so — but they fix constraints
+that a future cut would have to carry, so they are recorded here:
+
+- **#3521** — `core.tree`'s `cascadeUp()` keeps its default `stopOn = { false }`
+  as a public contract of the generic algorithm, and the repair belongs in the
+  rule (`feature.tasks.domain.logic`), not in the walk. A cut that moved the
+  walk and changed its default would change every caller that relies on it.
+- **#3526** — one reset invocation binds to one typed identity captured at
+  entry, every destructive participant receives that identity explicitly, the
+  deletes stay in the same outer `UnitOfWork.write` transaction and keep their
+  tombstones, and the attachment paths are captured before their rows
+  disappear, with the physical cleanup post-commit. A cut of the coordinator
+  would have to carry that typed identity and that transaction participation
+  across the module boundary: it is not application logic that can be
+  relocated as a package.
+- **#3527** — the post-commit attachment cleanup becomes a durable journal
+  written in the same Room transaction that deletes the attachment rows, and
+  kept out of sync payloads and backup content. The journal is a Room table in
+  `:core-database` and an additive schema migration, so `:core-database` grows
+  a table whatever the module graph says.
+
 ### Who consumes what from outside `:shared`
 
 Only these packages are imported by a module outside `:shared`, so only these
@@ -205,6 +229,10 @@ Breaking it means the binding moves out of `core/di/Modules.kt` and the
 composition root stops being in `:shared` — a change to how the application is
 assembled, not a module cut.
 
+The coordinator would also carry the identity and transaction constraints of
+`#3526` and `#3527` across that boundary (see above), which makes the cut a
+behaviour change rather than a packaging one.
+
 The package-level evidence agrees: the transitive closure of `core.seed`,
 `core.backup` and `core.observability` covers 241 of the 263 packages, because
 the composition root reaches every feature. There is no clean cut; an
@@ -233,6 +261,11 @@ would then link Room and the schema to read a JSON file it already knows how to
 read. The alternative, splitting the DTOs from the entity mapping, is a package
 split, and a package split is not a module: the DTOs are still the shape of the
 Room rows.
+
+The cleanup journal of #3527 does not widen that surface — it is deliberately
+kept out of the backup content — but it is written in the same Room
+transaction as the attachment deletes, so the Room side of this candidate
+grows a table either way.
 
 ### C. A file-and-port library — rejected: it is closed, and it buys nothing
 
@@ -400,4 +433,8 @@ knows what would change the answer.
   repository and tree split that made both packages genuinely neutral (#3509).
 - `core-base/build.gradle.kts` — the module that already exists for the reason
   a file-and-port module would have existed for.
+- Issue #3521 — the cascade rule's defect, and the walk's default it does not
+  touch.
+- Issue #3526 — the reset's one captured identity and one outer transaction.
+- Issue #3527 — the post-commit cleanup journal and the Room table it writes.
 - Issue #3525 (this spike), epic #3510.
