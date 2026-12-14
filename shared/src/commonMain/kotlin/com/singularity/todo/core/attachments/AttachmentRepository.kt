@@ -37,6 +37,9 @@ interface AttachmentRepository {
     /** Creates or updates an attachment. Returns the saved attachment. */
     suspend fun create(attachment: Attachment): Result<Attachment>
 
+    /** Creates an attachment while the caller already owns [AttachmentStorage.pathLock]. */
+    suspend fun createAssumingPathLock(attachment: Attachment): Result<Attachment> = create(attachment)
+
     /** Deletes an attachment by [id]. */
     suspend fun delete(id: AttachmentId): Result<Unit>
 
@@ -105,16 +108,21 @@ class AttachmentRepositoryImpl(
     override suspend fun create(attachment: Attachment): Result<Attachment> =
         runCatchingCancellable {
             AttachmentStorage.pathLock.withLock {
-                // Stamp with the current user so a caller cannot inject attachments on behalf of another user.
-                val owned = attachment.copy(userId = currentUser.scopedUserId.value)
-                // A rebound path must still point at a file that exists on disk;
-                // otherwise a cleanup that already removed it would leave a dangling row.
-                owned.localPath?.takeIf { it.isNotBlank() }?.let { path ->
-                    require(storage.fileExists(path)) { "attachment file missing: $path" }
-                }
-                dao.upsert(owned.toEntity())
-                owned
+                createAssumingPathLock(attachment).getOrThrow()
             }
+        }
+
+    override suspend fun createAssumingPathLock(attachment: Attachment): Result<Attachment> =
+        runCatchingCancellable {
+            // Stamp with the current user so a caller cannot inject attachments on behalf of another user.
+            val owned = attachment.copy(userId = currentUser.scopedUserId.value)
+            // A rebound path must still point at a file that exists on disk;
+            // otherwise a cleanup that already removed it would leave a dangling row.
+            owned.localPath?.takeIf { it.isNotBlank() }?.let { path ->
+                require(storage.fileExists(path)) { "attachment file missing: $path" }
+            }
+            dao.upsert(owned.toEntity())
+            owned
         }
 
     override suspend fun delete(id: AttachmentId): Result<Unit> =
