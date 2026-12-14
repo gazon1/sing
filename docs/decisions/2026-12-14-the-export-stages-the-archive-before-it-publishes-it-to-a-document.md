@@ -71,7 +71,12 @@ For a document destination the export now:
    attachment is ever whole in memory — and treats the **close** of that stream as
    part of the copy: the last piece of the archive is still in the provider's
    buffer until the stream is closed, so a close that failed is a failure of the
-   export, not a detail to be swallowed;
+   export, not a detail to be swallowed. The copy is **cancellable**: the
+   cancellation is checked between two pieces and once more after the last
+   write, so a cancelled export does not go on writing an archive into a
+   document nobody is waiting for anymore, and a cancelled copy is not a
+   publication — the document is taken away, and the cancellation is what the
+   export reports;
 4. deletes the staged file on every path — the success, the failure and the
    cancellation alike, the cleanup running in `NonCancellable`;
 5. deletes the half-written document when the copy failed — or when the close

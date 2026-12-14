@@ -23,6 +23,8 @@ import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
@@ -373,6 +375,13 @@ class BackupExporter(
      * archive, and the export says so instead of reporting a success that is
      * not there. A close that fails while the copy already failed does not
      * replace the failure that made the copy fail.
+     *
+     * The copy is cancellable: the person's cancel is checked between two
+     * chunks and once more after the last write, so a cancelled export does
+     * not go on writing the archive into a document nobody is waiting for
+     * anymore. A cancelled copy leaves the publication unfinished — the
+     * document is half written — so the document is taken away when the
+     * provider lets it go, and the cancellation is what the export reports.
      */
     private suspend fun publishStagedArchive(
         staging: String,
@@ -398,11 +407,19 @@ class BackupExporter(
                 try {
                     val buffer = ByteArray(COPY_CHUNK_BYTES)
                     while (true) {
+                        // The copy is a long operation in somebody else's
+                        // storage, and the person's cancel has to land
+                        // between two chunks — not after the whole archive
+                        // has been written into the document.
+                        currentCoroutineContext().ensureActive()
                         val read = source.read(buffer, 0, buffer.size)
                         if (read < 0) break
                         out.write(buffer, 0, read)
                     }
-                    copied = true
+                    // The archive is whole in the stream, but not in the
+                    // provider's storage yet: the cancel is checked once
+                    // more, before the copy counts as finished.
+                    currentCoroutineContext().ensureActive()
                 } finally {
                     // Closing is what makes the bytes real: the last piece of
                     // the archive is still in the provider's buffer until the
@@ -411,10 +428,17 @@ class BackupExporter(
                     // it is, and a document that is still open cannot be taken
                     // away.
                     closeFailure = runCatchingCancellable { out.close() }.exceptionOrNull()
-                    // A close that failed means the archive may be truncated:
-                    // the copy is not finished, whatever the loop said.
-                    if (closeFailure != null) copied = false
                 }
+                // The copy is finished and the stream is closed — only now
+                // is the publication a publication. A cancel that landed
+                // after the last write still fails the export, and the
+                // document it wrote into is still taken away: an export
+                // that was cancelled must not leave a document behind that
+                // nobody was told about.
+                currentCoroutineContext().ensureActive()
+                // A close that failed means the archive may be truncated:
+                // the copy is not finished, whatever the loop said.
+                copied = closeFailure == null
             } finally {
                 runCatchingCancellable { source.close() }
             }

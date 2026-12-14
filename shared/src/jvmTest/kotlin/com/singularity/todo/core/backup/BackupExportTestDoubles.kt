@@ -41,8 +41,29 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
     /** The documents whose deletion was attempted. */
     val deleteAttempts = mutableListOf<String>()
 
+    /** The size of every write into a document, in order. */
+    val documentWrites = mutableListOf<Int>()
+
     /** The bytes of every local file that was written, by path. */
     val writtenFiles = mutableMapOf<String, ByteArray>()
+
+    /**
+     * Called after every write into a document, with the bytes in it.
+     *
+     * This is the hook a test uses to act *while* the copy is running — to
+     * cancel it, for instance, between two chunks.
+     */
+    var onDocumentWrite: ((Int) -> Unit)? = null
+
+    /**
+     * How many bytes a read from a local file yields at a time.
+     *
+     * The copy of the staged archive reads the file in chunks of the codec's
+     * buffer, and a small archive is copied in one write. A test that has to
+     * cancel *between* two chunks needs an archive that is copied in several,
+     * and this makes every read short.
+     */
+    var localReadChunkBytes: Int? = null
 
     /** Fails the next local write — the write of the staged archive. */
     var failNextLocalWrite: Boolean = false
@@ -163,7 +184,11 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
 
     override fun openRead(path: String): ByteSource {
         events += "open-read:$path"
-        if (!isDocument(path)) return delegate.openRead(path)
+        if (!isDocument(path)) {
+            val source = delegate.openRead(path)
+            val limit = localReadChunkBytes
+            return if (limit == null) source else shortReads(source, limit)
+        }
         val bytes = documents[path] ?: throw FileNotFoundException(path)
         return bytesSource(path, bytes)
     }
@@ -199,6 +224,8 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
                 // the copy that follows it fails: a half-written document is
                 // what the cleanup has to take away.
                 documents[uri] = written.toByteArray()
+                documentWrites += written.size()
+                onDocumentWrite?.invoke(written.size())
             }
 
             override fun close() {
@@ -261,6 +288,21 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
     }
 
     private fun isDocument(path: String): Boolean = path.startsWith("content:")
+
+    /** The source that hands out a file's bytes in pieces of [limit] bytes. */
+    private fun shortReads(
+        source: ByteSource,
+        limit: Int,
+    ): ByteSource =
+        object : ByteSource {
+            override fun read(
+                buffer: ByteArray,
+                offset: Int,
+                length: Int,
+            ): Int = source.read(buffer, offset, minOf(length, limit))
+
+            override fun close() = source.close()
+        }
 }
 
 /**

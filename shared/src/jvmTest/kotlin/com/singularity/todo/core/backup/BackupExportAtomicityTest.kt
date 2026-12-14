@@ -9,6 +9,7 @@ import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeReadSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -43,6 +44,17 @@ import kotlin.time.Clock
  */
 @Tag("fast")
 class BackupExportAtomicityTest {
+    /**
+     * How many bytes the copy hands over at a time in the cancellation test.
+     *
+     * The real copy reads the archive in the codec's own chunks, and a small
+     * archive fits in one of them. The test needs an archive that is copied
+     * in several, so the fake makes every read this short.
+     */
+    private companion object {
+        const val CHUNK_BYTES = 256
+    }
+
     private val tempDirLazy = lazy { Files.createTempDirectory("singularity-backup-atomic-").toFile() }
     private val tempDir: File by tempDirLazy
 
@@ -646,6 +658,77 @@ class BackupExportAtomicityTest {
             assertFalse(
                 saf.events.contains("open-write:$document"),
                 "the document must not be opened by a cancelled export: ${saf.events}",
+            )
+        }
+
+    /**
+     * A cancelled publication stops copying and takes the document away.
+     *
+     * The copy of the staged archive into a provider's document is a long
+     * operation on somebody else's storage, and the person must be able to
+     * stop it: the copy checks the cancellation between two chunks, so the
+     * export does not go on writing an archive into a document nobody is
+     * waiting for anymore.
+     *
+     * The cancel lands after the first chunk has been written, and the test
+     * watches three things: the copy wrote no second chunk, the half-written
+     * document was taken away (the publication never finished, so the
+     * document is not left behind), and the staged archive is gone.
+     *
+     * The cancel is deterministic: the fake signals it from the write of the
+     * first chunk — no sleep, no timer.
+     */
+    @Test
+    fun `a cancelled publication stops copying and takes the half written document away`() =
+        runTest {
+            db.taskDao().upsert(task("t-1", "a task long enough to be copied in pieces"))
+            val saf = FakeSafFileSystem().apply { localReadChunkBytes = CHUNK_BYTES }
+            val document = saf.newDocument("backup.zip")
+            val firstChunk = CompletableDeferred<Unit>()
+            var caught: Throwable? = null
+            var job: Job? = null
+            saf.onDocumentWrite = { written ->
+                if (written == CHUNK_BYTES && !firstChunk.isCompleted) {
+                    firstChunk.complete(Unit)
+                    job?.cancel()
+                }
+            }
+
+            job =
+                launch {
+                    try {
+                        exporter(saf).export(
+                            ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                        )
+                    } catch (cancelled: CancellationException) {
+                        caught = cancelled
+                    }
+                }
+            firstChunk.await()
+            job.cancelAndJoin()
+
+            assertNotNull(caught, "a cancelled publication must not be a successful one")
+            assertIs<CancellationException>(caught)
+            assertTrue(
+                saf.writtenFiles.values
+                    .single()
+                    .size > CHUNK_BYTES,
+                "the archive must be copied in more than one chunk for this test to mean anything",
+            )
+            assertEquals(
+                1,
+                saf.documentWrites.size,
+                "the copy must stop at the chunk the cancellation landed on: ${saf.documentWrites}",
+            )
+            assertEquals(
+                listOf(document),
+                saf.deleteAttempts,
+                "the document the cancelled copy left half written must be taken away",
+            )
+            assertFalse(saf.has(document), "the document must not be left holding half an archive")
+            assertFalse(
+                File(saf.writtenFiles.keys.single()).exists(),
+                "the staged archive must be gone after the cancellation",
             )
         }
 
