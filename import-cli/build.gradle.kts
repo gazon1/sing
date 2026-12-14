@@ -21,6 +21,20 @@ application {
     applicationName = "singularity-import"
 }
 
+/*
+ * Compose Multiplatform pulls the same desktop runtime artefact onto the runtime
+ * classpath by two routes, and Gradle refuses to copy a distribution that lists
+ * the same jar twice. One copy is the correct outcome — two paths to one artefact,
+ * not a version conflict. Mirrors :adr-cli and :mcp-server.
+ */
+distributions {
+    main {
+        contents {
+            duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        }
+    }
+}
+
 dependencies {
     implementation(project(":shared"))
     implementation(libs.kotlinx.datetime)
