@@ -70,6 +70,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("slow")
+@Tag("slow:load")
 class DesktopFrameTimeBaselineTest {
     /** How many runs are measured, after the warm-up. */
     private val measuredRuns = 5

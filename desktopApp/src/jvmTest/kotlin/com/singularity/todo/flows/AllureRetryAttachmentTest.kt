@@ -31,6 +31,7 @@ import kotlin.test.fail
  */
 @Tag("slow")
 @Tag("slow:compose")
+@Tag("slow:load")
 @OptIn(ExperimentalTestApi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AllureRetryAttachmentTest {
