@@ -182,6 +182,67 @@ class GoogleSyncApplyFailureTest {
             )
         }
 
+    @Test
+    fun `a change nobody could write stays pending`() =
+        runTest {
+            // The engine's record-only mode: there is no applier, so nothing can write
+            // Google's title into the task. The change has then *not* been applied — and a
+            // shadow that recorded it as applied would take it out of the next window for
+            // good, with the task still carrying the old title.
+            givenATitleChangedInGoogle()
+            val engine =
+                h.engineWithIncrementalSource(
+                    TOKEN,
+                    h.remoteEvent(title = "New title", endsAt = EventBoundary.Moment(h.onePm)),
+                    withApplier = false,
+                )
+
+            val first = engine.sync("primary")
+
+            assertEquals(1, first.failed, "a change that was not applied must be reported")
+            assertEquals(
+                "Old title",
+                h.taskRepo.get(TaskId("task-1"))?.title,
+                "the task keeps the title it had",
+            )
+            assertEquals(
+                "Old title",
+                shadowBase().title,
+                "the shadow must not claim the change was applied",
+            )
+            assertEquals(
+                null,
+                cursor(),
+                "the cursor must not move past a change that is still waiting",
+            )
+
+            // An applier is wired in. The cursor never moved, so Google delivers the same
+            // change once more — and now it has somewhere to go.
+            val withApplier =
+                h.engineWithIncrementalSource(
+                    TOKEN,
+                    h.remoteEvent(title = "New title", endsAt = EventBoundary.Moment(h.onePm)),
+                )
+
+            val second = withApplier.sync("primary")
+
+            assertEquals(0, second.failed)
+            assertEquals(
+                "New title",
+                h.taskRepo.get(TaskId("task-1"))?.title,
+                "the change that had nowhere to go is applied now",
+            )
+            assertEquals(TOKEN, cursor(), "and the cursor moves once the change is applied")
+
+            val third = withApplier.sync("primary")
+
+            assertEquals(0, third.tasksUpdated, "a settled task is not rewritten")
+            assertTrue(
+                h.source.patches.isEmpty(),
+                "and the settled event is not written to Google either",
+            )
+        }
+
     /** The cursor the engine stored for the calendar under test. */
     private suspend fun cursor(): String? =
         h.db

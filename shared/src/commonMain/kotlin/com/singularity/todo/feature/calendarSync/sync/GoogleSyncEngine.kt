@@ -96,6 +96,9 @@ class GoogleSyncEngine(
      * decides how that reaches the app's own models. A null applier is legal and means
      * "record only" — the engine then computes every merge decision and applies none of it,
      * which is useful in tests and honest about the fact that nothing else is doing it.
+     * A change that only the applier could write into a task stays *pending* in that mode:
+     * the shadow does not record it as applied and the cursor does not move past it, so the
+     * change is delivered again — and applied — once an applier is wired in.
      */
     private val applier: GoogleTaskApplier? = null,
 ) : GoogleSyncPass {
@@ -431,15 +434,7 @@ class GoogleSyncEngine(
                 // as it was, and a shadow that recorded the remote change anyway would
                 // make the next pass believe the change had been applied: the remote edit
                 // would be lost for good, with nothing left to retry it.
-                val applied = applier?.applyRemoteChange(TaskId(taskId), merge, event)
-                if (applied != null && applied.failed > 0) {
-                    counts.failed++
-                    appliedToTask = false
-                }
-                if (applied != null) {
-                    counts.tasksUpdated += applied.updated
-                    counts.remindersMoved += applied.remindersMoved
-                }
+                appliedToTask = applyToTask(taskId, merge, event, counts)
             }
         }
 
@@ -463,6 +458,42 @@ class GoogleSyncEngine(
                 lastSyncedAt = clock.now().toEpochMilliseconds(),
             ),
         )
+    }
+
+    /**
+     * Writes the merge's task-side decisions into the task, and says whether they landed.
+     *
+     * Three answers, and only the first one is a success:
+     *
+     * - there is no applier, so nothing wrote the change into the task — not "the write
+     *   happened", and not even "the write was refused". Treating it as applied would
+     *   record the remote change in the shadow and move the cursor past it: the next pass
+     *   would find nothing to do, the edit would never reach the task, and nothing would
+     *   report that it was lost. So the change stays pending — the ancestor keeps the
+     *   value it had, the cursor stays where it was, and the next pass that has an applier
+     *   applies the change, once.
+     * - the write was refused. The same thing happens, for the same reason: the task is
+     *   as it was, and the change is still waiting.
+     * - the write landed. The change is applied, and the shadow may record it.
+     */
+    private suspend fun applyToTask(
+        taskId: String,
+        merge: MergeResult,
+        event: GoogleEvent,
+        counts: Counts,
+    ): Boolean {
+        val applied = applier?.applyRemoteChange(TaskId(taskId), merge, event)
+        if (applied == null) {
+            counts.failed++
+            return false
+        }
+        if (applied.failed > 0) {
+            counts.failed++
+            return false
+        }
+        counts.tasksUpdated += applied.updated
+        counts.remindersMoved += applied.remindersMoved
+        return true
     }
 
     /**

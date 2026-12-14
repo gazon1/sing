@@ -87,10 +87,14 @@ internal class GoogleSyncPushHarness {
      * a pass that did not. This source delivers the events while the cursor is behind the
      * token, and nothing once the cursor has reached it — which is what Google does, and
      * what makes a lost change lost for good.
+     *
+     * [withApplier] turns the applier off, which is the engine's documented record-only
+     * mode: a change that only the applier could write into a task has then nowhere to go.
      */
     fun engineWithIncrementalSource(
         token: String = TOKEN,
         vararg events: GoogleEvent,
+        withApplier: Boolean = true,
     ) = GoogleSyncEngine(
         eventSource =
             object : CalendarEventSource by source {
@@ -108,7 +112,7 @@ internal class GoogleSyncPushHarness {
         importDao = db.calendarImportEventDao(),
         userId = userId.value,
         clock = clock,
-        applier = applier(),
+        applier = if (withApplier) applier() else null,
     )
 
     fun engineWithApplier(
