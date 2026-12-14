@@ -12,6 +12,7 @@ import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateError
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseCase
@@ -452,9 +453,10 @@ class TaskCreateViewModelTest {
             runCurrent()
 
             assertEquals(
-                "Повтор отменён: выбрано несколько дат",
-                vm.state.value.error,
-                "the user is told that the rule was dropped",
+                TaskCreateError.RecurrenceDropped,
+                vm.createError.value,
+                "the user is told that the rule was dropped — as a value the screen can " +
+                    "translate, not as a sentence the ViewModel holds (#2330)",
             )
             vm.onIntent(TaskCreateIntent.SaveClicked)
             advanceTimeBy(1_000)

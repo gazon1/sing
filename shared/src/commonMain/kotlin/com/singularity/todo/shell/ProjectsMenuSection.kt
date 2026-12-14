@@ -20,6 +20,12 @@ import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.presentation.components.ProjectTreeSection
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeUiState
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.menu_all_projects
+import singularity_todo.shared.generated.resources.menu_projects
+import singularity_todo.shared.generated.resources.menu_projects_collapse
+import singularity_todo.shared.generated.resources.menu_projects_expand
 
 /**
  * The menu's projects section: the projects, and the way to the full list.
@@ -80,7 +86,7 @@ fun ProjectsMenuSection(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Projects",
+            text = stringResource(Res.string.menu_projects),
             style = MaterialTheme.typography.labelMedium,
         )
         IconButton(
@@ -108,9 +114,9 @@ fun ProjectsMenuSection(
                     },
                 contentDescription =
                     if (state.sectionExpanded) {
-                        "Collapse projects"
+                        stringResource(Res.string.menu_projects_collapse)
                     } else {
-                        "Expand projects"
+                        stringResource(Res.string.menu_projects_expand)
                     },
             )
         }
@@ -119,13 +125,13 @@ fun ProjectsMenuSection(
     // The way into the full list sits above the projects, so it is reachable
     // whether they are unfolded or not.
     NavigationDrawerItem(
-        label = { Text("All projects") },
+        label = { Text(stringResource(Res.string.menu_all_projects)) },
         selected = false,
         onClick = onOpenAllProjects,
         icon = {
             Icon(
                 imageVector = Icons.Default.Folder,
-                contentDescription = "All projects",
+                contentDescription = stringResource(Res.string.menu_all_projects),
             )
         },
         modifier =
