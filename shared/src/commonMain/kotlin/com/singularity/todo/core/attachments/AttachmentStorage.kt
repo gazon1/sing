@@ -285,8 +285,12 @@ open class AttachmentStorage(
 
     companion object {
         /**
-         * Serialises ownership checks and file deletion for attachment paths, so a
-         * concurrent save/rebind cannot resurrect a path that cleanup is removing.
+         * The one lock for decisions that create, reuse, or remove an attachment path.
+         *
+         * A caller that changes both the file and the row that points at it holds
+         * this lock across both writes. Cleanup holds it across the live-owner check,
+         * the filesystem operation, and the outbox acknowledgement, so neither side
+         * can linearise in the middle of the other.
          */
         val pathLock: Mutex = Mutex()
     }

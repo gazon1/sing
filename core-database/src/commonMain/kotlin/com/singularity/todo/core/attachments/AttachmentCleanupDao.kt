@@ -13,6 +13,6 @@ interface AttachmentCleanupDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: AttachmentCleanupEntity)
 
-    @Query("DELETE FROM attachment_cleanup WHERE id = :id")
-    suspend fun delete(id: String): Int
+    @Query("DELETE FROM attachment_cleanup WHERE localPath = :localPath")
+    suspend fun delete(localPath: String): Int
 }

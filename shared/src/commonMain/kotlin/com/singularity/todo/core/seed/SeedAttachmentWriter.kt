@@ -17,6 +17,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -131,13 +132,15 @@ internal class SeedAttachmentWriter(
         // write: the row lands pointing at the new file, and the old one is
         // litter.
         val stale =
-            existing?.localPath?.takeIf { it != target && storage.fileExists(it) }
+            existing?.localPath?.takeIf { it != target }?.takeIf { path ->
+                AttachmentStorage.pathLock.withLock { storage.fileExists(path) }
+            }
 
         // The copy of the file the account already had, taken before anything is
         // written. A copy that cannot be taken is a file the seed must not
         // replace: there would be no way to put the original back.
         val backup =
-            if (replaced && storage.fileExists(target)) {
+            if (replaced) {
                 copyOfTheFileTheAccountHad(taskId.value, id.value, extension, target).getOrThrow()
             } else {
                 null
@@ -149,8 +152,8 @@ internal class SeedAttachmentWriter(
         // the profile grows on every failed seed.
         val path =
             capturingCancellation(onCancellation = { cancellation -> releaseTheCopy(backup, cancellation) }) {
-                storage
-                    .saveBytes(taskId.value, id.value, bytes, extension)
+                AttachmentStorage.pathLock
+                    .withLock { storage.saveBytes(taskId.value, id.value, bytes, extension) }
                     .getOrElse { error ->
                         // The file was not written, so the copy is not needed any
                         // more - but the failure that stopped the seed is the one
@@ -447,7 +450,7 @@ internal class SeedAttachmentWriter(
         // nothing points at is litter. A file that cannot be taken away is
         // reported and not thrown - the write has already landed.
         write.stale?.let { path ->
-            storage.deleteFile(path).onFailure { failure ->
+            AttachmentStorage.pathLock.withLock { storage.deleteFile(path) }.onFailure { failure ->
                 error?.addSuppressed(failure)
                 log.w(failure) { "The file the row pointed at, $path, was not taken away" }
             }
@@ -467,11 +470,13 @@ internal class SeedAttachmentWriter(
         extension: String,
         target: String,
     ): Result<String?> =
-        if (!storage.fileExists(target)) {
-            Result.success(null)
-        } else {
-            val path = storage.scratchPathFor(taskId, id, extension, nextId())
-            storage.copyFile(target, path).map { copied -> if (copied) path else null }
+        AttachmentStorage.pathLock.withLock {
+            if (!storage.fileExists(target)) {
+                Result.success(null)
+            } else {
+                val path = storage.scratchPathFor(taskId, id, extension, nextId())
+                storage.copyFile(target, path).map { copied -> if (copied) path else null }
+            }
         }
 
     /**
@@ -490,12 +495,12 @@ internal class SeedAttachmentWriter(
     ) {
         withContext(NonCancellable) {
             if (backup == null) {
-                storage.deleteFile(path).onFailure { failure ->
+                AttachmentStorage.pathLock.withLock { storage.deleteFile(path) }.onFailure { failure ->
                     error?.addSuppressed(failure)
                     log.w(failure) { "The file the seed wrote at $path was not taken away" }
                 }
             } else {
-                storage.moveFile(backup, path).onFailure { failure ->
+                AttachmentStorage.pathLock.withLock { storage.moveFile(backup, path) }.onFailure { failure ->
                     error?.addSuppressed(failure)
                     log.w(failure) { "The file at $path was not put back the way the account had it" }
                 }
@@ -517,7 +522,7 @@ internal class SeedAttachmentWriter(
     ) {
         if (backup == null) return
         withContext(NonCancellable) {
-            storage.deleteFile(backup).onFailure { failure ->
+            AttachmentStorage.pathLock.withLock { storage.deleteFile(backup) }.onFailure { failure ->
                 error?.addSuppressed(failure)
                 log.w(failure) { "The copy of the file at $backup was not taken away" }
             }

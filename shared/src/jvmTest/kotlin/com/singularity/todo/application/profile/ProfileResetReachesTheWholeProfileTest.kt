@@ -3,9 +3,11 @@ package com.singularity.todo.application.profile
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentEntity
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEntity
+import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.config.RemoteConfigCacheEntity
 import com.singularity.todo.core.database.AgendaViewEntity
 import com.singularity.todo.core.database.AppDatabase
@@ -52,6 +54,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.data.ProjectsRepositoryImpl
 import com.singularity.todo.feature.proposals.data.AiProposalEntity
 import com.singularity.todo.feature.proposals.data.ProposalItemEntity
+import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tags.data.TagGroupRepositoryImpl
 import com.singularity.todo.feature.tags.data.TagsRepositoryImpl
 import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
@@ -63,6 +66,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
+import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
@@ -80,9 +84,11 @@ import java.io.File
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -129,6 +135,7 @@ class ProfileResetReachesTheWholeProfileTest {
     @field:AutoClose
     private val fixture = DatabaseTestFixture.onDisk()
     private lateinit var db: AppDatabase
+    private lateinit var authRepository: FakeAuthRepository
     private lateinit var currentUser: ProfileAwareCurrentUser
 
     /**
@@ -143,7 +150,8 @@ class ProfileResetReachesTheWholeProfileTest {
     @BeforeTest
     fun setUp() {
         db = fixture.database()
-        currentUser = FakeProfileAwareCurrentUser(initialUserId = alice)
+        authRepository = FakeAuthRepository(Session.Anonymous(alice))
+        currentUser = FakeProfileAwareCurrentUser(authRepository)
     }
 
     // ─── The claim ──────────────────────────────────────────────────────────────
@@ -206,6 +214,52 @@ class ProfileResetReachesTheWholeProfileTest {
                 1,
                 db.tagDao().listAllForUser(bob.value).size,
                 "the reset must not reach another profile's tags",
+            )
+        }
+
+    @Test
+    fun `a profile switch during the reset cannot redirect later participants`() =
+        runTest {
+            seedProfileContent(alice.value)
+            seedProfileContent(bob.value)
+            val sync = FakeSyncRepository()
+            val tagsDelegate = tagsRepo()
+            val switchingTags =
+                object : TagsRepository by tagsDelegate {
+                    override suspend fun deleteAllForUser(userId: UserId): Result<Int> {
+                        assertEquals(alice, userId, "the reset must pass its captured identity")
+                        authRepository.setUserId(bob)
+                        return tagsDelegate.deleteAllForUser(userId)
+                    }
+                }
+
+            resetter(
+                taskRepository = taskRepo(syncRepository = sync),
+                tagsRepository = switchingTags,
+            ).resetContent()
+
+            assertEquals(bob, currentUser.scopedUserId.value, "the test must really switch the active profile")
+            assertTrue(
+                db.taskDao().listAllForUser(alice.value).isEmpty(),
+                "the profile captured at reset entry is the profile the reset wipes",
+            )
+            assertEquals(
+                listOf("task-${bob.value}"),
+                db.taskDao().listAllForUser(bob.value).map { it.id },
+                "the profile that became active during the reset must keep every row",
+            )
+            assertEquals(
+                1,
+                db.tagDao().listAllForUser(bob.value).size,
+                "later repository deletes must still target the captured profile",
+            )
+            assertEquals(
+                setOf("task-${alice.value}"),
+                sync.enqueuedEntities
+                    .filterIsInstance<Task>()
+                    .map { it.id.value }
+                    .toSet(),
+                "a profile switch must not add tombstones for the newly active profile",
             )
         }
 
@@ -653,17 +707,22 @@ class ProfileResetReachesTheWholeProfileTest {
     @Test
     fun `a failed attachment deletion leaves the file and journal row in place`() =
         runTest {
+            val expected = AttachmentDeleteUnavailable()
             val failingStorage =
                 object : AttachmentStorage(
                     fs = JvmFileSystem(),
                     dir = fixture.directory().absolutePath,
                 ) {
-                    override suspend fun deleteFile(path: String): Result<Boolean> =
-                        Result.failure(IllegalStateException("delete failed"))
+                    override suspend fun deleteFile(path: String): Result<Boolean> = Result.failure(expected)
                 }
             val path = seedAttachmentFile(failingStorage)
 
-            runCatching { resetter(attachmentStorage = failingStorage).resetContent() }
+            val thrown =
+                assertFailsWith<AttachmentDeleteUnavailable> {
+                    resetter(attachmentStorage = failingStorage).resetContent()
+                }
+
+            assertSame(expected, thrown, "the reset must surface the filesystem failure it met")
 
             assertTrue(
                 failingStorage.fileExists(path),
@@ -683,6 +742,120 @@ class ProfileResetReachesTheWholeProfileTest {
             assertTrue(
                 db.attachmentCleanupDao().listAll().isEmpty(),
                 "a later reset must acknowledge the journal row",
+            )
+        }
+
+    @Test
+    fun `a soft-deleted attachment does not protect its file from cleanup`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path =
+                storage
+                    .saveBytes(
+                        taskId = "task-${bob.value}",
+                        id = "attachment-soft-deleted",
+                        data = "bytes".encodeToByteArray(),
+                        ext = "txt",
+                    ).getOrThrow()
+            db.attachmentDao().upsert(
+                AttachmentEntity(
+                    id = "attachment-soft-deleted",
+                    taskId = "task-${bob.value}",
+                    userId = bob.value,
+                    type = "File",
+                    localPath = path,
+                    createdAt = 0L,
+                    updatedAt = 0L,
+                    deletedAt = 1L,
+                ),
+            )
+            db.attachmentCleanupDao().insert(AttachmentCleanupEntity(localPath = path))
+
+            resetter(attachmentStorage = storage).resetContent()
+
+            assertFalse(
+                storage.fileExists(path),
+                "a soft-deleted row is not a live owner of the file cleanup was asked to remove",
+            )
+            assertTrue(
+                db.attachmentCleanupDao().listAll().isEmpty(),
+                "the cleanup must acknowledge the path once the file is gone",
+            )
+        }
+
+    @Test
+    fun `cleanup jobs are keyed by path so a reused attachment id keeps both paths`() =
+        runTest {
+            val storage = attachmentStorage()
+            val taskId = "task-${alice.value}"
+            val attachmentId = "attachment-reused-id"
+            val oldPath =
+                storage
+                    .saveBytes(taskId, attachmentId, "old bytes".encodeToByteArray(), "txt")
+                    .getOrThrow()
+            val currentPath =
+                storage
+                    .saveBytes(taskId, attachmentId, "new bytes".encodeToByteArray(), "md")
+                    .getOrThrow()
+            db.attachmentCleanupDao().insert(AttachmentCleanupEntity(localPath = oldPath))
+            db.attachmentDao().upsert(
+                AttachmentEntity(
+                    id = attachmentId,
+                    taskId = taskId,
+                    userId = alice.value,
+                    type = "File",
+                    localPath = currentPath,
+                    createdAt = 0L,
+                    updatedAt = 0L,
+                ),
+            )
+
+            resetter(attachmentStorage = storage).resetContent()
+
+            assertFalse(storage.fileExists(oldPath), "the pending job for the old path must not be lost")
+            assertFalse(storage.fileExists(currentPath), "the reset must clean the current path too")
+            assertTrue(db.attachmentCleanupDao().listAll().isEmpty(), "both jobs must be acknowledged")
+        }
+
+    @Test
+    fun `a delete that lands before acknowledgement is retried without a second file`() =
+        runTest {
+            var deleteCalls = 0
+            val storage =
+                object : AttachmentStorage(
+                    fs = JvmFileSystem(),
+                    dir = fixture.directory().absolutePath,
+                ) {
+                    override suspend fun deleteFile(path: String): Result<Boolean> {
+                        deleteCalls++
+                        val deleted = super.deleteFile(path)
+                        return if (deleteCalls == 1) {
+                            deleted.getOrThrow()
+                            Result.failure(AttachmentDeleteUnavailable())
+                        } else {
+                            deleted
+                        }
+                    }
+                }
+            val path = seedAttachmentFile(storage)
+
+            assertFailsWith<AttachmentDeleteUnavailable> {
+                resetter(attachmentStorage = storage).resetContent()
+            }
+
+            assertFalse(storage.fileExists(path), "the first attempt must really remove the file")
+            assertEquals(
+                1,
+                db.attachmentCleanupDao().listAll().size,
+                "the process died before acknowledging the outbox row",
+            )
+
+            resetter(attachmentStorage = storage).resetContent()
+
+            assertEquals(2, deleteCalls, "the retry must ask the storage about the same path again")
+            assertTrue(
+                db.attachmentCleanupDao().listAll().isEmpty(),
+                "an already absent file is a successful cleanup and must be acknowledged",
             )
         }
 
@@ -1398,6 +1571,7 @@ class ProfileResetReachesTheWholeProfileTest {
 
     private fun resetter(
         taskRepository: TaskRepository = taskRepo(),
+        tagsRepository: TagsRepository = tagsRepo(),
         draftStore: DraftStore = FakeDraftStore(),
         attachmentStorage: AttachmentStorage = attachmentStorage(),
     ) = ProfileContentResetCoordinator(
@@ -1412,14 +1586,7 @@ class ProfileResetReachesTheWholeProfileTest {
                         currentUser = currentUser,
                         clock = clock,
                     ),
-                tagsRepository =
-                    TagsRepositoryImpl(
-                        tagDao = db.tagDao(),
-                        clock = clock,
-                        currentUser = currentUser,
-                        syncRepository = FakeSyncRepository(),
-                        unitOfWork = FakeUnitOfWork(),
-                    ),
+                tagsRepository = tagsRepository,
                 tagGroupRepository =
                     TagGroupRepositoryImpl(
                         tagGroupDao = db.tagGroupDao(),
@@ -1499,6 +1666,15 @@ class ProfileResetReachesTheWholeProfileTest {
             unitOfWork = FakeUnitOfWork(),
         )
 
+    private fun tagsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
+        TagsRepositoryImpl(
+            tagDao = db.tagDao(),
+            clock = clock,
+            currentUser = currentUser,
+            syncRepository = syncRepository,
+            unitOfWork = FakeUnitOfWork(),
+        )
+
     private fun notesRepo() =
         NotesRepositoryImpl(
             noteDao = db.noteDao(),
@@ -1560,3 +1736,6 @@ private class RefusingPrefixDraftStore(private val delegate: DraftStore, private
  * that matched on it would break the day the message is reworded.
  */
 private class DraftStoreUnavailable : RuntimeException("the draft store is down")
+
+/** A filesystem failure with a type of its own, so the test can name what reached the caller. */
+private class AttachmentDeleteUnavailable : RuntimeException("the attachment store is down")

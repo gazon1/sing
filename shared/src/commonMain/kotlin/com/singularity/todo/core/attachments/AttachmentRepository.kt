@@ -131,34 +131,37 @@ class AttachmentRepositoryImpl(
 
     override suspend fun restore(id: AttachmentId): Result<Unit> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            val ts = clock.now().toEpochMilliseconds()
-            val rows = dao.restoreForUser(id.value, ts, uid.value)
-            require(rows > 0) { "Attachment $id not found or not owned by current user" }
+            AttachmentStorage.pathLock.withLock {
+                val uid = currentUser.scopedUserId.value
+                val ts = clock.now().toEpochMilliseconds()
+                val rows = dao.restoreForUser(id.value, ts, uid.value)
+                require(rows > 0) { "Attachment $id not found or not owned by current user" }
+            }
         }
 
     override suspend fun cleanupDeleted(olderThanMillis: Long): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            val rows = dao.listDeletedForUser(uid.value)
-            var count = 0
-            for (row in rows) {
-                val deletedAt = row.deletedAt
-                if (deletedAt != null && !(olderThanMillis > 0 && deletedAt >= olderThanMillis)) {
-                    val path = row.localPath?.takeIf { it.isNotBlank() }
-                    if (path != null) {
-                        val result =
-                            AttachmentStorage.pathLock.withLock { storage.deleteFile(path) }
-                        if (result.isFailure) {
-                            throw result.exceptionOrNull()
-                                ?: IllegalStateException("attachment file deletion failed: $path")
+            AttachmentStorage.pathLock.withLock {
+                val uid = currentUser.scopedUserId.value
+                val rows = dao.listDeletedForUser(uid.value)
+                var count = 0
+                for (row in rows) {
+                    val deletedAt = row.deletedAt
+                    if (deletedAt != null && !(olderThanMillis > 0 && deletedAt >= olderThanMillis)) {
+                        val path = row.localPath?.takeIf { it.isNotBlank() }
+                        if (path != null && dao.listByLocalPath(path).isEmpty()) {
+                            val result = storage.deleteFile(path)
+                            if (result.isFailure) {
+                                throw result.exceptionOrNull()
+                                    ?: IllegalStateException("attachment file deletion failed: $path")
+                            }
                         }
+                        dao.deleteForUser(row.id, uid.value)
+                        count++
                     }
-                    dao.deleteForUser(row.id, uid.value)
-                    count++
                 }
+                count
             }
-            count
         }
 
     // ─── Domain methods ─────────────────────────────────────────────────────

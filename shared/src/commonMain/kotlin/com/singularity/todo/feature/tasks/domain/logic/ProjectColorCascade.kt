@@ -35,6 +35,6 @@ fun Task.cascadeProjectColor(
         extract = { task ->
             task.projectId?.let { projectId -> projectIndex[projectId]?.color }
         },
-        stopOn = { it != null },
+        stopOn = { true },
     )
 }

@@ -10,6 +10,7 @@ import com.singularity.todo.core.database.ReminderDao
 import com.singularity.todo.core.database.SavedSearchDao
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.draft.DraftStore
+import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
@@ -28,7 +29,6 @@ import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
 
 /**
@@ -146,7 +146,6 @@ class ProfileContentResetCoordinator(
                 if (path != null && path.isNotBlank()) {
                     deps.attachmentCleanupDao.insert(
                         AttachmentCleanupEntity(
-                            id = row.id,
                             localPath = path,
                         ),
                     )
@@ -208,13 +207,8 @@ class ProfileContentResetCoordinator(
         val rows = deps.attachmentCleanupDao.listAll()
         var firstError: Throwable? = null
         for (row in rows) {
-            try {
-                processCleanupRow(row)
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (firstError == null) firstError = error
-            }
+            val failure = runCatchingCancellable { processCleanupRow(row) }.exceptionOrNull() ?: continue
+            if (firstError == null) firstError = failure
         }
         firstError?.let { throw it }
     }
@@ -222,12 +216,12 @@ class ProfileContentResetCoordinator(
     private suspend fun processCleanupRow(row: AttachmentCleanupEntity) {
         AttachmentStorage.pathLock.withLock {
             if (deps.attachmentDao.listByLocalPath(row.localPath).isNotEmpty()) {
-                deps.attachmentCleanupDao.delete(row.id)
+                deps.attachmentCleanupDao.delete(row.localPath)
                 return@withLock
             }
             val result = deps.attachmentStorage.deleteFile(row.localPath)
             if (result.isSuccess) {
-                deps.attachmentCleanupDao.delete(row.id)
+                deps.attachmentCleanupDao.delete(row.localPath)
             } else {
                 throw result.exceptionOrNull()
                     ?: IllegalStateException("attachment cleanup failed for ${row.localPath}")

@@ -117,6 +117,8 @@ class FakeAppDatabase : AppDatabase() {
     @Suppress("BackingPropertyNaming")
     private val _syncShadow = MutableStateFlow<Map<SyncShadowKey, SyncShadowEntity>>(emptyMap())
     private val _attachments = MutableStateFlow<Map<String, AttachmentEntity>>(emptyMap())
+
+    private val _attachmentCleanup = FakeAttachmentCleanupDao()
     private val _annotations =
         MutableStateFlow<Map<String, AttachmentAnnotationEntity>>(emptyMap())
     private val _reminders =
@@ -197,7 +199,7 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
 
-    override fun attachmentCleanupDao(): AttachmentCleanupDao = FakeAttachmentCleanupDao()
+    override fun attachmentCleanupDao(): AttachmentCleanupDao = _attachmentCleanup
 
     override fun annotationDao(): AttachmentAnnotationDao = FakeAttachmentAnnotationDao(_annotations)
 
@@ -313,6 +315,7 @@ class FakeAppDatabase : AppDatabase() {
         _tags.value = emptyMap()
         _outbox.value = emptyMap()
         _attachments.value = emptyMap()
+        _attachmentCleanup.rows.clear()
         _annotations.value = emptyMap()
         _reminders.value = emptyMap()
         _projectReminders.value = emptyMap()
@@ -2663,11 +2666,12 @@ private class FakeAttachmentCleanupDao : AttachmentCleanupDao {
     override suspend fun listAll(): List<AttachmentCleanupEntity> = rows.toList()
 
     override suspend fun insert(entity: AttachmentCleanupEntity) {
+        rows.removeAll { it.localPath == entity.localPath }
         rows.add(entity)
     }
 
-    override suspend fun delete(id: String): Int {
-        val index = rows.indexOfFirst { it.id == id }
+    override suspend fun delete(localPath: String): Int {
+        val index = rows.indexOfFirst { it.localPath == localPath }
         return if (index >= 0) {
             rows.removeAt(index)
             1

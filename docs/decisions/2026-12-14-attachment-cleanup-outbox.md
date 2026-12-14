@@ -25,8 +25,11 @@ make cleanup idempotent and ownership-safe.
 ## Decision
 
 Add a device-local `attachment_cleanup` table with one row per attachment path
-selected for deletion. Insert those rows in the same Room transaction that
-deletes the attachment rows. After commit, process the outbox:
+selected for deletion. The path is the primary key: an attachment id can be
+reused for a different path while an older cleanup is still pending, and keying
+the job by id would let the newer job overwrite the only record of the old path.
+Insert those paths in the same Room transaction that deletes the attachment
+rows. After commit, process the outbox:
 
 - if a live attachment row now owns the path, acknowledge the outbox row
   without deleting the file;

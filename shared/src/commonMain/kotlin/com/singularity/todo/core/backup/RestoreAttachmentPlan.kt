@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.ids.nextId
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -44,20 +45,25 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath == null) {
-                storage.deleteFile(file.finalPath).fold(
-                    onSuccess = { deleted ->
-                        if (!deleted) {
-                            log.d { "The attachment file ${file.finalPath} was not there to give back" }
-                        }
-                    },
-                    onFailure = { error ->
-                        log.w(error) { "The attachment file ${file.finalPath} was not given back" }
-                    },
-                )
+                AttachmentStorage.pathLock
+                    .withLock { storage.deleteFile(file.finalPath) }
+                    .fold(
+                        onSuccess = { deleted ->
+                            if (!deleted) {
+                                log.d { "The attachment file ${file.finalPath} was not there to give back" }
+                            }
+                        },
+                        onFailure = { error ->
+                            log.w(error) { "The attachment file ${file.finalPath} was not given back" }
+                        },
+                    )
             } else {
-                storage.moveFile(copyPath, file.finalPath).onFailure { error ->
-                    log.w(error) { "The attachment file ${file.finalPath} was not put back" }
-                }
+                AttachmentStorage.pathLock
+                    .withLock {
+                        storage.moveFile(copyPath, file.finalPath)
+                    }.onFailure { error ->
+                        log.w(error) { "The attachment file ${file.finalPath} was not put back" }
+                    }
             }
         }
     }
@@ -73,16 +79,18 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath != null) {
-                storage.deleteFile(copyPath).fold(
-                    onSuccess = { deleted ->
-                        if (!deleted) {
-                            log.d { "The copy of the attachment file ${file.finalPath} was not there to remove" }
-                        }
-                    },
-                    onFailure = { error ->
-                        log.w(error) { "The copy of the attachment file ${file.finalPath} was not removed" }
-                    },
-                )
+                AttachmentStorage.pathLock
+                    .withLock { storage.deleteFile(copyPath) }
+                    .fold(
+                        onSuccess = { deleted ->
+                            if (!deleted) {
+                                log.d { "The copy of the attachment file ${file.finalPath} was not there to remove" }
+                            }
+                        },
+                        onFailure = { error ->
+                            log.w(error) { "The copy of the attachment file ${file.finalPath} was not removed" }
+                        },
+                    )
             }
         }
     }
@@ -157,11 +165,13 @@ private suspend fun copyOfTheAccountFile(
     finalPath: String,
     token: String,
 ): Result<String?> =
-    if (!storage.fileExists(finalPath)) {
-        Result.success(null)
-    } else {
-        val path = storage.restoreBackupPathFor(taskId, id, ext, token)
-        storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
+    AttachmentStorage.pathLock.withLock {
+        if (!storage.fileExists(finalPath)) {
+            Result.success(null)
+        } else {
+            val path = storage.restoreBackupPathFor(taskId, id, ext, token)
+            storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
+        }
     }
 
 /**

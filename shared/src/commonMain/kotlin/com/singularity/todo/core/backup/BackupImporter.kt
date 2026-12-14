@@ -31,6 +31,7 @@ import com.singularity.todo.feature.ai.chat.data.ChatOwnerRow
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -835,13 +836,15 @@ class BackupImporter(
                     //
                     // Order matters: the write has to follow the copy, because `localPath`
                     // comes back from `saveBytes`.
-                    val localPath =
-                        attachmentStorage
-                            .saveBytes(att.taskId, att.id, bytes, ext)
-                            .getOrThrow()
-                    attachmentDao.upsert(
-                        att.toEntity(userId.value).copy(localPath = localPath),
-                    )
+                    AttachmentStorage.pathLock.withLock {
+                        val path =
+                            attachmentStorage
+                                .saveBytes(att.taskId, att.id, bytes, ext)
+                                .getOrThrow()
+                        attachmentDao.upsert(
+                            att.toEntity(userId.value).copy(localPath = path),
+                        )
+                    }
                     restoredCount++
                 } catch (e: CancellationException) {
                     throw e
