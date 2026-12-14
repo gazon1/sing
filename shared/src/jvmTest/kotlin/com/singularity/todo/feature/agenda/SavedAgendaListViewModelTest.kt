@@ -13,6 +13,7 @@ import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaLis
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaListViewModel
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.helpers.testVm
@@ -299,6 +300,15 @@ private class FakeProfilesRepo(profiles: List<Profile>) : ProfileRepository {
     }
 
     override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
+
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> =
+        runCatchingCancellable {
+            store.value = store.value - profileId
+            ProfileDeleteOutcome.Deleted
+        }
 }
 
 /** Fixed instant used by the in-memory repo's cross-profile copies (no direct Clock.System). */

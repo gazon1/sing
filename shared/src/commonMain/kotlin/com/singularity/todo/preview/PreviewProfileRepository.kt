@@ -4,6 +4,7 @@ package com.singularity.todo.preview
 
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,7 +16,11 @@ import kotlinx.coroutines.flow.flowOf
  * Used in @Preview composables to avoid pulling in
  * [com.singularity.todo.test.fakes.FakeProfileRepository] (2200 lines of fake state management)
  * into production APKs.
+ *
+ * It answers the guarded delete like every other implementation of the port
+ * does — the count of functions is what the suppression below is about.
  */
+@Suppress("TooManyFunctions")
 internal object PreviewProfileRepository : ProfileRepository {
     private val allProfiles = listOf(PreviewSamples.previewProfile)
     private val _activeProfileId = MutableStateFlow(PreviewSamples.previewProfile.id)
@@ -50,4 +55,10 @@ internal object PreviewProfileRepository : ProfileRepository {
 
     /** A preview holds no queue, so nothing of it is unsent. */
     override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
+
+    /** A preview holds no queue, so nothing of it can change under the delete. */
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> = Result.success(ProfileDeleteOutcome.Deleted)
 }
