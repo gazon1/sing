@@ -154,6 +154,28 @@ interface SyncOutboxDao {
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId")
     suspend fun countForOwner(ownerId: String): Int
 
+    /**
+     * How many patches one profile of one account still owes the server.
+     *
+     * The queue is per scope — the push path takes the rows of the *active*
+     * profile only — so a profile's own count is what says whether that profile
+     * still holds changes the server has not seen. Zero means the profile's
+     * changes are all sent; a positive number means they are still queued, and
+     * a profile that is deleted while they are queued strands them: the scope
+     * they belong to is never active again, so nothing pushes them.
+     *
+     * Scoped by both halves of the key, like every other read of this queue.
+     * The profile id alone is not enough — two accounts may hold the same
+     * profile id, and one account's queue is not the other's business.
+     */
+    @Query(
+        "SELECT COUNT(*) FROM sync_outbox WHERE owner_id = :ownerId AND profile_id = :profileId",
+    )
+    suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int
+
     /** Insert a new patch */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: SyncOutboxEntity)

@@ -441,6 +441,8 @@ object AgendaSeed {
                     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
                         // no-op
                     }
+
+                    override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
                 }
             }
 

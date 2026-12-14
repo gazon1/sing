@@ -304,6 +304,8 @@ private class FakeProfilesRepo(profiles: List<Profile>) : ProfileRepository {
     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
         // no-op for tests
     }
+
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
 }
 
 /** Fixed instant used by the in-memory repo's cross-profile copies (no direct Clock.System). */

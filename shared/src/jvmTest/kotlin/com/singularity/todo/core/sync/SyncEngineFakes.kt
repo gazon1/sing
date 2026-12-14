@@ -147,6 +147,11 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
 
     override suspend fun countForOwner(ownerId: String): Int = rows.count { it.ownerId == ownerId }
 
+    override suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int = rows.count { it.ownerId == ownerId && it.profileId == profileId }
+
     override suspend fun clearAll() {
         rows.clear()
     }

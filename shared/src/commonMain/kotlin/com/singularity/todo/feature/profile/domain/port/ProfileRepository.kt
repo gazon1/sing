@@ -34,4 +34,16 @@ interface ProfileRepository : GenericUserScopedRepository<Profile, ProfileId> {
      * profile used by `--profile=ai-agent`). Safe to call repeatedly.
      */
     suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>> = emptyList())
+
+    /**
+     * How many of the profile's changes are still waiting to be sent.
+     *
+     * Zero means the server has seen everything the profile changed; a
+     * positive number means the profile holds changes that are still queued.
+     * The queue is per scope — the push path sends the *active* profile's rows
+     * — so a profile that is deleted while its changes are queued strands
+     * them: the scope they belong to is never active again, and nothing sends
+     * them. That is what the delete warning is about.
+     */
+    suspend fun unsentChangeCount(profileId: ProfileId): Int
 }
