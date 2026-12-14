@@ -47,4 +47,7 @@ internal object PreviewProfileRepository : ProfileRepository {
     override suspend fun ensureDefaults(extraProfiles: List<Triple<String, String, Int>>) {
         // no-op for previews
     }
+
+    /** A preview holds no queue, so nothing of it is unsent. */
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int = 0
 }

@@ -16,6 +16,7 @@ import com.singularity.todo.core.sync.SyncEvent
 import com.singularity.todo.core.sync.SyncEventType
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import com.singularity.todo.core.sync.SyncProtocol
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -147,8 +148,79 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
 
     private var lsn: Long = 0L
 
+    /**
+     * The account's profiles, as the server's `sync_profiles` table holds them.
+     *
+     * The real server keeps a profile table beside the document tables, so the
+     * profiles of an account are the server's to hold and not each device's
+     * alone. The client protocol cannot carry a profile yet — there is no
+     * `DocType.Profile` — so a device learns about a profile from here rather
+     * than from its feed. That channel is a fake-only one, and it stands in for
+     * the protocol channel the client will grow; see the ADR
+     * `2026-12-14-the-profile-record-does-not-travel-yet`.
+     */
+    private val profiles = mutableMapOf<String, MutableMap<String, SharedProfile>>()
+
+    /**
+     * The gate a paused pull waits at, or null when no pull is paused.
+     *
+     * Read and written from the test's thread and the pull's thread alike, so
+     * it is volatile: a pull that is armed must see the gate, and a pull that
+     * is released must see the release.
+     */
+    @Volatile
+    private var pullGate: PullPause? = null
+
     /** One client transport authenticated as [account]. */
-    fun client(account: String): SyncApiClient = SharedSyncClient(this, account)
+    fun client(account: String): SharedSyncClient = SharedSyncClient(this, account)
+
+    /**
+     * Records a profile of [account] — one row of the server's profile table.
+     *
+     * Registered by id, so the same profile registered twice is one profile:
+     * the table's primary key is the id, and a second registration of the same
+     * id is the same row seen again.
+     *
+     * Under the server's own lock, like the rows and the feed: one device
+     * registers a profile while another device reads the table, and a map read
+     * while it is written is a corrupted table, not a slow one.
+     */
+    suspend fun registerProfile(
+        account: String,
+        profile: SharedProfile,
+    ): Unit =
+        mutex.withLock {
+            profiles.getOrPut(account) { mutableMapOf() }[profile.id] = profile
+        }
+
+    /**
+     * The profiles of [account], as the server holds them.
+     *
+     * A snapshot of the server's own table: the caller receives a list that is
+     * its own, and the table it came from is not reachable through it. The read
+     * happens under the server's lock, so it cannot catch the table mid-write.
+     */
+    suspend fun profiles(account: String): List<SharedProfile> =
+        mutex.withLock {
+            profiles[account]?.values?.toList().orEmpty()
+        }
+
+    /**
+     * Suspends every pull until it is released.
+     *
+     * The seam a carrier needs to interleave a device-side action with a pull
+     * that is in flight: the profile switch happens on the device, the pull is
+     * on the server, and only the test decides which of them comes first.
+     *
+     * The pause is taken *before* the server's lock, so a paused pull does not
+     * block the other device's push — the scenario needs the other device to
+     * keep working while this one waits.
+     */
+    fun pausePulls(): PullPause {
+        val gate = PullPause()
+        pullGate = gate
+        return gate
+    }
 
     internal suspend fun push(
         request: BatchPushRequest,
@@ -164,8 +236,11 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         sinceLsn: Long,
         limit: Int,
         account: String,
-    ): List<SyncEvent> =
-        mutex.withLock {
+    ): List<SyncEvent> {
+        // Before the lock: a pull that waits here must not hold the server,
+        // or the other device could not push while this one is paused.
+        pullGate?.enter()
+        return mutex.withLock {
             // No sort: the feed is append-only and [prune] only removes entries,
             // so it is already ordered by `serverLsn` — filtering preserves that
             // order, and the first `limit` of it is the page. Sorting here would
@@ -176,6 +251,7 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
                 .filter { it.serverLsn > sinceLsn }
                 .take(limit)
         }
+    }
 
     internal suspend fun testConnection(): Result<Unit> = Result.success(Unit)
 
@@ -646,7 +722,58 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     }
 }
 
-private class SharedSyncClient(private val server: SharedSyncServer, val authenticatedAs: String) : SyncApiClient {
+/**
+ * A profile of an account, as the server's profile table holds it.
+ *
+ * The server's own record, not the device's: the name travels with the
+ * profile, so a device that learns of the profile learns of its name too.
+ */
+data class SharedProfile(val id: String, val name: String, val emoji: String, val colorIdx: Int)
+
+/**
+ * A pause a pull waits at, and the release that ends it.
+ *
+ * One pull at a time is what the gate is for: [awaitPull] returns when a pull
+ * is inside the gate, and [release] lets it — and every pull after it —
+ * through. The pause is armed by [SharedSyncServer.pausePulls] and is not
+ * one-shot: a released gate stays open, so the pull that follows the one the
+ * test was waiting for is not paused again by accident.
+ */
+class PullPause internal constructor() {
+    private val paused = CompletableDeferred<Unit>()
+    private val released = CompletableDeferred<Unit>()
+
+    /** Suspends until a pull is waiting at the gate. */
+    suspend fun awaitPull() {
+        paused.await()
+    }
+
+    /** Lets the waiting pull — and every pull after it — continue. */
+    fun release() {
+        released.complete(Unit)
+    }
+
+    /** What a pull does when it reaches the gate. */
+    internal suspend fun enter() {
+        paused.complete(Unit)
+        released.await()
+    }
+}
+
+/**
+ * One client transport, authenticated as an account.
+ *
+ * The account is a property of the transport and not of a call, the way the
+ * real transport's account is a property of the session it was built from.
+ * It is mutable because a device that signs in as another account moves its
+ * transport with it: a transport that stayed on the old account would answer
+ * with the old account's events, and the client filters events by profile but
+ * not by owner — so the two have to agree.
+ */
+class SharedSyncClient(private val server: SharedSyncServer, authenticatedAs: String) : SyncApiClient {
+    /** The account this transport is authenticated as. */
+    var authenticatedAs: String = authenticatedAs
+
     override var onBeforeResponseLoop: (MutableList<SyncOutboxEntity>, BatchPushResponse) -> Unit = { _, _ -> }
 
     override suspend fun batchPush(request: BatchPushRequest): BatchPushResponse = server.push(request, authenticatedAs)

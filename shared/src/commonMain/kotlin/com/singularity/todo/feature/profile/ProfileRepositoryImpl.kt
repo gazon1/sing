@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.sync.SyncOutboxDao
 import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +16,32 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.Instant
+
+/**
+ * The collaborators [ProfileRepositoryImpl] reaches, and that a process may not have.
+ *
+ * Every one of them is optional, and every one of them is a *provider* rather than
+ * the collaborator itself: the repository must not be the reason a graph is built
+ * with a collaborator it never asks for. A process without a content resetter cannot
+ * wipe content, one without a current user cannot name its user, and one without a
+ * sync queue cannot count what is unsent — and each of those is a state the
+ * repository still answers sensibly in.
+ *
+ * They travel together in one bundle so that a new need is one field rather than
+ * one more constructor parameter: the constructor already carries everything a
+ * profile repository needs, and it should not grow a parameter per question.
+ *
+ * @property contentResetterProvider wipes the content of a profile that is deleted.
+ * @property currentUserProvider the identity the process works as.
+ * @property syncOutboxDaoProvider the queue the profile's unsent changes are counted
+ *   in. Null when the process has no queue to look at — and a count that cannot be
+ *   read is not a count of zero, so the absence is reported rather than answered.
+ */
+data class ProfileRepositoryCollaborators(
+    val contentResetterProvider: () -> ContentResetter? = { null },
+    val currentUserProvider: () -> ProfileAwareCurrentUser? = { null },
+    val syncOutboxDaoProvider: () -> SyncOutboxDao? = { null },
+)
 
 /**
  * Room + DataStore implementation of [ProfileRepository].
@@ -33,6 +60,8 @@ import kotlin.time.Instant
  * @param fixedProfileId the profile this process works as, when it was told one.
  * @param legacyProfileStateStore the file the active profile used to live in, read once
  *   to move the key out of it. Null when there is nothing to move.
+ * @param collaborators the collaborators the repository reaches but that a process
+ *   may not have. See [ProfileRepositoryCollaborators].
  */
 class ProfileRepositoryImpl(
     private val profileDao: ProfileDao,
@@ -41,8 +70,7 @@ class ProfileRepositoryImpl(
     private val scope: CoroutineScope,
     private val fixedProfileId: ProfileId? = null,
     legacyProfileStateStore: DataStore<Preferences>? = null,
-    private val contentResetterProvider: () -> ContentResetter? = { null },
-    private val currentUserProvider: () -> ProfileAwareCurrentUser? = { null },
+    private val collaborators: ProfileRepositoryCollaborators = ProfileRepositoryCollaborators(),
 ) : ProfileRepository {
     /**
      * The stored active profile, or null when this process does not have one.
@@ -117,11 +145,11 @@ class ProfileRepositoryImpl(
         // Cascade the profile's content first, so the rows do not orphan under
         // the profile's scoped userId. The resetter is active-profile scoped, so
         // point the current user at the profile being deleted for the duration.
-        val currentUser = currentUserProvider()
+        val currentUser = collaborators.currentUserProvider()
         val previousProfileId = currentUser?.profileId?.value
         try {
             currentUser?.switchToProfileNow(id)
-            contentResetterProvider()?.resetContent()
+            collaborators.contentResetterProvider()?.resetContent()
         } finally {
             if (previousProfileId != null && previousProfileId != id) {
                 currentUser?.switchToProfileNow(previousProfileId)
@@ -140,6 +168,46 @@ class ProfileRepositoryImpl(
     }
 
     // ── Profile-specific observers ─────────────────────────────────────────────
+
+    /**
+     * How many of the profile's changes are still queued.
+     *
+     * The queue is keyed by the pair the sync scope is keyed by — the account
+     * and the profile — and the push path takes the rows of the *active*
+     * profile only. So a profile's own count is what says whether it still
+     * holds changes the server has not seen.
+     *
+     * The account is the session's own user id, not the profile-scoped one:
+     * the queue is written under the raw account, and the scoped id would
+     * match nothing.
+     *
+     * A process that cannot answer — one without a session, or one whose graph
+     * has no outbox — does not answer zero. Zero is a claim: it says the
+     * profile's changes have all been sent. A process that could not look has
+     * no claim to make, and a caller that reads its silence as "nothing is
+     * queued" deletes a profile whose changes are still waiting — and strands
+     * them, because the scope they belong to is never active again.
+     *
+     * So the missing collaborator is reported as the failure it is, and the
+     * caller decides what to do about it.
+     */
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int {
+        val dao =
+            collaborators.syncOutboxDaoProvider()
+                ?: error(
+                    "No sync queue is available to count the unsent changes of ${profileId.value}",
+                )
+        val owner =
+            collaborators
+                .currentUserProvider()
+                ?.userId
+                ?.value
+                ?.value
+                ?: error(
+                    "No current user is available to count the unsent changes of ${profileId.value}",
+                )
+        return dao.countForScope(owner, profileId.value)
+    }
 
     override fun activeProfile(): Flow<Profile> =
         _activeProfileId.map { id ->

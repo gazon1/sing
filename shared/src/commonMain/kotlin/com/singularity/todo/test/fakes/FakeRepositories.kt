@@ -121,6 +121,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -2188,6 +2189,21 @@ class FakeAuthRepository(initialSession: Session = Session.Anonymous(TestUsers.D
         return runCatchingCancellable { _currentSession.value = signedInAs(currentUserId, email) }
     }
 
+    /**
+     * Signs the fake in as [userId] — an account other than the one it holds.
+     *
+     * [signIn] keeps the current identity on purpose: a sign-in that swapped
+     * the owner would orphan every row a test had already seeded. This is the
+     * explicit opposite — a test that needs two accounts on one device says
+     * so here, and nothing else in this fake changes identity.
+     */
+    fun signInAs(
+        userId: UserId,
+        email: String,
+    ) {
+        _currentSession.value = signedInAs(userId, email)
+    }
+
     override suspend fun startLocalSession(): Result<Unit> =
         runCatchingCancellable { _currentSession.value = Session.Anonymous(currentUserId) }
 
@@ -3843,6 +3859,10 @@ class FakeProfileRepository : ProfileRepository {
         }
 
     override suspend fun delete(id: ProfileId): Result<Unit> {
+        deleteAttempts++
+        deleteEntered?.complete(Unit)
+        deleteFailure?.let { return Result.failure(it) }
+        deleteGate?.await()
         if (_profiles.value.size <= 1) {
             return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
         }
@@ -3852,6 +3872,43 @@ class FakeProfileRepository : ProfileRepository {
         }
         return Result.success(Unit)
     }
+
+    /**
+     * Makes the delete fail, leaving the profile where it is.
+     *
+     * A fake that can only delete hides the half of the contract that matters
+     * to the caller: a delete that is refused must be *reported* as refused, and
+     * a caller that treats a refusal as a success has thrown the profile away
+     * in its own head while the row is still there.
+     */
+    var deleteFailure: Throwable? = null
+
+    /**
+     * How many times the delete was asked for.
+     *
+     * A caller that asks twice must be told apart from a caller that asked
+     * once: the count is what says "one delete happened" rather than "the
+     * profile is gone", which is a very different claim.
+     */
+    var deleteAttempts: Int = 0
+
+    /**
+     * Holds the delete until the gate is completed.
+     *
+     * A delete that takes time is what makes a second request a *second*
+     * delete rather than a repeat of the same one: the second request arrives
+     * while the first is still in the repository, and the caller can see which
+     * one the ViewModel kept.
+     */
+    var deleteGate: CompletableDeferred<Unit>? = null
+
+    /**
+     * Completes when the delete is entered.
+     *
+     * The signal that the delete has started, so a test can hold it there
+     * without a delay and without guessing how long the delete takes.
+     */
+    var deleteEntered: CompletableDeferred<Unit>? = null
 
     // ─── Profile-specific observers ────────────────────────────────────────────
 
@@ -3901,6 +3958,39 @@ class FakeProfileRepository : ProfileRepository {
                 )
         }
     }
+
+    /**
+     * How many changes each profile reports as still waiting to be sent.
+     *
+     * The fake holds no queue of its own, so the number a test needs is the
+     * one it sets. A profile that is not named here has nothing unsent.
+     */
+    var unsentChangeCounts: Map<ProfileId, Int> = emptyMap()
+
+    /**
+     * Makes the count of unsent changes fail.
+     *
+     * Without this a fake can only ever answer "zero", and a caller that reads
+     * a zero as "there is nothing queued" never learns the difference between
+     * an empty queue and a queue it could not read — which is the difference
+     * between a profile that may go and a profile that must not.
+     */
+    var unsentChangeCountFailure: Throwable? = null
+
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int {
+        unsentChangeCountGate?.await()
+        unsentChangeCountFailure?.let { throw it }
+        return unsentChangeCounts[profileId] ?: 0
+    }
+
+    /**
+     * Holds the count until the gate is completed.
+     *
+     * A count that takes time is what makes two requests for the same profile
+     * two requests rather than one: the second arrives while the first is
+     * still waiting, and the caller can see which one the ViewModel kept.
+     */
+    var unsentChangeCountGate: CompletableDeferred<Unit>? = null
 }
 
 /**

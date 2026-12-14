@@ -2246,6 +2246,11 @@ private class FakeSyncOutboxDao(private val store: MutableStateFlow<Map<String, 
 
     override suspend fun countForOwner(ownerId: String): Int = store.value.values.count { it.ownerId == ownerId }
 
+    override suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int = store.value.values.count { it.ownerId == ownerId && it.profileId == profileId }
+
     override suspend fun clearAll() {
         store.value = emptyMap()
     }
