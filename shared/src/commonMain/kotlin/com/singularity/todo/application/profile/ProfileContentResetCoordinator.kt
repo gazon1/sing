@@ -1,6 +1,7 @@
 package com.singularity.todo.application.profile
 
 import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import kotlinx.coroutines.sync.withLock
 import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentStorage
@@ -204,19 +205,30 @@ class ProfileContentResetCoordinator(
 
     private suspend fun processAttachmentCleanup() {
         val rows = deps.attachmentCleanupDao.listAll()
+        var firstError: Throwable? = null
         for (row in rows) {
-            processCleanupRow(row)
+            try {
+                processCleanupRow(row)
+            } catch (error: Throwable) {
+                if (firstError == null) firstError = error
+            }
         }
+        firstError?.let { throw it }
     }
 
     private suspend fun processCleanupRow(row: AttachmentCleanupEntity) {
-        if (deps.attachmentDao.listByLocalPath(row.localPath).isNotEmpty()) {
-            deps.attachmentCleanupDao.delete(row.id)
-            return
-        }
-        val result = deps.attachmentStorage.deleteFile(row.localPath)
-        if (result.isSuccess) {
-            deps.attachmentCleanupDao.delete(row.id)
+        AttachmentStorage.pathLock.withLock {
+            if (deps.attachmentDao.listByLocalPath(row.localPath).isNotEmpty()) {
+                deps.attachmentCleanupDao.delete(row.id)
+                return@withLock
+            }
+            val result = deps.attachmentStorage.deleteFile(row.localPath)
+            if (result.isSuccess) {
+                deps.attachmentCleanupDao.delete(row.id)
+            } else {
+                throw result.exceptionOrNull()
+                    ?: IllegalStateException("attachment cleanup failed for ${row.localPath}")
+            }
         }
     }
 }

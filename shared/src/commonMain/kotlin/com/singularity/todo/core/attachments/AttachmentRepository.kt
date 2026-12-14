@@ -7,6 +7,7 @@ import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
 
@@ -103,10 +104,12 @@ class AttachmentRepositoryImpl(
 
     override suspend fun create(attachment: Attachment): Result<Attachment> =
         runCatchingCancellable {
-            // Stamp with the current user so a caller cannot inject attachments on behalf of another user.
-            val owned = attachment.copy(userId = currentUser.scopedUserId.value)
-            dao.upsert(owned.toEntity())
-            owned
+            AttachmentStorage.pathLock.withLock {
+                // Stamp with the current user so a caller cannot inject attachments on behalf of another user.
+                val owned = attachment.copy(userId = currentUser.scopedUserId.value)
+                dao.upsert(owned.toEntity())
+                owned
+            }
         }
 
     override suspend fun delete(id: AttachmentId): Result<Unit> =
@@ -137,7 +140,7 @@ class AttachmentRepositoryImpl(
             for (row in rows) {
                 val deletedAt = row.deletedAt
                 if (deletedAt != null && !(olderThanMillis > 0 && deletedAt >= olderThanMillis)) {
-                    row.localPath?.takeIf { it.isNotBlank() }?.let { storage.deleteFile(it) }
+                    row.localPath?.takeIf { it.isNotBlank() }?.let { path -> AttachmentStorage.pathLock.withLock { storage.deleteFile(path) } }
                     dao.deleteForUser(row.id, uid.value)
                     count++
                 }
@@ -160,6 +163,7 @@ class AttachmentRepositoryImpl(
         mimeType: String?,
     ): Result<Attachment> =
         runCatchingCancellable {
+            AttachmentStorage.pathLock.withLock {
             val uid = currentUser.scopedUserId.value
             val id = AttachmentDomain.generateAttachmentId()
             val ext = AttachmentDomain.extractExtension(sourcePath)
@@ -194,6 +198,7 @@ class AttachmentRepositoryImpl(
 
             dao.upsert(attachment.toEntity())
             attachment
+            }
         }
 
     override suspend fun addUrlAttachment(

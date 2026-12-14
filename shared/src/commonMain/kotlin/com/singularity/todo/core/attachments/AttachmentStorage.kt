@@ -5,6 +5,8 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.ids.nextId
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -281,4 +283,12 @@ open class AttachmentStorage(
 
     /** Returns `true` if a file exists at `path`. */
     suspend fun fileExists(path: String): Boolean = fs.exists(path)
+
+    companion object {
+        /**
+         * Serialises ownership checks and file deletion for attachment paths, so a
+         * concurrent save/rebind cannot resurrect a path that cleanup is removing.
+         */
+        val pathLock: Mutex = Mutex()
+    }
 }

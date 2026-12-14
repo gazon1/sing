@@ -663,7 +663,7 @@ class ProfileResetReachesTheWholeProfileTest {
                 }
             val path = seedAttachmentFile(failingStorage)
 
-            resetter(attachmentStorage = failingStorage).resetContent()
+            runCatching { resetter(attachmentStorage = failingStorage).resetContent() }
 
             assertTrue(
                 failingStorage.fileExists(path),
