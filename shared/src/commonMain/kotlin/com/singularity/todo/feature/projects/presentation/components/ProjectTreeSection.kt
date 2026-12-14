@@ -26,6 +26,10 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.model.ProjectTreeNode
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeUiState
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.menu_project_collapse
+import singularity_todo.shared.generated.resources.menu_project_expand
 
 /**
  * The menu's project tree.
@@ -145,9 +149,9 @@ private fun ProjectTreeRow(
                             },
                         contentDescription =
                             if (node.isExpanded) {
-                                "Collapse ${node.name}"
+                                stringResource(Res.string.menu_project_collapse, node.name)
                             } else {
-                                "Expand ${node.name}"
+                                stringResource(Res.string.menu_project_expand, node.name)
                             },
                     )
                 }
