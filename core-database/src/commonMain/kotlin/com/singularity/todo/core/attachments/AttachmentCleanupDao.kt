@@ -1,0 +1,18 @@
+package com.singularity.todo.core.attachments
+
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
+import androidx.room3.Query
+
+@Dao
+interface AttachmentCleanupDao {
+    @Query("SELECT * FROM attachment_cleanup")
+    suspend fun listAll(): List<AttachmentCleanupEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entity: AttachmentCleanupEntity)
+
+    @Query("DELETE FROM attachment_cleanup WHERE id = :id")
+    suspend fun delete(id: String): Int
+}

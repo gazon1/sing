@@ -6,6 +6,7 @@ import com.singularity.todo.core.database.NoteDao
 import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.search.FreeTextRule
@@ -145,10 +146,10 @@ class NotesRepositoryImpl(
      * The snapshot is taken *before* the delete: afterwards the rows are gone and
      * there is nothing left to describe.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = noteDao.listAllForUser(uid)
                 val now = clock.now()
                 val removed = noteDao.deleteAllForUser(uid)
@@ -163,6 +164,8 @@ class NotesRepositoryImpl(
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     override suspend fun restore(id: NoteId): Result<Unit> =
         runCatchingCancellable {

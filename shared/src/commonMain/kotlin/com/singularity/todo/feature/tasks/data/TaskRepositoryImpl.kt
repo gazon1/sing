@@ -12,6 +12,7 @@ import com.singularity.todo.core.database.toLocalTimeIsoOrNull
 import com.singularity.todo.core.database.toTask
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeConstants
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.repository.observeForCurrentUser
@@ -551,10 +552,10 @@ class TaskRepositoryImpl(
      * The snapshot is taken *before* the delete: afterwards the rows are gone and
      * there is nothing left to describe.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = taskDao.listAllForUser(uid)
                 // The tag and dependency lists are read while they still exist: the
                 // pushed copy of a wiped task is a faithful one, not a task that
@@ -594,6 +595,8 @@ class TaskRepositoryImpl(
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ── Remote apply (pull handler) ────────────────────────────────────────────
 

@@ -5,6 +5,7 @@ import com.singularity.todo.core.database.TagDao
 import com.singularity.todo.core.database.TagEntity
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.sync.SyncRepository
@@ -121,10 +122,10 @@ class TagsRepositoryImpl(
      * on the same set the device lost. The snapshot is taken *before* the delete:
      * afterwards the rows are gone and there is nothing left to describe.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = tagDao.listAllForUser(uid)
                 val removed = tagDao.deleteAllForUser(uid)
                 val now = clock.now()
@@ -136,6 +137,8 @@ class TagsRepositoryImpl(
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     // ── SoftDeletable ───────────────────────────────────────────────────────────
 

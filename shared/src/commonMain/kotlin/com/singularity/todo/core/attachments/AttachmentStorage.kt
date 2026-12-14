@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
  * **Thread safety**: implementations must be safe for concurrent use from
  * multiple coroutines (all existing implementations are).
  */
-class AttachmentStorage(
+open class AttachmentStorage(
     private val fs: FileSystem,
     private val dir: String,
     private val log: Logger = Logger.withTag("AttachmentStorage"),
@@ -274,7 +274,7 @@ class AttachmentStorage(
         }
 
     /** Deletes the file at `path`. Returns `true` if the file existed. */
-    suspend fun deleteFile(path: String): Result<Boolean> =
+    open suspend fun deleteFile(path: String): Result<Boolean> =
         runCatchingCancellable {
             fs.delete(path)
         }

@@ -1,5 +1,7 @@
 package com.singularity.todo.application.profile
 
+import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
@@ -45,6 +47,7 @@ data class ProfileResetDeps(
     val timeEntryDao: TimeEntryDao,
     val savedSearchDao: SavedSearchDao,
     val attachmentDao: AttachmentDao,
+    val attachmentCleanupDao: AttachmentCleanupDao,
     val annotationDao: AttachmentAnnotationDao,
     val proposalDao: ProposalDao,
     val proposalItemDao: ProposalItemDao,
@@ -88,7 +91,7 @@ data class ProfileResetDeps(
  * ## Why some tables go through a repository and others through a DAO
  *
  * A repository's bulk delete carries semantics a DAO delete does not. The task
- * repository's `deleteAllForCurrentProfile` also pushes the tombstone of every
+ * repository's `deleteAllForUser` also pushes the tombstone of every
  * task it removes, so the server converges on the same set the device lost — the
  * same goes for notes, projects, agenda views, tags and tag groups. A table whose
  * repository has no such coupling is deleted through its DAO, which grew the
@@ -120,7 +123,7 @@ class ProfileContentResetCoordinator(
     private val currentUser: CurrentUserContext,
 ) : ContentResetter {
     override suspend fun resetContent(): ContentResetResult {
-        val uid = currentUser.scopedUserId.value.value
+        val uid = currentUser.scopedUserId.value
 
         // The attachment files are deleted after the transaction commits, not inside
         // it: a file is not a row, so a rollback cannot bring it back. Deleting it
@@ -128,42 +131,46 @@ class ProfileContentResetCoordinator(
         // gone — a broken attachment in a profile that is still there. A file that
         // outlives its row is the lesser evil: it is invisible, and the profile it
         // belonged to no longer exists.
-        val attachmentFiles =
-            deps.unitOfWork.write {
-                // The rows that hang off a parent first.
-                deps.proposalItemDao.deleteAllForUser(uid)
-                deps.annotationDao.deleteAllForUser(uid)
+        deps.unitOfWork.write {
+            // The rows that hang off a parent first.
+            deps.proposalItemDao.deleteAllForUser(uid.value)
+            deps.annotationDao.deleteAllForUser(uid.value)
 
-                // The rows that stand on their own.
-                deps.proposalDao.deleteAllForUser(uid)
-                val attachmentFiles =
-                    deps.attachmentDao.listAllForUser(uid).mapNotNull { row ->
-                        row.localPath?.takeIf { it.isNotBlank() }
-                    }
-                deps.attachmentDao.deleteAllForUser(uid)
-                deps.savedSearchDao.deleteAllForUser(uid)
-                deps.timeEntryDao.deleteAllForUser(uid)
-                deps.reminderDao.deleteAllForUser(uid)
-                deps.projectReminderDao.deleteAllForUser(uid)
-                deps.calendarImportEventDao.deleteAllForUser(uid)
-                deps.calendarSyncTaskMapDao.clearAll(uid)
-                deps.googleEventShadowDao.deleteAllForUser(uid)
-                // Messages carry a foreign key to conversations, so wipe them first.
-                deps.chatMessageDao.deleteAllForUser(uid)
-                deps.chatConversationDao.deleteAllForUser(uid)
-
-                // The rows that are the profile's content proper.
-                deps.tagsRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.tagGroupRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.taskRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.notesRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.projectsRepository.deleteAllForCurrentProfile().getOrThrow()
-                deps.savedAgendaViewsRepository.deleteAllForCurrentProfile().getOrThrow()
-
-                attachmentFiles
+            // The rows that stand on their own.
+            deps.proposalDao.deleteAllForUser(uid.value)
+            val attachmentRows = deps.attachmentDao.listAllForUser(uid.value)
+            attachmentRows.forEach { row ->
+                val path = row.localPath
+                if (path != null && path.isNotBlank()) {
+                    deps.attachmentCleanupDao.insert(
+                        AttachmentCleanupEntity(
+                            id = row.id,
+                            localPath = path,
+                        ),
+                    )
+                }
             }
+            deps.attachmentDao.deleteAllForUser(uid.value)
+            deps.savedSearchDao.deleteAllForUser(uid.value)
+            deps.timeEntryDao.deleteAllForUser(uid.value)
+            deps.reminderDao.deleteAllForUser(uid.value)
+            deps.projectReminderDao.deleteAllForUser(uid.value)
+            deps.calendarImportEventDao.deleteAllForUser(uid.value)
+            deps.calendarSyncTaskMapDao.clearAll(uid.value)
+            deps.googleEventShadowDao.deleteAllForUser(uid.value)
+            // Messages carry a foreign key to conversations, so wipe them first.
+            deps.chatMessageDao.deleteAllForUser(uid.value)
+            deps.chatConversationDao.deleteAllForUser(uid.value)
 
-        attachmentFiles.forEach { deps.attachmentStorage.deleteFile(it) }
+            // The rows that are the profile's content proper.
+            deps.tagsRepository.deleteAllForUser(uid).getOrThrow()
+            deps.tagGroupRepository.deleteAllForUser(uid).getOrThrow()
+            deps.taskRepository.deleteAllForUser(uid).getOrThrow()
+            deps.notesRepository.deleteAllForUser(uid).getOrThrow()
+            deps.projectsRepository.deleteAllForUser(uid).getOrThrow()
+            deps.savedAgendaViewsRepository.deleteAllForUser(uid).getOrThrow()
+        }
+        processAttachmentCleanup()
 
         // The drafts are not in the database, so no database wipe reaches them.
         //
@@ -193,5 +200,23 @@ class ProfileContentResetCoordinator(
                 ProfileWipePlan.WIPED.keys.toList() +
                     ProfileWipePlan.EMPTIED_BY_CONSEQUENCE.keys.toList(),
         )
+    }
+
+    private suspend fun processAttachmentCleanup() {
+        val rows = deps.attachmentCleanupDao.listAll()
+        for (row in rows) {
+            processCleanupRow(row)
+        }
+    }
+
+    private suspend fun processCleanupRow(row: AttachmentCleanupEntity) {
+        if (deps.attachmentDao.listByLocalPath(row.localPath).isNotEmpty()) {
+            deps.attachmentCleanupDao.delete(row.id)
+            return
+        }
+        val result = deps.attachmentStorage.deleteFile(row.localPath)
+        if (result.isSuccess) {
+            deps.attachmentCleanupDao.delete(row.id)
+        }
     }
 }

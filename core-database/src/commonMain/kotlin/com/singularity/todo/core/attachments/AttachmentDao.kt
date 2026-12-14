@@ -75,6 +75,11 @@ interface AttachmentDao {
     @Query("SELECT * FROM attachments WHERE user_id = :userId")
     suspend fun listAllForUser(userId: String): List<AttachmentEntity>
 
+    @Query(
+        "SELECT * FROM attachments WHERE local_path = :localPath AND deleted_at IS NULL",
+    )
+    suspend fun listByLocalPath(localPath: String): List<AttachmentEntity>
+
     /**
      * Hard-deletes every attachment of [userId] — soft-deleted rows included.
      *

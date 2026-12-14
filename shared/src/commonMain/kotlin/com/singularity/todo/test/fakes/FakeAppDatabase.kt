@@ -1,5 +1,7 @@
 package com.singularity.todo.test.fakes
 
+import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentEntity
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
@@ -194,6 +196,8 @@ class FakeAppDatabase : AppDatabase() {
     override fun syncShadowDao(): SyncShadowDao = FakeSyncShadowDao(_syncShadow)
 
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
+
+    override fun attachmentCleanupDao(): AttachmentCleanupDao = FakeAttachmentCleanupDao()
 
     override fun annotationDao(): AttachmentAnnotationDao = FakeAttachmentAnnotationDao(_annotations)
 
@@ -2609,6 +2613,9 @@ private class FakeAttachmentDao(private val store: MutableStateFlow<Map<String, 
     override suspend fun listAllForUser(userId: String): List<AttachmentEntity> =
         store.value.values.filter { it.userId == userId }
 
+    override suspend fun listByLocalPath(localPath: String): List<AttachmentEntity> =
+        store.value.values.filter { it.localPath == localPath && it.deletedAt == null }
+
     override suspend fun listDeletedForUser(userId: String): List<AttachmentEntity> =
         store.value.values.filter { it.userId == userId && it.deletedAt != null }
 
@@ -2644,6 +2651,28 @@ private class FakeAttachmentDao(private val store: MutableStateFlow<Map<String, 
         store.update { current ->
             val existing = current[id] ?: return@update current
             current + (id to fn(existing))
+        }
+    }
+}
+
+// ─── AttachmentCleanupDao ───────────────────────────────────────────────────
+
+private class FakeAttachmentCleanupDao : AttachmentCleanupDao {
+    val rows = mutableListOf<AttachmentCleanupEntity>()
+
+    override suspend fun listAll(): List<AttachmentCleanupEntity> = rows.toList()
+
+    override suspend fun insert(entity: AttachmentCleanupEntity) {
+        rows.add(entity)
+    }
+
+    override suspend fun delete(id: String): Int {
+        val index = rows.indexOfFirst { it.id == id }
+        return if (index >= 0) {
+            rows.removeAt(index)
+            1
+        } else {
+            0
         }
     }
 }

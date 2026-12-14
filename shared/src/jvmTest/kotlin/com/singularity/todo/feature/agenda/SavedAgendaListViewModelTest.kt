@@ -234,6 +234,13 @@ private class FakeRepo(views: List<SavedAgendaView>, private val deleteFail: Exc
             before
         }
 
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
+        runCatchingCancellable {
+            val before = store.value.size
+            store.value = emptyList()
+            before
+        }
+
     override suspend fun duplicateForProfile(
         view: SavedAgendaView,
         targetUserId: String,

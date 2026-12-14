@@ -209,10 +209,10 @@ class TagGroupRepositoryImpl(
      * a single-group delete releases them: the profile wipe takes the tags too, so
      * there is nothing left to re-point.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = tagGroupDao.listAllForUser(uid)
                 val removed = tagGroupDao.deleteAllForUser(uid)
                 val now = clock.now()
@@ -224,6 +224,8 @@ class TagGroupRepositoryImpl(
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 }
 
 // ─── Mappers (internal, used within the same module) ─────────────────────────

@@ -560,6 +560,9 @@ class ProfileResetReachesTheWholeProfileTest {
                 object : TaskRepository by taskRepo() {
                     override suspend fun deleteAllForCurrentProfile(): Result<Int> =
                         Result.failure(IllegalStateException("the wipe failed"))
+
+                    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
+                        Result.failure(IllegalStateException("the wipe failed"))
                 }
 
             val thrown =
@@ -647,6 +650,75 @@ class ProfileResetReachesTheWholeProfileTest {
             )
         }
 
+    @Test
+    fun `a failed attachment deletion leaves the file and journal row in place`() =
+        runTest {
+            val failingStorage =
+                object : AttachmentStorage(
+                    fs = JvmFileSystem(),
+                    dir = fixture.directory().absolutePath,
+                ) {
+                    override suspend fun deleteFile(path: String): Result<Boolean> =
+                        Result.failure(IllegalStateException("delete failed"))
+                }
+            val path = seedAttachmentFile(failingStorage)
+
+            resetter(attachmentStorage = failingStorage).resetContent()
+
+            assertTrue(
+                failingStorage.fileExists(path),
+                "a failed delete must leave the file alone",
+            )
+            val rows = db.attachmentCleanupDao().listAll()
+            assertEquals(1, rows.size)
+            assertEquals(path, rows.single().localPath)
+
+            val laterStorage = attachmentStorage()
+            resetter(attachmentStorage = laterStorage).resetContent()
+
+            assertFalse(
+                laterStorage.fileExists(path),
+                "a later reset must finish the pending cleanup",
+            )
+            assertTrue(
+                db.attachmentCleanupDao().listAll().isEmpty(),
+                "a later reset must acknowledge the journal row",
+            )
+        }
+
+    @Test
+    fun `a reused attachment path is not deleted by cleanup`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path = seedAttachmentFile(storage)
+            db.attachmentDao().upsert(
+                AttachmentEntity(
+                    id = "attachment-reused",
+                    taskId = "task-${bob.value}",
+                    userId = bob.value,
+                    type = "File",
+                    localPath = path,
+                    createdAt = 0L,
+                    updatedAt = 0L,
+                ),
+            )
+
+            resetter().resetContent()
+
+            assertTrue(
+                storage.fileExists(path),
+                "a live attachment row that reuses the path owns the file",
+            )
+            assertTrue(
+                db.attachmentCleanupDao().listAll().isEmpty(),
+                "the cleanup journal must acknowledge the reused path",
+            )
+            assertEquals(
+                listOf("attachment-reused"),
+                db.attachmentDao().listAllForUser(bob.value).map { it.id },
+            )
+        }
+
     /**
      * A rollback leaves the attachment files alone.
      *
@@ -664,6 +736,9 @@ class ProfileResetReachesTheWholeProfileTest {
                 object : TaskRepository by taskRepo() {
                     override suspend fun deleteAllForCurrentProfile(): Result<Int> =
                         Result.failure(IllegalStateException("the wipe failed"))
+
+                    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
+                        Result.failure(IllegalStateException("the wipe failed"))
                 }
 
             runCatching { resetter(taskRepository = failing, attachmentStorage = storage).resetContent() }
@@ -672,6 +747,10 @@ class ProfileResetReachesTheWholeProfileTest {
                 storage.fileExists(path),
                 "the transaction rolled back, so the profile is still there — and the file " +
                     "that belongs to it must be there too",
+            )
+            assertTrue(
+                db.attachmentCleanupDao().listAll().isEmpty(),
+                "the rollback must not commit a cleanup journal row",
             )
             assertEquals(
                 1,
@@ -1357,6 +1436,7 @@ class ProfileResetReachesTheWholeProfileTest {
                 timeEntryDao = db.timeEntryDao(),
                 savedSearchDao = db.savedSearchDao(),
                 attachmentDao = db.attachmentDao(),
+                attachmentCleanupDao = db.attachmentCleanupDao(),
                 annotationDao = db.annotationDao(),
                 proposalDao = db.proposalDao(),
                 proposalItemDao = db.proposalItemDao(),

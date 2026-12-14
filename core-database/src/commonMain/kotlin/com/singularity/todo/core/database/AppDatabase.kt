@@ -4,6 +4,8 @@ import androidx.room3.AutoMigration
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.Database
 import androidx.room3.RoomDatabase
+import com.singularity.todo.core.attachments.AttachmentCleanupDao
+import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentConverters
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentEntity
@@ -52,7 +54,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
  * The tests now read this. A migration that forgot to bump the annotation still
  * fails them, which is the behaviour worth keeping.
  */
-const val SCHEMA_VERSION = 57
+const val SCHEMA_VERSION = 58
 
 /**
  * The oldest schema version this build can upgrade a database from.
@@ -90,6 +92,7 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         SyncStateEntity::class,
         RemoteConfigEntity::class,
         AttachmentEntity::class,
+        AttachmentCleanupEntity::class,
         AttachmentAnnotationEntity::class,
         TaskReminderEntity::class,
         ProjectReminderEntity::class,
@@ -177,6 +180,8 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         AutoMigration(from = 55, to = 56, spec = Migration55To56::class),
         // 56 -> 57 is manual: a Google event's identity is (user, calendar, event),
         // and a primary key cannot be altered in place. See Migration56To57.
+        // 57 -> 58 adds the attachment cleanup journal.
+        AutoMigration(from = 57, to = 58, spec = Migration57To58::class),
     ],
     exportSchema = true,
 )
@@ -214,6 +219,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun remoteConfigCacheDao(): RemoteConfigCacheDao
 
     abstract fun attachmentDao(): AttachmentDao
+
+    abstract fun attachmentCleanupDao(): AttachmentCleanupDao
 
     abstract fun annotationDao(): AttachmentAnnotationDao
 
