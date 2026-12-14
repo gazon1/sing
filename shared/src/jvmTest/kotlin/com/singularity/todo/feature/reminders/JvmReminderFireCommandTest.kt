@@ -13,7 +13,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -194,9 +193,7 @@ class JvmReminderFireCommandTest {
                         title: String,
                         body: String,
                         viewId: String?,
-                    ) {
-                        throw IllegalStateException("notify-send exited 1")
-                    }
+                    ): Unit = throw IllegalStateException("notify-send exited 1")
                 }
             val delivery = ReminderDelivery(reminderRepo, taskRepo, notifier)
 

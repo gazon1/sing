@@ -312,9 +312,7 @@ class ReminderDeliveryTest {
                         title: String,
                         body: String,
                         viewId: String?,
-                    ) {
-                        throw IllegalStateException("notify-send exited 1")
-                    }
+                    ): Unit = throw IllegalStateException("notify-send exited 1")
                 }
 
             val outcome = delivery(reminderRepo, notifier = notifier).fire(reminder.id, reminder.userId)

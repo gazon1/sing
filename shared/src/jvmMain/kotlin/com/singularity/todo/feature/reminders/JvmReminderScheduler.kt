@@ -197,9 +197,7 @@ class JvmReminderScheduler(
          * contact the manager, so it distinguishes "binary installed" from "user session
          * unavailable" (container/SSH session without a user manager).
          */
-        internal fun probeUserSystemd(
-            runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it) },
-        ): Boolean =
+        internal fun probeUserSystemd(runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it) }): Boolean =
             runCommand(listOf(SYSTEMD_RUN, "--user", "--version")) == 0 &&
                 runCommand(listOf(SYSTEMCTL, "--user", "show-environment")) == 0
     }

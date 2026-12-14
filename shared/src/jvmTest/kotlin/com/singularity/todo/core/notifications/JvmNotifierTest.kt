@@ -72,22 +72,24 @@ class JvmNotifierTest {
         val release = CountDownLatch(1)
         val started = CountDownLatch(1)
         val finished = CountDownLatch(1)
-        val notifier = JvmNotifier(
-            runCommand = { _ ->
-                started.countDown()
-                release.await(2, TimeUnit.SECONDS)
-                finished.countDown()
-                7
-            },
-            ioContext = Dispatchers.IO,
-            hostCanDisplay = { true },
-        )
+        val notifier =
+            JvmNotifier(
+                runCommand = { _ ->
+                    started.countDown()
+                    release.await(2, TimeUnit.SECONDS)
+                    finished.countDown()
+                    7
+                },
+                ioContext = Dispatchers.IO,
+                hostCanDisplay = { true },
+            )
 
-        val worker = Thread {
-            assertFailsWith<IllegalStateException> {
-                notifier.post(tag = "reminder:u1:r1", title = "t", body = "b", viewId = null)
+        val worker =
+            Thread {
+                assertFailsWith<IllegalStateException> {
+                    notifier.post(tag = "reminder:u1:r1", title = "t", body = "b", viewId = null)
+                }
             }
-        }
         worker.start()
 
         assertTrue(started.await(2, TimeUnit.SECONDS), "notify-send must be started")
@@ -143,18 +145,20 @@ class JvmNotifierTest {
     @Test
     fun `nonzero notify-send exit is reported as failure`() {
         val runner = RecordingRunner()
-        val notifier = JvmNotifier(
-            runCommand = {
-                runner.run(it)
-                1
-            },
-            ioContext = Dispatchers.Unconfined,
-            hostCanDisplay = { true },
-        )
+        val notifier =
+            JvmNotifier(
+                runCommand = {
+                    runner.run(it)
+                    1
+                },
+                ioContext = Dispatchers.Unconfined,
+                hostCanDisplay = { true },
+            )
 
-        val error = assertFailsWith<IllegalStateException> {
-            notifier.post(tag = "t", title = "x", body = "y", viewId = null)
-        }
+        val error =
+            assertFailsWith<IllegalStateException> {
+                notifier.post(tag = "t", title = "x", body = "y", viewId = null)
+            }
         assertTrue(error.message?.contains("notify-send exited 1") == true)
         assertEquals(1, runner.calls.size)
     }

@@ -380,7 +380,11 @@ class TaskRemindersSlotTest {
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
             runCurrent()
 
-            assertTrue(fakes.reminderRepo.reminders.value.isEmpty(), "failed arm must not leave a fake-armed row")
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isEmpty(),
+                "failed arm must not leave a fake-armed row",
+            )
             assertEquals(listOf("Failed to set reminder"), errors)
             assertEquals(1, fakes.scheduler.scheduled.size, "scheduler was attempted once")
         }
@@ -396,19 +400,28 @@ class TaskRemindersSlotTest {
 
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
             runCurrent()
-            val original = fakes.reminderRepo.reminders.value.values.single()
+            val original =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
 
             fakes.scheduler.scheduleErrors = mutableListOf(IllegalStateException("new timer failed"), null)
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_HOUR))
             runCurrent()
 
-            val restored = fakes.reminderRepo.reminders.value.values.single()
+            val restored =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
             assertEquals(original.id, restored.id)
             assertEquals(original.offsetMinutes, restored.offsetMinutes)
             assertEquals(original.fireAt, restored.fireAt)
             assertEquals(listOf("Failed to set reminder"), errors)
             assertEquals(3, fakes.scheduler.scheduled.size, "initial arm + failed replacement + restored re-arm")
-            assertEquals(original.fireAt, fakes.scheduler.scheduled.last().fireAt)
+            assertEquals(
+                original.fireAt,
+                fakes.scheduler.scheduled
+                    .last()
+                    .fireAt,
+            )
         }
 
     @Test
@@ -426,7 +439,11 @@ class TaskRemindersSlotTest {
             runCurrent()
 
             assertEquals(listOf("Failed to set reminder and failed to roll back saved reminder"), errors)
-            assertTrue(fakes.reminderRepo.reminders.value.isNotEmpty(), "rollback failed, row remains")
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isNotEmpty(),
+                "rollback failed, row remains",
+            )
         }
 
     @Test
