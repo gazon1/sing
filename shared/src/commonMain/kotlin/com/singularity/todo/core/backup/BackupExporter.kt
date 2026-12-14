@@ -21,6 +21,8 @@ import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
 /**
@@ -75,85 +77,33 @@ class BackupExporter(
         runCatchingCancellable {
             val now = clock.now().toEpochMilliseconds()
             val userId = options.userId ?: throw IllegalStateException("userId required")
-
-            // 1. Read all entities for user
-            val tasks = taskDao.listAllForUser(userId.value)
-            val notes = noteDao.listAllForUser(userId.value)
-            val projects = projectDao.listAllForUser(userId.value)
-            val tags = tagDao.listAllForUser(userId.value)
-            val attachments = attachmentDao.listAllForUser(userId.value)
-            val annotations = annotationDao.listAllForUser(userId.value)
-            val taskDeps = taskDao.listAllDependenciesForUser(userId.value)
-            val taskTagRefs = taskDao.listAllTagsForUser(userId.value)
-            val agendaViews = agendaViewDao.listAllForUser(userId.value)
-            // MR-2: 8 new entity types
-            val taskReminders = reminderDao.listAllForUser(userId.value)
-            val projectReminders = projectReminderDao.listAllForUser(userId.value)
-            val checklistItems = checklistDao.listAllForUser(userId.value)
-            val tagGroups = tagGroupDao.listAllForUser(userId.value)
-            val projectTagGroups = projectTagGroupDao.listAllForUser(userId.value)
-            val savedSearches = savedSearchDao.listAllForUser(userId.value)
-            val timeEntries = timeEntryDao.listAllForUser(userId.value)
-            // The built-in chat transcript: the conversations, and the messages
-            // that hang off them.
-            //
-            // The two are read in one snapshot, on purpose. A message hangs off
-            // a conversation by a foreign key, and that key checks the id and
-            // not the owner: the two tables have to be read together, or the
-            // transcript is a picture of two moments. Read apart, a message
-            // written while the export runs is missed — a word of the account
-            // that the archive does not carry, and nobody is told — and a
-            // conversation created while the export runs can leave a message
-            // hanging off nothing: an archive that cannot be restored.
-            //
-            // The snapshot covers this pair and nothing else: the tables read
-            // above and below are read outside it, so the archive is not one
-            // atomic picture of the account. See [ReadSnapshot] for what the
-            // transaction does and does not promise.
-            val (chatMessages, chatConversations) =
-                snapshot.read {
-                    chatMessageDao.listAllForUser(userId.value) to
-                        chatConversationDao.listAllForUser(userId.value)
-                }
-            // The transcript is checked before it is written: a message whose
-            // conversation is not among the conversations of this profile has
-            // nowhere to hang off, and an archive that carries it cannot be
-            // restored. The export says so instead of writing an archive that
-            // lies about what it holds.
-            val conversationIds = chatConversations.mapTo(HashSet()) { it.id }
-            val misplaced = chatMessages.firstOrNull { it.conversationId !in conversationIds }
-            if (misplaced != null) {
-                throw BackupPayloadError.InvalidChatTranscript(
-                    "the message '${misplaced.id}' hangs off the conversation " +
-                        "'${misplaced.conversationId}', which the account does not hold",
-                )
-            }
             val ownerId = (options.ownerId ?: options.ownerUserId)?.value
-            val profiles = if (ownerId != null) profileDao.listOwnedBy(ownerId) else profileDao.listAll()
-            // 2. Map to DTOs
-            val payload =
-                BackupPayload(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
-                    tasks = tasks.map { it.toDto() },
-                    notes = notes.map { it.toDto() },
-                    projects = projects.map { it.toDto() },
-                    tags = tags.map { it.toDto() },
-                    attachments = attachments.map { it.toDto() },
-                    attachmentAnnotations = annotations.map { it.toDto() },
-                    taskTags = taskTagRefs.map { it.toDto() },
-                    taskDependencies = taskDeps.map { it.toDto() },
-                    agendaViews = agendaViews.map { it.toDto() },
-                    taskReminders = taskReminders.map { it.toDto() },
-                    projectReminders = projectReminders.map { it.toDto() },
-                    checklistItems = checklistItems.map { it.toDto() },
-                    tagGroups = tagGroups.map { it.toDto() },
-                    projectTagGroups = projectTagGroups.map { it.toDto() },
-                    savedSearches = savedSearches.map { it.toDto() },
-                    timeEntries = timeEntries.map { it.toDto() },
-                    profiles = profiles.map { it.toDto() },
-                    chatConversations = chatConversations.map { it.toDto() },
-                    chatMessages = chatMessages.map { it.toDto() },
-                )
+
+            // 1. Read the account — every row of it, in one snapshot.
+            //
+            // The archive used to read its tables one after another, each on
+            // its own, and only the transcript in a transaction: the archive
+            // was a picture of twenty moments, and a link read after the row
+            // it names could name a row the archive does not carry. The reads
+            // now share one transaction, so the archive is a picture of one
+            // moment of the account. See [ReadSnapshot] for what the
+            // transaction does and does not promise.
+            //
+            // The transaction covers the reads and nothing else: the copying
+            // of the attachment files and the writing of the archive happen
+            // outside it, so a slow disk does not hold the account's state.
+            val payload = snapshot.read { readAccount(userId.value, ownerId) }
+
+            // 2. The payload must hold together before it is published.
+            //
+            // A link that names a row the archive does not carry is a row the
+            // restore cannot put anywhere, and the restore would write it
+            // without saying so. The export refuses the archive instead: the
+            // previous archive stays where it is, and the person is told.
+            val problems = BackupPayloadConsistency.problems(payload)
+            if (problems.isNotEmpty()) {
+                throw BackupPayloadError.InconsistentSnapshot(problems)
+            }
 
             // 3. Serialize payload
             val payloadBytes =
@@ -162,35 +112,13 @@ class BackupExporter(
                     .encodeToByteArray()
 
             // 4. Build manifest
-            val counts =
-                EntityCounts(
-                    tasks = tasks.size,
-                    notes = notes.size,
-                    projects = projects.size,
-                    tags = tags.size,
-                    attachments = attachments.size,
-                    attachmentAnnotations = annotations.size,
-                    taskTags = taskTagRefs.size,
-                    taskDependencies = taskDeps.size,
-                    agendaViews = agendaViews.size,
-                    taskReminders = taskReminders.size,
-                    projectReminders = projectReminders.size,
-                    checklistItems = checklistItems.size,
-                    tagGroups = tagGroups.size,
-                    projectTagGroups = projectTagGroups.size,
-                    savedSearches = savedSearches.size,
-                    timeEntries = timeEntries.size,
-                    profiles = profiles.size,
-                    chatConversations = chatConversations.size,
-                    chatMessages = chatMessages.size,
-                )
             val manifest =
                 BackupDomain.buildManifest(
                     appVersion = options.appVersion,
                     nowEpochMillis = now,
                     userId = userId,
                     payloadBytes = payloadBytes,
-                    counts = counts,
+                    counts = BackupDomain.countsOf(payload),
                 )
             val manifestBytes =
                 json
@@ -206,13 +134,43 @@ class BackupExporter(
             val attachmentEntries = mutableListOf<Pair<String, String>>()
 
             if (options.includeAttachments) {
-                for (att in attachments) {
+                for (att in payload.attachments) {
                     val path = att.localPath
                     if (path != null) {
                         attachmentEntries.add("${att.id}.dat" to path)
                     }
                 }
             }
+
+            // The bytes of the attachment files and the bytes the rows
+            // describe are read at two different moments: the rows in the
+            // snapshot, the files after it. A file that was rewritten in
+            // between carries bytes its row does not describe, and the
+            // archive would hold a row and a file that disagree — an archive
+            // that restores without the attachments it says it has.
+            //
+            // So the copy is watched, and the archive is refused when the
+            // bytes that went into it are not the bytes the rows name. The
+            // refusal happens while the archive is still being written, so
+            // nothing is published and the archive that was there before
+            // stays there.
+            // Only the files that are actually copied are expected: an export
+            // without attachments copies none, and expects nothing of them.
+            val copiedPaths = attachmentEntries.mapTo(mutableSetOf()) { it.second }
+            val expectations =
+                BackupPayloadConsistency.attachmentExpectations(payload).filterKeys { it in copiedPaths }
+            val copied = mutableMapOf<String, CopiedFileDigest>()
+            val digesting =
+                DigestingFileSystem(fs) { path, digest ->
+                    copied[path] = digest
+                    val problems =
+                        expectations[path].orEmpty().mapNotNull { expectation ->
+                            BackupPayloadConsistency.attachmentProblem(expectation, digest)
+                        }
+                    if (problems.isNotEmpty()) {
+                        throw BackupPayloadError.InconsistentSnapshot(problems)
+                    }
+                }
 
             // 6. Write zip, then move it into place.
             //
@@ -228,18 +186,28 @@ class BackupExporter(
                 // file: there is no sibling to write next to it and no rename to
                 // make. The archive goes straight into the document.
                 codec
-                    .export(manifestBytes, payloadBytes, attachmentEntries, options.destPath, fs)
+                    .export(manifestBytes, payloadBytes, attachmentEntries, options.destPath, digesting)
                     .getOrThrow()
+                refuseAFileThatWasNotRead(expectations, copied)
             } else {
                 try {
                     codec
-                        .export(manifestBytes, payloadBytes, attachmentEntries, temporary, fs)
+                        .export(manifestBytes, payloadBytes, attachmentEntries, temporary, digesting)
                         .getOrThrow()
+                    // A file that was not read to its end has no digest, and a
+                    // file whose bytes were never verified must not go into an
+                    // archive that says it holds the file.
+                    refuseAFileThatWasNotRead(expectations, copied)
                     fs.move(temporary, options.destPath)
                 } finally {
                     // A temporary file that did not become the archive is litter,
-                    // and litter in the backup directory is a file the person may see.
-                    runCatchingCancellable { fs.delete(temporary) }
+                    // and litter in the backup directory is a file the person may
+                    // see. The cleanup happens even when the export was
+                    // cancelled: `NonCancellable` keeps the deletion from being
+                    // cut short by the very cancellation that is being handled.
+                    withContext(NonCancellable) {
+                        runCatchingCancellable { fs.delete(temporary) }
+                    }
                 }
             }
 
@@ -268,6 +236,95 @@ class BackupExporter(
                 byteSize = byteSize,
             )
         }
+
+    /**
+     * The account's rows, read in one snapshot, and the archive they make.
+     *
+     * ## What is in here
+     *
+     * Every table the archive carries, read inside one read transaction, and
+     * the payload they make. The transaction is the contract: the archive is
+     * a picture of one moment of the account, not of twenty.
+     *
+     * ## The transcript
+     *
+     * The two tables of the transcript are read together, and the transcript
+     * is checked before it is written: a message whose conversation is not
+     * among the conversations of this profile has nowhere to hang off, and an
+     * archive that carries it cannot be restored.
+     *
+     * ## The links
+     *
+     * The links are checked before the archive is written — see
+     * [BackupPayloadConsistency].
+     */
+    private suspend fun readAccount(
+        userId: String,
+        ownerId: String?,
+    ): BackupPayload {
+        val tasks = taskDao.listAllForUser(userId)
+        val notes = noteDao.listAllForUser(userId)
+        val projects = projectDao.listAllForUser(userId)
+        val tags = tagDao.listAllForUser(userId)
+        val attachments = attachmentDao.listAllForUser(userId)
+        val annotations = annotationDao.listAllForUser(userId)
+        val taskDeps = taskDao.listAllDependenciesForUser(userId)
+        val taskTagRefs = taskDao.listAllTagsForUser(userId)
+        val agendaViews = agendaViewDao.listAllForUser(userId)
+        val taskReminders = reminderDao.listAllForUser(userId)
+        val projectReminders = projectReminderDao.listAllForUser(userId)
+        val checklistItems = checklistDao.listAllForUser(userId)
+        val tagGroups = tagGroupDao.listAllForUser(userId)
+        val projectTagGroups = projectTagGroupDao.listAllForUser(userId)
+        val savedSearches = savedSearchDao.listAllForUser(userId)
+        val timeEntries = timeEntryDao.listAllForUser(userId)
+        // The built-in chat transcript: the messages, and the conversations
+        // they hang off. The two are read together, on purpose: a message
+        // hangs off a conversation by a foreign key, and that key checks the
+        // id and not the owner.
+        val chatMessages = chatMessageDao.listAllForUser(userId)
+        val chatConversations = chatConversationDao.listAllForUser(userId)
+        val profiles = if (ownerId != null) profileDao.listOwnedBy(ownerId) else profileDao.listAll()
+
+        // The transcript is checked before it is written: a message whose
+        // conversation is not among the conversations of this profile has
+        // nowhere to hang off, and an archive that carries it cannot be
+        // restored. The export says so instead of writing an archive that
+        // lies about what it holds.
+        val conversationIds = chatConversations.mapTo(HashSet()) { it.id }
+        val misplaced = chatMessages.firstOrNull { it.conversationId !in conversationIds }
+        if (misplaced != null) {
+            throw BackupPayloadError.InvalidChatTranscript(
+                "the message '${misplaced.id}' hangs off the conversation " +
+                    "'${misplaced.conversationId}', which the account does not hold",
+            )
+        }
+
+        val payload =
+            BackupPayload(
+                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                tasks = tasks.map { it.toDto() },
+                notes = notes.map { it.toDto() },
+                projects = projects.map { it.toDto() },
+                tags = tags.map { it.toDto() },
+                attachments = attachments.map { it.toDto() },
+                attachmentAnnotations = annotations.map { it.toDto() },
+                taskTags = taskTagRefs.map { it.toDto() },
+                taskDependencies = taskDeps.map { it.toDto() },
+                agendaViews = agendaViews.map { it.toDto() },
+                taskReminders = taskReminders.map { it.toDto() },
+                projectReminders = projectReminders.map { it.toDto() },
+                checklistItems = checklistItems.map { it.toDto() },
+                tagGroups = tagGroups.map { it.toDto() },
+                projectTagGroups = projectTagGroups.map { it.toDto() },
+                savedSearches = savedSearches.map { it.toDto() },
+                timeEntries = timeEntries.map { it.toDto() },
+                profiles = profiles.map { it.toDto() },
+                chatConversations = chatConversations.map { it.toDto() },
+                chatMessages = chatMessages.map { it.toDto() },
+            )
+        return payload
+    }
 
     /**
      * Writes the change that follows the snapshot, and records where the backup
@@ -362,8 +419,11 @@ class BackupExporter(
             fs.move(temporary, deltaPath)
         } finally {
             // A temporary file that did not become the change is litter, and
-            // litter in the backup directory is a file the person may see.
-            runCatchingCancellable { fs.delete(temporary) }
+            // litter in the backup directory is a file the person may see. The
+            // cleanup happens even when the export was cancelled.
+            withContext(NonCancellable) {
+                runCatchingCancellable { fs.delete(temporary) }
+            }
         }
 
         val entries =
@@ -438,6 +498,33 @@ class BackupExporter(
      */
     private fun temporarySiblingOf(destPath: String): String? =
         if (destPath.startsWith("content:")) null else "$destPath$TEMPORARY_SUFFIX"
+
+    /**
+     * The refusal for a file that was copied but not read to its end.
+     *
+     * ## Why this is asked
+     *
+     * The bytes of a file are checked against the row that describes them,
+     * and the check runs when the file has been read to its end — a digest of
+     * half a file is not the digest of the file. So a file that was opened
+     * and never read to the end has no digest at all, and an archive that
+     * carried it would carry bytes nobody compared with anything.
+     *
+     * A copy that failed outright is reported by the failure itself, and it
+     * never reaches this check: the check is for the file that was copied
+     * *as if* it were whole and was not.
+     */
+    private fun refuseAFileThatWasNotRead(
+        expectations: Map<String, List<AttachmentBytesExpectation>>,
+        copied: Map<String, CopiedFileDigest>,
+    ) {
+        val unread = expectations.keys - copied.keys
+        if (unread.isNotEmpty()) {
+            throw BackupPayloadError.InconsistentSnapshot(
+                unread.map { path -> "the file '$path' was not read to its end" },
+            )
+        }
+    }
 
     private companion object {
         /** The suffix of the file the change is written to, beside the snapshot. */
