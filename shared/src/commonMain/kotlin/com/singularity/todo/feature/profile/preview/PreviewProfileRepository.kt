@@ -1,6 +1,6 @@
 @file:Suppress("UNUSED") // Part of the preview surface; methods are called by preview renderers.
 
-package com.singularity.todo.preview
+package com.singularity.todo.feature.profile.preview
 
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileId
@@ -15,10 +15,13 @@ import kotlinx.coroutines.flow.flowOf
  * Used in @Preview composables to avoid pulling in
  * [com.singularity.todo.test.fakes.FakeProfileRepository] (2200 lines of fake state management)
  * into production APKs.
+ *
+ * It implements a profile port, so it lives with the profile samples rather
+ * than in the module-level preview package.
  */
 internal object PreviewProfileRepository : ProfileRepository {
-    private val allProfiles = listOf(PreviewSamples.previewProfile)
-    private val _activeProfileId = MutableStateFlow(PreviewSamples.previewProfile.id)
+    private val allProfiles = listOf(ProfilePreviewSamples.previewProfile)
+    private val _activeProfileId = MutableStateFlow(ProfilePreviewSamples.previewProfile.id)
 
     override fun observeAll(): Flow<List<Profile>> = flowOf(allProfiles)
 
@@ -32,7 +35,7 @@ internal object PreviewProfileRepository : ProfileRepository {
 
     override suspend fun delete(id: ProfileId): Result<Unit> = Result.success(Unit)
 
-    override fun activeProfile(): Flow<Profile> = flowOf(PreviewSamples.previewProfile)
+    override fun activeProfile(): Flow<Profile> = flowOf(ProfilePreviewSamples.previewProfile)
 
     override val activeProfileId: StateFlow<ProfileId> = _activeProfileId
 

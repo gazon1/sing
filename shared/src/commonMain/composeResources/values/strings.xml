@@ -251,5 +251,59 @@
     <string name="subtask_deleted">Subtask "%1$s" deleted</string>
     <string name="series_deleted">Series deleted</string>
 
+    <!-- The rich-text toolbar. The bar's own row and the overflow menu share
+         one vocabulary of formatting actions, and every action is named in the
+         language the screen is drawn in. -->
+    <string name="editor_bold">Bold</string>
+    <string name="editor_italic">Italic</string>
+    <string name="editor_underline">Underline</string>
+    <string name="editor_strikethrough">Strikethrough</string>
+    <string name="editor_heading_1">Heading 1</string>
+    <string name="editor_heading_2">Heading 2</string>
+    <string name="editor_heading_3">Heading 3</string>
+    <string name="editor_bullet_list">Bullet list</string>
+    <string name="editor_numbered_list">Numbered list</string>
+    <string name="editor_inline_code">Inline code</string>
+    <string name="editor_align_left">Align left</string>
+    <string name="editor_align_center">Align center</string>
+    <string name="editor_align_right">Align right</string>
+    <string name="editor_external_link">External link</string>
+    <string name="editor_internal_link">Internal link</string>
+    <string name="editor_remove_link">Remove link</string>
+    <string name="editor_redo">Redo</string>
+    <string name="editor_more_options">More formatting options</string>
+
+    <!-- The links of the editor: the external address dialog and the internal
+         target picker. -->
+    <string name="link_dialog_title">Insert Link</string>
+    <string name="link_dialog_url">URL</string>
+    <string name="action_insert">Insert</string>
+    <string name="link_picker_placeholder">Search notes and tasks...</string>
+    <string name="link_picker_hint">Type to search notes and tasks</string>
+    <string name="link_picker_no_results">No results found</string>
+    <string name="link_kind_note">Note</string>
+    <string name="link_kind_task">Task</string>
+
+    <!-- The empty states. The copy a screen has of its own stays the screen's;
+         these are the ones the shared component and its callers share. -->
+    <string name="empty_no_notes">No notes yet</string>
+    <string name="empty_no_notes_subtitle">Notes keep your ideas, lists and plans in one place</string>
+    <string name="action_create_note">Create note</string>
+    <string name="empty_no_tasks">No tasks yet</string>
+    <string name="empty_no_tasks_subtitle">Tap + to create one</string>
+    <string name="empty_no_tasks_match_filters">No tasks match filters</string>
+    <string name="empty_no_results">No results</string>
+    <string name="empty_no_results_found">No results found</string>
+    <string name="empty_no_results_filters">Nothing matched with these filters.</string>
+    <string name="empty_no_results_query">Nothing matched this search.</string>
+    <string name="empty_try_different_search">Try a different search</string>
+    <string name="empty_search_prompt">Enter a search query</string>
+    <string name="action_clear_filters">Clear filters</string>
+    <string name="action_clear_query">Clear query</string>
+    <string name="empty_nothing_here">Nothing here</string>
+    <string name="action_create_task">Create task</string>
+    <string name="empty_something_went_wrong">Something went wrong</string>
+    <string name="action_retry">Retry</string>
+
 </resources>
 

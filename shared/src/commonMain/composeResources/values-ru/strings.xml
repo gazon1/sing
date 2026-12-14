@@ -241,5 +241,55 @@
     <string name="subtask_deleted">Подзадача «%1$s» удалена</string>
     <string name="series_deleted">Серия удалена</string>
 
+    <!-- Панель форматирования текста. -->
+    <string name="editor_bold">Полужирный</string>
+    <string name="editor_italic">Курсив</string>
+    <string name="editor_underline">Подчёркнутый</string>
+    <string name="editor_strikethrough">Зачёркнутый</string>
+    <string name="editor_heading_1">Заголовок 1</string>
+    <string name="editor_heading_2">Заголовок 2</string>
+    <string name="editor_heading_3">Заголовок 3</string>
+    <string name="editor_bullet_list">Маркированный список</string>
+    <string name="editor_numbered_list">Нумерованный список</string>
+    <string name="editor_inline_code">Код</string>
+    <string name="editor_align_left">По левому краю</string>
+    <string name="editor_align_center">По центру</string>
+    <string name="editor_align_right">По правому краю</string>
+    <string name="editor_external_link">Внешняя ссылка</string>
+    <string name="editor_internal_link">Внутренняя ссылка</string>
+    <string name="editor_remove_link">Убрать ссылку</string>
+    <string name="editor_redo">Повторить</string>
+    <string name="editor_more_options">Другие параметры форматирования</string>
+
+    <!-- Ссылки редактора: диалог внешнего адреса и выбор внутренней цели. -->
+    <string name="link_dialog_title">Вставить ссылку</string>
+    <string name="link_dialog_url">URL</string>
+    <string name="action_insert">Вставить</string>
+    <string name="link_picker_placeholder">Поиск заметок и задач...</string>
+    <string name="link_picker_hint">Введите запрос для поиска заметок и задач</string>
+    <string name="link_picker_no_results">Ничего не найдено</string>
+    <string name="link_kind_note">Заметка</string>
+    <string name="link_kind_task">Задача</string>
+
+    <!-- Пустые состояния. -->
+    <string name="empty_no_notes">Пока нет заметок</string>
+    <string name="empty_no_notes_subtitle">Заметки хранят идеи, списки и планы в одном месте</string>
+    <string name="action_create_note">Создать заметку</string>
+    <string name="empty_no_tasks">Пока нет задач</string>
+    <string name="empty_no_tasks_subtitle">Нажмите +, чтобы создать задачу</string>
+    <string name="empty_no_tasks_match_filters">Ни одна задача не подходит под фильтры</string>
+    <string name="empty_no_results">Нет результатов</string>
+    <string name="empty_no_results_found">Ничего не найдено</string>
+    <string name="empty_no_results_filters">Ничего не подошло под эти фильтры.</string>
+    <string name="empty_no_results_query">Ничего не подошло под этот запрос.</string>
+    <string name="empty_try_different_search">Попробуйте другой запрос</string>
+    <string name="empty_search_prompt">Введите поисковый запрос</string>
+    <string name="action_clear_filters">Сбросить фильтры</string>
+    <string name="action_clear_query">Очистить запрос</string>
+    <string name="empty_nothing_here">Здесь пока пусто</string>
+    <string name="action_create_task">Создать задачу</string>
+    <string name="empty_something_went_wrong">Что-то пошло не так</string>
+    <string name="action_retry">Повторить</string>
+
 </resources>
 

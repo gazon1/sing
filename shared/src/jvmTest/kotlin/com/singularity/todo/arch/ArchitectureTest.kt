@@ -601,7 +601,7 @@ class ArchitectureTest {
                 .filter { "MaterialTheme {" in it.codeOnly() }
         assertNoOffenders(
             offenders,
-            "a @Preview must wrap in PreviewThemed, not a bare MaterialTheme — see PreviewSamples.kt",
+            "a @Preview must wrap in PreviewThemed, not a bare MaterialTheme — see the preview samples",
         ) { it.path }
     }
 

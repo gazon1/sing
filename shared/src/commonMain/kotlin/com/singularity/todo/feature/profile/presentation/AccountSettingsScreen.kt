@@ -37,8 +37,8 @@ import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.auth.AuthIntent
 import com.singularity.todo.feature.auth.AuthViewModel
 import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.preview.ProfilePreviewSamples
 import com.singularity.todo.feature.settings.presentation.nav.LocalSettingsNavigator
-import com.singularity.todo.preview.PreviewSamples
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -113,7 +113,7 @@ fun AccountSettingsScreen(
 private fun AccountSettingsScreenLightPreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
         AccountSettingsScreenPreviewContent(
-            activeProfile = PreviewSamples.previewProfile,
+            activeProfile = ProfilePreviewSamples.previewProfile,
             onNavigateToProfileSwitcher = {},
             onChangePassword = {},
             onSignOut = {},
@@ -125,7 +125,7 @@ private fun AccountSettingsScreenLightPreview() =
 private fun AccountSettingsScreenDarkPreview() =
     PreviewThemed(darkTheme = true, useSurface = false) {
         AccountSettingsScreenPreviewContent(
-            activeProfile = PreviewSamples.previewProfile,
+            activeProfile = ProfilePreviewSamples.previewProfile,
             onNavigateToProfileSwitcher = {},
             onChangePassword = {},
             onSignOut = {},

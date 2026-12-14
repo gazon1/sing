@@ -51,6 +51,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.link_kind_note
+import singularity_todo.shared.generated.resources.link_kind_task
+import singularity_todo.shared.generated.resources.link_picker_hint
+import singularity_todo.shared.generated.resources.link_picker_no_results
+import singularity_todo.shared.generated.resources.link_picker_placeholder
+import singularity_todo.shared.generated.resources.untitled_note
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -126,7 +134,7 @@ fun InternalLinkPickerSheet(
             val focusManager = LocalFocusManager.current
             OutlinedTextField(
                 state = queryState,
-                placeholder = { Text("Search notes and tasks...") },
+                placeholder = { Text(stringResource(Res.string.link_picker_placeholder)) },
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null)
                 },
@@ -175,7 +183,7 @@ fun InternalLinkPickerSheet(
 
                     queryState.text.isBlank() -> {
                         Text(
-                            "Type to search notes and tasks",
+                            stringResource(Res.string.link_picker_hint),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier =
@@ -187,7 +195,7 @@ fun InternalLinkPickerSheet(
 
                     shownResults.isEmpty() -> {
                         Text(
-                            "No results found",
+                            stringResource(Res.string.link_picker_no_results),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier =
@@ -218,6 +226,9 @@ private fun LinkResultItem(
     result: LinkResult,
     onClick: () -> Unit,
 ) {
+    // The name a result with no title of its own is shown under. It is read
+    // here, not inside the row's lambda: a resource is read in composition.
+    val untitled = stringResource(Res.string.untitled_note)
     val icon =
         when (result.kind) {
             LinkKind.Note -> Icons.AutoMirrored.Filled.Note
@@ -226,7 +237,7 @@ private fun LinkResultItem(
     androidx.compose.material3.ListItem(
         headlineContent = {
             Text(
-                text = result.title.ifBlank { "(Untitled)" },
+                text = result.title.ifBlank { "($untitled)" },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -235,8 +246,8 @@ private fun LinkResultItem(
             Text(
                 text =
                     when (result.kind) {
-                        LinkKind.Note -> "Note"
-                        LinkKind.Task -> "Task"
+                        LinkKind.Note -> stringResource(Res.string.link_kind_note)
+                        LinkKind.Task -> stringResource(Res.string.link_kind_task)
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

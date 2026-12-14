@@ -294,7 +294,7 @@ internal object TagDialogCodec : OverlayCodec<TagDialog> {
 @Serializable
 private data class TagRenamePayload(val tagId: String)
 
-private fun TagsUiState.toContentState(): ContentState<ImmutableList<Tag>> =
+internal fun TagsUiState.toContentState(): ContentState<ImmutableList<Tag>> =
     when (this) {
         is TagsUiState.Loading -> {
             ContentState.Loading

@@ -49,7 +49,7 @@ import com.singularity.todo.feature.nav.LocalAppNavigator
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
 import com.singularity.todo.feature.tasks.presentation.components.TaskCard
 import com.singularity.todo.feature.tasks.presentation.components.TaskCardActions
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
 import kotlinx.collections.immutable.toImmutableSet
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -294,9 +294,9 @@ private fun ArchiveScreenContentPreview() =
             ArchiveUiState.Content(
                 tasks =
                     listOf(
-                        PreviewSamples.task("t1", "Completed task 1", completed = true),
-                        PreviewSamples.task("t2", "Completed task 2", completed = true),
-                        PreviewSamples.task("t3", "Another completed task", completed = true),
+                        TaskPreviewSamples.task("t1", "Completed task 1", completed = true),
+                        TaskPreviewSamples.task("t2", "Completed task 2", completed = true),
+                        TaskPreviewSamples.task("t3", "Another completed task", completed = true),
                     ),
             ),
         )

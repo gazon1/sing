@@ -41,7 +41,7 @@ import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -356,8 +356,8 @@ private fun AnnotationSheetContentPreview() =
                     ),
                 note = "Greeting to reword",
                 userId = UserId.anonymous,
-                createdAt = PreviewSamples.now,
-                updatedAt = PreviewSamples.now,
+                createdAt = PreviewFixtures.now,
+                updatedAt = PreviewFixtures.now,
             )
         AnnotationSheetContent(
             state =

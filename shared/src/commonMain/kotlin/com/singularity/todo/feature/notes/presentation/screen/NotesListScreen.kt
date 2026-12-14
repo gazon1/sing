@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
@@ -97,15 +98,20 @@ import com.singularity.todo.feature.notes.presentation.nav.LocalNotesNavigator
 import com.singularity.todo.feature.notes.presentation.nav.NotesNavigator
 import com.singularity.todo.feature.notes.presentation.nav.NotesPreviewWrapper
 import com.singularity.todo.feature.notes.presentation.viewmodel.NotesListViewModel
+import com.singularity.todo.feature.notes.preview.NotePreviewSamples
 import com.singularity.todo.feature.notes.searchQuerySource
-import com.singularity.todo.preview.PreviewSamples
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_create_note
+import singularity_todo.shared.generated.resources.empty_no_notes
+import singularity_todo.shared.generated.resources.empty_no_notes_subtitle
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
@@ -176,7 +182,7 @@ fun NotesListScreen(
 
 // ─── Content ────────────────────────────────────────────────────────────────
 
-private fun NotesUiState.toContentState(): ContentState<ImmutableList<Note>> =
+internal fun NotesUiState.toContentState(): ContentState<ImmutableList<Note>> =
     when (this) {
         is NotesUiState.Loading -> {
             ContentState.Loading
@@ -282,8 +288,8 @@ fun NotesScreenContent(
         RefreshableContent {
             if (state is NotesUiState.Content && state.list.isEmpty) {
                 EmptyState(
-                    title = "No notes yet",
-                    subtitle = "Notes keep your ideas, lists and plans in one place",
+                    title = stringResource(Res.string.empty_no_notes),
+                    subtitle = stringResource(Res.string.empty_no_notes_subtitle),
                     icon = Icons.Filled.Description,
                     testTag = TestTags.NOTES_LIST_EMPTY,
                     modifier = Modifier.padding(padding),
@@ -291,14 +297,14 @@ fun NotesScreenContent(
                         FilledTonalButton(onClick = { onCreateNote("") }) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
-                            Text("Create note")
+                            Text(stringResource(Res.string.action_create_note))
                         }
                     },
                 )
             } else {
                 StatefulContent(
                     state = state.toContentState(),
-                    emptyTitle = "No notes yet",
+                    emptyTitle = stringResource(Res.string.empty_no_notes),
                     emptyTestTag = TestTags.NOTES_LIST_EMPTY,
                     onRetry = { actions.onRetry() },
                     modifier = Modifier.padding(padding),
@@ -608,6 +614,83 @@ private fun NoteList(
 
 // ─── Swipeable Card ─────────────────────────────────────────────────────────
 
+/**
+ * What a swipe in one direction does to a note.
+ *
+ * [None] is a real answer: a direction that performs nothing performs nothing,
+ * and the background says so by showing nothing.
+ */
+internal enum class NoteSwipeAction {
+    None,
+    Pin,
+    Unarchive,
+    Delete,
+}
+
+/**
+ * The action a swipe in [direction] performs on a note.
+ *
+ * One table, and both the handler and the background read it. The background
+ * used to paint the archive colour for every swipe to the right while the
+ * gesture pinned the note, so the colour named an action the swipe did not do,
+ * and an archived note — whose swipe to the right does nothing at all — got
+ * the same archive colour and no icon.
+ */
+internal fun noteSwipeAction(
+    direction: SwipeToDismissBoxValue,
+    isArchived: Boolean,
+): NoteSwipeAction =
+    when (direction) {
+        SwipeToDismissBoxValue.StartToEnd -> if (isArchived) NoteSwipeAction.None else NoteSwipeAction.Pin
+        SwipeToDismissBoxValue.EndToStart -> if (isArchived) NoteSwipeAction.Unarchive else NoteSwipeAction.Delete
+        SwipeToDismissBoxValue.Settled -> NoteSwipeAction.None
+    }
+
+/**
+ * What the background of a swipe looks like: the colour and the icon of the
+ * action that is about to run.
+ */
+internal data class NoteSwipeLook(val color: Color, val icon: ImageVector?)
+
+/** The colour and the icon that name [action]. */
+internal fun noteSwipeLook(action: NoteSwipeAction): NoteSwipeLook =
+    when (action) {
+        NoteSwipeAction.Pin -> NoteSwipeLook(NoteSwipeColors.Pin, Icons.Default.PushPin)
+        NoteSwipeAction.Unarchive -> NoteSwipeLook(NoteSwipeColors.UnArchive, Icons.Filled.Autorenew)
+        NoteSwipeAction.Delete -> NoteSwipeLook(NoteSwipeColors.Delete, Icons.Default.Delete)
+        NoteSwipeAction.None -> NoteSwipeLook(Color.Transparent, null)
+    }
+
+/**
+ * Runs the action a swipe performs.
+ *
+ * The handler, as a function the gesture's effect and the background's colour
+ * can be read against: a test can ask which of the three actions a direction
+ * runs, without a screen and without a gesture.
+ */
+internal fun performNoteSwipe(
+    action: NoteSwipeAction,
+    onTogglePin: () -> Unit,
+    onUnarchive: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    when (action) {
+        NoteSwipeAction.Pin -> {
+            onTogglePin()
+        }
+
+        NoteSwipeAction.Unarchive -> {
+            onUnarchive()
+        }
+
+        NoteSwipeAction.Delete -> {
+            onDelete()
+        }
+
+        NoteSwipeAction.None -> {}
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SwipeableNoteCard(
@@ -626,23 +709,22 @@ fun SwipeableNoteCard(
     val dismissState = rememberSwipeToDismissBoxState()
 
     LaunchedEffect(dismissState.currentValue) {
-        when (dismissState.currentValue) {
-            SwipeToDismissBoxValue.StartToEnd -> {
-                if (!isArchived) onTogglePin()
-            }
-
-            SwipeToDismissBoxValue.EndToStart -> {
-                if (isArchived) onUnarchive() else onDelete()
-            }
-
-            SwipeToDismissBoxValue.Settled -> {}
-        }
+        performNoteSwipe(
+            action = noteSwipeAction(dismissState.currentValue, isArchived),
+            onTogglePin = onTogglePin,
+            onUnarchive = onUnarchive,
+            onDelete = onDelete,
+        )
     }
 
     SwipeToDismissBox(
         state = dismissState,
-        enableDismissFromStartToEnd = !isSelectionMode,
-        enableDismissFromEndToStart = !isSelectionMode,
+        enableDismissFromStartToEnd =
+            !isSelectionMode &&
+                noteSwipeAction(SwipeToDismissBoxValue.StartToEnd, isArchived) != NoteSwipeAction.None,
+        enableDismissFromEndToStart =
+            !isSelectionMode &&
+                noteSwipeAction(SwipeToDismissBoxValue.EndToStart, isArchived) != NoteSwipeAction.None,
         backgroundContent = {
             SwipeBackground(dismissState.currentValue, isArchived)
         },
@@ -682,21 +764,9 @@ private fun SwipeBackground(
     dismissValue: SwipeToDismissBoxValue,
     isArchived: Boolean,
 ) {
+    val look = noteSwipeLook(noteSwipeAction(dismissValue, isArchived))
     val color by animateColorAsState(
-        targetValue =
-            when (dismissValue) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    NoteSwipeColors.Archive
-                }
-
-                SwipeToDismissBoxValue.EndToStart -> {
-                    if (isArchived) NoteSwipeColors.UnArchive else NoteSwipeColors.Delete
-                }
-
-                SwipeToDismissBoxValue.Settled -> {
-                    Color.Transparent
-                }
-            },
+        targetValue = look.color,
         label = "swipe_bg",
     )
     val alignment =
@@ -705,12 +775,7 @@ private fun SwipeBackground(
             SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
             SwipeToDismissBoxValue.Settled -> Alignment.Center
         }
-    val icon =
-        when (dismissValue) {
-            SwipeToDismissBoxValue.StartToEnd -> if (!isArchived) Icons.Default.PushPin else null
-            SwipeToDismissBoxValue.EndToStart -> if (isArchived) Icons.Filled.Autorenew else Icons.Default.Delete
-            SwipeToDismissBoxValue.Settled -> null
-        }
+    val icon = look.icon
 
     Box(
         Modifier
@@ -744,12 +809,12 @@ private fun NotesScreenContentPreview() =
                             NotesListState(
                                 pinned =
                                     persistentListOf(
-                                        PreviewSamples.note("n1", "Pinned Note", "**Pinned** content"),
+                                        NotePreviewSamples.note("n1", "Pinned Note", "**Pinned** content"),
                                     ),
                                 unpinned =
                                     persistentListOf(
-                                        PreviewSamples.note("n2", "Ideas", "Meeting notes and **brainstorming**"),
-                                        PreviewSamples.note("n3", "Shopping list"),
+                                        NotePreviewSamples.note("n2", "Ideas", "Meeting notes and **brainstorming**"),
+                                        NotePreviewSamples.note("n3", "Shopping list"),
                                     ),
                             ),
                         filter = NoteFilter.All,
