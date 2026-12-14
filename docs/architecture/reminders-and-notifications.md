@@ -124,10 +124,14 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
   resolves the active profile before firing so profile-scoped repository reads see the row.
 - `JvmReminderRearm.run()` re-arms future reminders on desktop app launch.
 
-Limitations (current): transient timers die with the user manager (reboot/logout/daemon-reload);
-app launch re-arms future reminders, but a reminder due while the app/session is gone is not
-replayed except by normal re-arm/catch-up logic. Supported desktop target is Linux with a
-systemd user session and `notify-send`/notification daemon.
+Limitations (current, by implementation):
+- Transient timers disappear when the user manager stops (reboot, logout, `systemctl --user daemon-reload`).
+- On the next app launch, `JvmReminderRearm.run()` re-arms only reminders whose `fireAt` is still in the future (`fireAt > nowEpochMs`).
+- Reminders whose time passed while the user manager/app was gone are skipped and are **not** delivered automatically.
+- JVM Desktop has no Android `BOOT_COMPLETED`-style catch-up for missed reminders.
+- Starting the app again does not replay missed notifications; it only re-arms future ones.
+
+Supported desktop target is Linux with a systemd user session and `notify-send`/notification daemon.
 
 ## Notification Channel
 

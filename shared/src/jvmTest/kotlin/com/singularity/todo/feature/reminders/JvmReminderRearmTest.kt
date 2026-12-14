@@ -3,10 +3,12 @@ package com.singularity.todo.feature.reminders
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.TestUsers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -213,5 +215,34 @@ class JvmReminderRearmTest {
             assertEquals(1, first.armed)
             assertEquals(1, second.armed, "a second launch must re-request the arm, not accumulate")
             assertTrue("already past due" in second.describe() || "re-armed 1" in second.describe())
+        }
+
+    /**
+     * Cancellation is not a reminder failure.
+     *
+     * The re-arm loop runs during app startup; if startup is cancelled, cancellation must
+     * propagate instead of being reported as a failed arm or swallowed as success.
+     */
+    @Test
+    fun `cancellation during re-arm propagates`() =
+        runTest {
+            val scheduler =
+                object : ReminderScheduler {
+                    override val isSupported: Boolean = true
+
+                    override suspend fun schedule(reminder: Reminder): Unit = throw CancellationException("cancelled")
+
+                    override suspend fun cancel(id: ReminderId, userId: UserId) = Unit
+
+                    override suspend fun cancelByTask(taskId: TaskId, userId: UserId) = Unit
+                }
+
+            assertFailsWith<CancellationException> {
+                JvmReminderRearm.run(
+                    scheduler = scheduler,
+                    reminders = listOf(reminder(index = 0)),
+                    nowEpochMs = now,
+                )
+            }
         }
 }

@@ -47,12 +47,16 @@ class JvmReminderSchedulerCapabilityTest {
     private val clock = FakeClock()
 
     /** Records the argv it was handed; returns the exit code the scenario needs. */
-    private class RecordingRunner(private val exit: Int = 0) {
+    private class RecordingRunner(
+        private val exit: Int = 0,
+        private val exitFor: (List<String>, List<List<String>>) -> Int? = { _, _ -> null },
+    ) {
         val calls = mutableListOf<List<String>>()
 
         suspend fun run(argv: List<String>): Int {
+            val callsBefore = calls.toList()
             calls += argv
-            return exit
+            return exitFor(argv, callsBefore) ?: exit
         }
     }
 
@@ -201,6 +205,47 @@ class JvmReminderSchedulerCapabilityTest {
                 thrown.message?.contains("was NOT scheduled") == true,
                 "the message must say the reminder is not scheduled, got: ${thrown.message}",
             )
+        }
+
+    /**
+     * Reschedule is not atomic: the old unit is stopped before the replacement is created.
+     *
+     * If the replacement `systemd-run` fails, the failure must propagate to the caller so
+     * the caller does not report a successful arm. The code must not paper over it and
+     * must not post an immediate notification.
+     */
+    @Test
+    fun `failed reschedule propagates error after stopping the old unit`() =
+        runTest {
+            val runner =
+                RecordingRunner(
+                    exitFor = { argv, callsBefore ->
+                        // First systemd-run succeeds (initial arm). Second fails (reschedule).
+                        val isStart = argv.firstOrNull() == "systemd-run"
+                        val startCount = callsBefore.count { it.firstOrNull() == "systemd-run" } + if (isStart) 1 else 0
+                        if (isStart && startCount == 2) 1 else 0
+                    },
+                )
+            val notifier = FakeNotifier(supported = true)
+            val scheduler = scheduler(runner = runner, notifier = notifier)
+            val reminder = reminder(fireAt = 1_800_000_000_000L)
+
+            scheduler.schedule(reminder)
+
+            val thrown =
+                assertFailsWith<IllegalStateException> {
+                    scheduler.schedule(reminder.copy(fireAt = 1_800_003_600_000L))
+                }
+
+            assertTrue(thrown.message?.contains("was NOT scheduled") == true, "failure must be explicit: ${thrown.message}")
+            assertRescheduleStopsBetweenArms(runner.calls, unitName(reminder.userId, reminder.id))
+            val startCalls = runner.calls.filter { it.firstOrNull() == "systemd-run" }
+            assertEquals(2, startCalls.size, "the replacement attempt must happen after stopping the old unit")
+            assertTrue(
+                startCalls[1].any { it == "--on-calendar=@1800003600" },
+                "the failed attempt must be the new fire time, not the old one",
+            )
+            assertTrue(notifier.posts.isEmpty(), "a scheduling failure must not post an immediate notification")
         }
 
     /**
@@ -365,19 +410,79 @@ class JvmReminderSchedulerCapabilityTest {
             scheduler.schedule(reminder.copy(fireAt = 1_800_003_600_000L))
 
             val unit = unitName(reminder.userId, reminder.id)
+            assertRescheduleStopsBetweenArms(runner.calls, unit)
+
             val startCalls = runner.calls.filter { it.firstOrNull() == "systemd-run" }
             assertEquals(2, startCalls.size, "both arms must be attempted")
-            val secondStartIndex = runner.calls.indexOfLast { it.firstOrNull() == "systemd-run" }
-            val stopBeforeSecondStart =
-                runner.calls
-                    .take(secondStartIndex)
-                    .any { it == listOf("systemctl", "--user", "stop", "$unit.timer") }
-            assertTrue(stopBeforeSecondStart, "the old unit must be stopped before the new one is created")
             assertTrue(
-                startCalls.last().any { it == "--on-calendar=@1800003600" },
+                startCalls[0].any { it == "--on-calendar=@1800000000" },
+                "the first arm must carry the original fire time",
+            )
+            assertTrue(
+                startCalls[1].any { it == "--on-calendar=@1800003600" },
                 "the replacement must carry the new fire time",
             )
+            assertTrue(startCalls.all { it.any { arg -> arg == "--unit=$unit" } }, "both arms must target the same unit")
         }
+
+    @Test
+    fun `reschedule regression check fails when stops between starts are missing`() {
+        val unit = "singularity-reminder-u1-r1"
+        val firstStart =
+            listOf(
+                "systemd-run",
+                "--user",
+                "--unit=$unit",
+                "--on-calendar=@1800000000",
+                "--timer-property=AccuracySec=1s",
+                "--",
+                "/usr/bin/singularity-todo",
+                "fire-reminder",
+                "r1",
+                "u1",
+            )
+        val secondStart = firstStart.map { if (it == "--on-calendar=@1800000000") "--on-calendar=@1800003600" else it }
+        val calls =
+            listOf(
+                listOf("systemctl", "--user", "stop", "$unit.timer"),
+                listOf("systemctl", "--user", "stop", "$unit.service"),
+                firstStart,
+                // Both stop commands between first and second start removed: the regression.
+                secondStart,
+            )
+
+        assertFailsWith<AssertionError> {
+            assertRescheduleStopsBetweenArms(calls, unit)
+        }
+    }
+
+    private fun assertRescheduleStopsBetweenArms(
+        calls: List<List<String>>,
+        unit: String,
+    ) {
+        val startIndices = calls.indices.filter { calls[it].firstOrNull() == "systemd-run" }
+        assertEquals(2, startIndices.size, "both arms must be attempted")
+        val firstStart = startIndices[0]
+        val secondStart = startIndices[1]
+
+        val stopTimer = listOf("systemctl", "--user", "stop", "$unit.timer")
+        val stopService = listOf("systemctl", "--user", "stop", "$unit.service")
+        val between = calls.subList(firstStart + 1, secondStart)
+        val timerIndex = between.indexOf(stopTimer)
+        val serviceIndex = between.indexOf(stopService)
+        assertTrue(
+            timerIndex >= 0,
+            "the old timer must be stopped after the first arm and before the replacement arm; got $calls",
+        )
+        assertTrue(
+            serviceIndex >= 0,
+            "the old service must be stopped after the first arm and before the replacement arm; got $calls",
+        )
+        assertTrue(
+            timerIndex < serviceIndex,
+            "timer stop must happen before service stop between the two arms; got $calls",
+        )
+    }
 
     /**
      * `cancelByTask` reaches every reminder on that task, through the repository.

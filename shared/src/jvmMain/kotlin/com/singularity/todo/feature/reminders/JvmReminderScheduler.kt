@@ -38,8 +38,10 @@ import kotlin.time.Clock
  *
  * A transient unit is created in the user manager and **dies with it**. Reboot, logout, or
  * `systemctl --user daemon-reload` all leave the reminder rows in the database with no
- * unit behind them. That is why the desktop entry point re-arms every reminder at launch,
- * mirroring Android's `ACTION_BOOT_COMPLETED` catch-up. This is a real gap against
+ * unit behind them. That is why the desktop entry point re-arms future reminders at launch.
+ * It is **not** the same as Android's `BOOT_COMPLETED` catch-up: `JvmReminderRearm` skips
+ * reminders whose `fireAt` has already passed, so a reminder missed while the user manager
+ * was gone is not replayed automatically. This is a real gap against
  * `AlarmManager.setAlarmClock`, which survives all three, and it is stated here rather than
  * discovered later by a user whose 18:00 reminder did not arrive after they rebooted.
  *
