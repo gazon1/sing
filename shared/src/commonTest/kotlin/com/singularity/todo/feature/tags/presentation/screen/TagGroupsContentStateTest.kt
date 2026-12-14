@@ -1,16 +1,16 @@
 package com.singularity.todo.feature.tags.presentation.screen
 
-import com.singularity.todo.core.ui.components.ContentState
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.ui.components.ContentState
 import com.singularity.todo.feature.tags.domain.model.TagGroup
 import com.singularity.todo.feature.tags.domain.model.TagGroupId
 import com.singularity.todo.feature.tags.presentation.viewmodel.TagGroupsUiState
-import kotlin.time.Instant
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.fail
+import kotlin.time.Instant
 
 /**
  * The tag groups screen's projection of its own state.
@@ -56,8 +56,9 @@ class TagGroupsContentStateTest {
                 userId = UserId.anonymous,
             )
 
-        val ready = TagGroupsUiState.Content(listOf(group)).toContentState() as? ContentState.Ready<*>
-            ?: fail("the ready branch carries the groups")
+        val ready =
+            TagGroupsUiState.Content(listOf(group)).toContentState() as? ContentState.Ready<*>
+                ?: fail("the ready branch carries the groups")
 
         assertEquals(listOf(group), ready.value)
     }
