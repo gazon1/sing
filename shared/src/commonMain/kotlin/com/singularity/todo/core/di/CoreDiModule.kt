@@ -76,9 +76,6 @@ import com.singularity.todo.core.ui.BundleGreetingLocalizer
 import com.singularity.todo.core.ui.GreetingLocalizer
 import com.singularity.todo.core.ui.onboarding.DataStoreOnboardingSettingsRepository
 import com.singularity.todo.core.ui.onboarding.OnboardingSettingsRepository
-import com.singularity.todo.core.wipe.ContentResetter
-import com.singularity.todo.core.wipe.ProfileContentResetter
-import com.singularity.todo.core.wipe.ProfileWipeDeps
 import com.singularity.todo.feature.agenda.DefaultAgendaViewContributor
 import com.singularity.todo.feature.ai.AiContributor
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
@@ -196,47 +193,15 @@ fun coreModule(): org.koin.core.module.Module =
         // Two definitions of this port used to exist — this one and one in the tasks
         // module — and the later-loaded one won, so the wrapper was never built:
         // the editor saved and restored drafts under bare keys, and a draft written
-        // by one user was restored by the next user on the same device.
+        // by one user was restored by the next user on the same device. The graph is
+        // the evidence that the wrapper is the one that is built:
+        // `DraftStoreGraphTest` reads it off the application graph itself.
+        //
+        // The duplicate was removed on 2026-11-05 (`#2548`), so the port has
+        // resolved to this wrapper since then — before this change as well as
+        // after it. The keys on disk are the wrapper's keys either way; nothing
+        // here changes their shape.
         single<DraftStore> { UserScopedDraftStore(get(), get<DataStoreDraftStore>()) }
-
-        // ─── Profile wipe ─────────────────────────────────────────────────────
-        // The E2E suite reaches this through the debug deep link, but the list of
-        // tables it reaches is production behaviour: it lives in the library, and
-        // `scripts/ci/check-profile-reset-inventory.py` keeps it, the inventory document and
-        // the Room schema in step.
-        single<ContentResetter> {
-            ProfileContentResetter(
-                deps =
-                    ProfileWipeDeps(
-                        taskRepository = get(),
-                        notesRepository = get(),
-                        projectsRepository = get(),
-                        savedAgendaViewsRepository = get(),
-                        tagsRepository = get(),
-                        tagGroupRepository = get(),
-                        reminderDao = get(),
-                        projectReminderDao = get(),
-                        timeEntryDao = get(),
-                        savedSearchDao = get(),
-                        attachmentDao = get(),
-                        annotationDao = get(),
-                        attachmentStorage = get(),
-                        proposalDao = get(),
-                        proposalItemDao = get(),
-                        calendarImportEventDao = get(),
-                        calendarSyncTaskMapDao = get(),
-                        googleEventShadowDao = get(),
-                        chatConversationDao = get(),
-                        chatMessageDao = get(),
-                        // The reset runs in one transaction, so that a failure in the
-                        // middle of it leaves the profile whole rather than half
-                        // deleted. The repositories' own writes join it.
-                        unitOfWork = get(),
-                    ),
-                draftStore = get(),
-                currentUser = get(),
-            )
-        }
 
         // ─── Session / Auth ─────────────────────────────────────────────────
 

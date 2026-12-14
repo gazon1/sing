@@ -1,7 +1,6 @@
 package com.singularity.todo.core.repository
 
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 
 /**
  * Thrown when a repository write targets a different user than the currently
@@ -23,7 +22,7 @@ class CrossUserWriteException(message: String) : IllegalStateException(message)
  * @throws CrossUserWriteException when [entityUserId] is neither the current
  *         scoped user nor [UserId.anonymous].
  */
-fun ProfileAwareCurrentUser.assertCanWrite(
+fun CurrentUserContext.assertCanWrite(
     entityId: String,
     entityUserId: UserId,
 ) {

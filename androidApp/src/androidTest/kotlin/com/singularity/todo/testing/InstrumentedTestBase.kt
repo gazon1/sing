@@ -167,6 +167,10 @@ abstract class InstrumentedTestBase {
      * would take the device's other state with it. Clearing the editor's
      * drafts is not the same thing as wiping the device.
      *
+     * The list of keys is the app's own — [TaskDraftKeys.EDITOR_RESTORE_PREFIXES]
+     * — and this harness keeps no copy of it: a prefill key added to the app
+     * reaches the clear without this file being touched.
+     *
      * Exposed to subclasses so a test that lets the editor autosave can clear
      * it in its own teardown: the editor autosaves on close, and a draft left
      * behind is the device state this exists to remove.
@@ -175,7 +179,7 @@ abstract class InstrumentedTestBase {
     protected fun clearTaskEditorDrafts() {
         runBlocking {
             val store = GlobalContext.get().get<DraftStore>()
-            EDITOR_DRAFT_KEY_PREFIXES.forEach { prefix -> store.clearPrefix(prefix) }
+            TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix -> store.clearPrefix(prefix) }
         }
     }
 
@@ -215,22 +219,3 @@ abstract class InstrumentedTestBase {
                 UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
             }.getOrNull()
 }
-
-/**
- * The draft keys the task create editor restores from.
- *
- * Four keys, and every one of them a draft the *task editor* consumes: the
- * key it autosaves to, and the three the agenda and the calendar write for it
- * when a task is started inside a section, on several dates, or from the
- * agenda's own date picker.
- *
- * `agendaSection("")` is the prefix every section key starts with — the
- * section id is the tail of it.
- */
-private val EDITOR_DRAFT_KEY_PREFIXES =
-    listOf(
-        TaskDraftKeys.TASK_CREATE,
-        TaskDraftKeys.CALENDAR_MULTI_DATE,
-        TaskDraftKeys.AGENDA_MULTI_DATE,
-        TaskDraftKeys.agendaSection(""),
-    )

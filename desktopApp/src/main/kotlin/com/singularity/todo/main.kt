@@ -23,11 +23,9 @@ import com.singularity.todo.core.log.initLogging
 import com.singularity.todo.core.mcp.McpServerCommandProvider
 import com.singularity.todo.core.version.appVersion
 import com.singularity.todo.core.work.BackgroundWorkBootstrapper
-import com.singularity.todo.feature.ai.acp.di.acpModule
 import com.singularity.todo.feature.auth.AuthLinkSpec
 import com.singularity.todo.feature.calendarSync.work.GOOGLE_SYNC_INTERVAL_MINUTES
 import com.singularity.todo.feature.calendarSync.work.GoogleSyncPeriodicTrigger
-import com.singularity.todo.feature.gate.gateModule
 import com.singularity.todo.feature.nav.deeplink.DeepLinkRegistry
 import com.singularity.todo.feature.nav.deeplink.DeepLinkTarget
 import com.singularity.todo.feature.profile.ProfileBootstrapper
@@ -54,8 +52,6 @@ import java.awt.event.WindowEvent
 import java.io.File
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
-
-private const val RELEASES_URL = "https://github.com/gazon1/sing/releases"
 
 private fun isToolServerMode(args: Array<String>): Boolean =
     args.contains(McpServerCommandProvider.TOOL_SERVER_FLAG) ||
@@ -161,14 +157,7 @@ fun main(args: Array<String>) {
             logDirectory = System.getProperty("user.home")!!.toPath() / ".singularity-todo" / "logs",
         )
         startKoin {
-            modules(
-                listOf(platformModule(), coreLoggingModule()) +
-                    domainModule() +
-                    listOf(
-                        gateModule(RELEASES_URL),
-                        acpModule(inspectorHostOptIn = DesktopInspectorHostBuildConfig.INSPECTOR_HOST_ENABLED),
-                    ),
-            )
+            modules(desktopAppModules())
         }
 
         // Seed the default 'Personal' profile on first launch (idempotent). The

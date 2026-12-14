@@ -10,19 +10,23 @@ import kotlinx.serialization.SerializationStrategy
  * (Preferences flavor). Drafts are NOT secrets — they use regular DataStore,
  * not [SecureStoragePort].
  *
- * Key format: per-user prefixed, e.g. "user123:task_create_draft".
- * Profile isolation is achieved by including the user ID in the key.
+ * Key format: the key a caller passes is the draft's own name. Scoping it is
+ * the store's business, and the store the application resolves - the
+ * user-scoped one - prefixes every key with the current identity, so the keys
+ * on disk look like "user123:task_create_draft" and a draft is restored by
+ * the identity that wrote it and by nobody else. The graph pins which store
+ * that is (`DraftStoreGraphTest`).
  *
  * Usage:
  * ```
  * // Save
- * draftStore.save("user123:task_create_draft", myDraft, MyDraft.serializer())
+ * draftStore.save("task_create_draft", myDraft, MyDraft.serializer())
  *
  * // Load
- * val draft: MyDraft? = draftStore.load("user123:task_create_draft", MyDraft.serializer())
+ * val draft: MyDraft? = draftStore.load("task_create_draft", MyDraft.serializer())
  *
  * // Clear
- * draftStore.clear("user123:task_create_draft")
+ * draftStore.clear("task_create_draft")
  * ```
  */
 interface DraftStore {

@@ -1,8 +1,5 @@
 package com.singularity.todo.core.tree
 
-import com.singularity.todo.feature.projects.domain.model.Project
-import com.singularity.todo.feature.tasks.domain.model.Task
-
 /**
  * Looks up the nearest non-null value of [extract] along the ancestor chain of [startNode],
  * walking upward via [parentOf].
@@ -15,15 +12,28 @@ import com.singularity.todo.feature.tasks.domain.model.Task
  * If the same key appears twice (cycle), throws [IllegalStateException].
  * The first non-null [extract] result that satisfies [stopOn] is returned.
  *
+ * ## What the default says
+ *
+ * [stopOn] defaults to a predicate that rejects every value, so a call without a
+ * predicate walks the whole chain and answers `null`: the answer is the first
+ * value that *counts*, and the default says that none of them counts. A caller
+ * that wants the nearest value says so — `stopOn = { true }`.
+ *
+ * The default is a public contract of this function, and it is left as it is:
+ * changing it would change the behaviour of every caller that relies on it,
+ * which is a change of its own decision and not a package move. The predicate
+ * that answers "the nearest one" belongs to the rule that wants it.
+ *
  * ## Usage
  *
  * ```kotlin
- * // Inherit project colour up the ancestor chain
+ * // Inherit a value up the ancestor chain of any node type
  * val color = tasks.cascadeUp(
  *     startNode = task,
- *     keyOf = Task::id,
- *     parentOf = Task::parentTaskId,
+ *     keyOf = { it.id },
+ *     parentOf = { it.parentId },
  *     extract = { t -> t.projectId?.let { projectColors[it] } },
+ *     stopOn = { true }, // the nearest value on the way up is the answer
  * )
  * ```
  *
@@ -31,7 +41,9 @@ import com.singularity.todo.feature.tasks.domain.model.Task
  * @param keyOf Returns the key (identity) of a node.
  * @param parentOf Returns the parent's key of a node, or `null` if the node is a root.
  * @param extract Returns the value to inherit, or `null` if this node has none.
- * @param stopOn Optional predicate — stop traversal and return when it returns `true`.
+ * @param stopOn Optional predicate — the first non-null value that satisfies it is
+ *   the answer. The default rejects every value, so the walk answers `null`
+ *   unless the caller says which values count.
  * @return The first non-null [extract] result satisfying [stopOn], or `null` if none found.
  *
  * @throws IllegalStateException if a cycle is detected (same key visited twice).
@@ -59,30 +71,4 @@ inline fun <T, K, V> List<T>.cascadeUp(
         currentKey = parentOf(node)
     }
     return null
-}
-
-// ─── Common applications ───────────────────────────────────────────────────────
-
-/**
- * Returns the nearest ancestor project's ARGB colour for [this] task, walking up
- * the [Task.parentTaskId] chain.
- *
- * Returns `null` if no ancestor has a project with a colour defined.
- *
- * @param allTasks All tasks in the current context — used for ancestor lookup.
- * @param allProjects All projects — each project carries a colour value.
- */
-fun Task.cascadeProjectColor(
-    allTasks: List<Task>,
-    allProjects: List<Project>,
-): Int? {
-    val projectIndex = allProjects.associateBy { it.id }
-    return allTasks.cascadeUp(
-        startNode = this,
-        keyOf = { it.id },
-        parentOf = { it.parentTaskId },
-        extract = { task ->
-            task.projectId?.let { projectId -> projectIndex[projectId]?.color }
-        },
-    )
 }

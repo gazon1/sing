@@ -1,4 +1,4 @@
-package com.singularity.todo.core.wipe
+package com.singularity.todo.application.profile
 
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentStorage
@@ -8,6 +8,9 @@ import com.singularity.todo.core.database.ReminderDao
 import com.singularity.todo.core.database.SavedSearchDao
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.draft.DraftStore
+import com.singularity.todo.core.repository.CurrentUserContext
+import com.singularity.todo.core.wipe.ContentResetResult
+import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.agenda.domain.port.SavedAgendaViewsRepository
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -15,12 +18,12 @@ import com.singularity.todo.feature.calendarSync.data.CalendarImportEventDao
 import com.singularity.todo.feature.calendarSync.data.CalendarSyncTaskMapDao
 import com.singularity.todo.feature.calendarSync.data.GoogleEventShadowDao
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
-import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.proposals.data.ProposalDao
 import com.singularity.todo.feature.proposals.data.ProposalItemDao
 import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
+import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 
@@ -30,7 +33,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryDao
  * A bundle rather than a long parameter list: the reset touches many tables, and
  * a constructor with seventeen parameters is a constructor nobody can read.
  */
-data class ProfileWipeDeps(
+data class ProfileResetDeps(
     val taskRepository: TaskRepository,
     val notesRepository: NotesRepository,
     val projectsRepository: ProjectsRepository,
@@ -63,6 +66,18 @@ data class ProfileWipeDeps(
 
 /**
  * The Room-backed [ContentResetter].
+ *
+ * ## Why the orchestration lives here and not in `core`
+ *
+ * The reset is an application-wide workflow: it coordinates the repositories and
+ * DAOs of Agenda, Notes, Projects, Tags, Tasks, Proposals, Chat, Calendar Sync,
+ * Time Tracking and Attachments, in an order that only makes sense for this
+ * product. A reusable core primitive does not know which features exist, and
+ * `core/wipe` naming ten features is `core` claiming the product's inventory.
+ *
+ * So the participant list and the order live in the application layer, and
+ * `core/wipe` keeps the neutral contract — *reset the content of the active
+ * profile* — that the feature and the debug entry point speak.
  *
  * ## What it deletes, and what it leaves alone
  *
@@ -99,10 +114,10 @@ data class ProfileWipeDeps(
  * [UnitOfWork] promises, and `UnitOfWorkIsAtomicTest` asserts it against a real
  * database.
  */
-class ProfileContentResetter(
-    private val deps: ProfileWipeDeps,
+class ProfileContentResetCoordinator(
+    private val deps: ProfileResetDeps,
     private val draftStore: DraftStore,
-    private val currentUser: ProfileAwareCurrentUser,
+    private val currentUser: CurrentUserContext,
 ) : ContentResetter {
     override suspend fun resetContent(): ContentResetResult {
         val uid = currentUser.scopedUserId.value.value
@@ -151,7 +166,27 @@ class ProfileContentResetter(
         attachmentFiles.forEach { deps.attachmentStorage.deleteFile(it) }
 
         // The drafts are not in the database, so no database wipe reaches them.
-        draftStore.clearPrefix("")
+        //
+        // The keys are the app's own list, not "everything the store holds": the store
+        // shares its `DataStore` with the app's settings, and a clear of the whole
+        // namespace would take the settings with it. Clearing the drafts the editor
+        // reads is the reset's business; the settings are not the profile's content.
+        // The list also names the reach: the same prefixes go whichever store the
+        // graph resolved, so the clear cannot wander into the settings' keys. What
+        // the resolved store still decides is *whose* drafts those are — the
+        // user-scoped one prefixes them with the current identity, so the clear
+        // reaches the active profile's drafts and nobody else's. The graph test
+        // pins that wrapper; the empty prefix is what this change stopped relying
+        // on.
+        // The clears are separate `DataStore` edits and therefore not atomic:
+        // a failure midway leaves the prefixes cleared so far cleared and the
+        // reset fails loudly. That is deliberate — the drafts live outside the
+        // database, so no Room transaction could cover them anyway, and a
+        // half-cleared draft set is recoverable (the editor just finds no
+        // draft) while a half-wiped database would not be.
+        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix ->
+            draftStore.clearPrefix(prefix)
+        }
 
         return ContentResetResult(
             wipedTables =

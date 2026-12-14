@@ -8,6 +8,7 @@ import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.UiObject2
 import com.singularity.todo.MainActivity
 import com.singularity.todo.core.draft.DraftStore
+import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.testing.InstrumentedTestBase
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -80,11 +81,15 @@ class CreateTaskFlowTest : InstrumentedTestBase() {
      * The store is the app's own, read from its Koin graph: the instrumentation
      * runs in the app's process, so this is the same store the editor restores
      * from — and the same user scope the shell applies to it.
+     *
+     * The keys are the app's own list ([TaskDraftKeys.EDITOR_RESTORE_PREFIXES]), not
+     * the whole namespace: the store shares its `DataStore` with the app's settings.
      */
     @Suppress("NoRunBlocking") // Instrumented test: the draft store is a suspend API.
     private fun clearRestoredDrafts() {
         runBlocking {
-            GlobalContext.get().get<DraftStore>().clearPrefix("")
+            val store = GlobalContext.get().get<DraftStore>()
+            TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix -> store.clearPrefix(prefix) }
         }
     }
 

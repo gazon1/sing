@@ -56,7 +56,8 @@ time, and for each one asked: whose rows are these, and would a profile that
 has just been reset have them?
 
 The verdicts are not a judgement call left to the reader: they are stated
-twice, once here and once in `ProfileWipePlan` (`core/wipe/ProfileWipePlan.kt`),
+twice, once here and once in `ProfileWipePlan`
+(`shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt`),
 and `scripts/ci/check-profile-reset-inventory.py` fails when the two, the Room schema
 and this document disagree. The gate is the point of the exercise — an
 exception list that nothing checks is an exception list that rots.
@@ -68,8 +69,8 @@ schema rather than believed.
 
 ## The inventory
 
-Thirty-four tables. Twenty-one are wiped, nine are left alone, four are emptied
-by consequence, and none is unresolved.
+Thirty-six tables. Twenty-three are wiped, nine are left alone, four are
+emptied by consequence, and none is unresolved.
 
 ### 1. Wiped — profile content the reset reaches
 
@@ -203,8 +204,8 @@ substitutes for the other.
 | Piece | Where |
 |---|---|
 | The port | `core/wipe/ContentResetter.kt` |
-| The implementation | `core/wipe/ProfileContentResetter.kt` |
-| The list of tables | `core/wipe/ProfileWipePlan.kt` |
+| The implementation | `application/profile/ProfileContentResetCoordinator.kt` |
+| The list of tables | `application/profile/ProfileWipePlan.kt` |
 | The entry point | `androidApp/src/debug/kotlin/com/singularity/todo/debug/DebugSeedActivity.kt` — `reset=content` |
 
 ## The other reset target

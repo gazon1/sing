@@ -26,6 +26,7 @@ import com.singularity.todo.core.sync.SyncEngine
 import com.singularity.todo.core.sync.SyncPeriodicTrigger
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
+import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.calendarSync.domain.port.CalendarAppQueries
 import com.singularity.todo.feature.calendarSync.domain.port.CalendarProviderPort
 import com.singularity.todo.feature.calendarSync.domain.port.CalendarSyncRepository
@@ -166,6 +167,12 @@ class AndroidGraphResolutionTest {
             // The alarm-backed scheduler: an Android `AlarmManager` binding, and the
             // JVM graph's counterpart is a no-op.
             assertNotNull(koin.get<PomodoroScheduler>())
+
+            // The application-level workflow. The profile content reset is reached
+            // by type from the debug deep link and from the E2E suite, so its
+            // binding has to be visible from the graph the application composes —
+            // a binding added to a child scope is a reset that never runs.
+            assertNotNull(koin.get<ContentResetter>())
         } finally {
             app.close()
         }

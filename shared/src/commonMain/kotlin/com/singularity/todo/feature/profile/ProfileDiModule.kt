@@ -5,6 +5,7 @@ import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.crashReportingFailureHandler
+import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.profile.presentation.AccountSettingsViewModel
 import com.singularity.todo.feature.profile.presentation.ChangePasswordViewModel
@@ -81,6 +82,11 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                 createBackgroundScope(crashReportingFailureHandler(get<CrashReportingPort>())),
             )
         }
+        // The neutral port the generic repository contract speaks. Bound explicitly,
+        // so `core` can ask for the ambient identity without naming this feature's
+        // implementation — and so the binding is a decision rather than a lookup
+        // that happens to find the only `CurrentUserContext` in the graph.
+        single<CurrentUserContext> { get<ProfileAwareCurrentUser>() }
         factory { ProfileBootstrapper(get()) }
         // Explicit lambda (not viewModelOf(::AccountSettingsViewModel)): Koin's reflective
         // constructor resolution does NOT apply Kotlin default arguments. The constructor

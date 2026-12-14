@@ -87,7 +87,16 @@ class UserScopedDraftStore(
 }
 ```
 
-Registered as `single<DraftStore> { UserScopedDraftStore(get(), get()) }` in `TasksDiModule`, replacing the bare `DataStoreDraftStore` binding for that module.
+Registered as `single<DraftStore> { UserScopedDraftStore(get(), get()) }`, replacing the bare `DataStoreDraftStore` binding for that module.
+
+**Where it lives now (2026-12-13, #2549).** The binding is in `core/di/CoreDiModule.kt`, not in `TasksDiModule`, and it is the *only* binding of the port in the graph:
+
+```kotlin
+single { DataStoreDraftStore(get(), Logger.withTag("DraftStore")) }
+single<DraftStore> { UserScopedDraftStore(get(), get<DataStoreDraftStore>()) }
+```
+
+The bare store is bound under its own type, so it can only be resolved as the wrapper's delegate — a delegate resolved as the port would be the wrapper itself. Two unqualified bindings of the same port used to exist (this one and one in the tasks module); Koin resolved the duplicate by overriding the first with the second, silently, so the wrapper was never built and the drafts were shared between users. The two bindings were merged on 2026-11-05 (`#2548`), and the graph is the evidence that the merge holds: `DraftStoreGraphTest` builds the application graph with Koin's overriding forbidden and asserts that the port has one unqualified binding and resolves to the user-scoped wrapper (`#2549`).
 
 ### 5. `TaskCreateViewModel` drops `currentUser` from `TaskCreateDeps`
 
