@@ -4572,17 +4572,15 @@ exceptions:
       is a reviewed admission for the contract-text change only.'
     evidence: gazon1/sing#3435
   Maestro/flows/archive/02-bulk-archive-confirm.yaml:
-    fingerprint: sha256:680b11d6091207b907a793e6bc04493d6ea0ee1f8d87dac718010680b1e77ebd
-    reason: 'The flow changed with the app''s contract: a completion in the agenda
-      now moves the task to the trash at once (ADR
-      docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md), so the
-      fixture the sweep takes -- a completed task that is still live -- is produced
-      by completing the task and restoring it from the Archive screen. Selectors,
-      navigation and the assertions all changed. The flow was run on device
-      0O65321F32204DD5 on 2026-12-14 and passed. A qualification certifies the
-      committed build, and this change is not committed yet, so the three
-      consecutive attempts are owed before the flow counts as runtime-qualified.'
-    evidence: docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md
+    fingerprint: sha256:4ddfe295b8cc764336a1e6ced3468ef7e1f4e2e07965c7b808a7a106b674baa8
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/auth/01-first-run-anonymous.yaml:
     fingerprint: sha256:11418d749855411150510de784d72ad1e02d5ae82d52f212d716400505a28d10
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
@@ -4894,18 +4892,15 @@ exceptions:
       is a reviewed admission for the contract-text change only.'
     evidence: gazon1/sing#3435
   Maestro/flows/tasks/05-archive-via-menu.yaml:
-    fingerprint: sha256:ff3cf912d9cd414c99b647309ea217e99a81497b14583cfaec34303cbb16c985
-    reason: 'The flow changed with the app''s contract: a completion in the agenda
-      now moves the task to the trash at once (ADR
-      docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md), so the
-      row cannot be long-pressed again after the completion. The flow now undoes the
-      completion to put the row back before the archive step, and the undo tap is
-      addressed with a shorter settle timeout because the undo offer is open for
-      five seconds only. Selectors, timing and the assertions all changed. The flow
-      was run on device 0O65321F32204DD5 on 2026-12-14 and passed. A qualification
-      certifies the committed build, and this change is not committed yet, so the
-      three consecutive attempts are owed before the flow counts as runtime-qualified.'
-    evidence: docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md
+    fingerprint: sha256:1cff9632fb379ab5da0d84ec46baf530c41cb96db40d9a0a26ee27e4d2b2ee95
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/tasks/07-cyrillic-title.yaml:
     fingerprint: sha256:cb3af3d4db88f6e1f9d3a26a0b276342061219dd001cd10e6ecd136f3e7ed107
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
@@ -4987,18 +4982,15 @@ exceptions:
       is a reviewed admission for the contract-text change only.'
     evidence: gazon1/sing#3435
   Maestro/flows/tasks/toggle-task-complete.yaml:
-    fingerprint: sha256:7817e957abe6ecf582997029772e9236af930c33a21c40a2fc69cf3b93346335
-    reason: 'The flow changed with the app''s contract: a completion in the agenda
-      now moves the task to the trash at once (ADR
-      docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md), so the
-      row cannot be asserted on after the tap. The flow asserts that the Undo brings
-      the row back and that a task completed again leaves the list, and the undo tap
-      is addressed with a shorter settle timeout because the undo offer is open for
-      five seconds only. Selectors, timing and the assertions all changed. The flow
-      was run on device 0O65321F32204DD5 on 2026-12-14 and passed. A qualification
-      certifies the committed build, and this change is not committed yet, so the
-      three consecutive attempts are owed before the flow counts as runtime-qualified.'
-    evidence: docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md
+    fingerprint: sha256:64331545b6bbfae03b2ea85a23a8c9823e217c60c62ae3fdd51ab06b858e6bbe
+    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
+      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
+      the helper it runs only gained comment lines -- the helper''s steps, its selectors
+      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
+      no selector, timing, navigation, assertion, or seeded data changed. Requalification
+      on device is required before treating this as runtime-qualified; this exception
+      is a reviewed admission for the contract-text change only.'
+    evidence: gazon1/sing#3435
   Maestro/flows/attachments/01-add-url.yaml:
     fingerprint: sha256:9df27851448c907401c65fef9b42da134170756ce15bdafffa1d9987a93ebcb8
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now

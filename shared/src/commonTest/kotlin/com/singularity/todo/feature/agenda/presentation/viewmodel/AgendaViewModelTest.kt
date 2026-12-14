@@ -22,7 +22,6 @@ import com.singularity.todo.feature.tasks.domain.model.TaskFilter
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.state.DueDateOption
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
-import com.singularity.todo.feature.tasks.domain.usecase.CompleteAndTrashUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.MergeTaskSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskReopenUseCase
 import com.singularity.todo.test.fakes.FakeClock
@@ -168,7 +167,6 @@ class AgendaViewModelTest {
         reminderScheduler = reminderScheduler,
         currentUser = fakeCurrentUser,
         taskMutations = fakeTaskMutations,
-        completeAndTrash = CompleteAndTrashUseCase(taskRepo, completion, reminderScheduler, fakeCurrentUser),
         completion = completion,
         mergeSeries = MergeTaskSeriesUseCase(fakeRepo),
         workScheduleSettings = fakeSettings.workSchedule,
@@ -528,7 +526,7 @@ class AgendaViewModelTest {
 
                 assertNull(archivedAt("t1"), "a rejected delete must not archive anything")
                 assertNull(
-                    vm.pendingUndo.value,
+                    vm.pendingDelete.value,
                     "an offer to recover from a delete that never happened is a lie",
                 )
                 assertTrue(
@@ -550,11 +548,11 @@ class AgendaViewModelTest {
             runCurrent()
             assertNotNull(archivedAt("t1"))
 
-            vm.onIntent(AgendaIntent.UndoTapped)
+            vm.onIntent(AgendaIntent.UndoDeleteTapped)
             runCurrent()
 
             assertNull(archivedAt("t1"), "undo must reverse the delete it offered to reverse")
-            assertNull(vm.pendingUndo.value, "a successful reversal closes the offer")
+            assertNull(vm.pendingDelete.value, "a successful reversal closes the offer")
         }
 
     /**
@@ -577,7 +575,7 @@ class AgendaViewModelTest {
             val events = mutableListOf<AgendaUiEvent>()
             val collector = launch { vm.events.collect { events += it } }
             try {
-                vm.onIntent(AgendaIntent.UndoTapped)
+                vm.onIntent(AgendaIntent.UndoDeleteTapped)
                 runCurrent()
 
                 assertTrue(
@@ -585,7 +583,7 @@ class AgendaViewModelTest {
                     "a failed reversal must be reported: $events",
                 )
                 assertNotNull(
-                    vm.pendingUndo.value,
+                    vm.pendingDelete.value,
                     "a failed reversal must leave the offer addressable, not delete the last way back",
                 )
                 assertNotNull(archivedAt("t1"), "the task stays deleted until a reversal actually succeeds")
@@ -604,12 +602,12 @@ class AgendaViewModelTest {
 
             advanceTimeBy(AgendaViewModel.UNDO_WINDOW_MS + 1)
             runCurrent()
-            assertNull(vm.pendingUndo.value, "the window must close on its own")
+            assertNull(vm.pendingDelete.value, "the window must close on its own")
 
             // A late tap must issue no write at all — not a restore against a live row.
             var restoreAttempts = 0
             fakeRepo.onRestore { restoreAttempts++ }
-            vm.onIntent(AgendaIntent.UndoTapped)
+            vm.onIntent(AgendaIntent.UndoDeleteTapped)
             runCurrent()
 
             assertEquals(0, restoreAttempts, "a closed window must not issue a restore")
@@ -626,7 +624,7 @@ class AgendaViewModelTest {
             runCurrent()
             assertEquals(
                 TaskId("t1"),
-                vm.pendingUndo.value
+                vm.pendingDelete.value
                     ?.taskIds
                     ?.singleOrNull(),
             )
@@ -635,13 +633,13 @@ class AgendaViewModelTest {
             runCurrent()
             assertEquals(
                 TaskId("t2"),
-                vm.pendingUndo.value
+                vm.pendingDelete.value
                     ?.taskIds
                     ?.singleOrNull(),
                 "the newer delete owns the offer",
             )
 
-            vm.onIntent(AgendaIntent.UndoTapped)
+            vm.onIntent(AgendaIntent.UndoDeleteTapped)
             runCurrent()
 
             assertNull(archivedAt("t2"), "undo applies to the newer delete")
@@ -683,7 +681,7 @@ class AgendaViewModelTest {
 
             assertEquals(
                 TaskId("t2"),
-                vm.pendingUndo.value
+                vm.pendingDelete.value
                     ?.taskIds
                     ?.singleOrNull(),
                 "the newer offer must survive the older window's expiry",
@@ -748,113 +746,8 @@ class AgendaViewModelTest {
 
                 assertEquals(listOf(TaskId("t1")), cancelled)
                 assertNull(archivedAt("t1"), "the task survives a rejected delete")
-                assertNull(scoped.pendingUndo.value)
+                assertNull(scoped.pendingDelete.value)
                 assertTrue(events.any { it is AgendaUiEvent.ShowError })
-            } finally {
-                collector.cancel()
-            }
-        }
-
-    // ─── A closed task leaves the list, and the undo brings it back ────────────
-
-    /**
-     * The close moves the task to the trash, so the list the user is reading
-     * answers "what is left to do" without the finished tasks in it.
-     */
-    @Test
-    fun `completing a task moves it to the trash`() =
-        withVm { vm ->
-            fakeRepo.seed(task("t1", "Done"))
-            runCurrent()
-
-            vm.onIntent(AgendaIntent.TaskCheckClicked(TaskId("t1")))
-            runCurrent()
-
-            assertNotNull(archivedAt("t1"), "a closed task leaves the list at once")
-            assertNotNull(
-                fakeRepo.tasks.value["t1"]?.completedAt,
-                "the task must be closed, not only moved out of the way",
-            )
-        }
-
-    @Test
-    fun `completing a task offers the undo`() =
-        withVm { vm ->
-            fakeRepo.seed(task("t1", "Done"))
-            runCurrent()
-
-            vm.onIntent(AgendaIntent.TaskCheckClicked(TaskId("t1")))
-            runCurrent()
-
-            val pending = vm.pendingUndo.value
-            assertIs<PendingUndo.Completed>(pending, "the close is undoable: $pending")
-            assertEquals(TaskId("t1"), pending.taskIds.single())
-        }
-
-    /**
-     * The undo puts the task back the way it was: out of the trash and open.
-     *
-     * Restoring it closed would put a finished task straight back into the list,
-     * which is the state the move to the trash was meant to end.
-     */
-    @Test
-    fun `the undo of a close brings the task back open`() =
-        withVm { vm ->
-            fakeRepo.seed(task("t1", "Done"))
-            runCurrent()
-            vm.onIntent(AgendaIntent.TaskCheckClicked(TaskId("t1")))
-            runCurrent()
-            assertNotNull(archivedAt("t1"))
-
-            vm.onIntent(AgendaIntent.UndoTapped)
-            runCurrent()
-
-            assertNull(archivedAt("t1"), "the undo takes the task out of the trash")
-            assertNull(fakeRepo.tasks.value["t1"]?.completedAt, "the task comes back open")
-            assertNull(vm.pendingUndo.value, "a successful reversal closes the offer")
-        }
-
-    /**
-     * A close the write refused moved nothing, so there is nothing to undo — and
-     * an offer of recovery for a close that did not happen is a lie.
-     */
-    @Test
-    fun `a refused close offers no undo and moves nothing`() =
-        withVm { vm ->
-            fakeRepo.seed(task("t1", "Blocked"))
-            fakeRepo.completeOverride = Result.success(false)
-            runCurrent()
-
-            vm.onIntent(AgendaIntent.TaskCheckClicked(TaskId("t1")))
-            runCurrent()
-
-            assertNull(archivedAt("t1"), "a refused close moves nothing")
-            assertNull(vm.pendingUndo.value, "an offer to recover from a close that never happened is a lie")
-        }
-
-    /**
-     * The task stays in the list when the move to the trash fails, and the undo
-     * still has the close to reverse.
-     */
-    @Test
-    fun `a failed move to the trash keeps the task and still offers the undo`() =
-        withVm { vm ->
-            fakeRepo.seed(task("t1", "Done"))
-            runCurrent()
-            fakeRepo.softDeleteOverride = Result.failure(IllegalStateException("conflict"))
-
-            val events = mutableListOf<AgendaUiEvent>()
-            val collector = launch { vm.events.collect { events += it } }
-            try {
-                vm.onIntent(AgendaIntent.TaskCheckClicked(TaskId("t1")))
-                runCurrent()
-
-                assertNull(archivedAt("t1"), "the task survives a rejected move to the trash")
-                assertNotNull(vm.pendingUndo.value, "the close is still undoable")
-                assertTrue(
-                    events.any { it is AgendaUiEvent.ShowError },
-                    "the user must be told the task did not move to the trash: $events",
-                )
             } finally {
                 collector.cancel()
             }

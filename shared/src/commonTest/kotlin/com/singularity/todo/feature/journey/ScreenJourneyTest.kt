@@ -21,7 +21,6 @@ import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateSeed
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
-import com.singularity.todo.feature.tasks.domain.usecase.CompleteAndTrashUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraftUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.MaterializeRecurringSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.MergeTaskSeriesUseCase
@@ -182,11 +181,6 @@ class ScreenJourneyTest {
      * Both halves are the list's own view of the application: the completion through the
      * agenda's own check intent, the creation through the editor's real save, which writes the
      * repository the list reads.
-     *
-     * The completed task leaves the list: it goes to the trash, where a finished task belongs,
-     * and the list that answers "what is left to do" does not answer with it any more. The undo
-     * the screen offers is what brings it back — the trip to the trash is not a deletion the
-     * user cannot reverse.
      */
     @Test
     fun `completing a task and creating one both show up in the list`() =
@@ -199,8 +193,7 @@ class ScreenJourneyTest {
 
             assertTrue(inbox.dispatch("toggle_complete", taskId("t1")).isSuccess)
             awaitState { screens.storedTask("t1")?.completedAt != null }
-            awaitState { screens.storedTask("t1")?.isTrashed == true }
-            awaitState { "t1" !in inbox.snapshot().listedTaskIds() }
+            awaitState { inbox.snapshot().boolOf("t1", "completed") == true }
 
             // The editor is the real one, saving through the real create use case.
             val editor = screens.taskEditor()
@@ -645,13 +638,6 @@ private class JourneyScreens(private val scope: TestScope) {
             reminderScheduler = fakes.scheduler,
             currentUser = fakes.currentUser,
             taskMutations = FakeTaskMutationsUseCase(fakes.taskRepo),
-            completeAndTrash =
-                CompleteAndTrashUseCase(
-                    fakes.taskRepo,
-                    TaskReopenUseCase(fakes.taskRepo, fakes.projectsRepo, clock),
-                    fakes.scheduler,
-                    fakes.currentUser,
-                ),
             completion = TaskReopenUseCase(fakes.taskRepo, fakes.projectsRepo, clock),
             mergeSeries = MergeTaskSeriesUseCase(fakes.taskRepo),
             workScheduleSettings = settings.workSchedule,

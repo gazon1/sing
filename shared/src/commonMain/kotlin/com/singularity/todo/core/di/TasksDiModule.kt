@@ -43,7 +43,6 @@ import com.singularity.todo.feature.tasks.domain.model.TaskDetailDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps
 import com.singularity.todo.feature.tasks.domain.port.DependencyValidator
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
-import com.singularity.todo.feature.tasks.domain.usecase.CompleteAndTrashUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.CompleteRecurringTaskUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.CreateRecurringTaskUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.CreateTaskFromDraft
@@ -185,9 +184,6 @@ fun tasksModule(): org.koin.core.module.Module =
         factory { CompleteRecurringTaskUseCase(get(), get(), get(), get(), get(), get()) }
         factory { RepairRecurringSeriesUseCase(get(), get(), get(), get(), get()) }
         factoryOf(::TaskMutationsUseCase)
-
-        // Finishing a task: close it and move it to the trash, in one operation.
-        factory { CompleteAndTrashUseCase(get(), get(), get(), get()) }
 
         // The writer that owns task draft writes that may outlive an entry.
         //

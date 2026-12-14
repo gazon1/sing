@@ -15,6 +15,7 @@ import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.Greeting
 import com.singularity.todo.core.ui.MviViewModel
+import com.singularity.todo.core.ui.components.CountdownStateMachine
 import com.singularity.todo.feature.agenda.domain.logic.AgendaEvaluator
 import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.agenda.domain.logic.toDateRange
@@ -22,6 +23,7 @@ import com.singularity.todo.feature.agenda.domain.model.AgendaDefinition
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
+import com.singularity.todo.feature.tasks.domain.logic.Blocking
 import com.singularity.todo.feature.tasks.domain.model.BlockedBulkCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -39,6 +41,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -114,32 +117,47 @@ class AgendaViewModel(
     // two writers for one value, bridged by hand, with nothing enforcing that a
     // fourth handler remembered to call the bridge.
 
-    // ── Undo state ──────────────────────────────────────────────────────────────
+    // ── Undo-delete state ────────────────────────────────────────────────────────
 
     /**
-     * The item a removal is holding open for undo, or null when none is.
+     * The item a delete is holding open for undo, or null when none is.
      *
      * Public because the screen's snackbar is driven by it and dismissed when it
      * clears — see `AgendaScreen`. This is the ADR's in-memory marker, not a second
      * copy of state the screen renders: nothing else reads it, and the undo window
      * is exactly as long as this is set.
      */
-    private val undoWindow = AgendaUndoWindow(scope = scope, windowMs = UNDO_WINDOW_MS)
+    private val _pendingDelete = MutableStateFlow<PendingDelete?>(null)
+    val pendingDelete = _pendingDelete.asStateFlow()
 
-    /** The offer the screen's snackbar is driven by. */
-    val pendingUndo: StateFlow<PendingUndo?> = undoWindow.pending
+    /** Drives the undo snackbar countdown. Uses [UNDO_WINDOW_MS] and tick counting for virtual-time test compatibility. */
+    private val countdown =
+        CountdownStateMachine(
+            scope = scope,
+            windowMs = UNDO_WINDOW_MS,
+            onExpired = { _pendingDelete.value = null },
+        )
 
     /** Exposes countdown progress to the screen's snackbar progress bar. */
-    val countdownProgress: StateFlow<Float?> = undoWindow.countdownProgress
+    val countdownProgress: StateFlow<Float?> = countdown.progress
+
+    /**
+     * Identity of the pending-delete slot.
+     *
+     * The scope runs on `Dispatchers.Default` — a multi-threaded pool — so two
+     * deletes dispatched in quick succession genuinely interleave, and the first
+     * one's timer can still be live when the second claims the slot. Cancelling
+     * the job is best-effort there; comparing generations is not.
+     */
+    private val undoSlot = AtomicInt(0)
 
     /**
      * Order in which deletes were *requested*, as opposed to the order they finished.
      *
-     * Separate from the window's own slot on purpose. The window's slot identifies
-     * who owns the single undo affordance and is advanced only on success, so a
-     * failed delete cannot evict a recoverable one. This one is advanced at dispatch
-     * time, so a delete that finishes late knows it has been superseded and does
-     * not claim the slot.
+     * Separate from [undoSlot] on purpose. [undoSlot] identifies who owns the single
+     * undo affordance and is advanced only on success, so a failed delete cannot
+     * evict a recoverable one. This one is advanced at dispatch time, so a delete
+     * that finishes late knows it has been superseded and does not claim the slot.
      */
     private val deleteSequence = AtomicInt(0)
 
@@ -208,23 +226,6 @@ class AgendaViewModel(
      * whether a task is blocked.
      */
     private val latestTasks = MutableStateFlow<List<Task>>(emptyList())
-
-    /**
-     * The closing of a task, and the way back from it.
-     *
-     * The write, the offer and the question a refused close asks live together:
-     * they are one thing that happens, and splitting them across the screen's
-     * ViewModel made the ViewModel bigger than the screen's own logic.
-     */
-    private val completion =
-        AgendaCompletion(
-            completeAndTrash = deps.completeAndTrash,
-            undoWindow = undoWindow,
-            shownTasks = { latestTasks.value },
-            onBlockedClose = { setBlockedClose(it) },
-            onFailure = { error, message -> report(error, TOGGLE_COMPLETE_FAILED, message) },
-            onBulkFailure = { error, message -> report(error, BULK_COMPLETE_FAILED, message) },
-        )
 
     /** Section ids the user explicitly set: value is collapsed state they chose. */
     private val manualSectionCollapse = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -412,16 +413,9 @@ class AgendaViewModel(
                         val request = (currentState as? AgendaUiState.Loaded)?.pendingBlockedClose
                         if (request == null || request.taskId != taskId) return@launch
                         setBlockedClose(null)
-                        val task = latestTasks.value.firstOrNull { it.id == taskId }
-                        if (task == null) {
-                            report(
-                                IllegalStateException("The task to close is not in the list any more"),
-                                TOGGLE_COMPLETE_FAILED,
-                                "Could not update task",
-                            )
-                            return@launch
-                        }
-                        completion.close(task, force = true)
+                        deps.taskRepo
+                            .complete(taskId, force = true)
+                            .onFailure { report(it, TOGGLE_COMPLETE_FAILED, "Could not update task") }
                     }
                 }
             }
@@ -464,8 +458,8 @@ class AgendaViewModel(
                 }
             }
 
-            is AgendaIntent.UndoTapped -> {
-                scope.launch { handleUndoTapped() }
+            is AgendaIntent.UndoDeleteTapped -> {
+                scope.launch { handleUndoDeleteTapped() }
             }
 
             is AgendaIntent.TaskExpandClicked -> {
@@ -558,7 +552,31 @@ class AgendaViewModel(
     private suspend fun handleTaskCheckClicked(taskId: TaskId) {
         val task = latestTasks.value.firstOrNull { it.id == taskId }
         if (task != null && task.completedAt == null) {
-            completion.close(task)
+            val completed =
+                deps.taskRepo.complete(taskId).getOrElse {
+                    report(it, TOGGLE_COMPLETE_FAILED, "Could not update task")
+                    return
+                }
+            if (!completed) {
+                val blockers = Blocking.activeBlockers(task, latestTasks.value)
+                if (blockers.isEmpty()) {
+                    // The write refused but the list says nothing is in the way —
+                    // the two disagree, so nothing is claimed.
+                    report(
+                        IllegalStateException("The completion was refused and no blocker is known"),
+                        TOGGLE_COMPLETE_FAILED,
+                        "Could not update task",
+                    )
+                    return
+                }
+                setBlockedClose(
+                    BlockedCloseRequest(
+                        taskId = task.id,
+                        taskTitle = task.title,
+                        blockerTitles = blockers.map { it.title }.toImmutableList(),
+                    ),
+                )
+            }
             return
         }
         // Taking a task back into work is never gated — and it brings its
@@ -717,7 +735,9 @@ class AgendaViewModel(
         updateSelection(emptySet())
 
         // Offer a single undo covering all deleted tasks.
-        undoWindow.offer(PendingUndo.Deleted(ids, taskCountLabel(ids.size)))
+        val generation = undoSlot.incrementAndFetch()
+        _pendingDelete.value = PendingDelete(ids, "${ids.size} task${if (ids.size != 1) "s" else ""}")
+        countdown.start { undoSlot.load() == generation }
     }
 
     /**
@@ -733,7 +753,6 @@ class AgendaViewModel(
             onSuccess = {
                 updateSelection(emptySet())
                 emit(AgendaUiEvent.BulkOperationDone(count = ids.size, operation = "completed"))
-                completion.closeAll(ids)
             },
             onFailure = { error ->
                 if (error is BlockedTasksException) {
@@ -777,21 +796,20 @@ class AgendaViewModel(
             .onSuccess {
                 updateSelection(emptySet())
                 emit(AgendaUiEvent.BulkOperationDone(count = ids.size, operation = "completed"))
-                completion.closeAll(ids)
             }.onFailure { error ->
                 crashReporter.report(error, BULK_COMPLETE_FAILED)
                 emit(AgendaUiEvent.BulkOperationDone(count = 0, operation = "completed", error = error.message))
             }
     }
 
-    // ── Undo handlers ───────────────────────────────────────────────────────────
+    // ── Undo-delete handlers ────────────────────────────────────────────────────
 
     /**
-     * Soft-deletes a task, then offers an undo for as long as [pendingUndo] holds
+     * Soft-deletes a task, then offers an undo for as long as [_pendingDelete] holds
      * the entry.
      *
      * The affordance *is* the marker, not an event: the screen renders it by
-     * watching [pendingUndo] and dismisses it when the marker clears. An
+     * watching [pendingDelete] and dismisses it when the marker clears. An
      * `UndoDelete` event carrying the same id and title existed alongside it and was
      * collected into an empty branch — two channels for one fact, one of them dead
      * from the day it was written.
@@ -850,12 +868,14 @@ class AgendaViewModel(
             if (deleteSequence.load() != request) return@launch
 
             // Claimed only now — a failed delete must not evict a good pending undo.
-            undoWindow.offer(PendingUndo.Deleted(listOf(taskId), taskTitle))
+            val generation = undoSlot.incrementAndFetch()
+            _pendingDelete.value = PendingDelete(listOf(taskId), taskTitle)
+            countdown.start { undoSlot.load() == generation }
         }
     }
 
     /**
-     * Reverses the removal held by [pendingUndo].
+     * Restores the item held by [_pendingDelete].
      *
      * The marker is cleared **only on success**, and the timer is left running
      * until then. A failed reversal must leave the offer addressable: clearing the
@@ -865,40 +885,22 @@ class AgendaViewModel(
      *
      * `restore` re-uses the original id, so a repeated attempt is safe rather than
      * impossible — the timer bounds how long the offer stays up.
-     *
-     * A closed task is undone in two steps: it comes out of the trash and it is
-     * opened again. Restoring it closed would put a finished task straight back
-     * into the list, which is the state the move to the trash was meant to end.
      */
-    private fun handleUndoTapped() =
+    private fun handleUndoDeleteTapped() =
         scope.launch {
-            val pending = undoWindow.current() ?: return@launch
+            val pending = _pendingDelete.value ?: return@launch
             var failed = false
-            when (pending) {
-                is PendingUndo.Deleted -> {
-                    pending.taskIds.forEach { id ->
-                        deps.taskRepo
-                            .restore(id)
-                            .onFailure {
-                                failed = true
-                                report(it, RESTORE_FAILED, "Could not restore")
-                            }
+            pending.taskIds.forEach { id ->
+                deps.taskRepo
+                    .restore(id)
+                    .onFailure {
+                        failed = true
+                        report(it, RESTORE_FAILED, "Could not restore")
                     }
-                }
-
-                is PendingUndo.Completed -> {
-                    pending.taskIds.forEach { id ->
-                        deps.completeAndTrash
-                            .undo(id, pending.trashed)
-                            .onFailure {
-                                failed = true
-                                report(it, RESTORE_FAILED, "Could not restore")
-                            }
-                    }
-                }
             }
             if (!failed) {
-                undoWindow.clear()
+                countdown.cancel()
+                _pendingDelete.value = null
             }
         }
 
@@ -1005,3 +1007,11 @@ class AgendaViewModel(
         private const val BULK_COMPLETE_FAILED = "agenda.bulk_complete_failed"
     }
 }
+
+/**
+ * One or more tasks that have been soft-deleted and are pending an undo window.
+ *
+ * @param taskIds The deleted task ids (one for a single delete, many for a bulk delete).
+ * @param label Short label for the snackbar.
+ */
+data class PendingDelete(val taskIds: List<TaskId>, val label: String)

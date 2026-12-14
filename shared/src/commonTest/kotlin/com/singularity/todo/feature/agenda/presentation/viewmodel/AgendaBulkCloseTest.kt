@@ -14,7 +14,6 @@ import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
-import com.singularity.todo.feature.tasks.domain.usecase.CompleteAndTrashUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.MergeTaskSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskReopenUseCase
 import com.singularity.todo.test.fakes.FakeClock
@@ -115,8 +114,6 @@ class AgendaBulkCloseTest {
                         reminderScheduler = fakeReminderScheduler,
                         currentUser = fakeCurrentUser,
                         taskMutations = fakeTaskMutations,
-                        completeAndTrash =
-                            CompleteAndTrashUseCase(fakeRepo, completion, fakeReminderScheduler, fakeCurrentUser),
                         completion = completion,
                         mergeSeries = MergeTaskSeriesUseCase(fakeRepo),
                         workScheduleSettings = fakeSettings.workSchedule,

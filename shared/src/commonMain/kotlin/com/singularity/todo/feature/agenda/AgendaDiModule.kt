@@ -22,7 +22,6 @@ import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaVie
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
-import com.singularity.todo.feature.tasks.domain.usecase.CompleteAndTrashUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.MergeTaskSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskReopenUseCase
@@ -73,7 +72,6 @@ fun agendaModule(): Module =
                         reminderScheduler = get<ReminderScheduler>(),
                         currentUser = get<ProfileAwareCurrentUser>(),
                         taskMutations = get<TaskMutationsUseCase>(),
-                        completeAndTrash = get<CompleteAndTrashUseCase>(),
                         completion = get<TaskReopenUseCase>(),
                         mergeSeries = get<MergeTaskSeriesUseCase>(),
                         workScheduleSettings = get<WorkScheduleSettingsRepository>(),

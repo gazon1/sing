@@ -54,17 +54,13 @@ sealed interface AgendaIntent : MviIntent {
     data object DismissBlockedBulkClose : AgendaIntent
 
     /**
-     * The user took the Undo affordance offered after a task left the list.
-     *
-     * The offer is one affordance for two ways a task leaves the list: it was
-     * deleted, or it was closed and moved to the trash. The undo reverses
-     * whichever of the two happened, so the intent does not name one of them.
+     * The user took the Undo affordance offered after a delete.
      *
      * This used to be a public `onUndoDeleteIntent()` method the screen called
      * directly, which meant no intent handler existed for it and every test that
      * drives the dispatcher skipped the path entirely.
      */
-    data object UndoTapped : AgendaIntent
+    data object UndoDeleteTapped : AgendaIntent
 
     /** User tapped '+' in a section header to create a task pre-filled from that section. */
     data class CreateInSection(val sectionId: String) : AgendaIntent

@@ -9,7 +9,6 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
-import com.singularity.todo.feature.tasks.domain.usecase.CompleteAndTrashUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.MergeTaskSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskReopenUseCase
@@ -40,11 +39,6 @@ data class AgendaDeps(
     val reminderScheduler: ReminderScheduler,
     val currentUser: ProfileAwareCurrentUser,
     val taskMutations: TaskMutationsUseCase,
-    /**
-     * Finishing a task: close it and move it to the trash, so a closed task
-     * leaves the agenda at once.
-     */
-    val completeAndTrash: CompleteAndTrashUseCase,
     /**
      * The rule of closing a task: the write refuses while a prerequisite is
      * open, and a task that comes back to work brings its project with it.
