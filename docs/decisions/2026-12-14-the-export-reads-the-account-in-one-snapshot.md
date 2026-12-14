@@ -202,11 +202,13 @@ only finds out when they need the backup. A refused export is a person who sees
   `BackupPayloadError.InconsistentSnapshot`, which names the links that do not
   resolve.
 - An archive whose attachment bytes are not the bytes their rows describe is not
-  published either, and the failure is the same one. A destination that is a
-  document (`content://`) has no temporary sibling to write beside it, so there the
-  archive is written into the document directly and a refusal leaves that document
-  incomplete — the same as any other failure of that write, and there is no earlier
-  archive to keep there.
+  published either, and the failure is the same one. Where the destination is a
+  document (`content://`), the archive is staged in the app's own storage and
+  checked there, so a refusal never opens the document at all: the document the
+  export was given is a new one, and the document that was there before is not
+  touched. The publication into a document is **not** atomic — a provider decides
+  what its write means — and the export does not claim that it is. See
+  `2026-12-14-the-export-stages-the-archive-before-it-publishes-it-to-a-document`.
 - The importer's validation is unchanged and is not weakened: the exporter refuses to
   write an archive the importer would have to repair silently.
 - The export's cost is one transaction it did not have before. The measurement that

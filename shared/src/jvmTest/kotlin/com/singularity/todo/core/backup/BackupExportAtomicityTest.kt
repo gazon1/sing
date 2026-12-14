@@ -7,7 +7,10 @@ import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeReadSnapshot
-import com.singularity.todo.test.fakes.MapFileSystem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import java.io.File
@@ -17,6 +20,9 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertIsNot
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
@@ -52,32 +58,34 @@ class BackupExportAtomicityTest {
 
     private val backupDir: String get() = File(tempDir, "backups").absolutePath
 
-    private fun exporter(fileSystem: FileSystem = fs) =
-        BackupExporter(
-            taskDao = db.taskDao(),
-            noteDao = db.noteDao(),
-            projectDao = db.projectDao(),
-            tagDao = db.tagDao(),
-            reminderDao = db.reminderDao(),
-            projectReminderDao = db.projectReminderDao(),
-            checklistDao = db.checklistDao(),
-            tagGroupDao = db.tagGroupDao(),
-            projectTagGroupDao = db.projectInheritedTagGroupDao(),
-            savedSearchDao = db.savedSearchDao(),
-            timeEntryDao = db.timeEntryDao(),
-            profileDao = db.profileDao(),
-            attachmentDao = db.attachmentDao(),
-            annotationDao = db.annotationDao(),
-            agendaViewDao = db.agendaViewDao(),
-            chatConversationDao = db.chatConversationDao(),
-            chatMessageDao = db.chatMessageDao(),
-            snapshot = FakeReadSnapshot(),
-            codec = JvmBackupCodec(),
-            clock = Clock.System,
-            fs = fileSystem,
-            cursors = BackupCursorStore(fs = fileSystem, dir = File(tempDir, "cursor").absolutePath),
-            backupDir = backupDir,
-        )
+    private fun exporter(
+        fileSystem: FileSystem = fs,
+        codec: BackupCodec = JvmBackupCodec(),
+    ) = BackupExporter(
+        taskDao = db.taskDao(),
+        noteDao = db.noteDao(),
+        projectDao = db.projectDao(),
+        tagDao = db.tagDao(),
+        reminderDao = db.reminderDao(),
+        projectReminderDao = db.projectReminderDao(),
+        checklistDao = db.checklistDao(),
+        tagGroupDao = db.tagGroupDao(),
+        projectTagGroupDao = db.projectInheritedTagGroupDao(),
+        savedSearchDao = db.savedSearchDao(),
+        timeEntryDao = db.timeEntryDao(),
+        profileDao = db.profileDao(),
+        attachmentDao = db.attachmentDao(),
+        annotationDao = db.annotationDao(),
+        agendaViewDao = db.agendaViewDao(),
+        chatConversationDao = db.chatConversationDao(),
+        chatMessageDao = db.chatMessageDao(),
+        snapshot = FakeReadSnapshot(),
+        codec = codec,
+        clock = Clock.System,
+        fs = fileSystem,
+        cursors = BackupCursorStore(fs = fileSystem, dir = File(tempDir, "cursor").absolutePath),
+        backupDir = backupDir,
+    )
 
     /**
      * A failed export leaves no archive behind.
@@ -141,29 +149,362 @@ class BackupExportAtomicityTest {
         }
 
     /**
-     * A destination the person picked on Android is a document, not a file.
+     * A file destination is replaced only when the new archive is whole.
      *
-     * The Android file saver hands back a `content://` URI. There is no sibling
-     * to write a temporary file next to and no rename to make, so the archive
-     * goes straight into the document — a temporary file would be a path that
-     * cannot exist, and an export that ends in "Export failed" is worse than
-     * one that leaves a half-written document behind.
+     * The archive is written under a temporary sibling and moved over the
+     * destination only once it is whole, so a copy that dies half way leaves
+     * the destination exactly as it was — the old archive, and no litter
+     * beside it.
      */
     @Test
-    fun `a document destination is written directly, with no temporary file`() =
+    fun `a file destination keeps its old bytes until the new archive is whole`() =
         runTest {
-            val mapFs = MapFileSystem()
-            val destPath = "content://com.android.externalstorage.documents/document/primary:backup.zip"
-            val result =
-                exporter(mapFs).export(
+            val destPath = "$backupDir/replaced.zip"
+            val first =
+                exporter().export(
                     ExportOptions(userId = owner, destPath = destPath, includeAttachments = true),
+                )
+            assertTrue(first.isSuccess, "the first export failed: ${first.exceptionOrNull()}")
+            val before = File(destPath).readBytes()
+
+            val second =
+                exporter(fs, FailingCodec()).export(
+                    ExportOptions(userId = owner, destPath = destPath, includeAttachments = true),
+                )
+
+            assertTrue(second.isFailure, "the export must fail when the copy fails")
+            assertContentEquals(
+                before,
+                File(destPath).readBytes(),
+                "the destination must keep the archive that was there before",
+            )
+            assertFalse(
+                File("$destPath.tmp").exists(),
+                "the half-written archive must be gone",
+            )
+        }
+
+    /**
+     * A destination the person picked on Android is a document, not a file.
+     *
+     * The Android file saver hands back a `content://` URI of a document it
+     * has just made. There is no sibling to write a temporary file next to and
+     * no rename to make, so the archive is staged in the app's own storage,
+     * checked there, and copied into the document afterwards — and the staged
+     * file is gone once the copy is done.
+     */
+    @Test
+    fun `a document destination is staged and published, and the staged file is gone afterwards`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
                 )
 
             assertTrue(result.isSuccess, "the export must succeed: ${result.exceptionOrNull()}")
             assertEquals(
-                listOf(destPath),
-                mapFs.storedFiles().keys.toList(),
-                "the archive must be written into the document itself, with no temporary file beside it",
+                listOf(document),
+                saf.events
+                    .filter { it.startsWith("open-write:content:") }
+                    .map { it.removePrefix("open-write:") },
+                "the document must be the only document the export wrote into",
+            )
+            assertEquals(
+                1,
+                saf.writtenFiles.size,
+                "the archive must be staged in exactly one file",
+            )
+            assertFalse(
+                File(saf.writtenFiles.keys.single()).exists(),
+                "the staged archive must be gone once the document holds it",
+            )
+        }
+
+    /**
+     * The document is opened only after the staged archive is whole.
+     *
+     * The staging is what protects the document: an archive that is still
+     * being written, or that has not been checked, must not reach the
+     * document at all. The order is the promise, so the test watches it.
+     */
+    @Test
+    fun `the document is opened only after the staged archive is whole`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isSuccess, "the export must succeed: ${result.exceptionOrNull()}")
+            val staged = saf.events.indexOfFirst { it.startsWith("close-write:") && !it.endsWith(document) }
+            val published = saf.events.indexOf("open-write:$document")
+            assertTrue(staged >= 0, "the archive must be staged: ${saf.events}")
+            assertTrue(
+                published > staged,
+                "the document must be opened only after the staged archive is whole: ${saf.events}",
+            )
+        }
+
+    /**
+     * The document holds the archive that was staged, byte for byte.
+     *
+     * The staged archive is copied in pieces, so the copy is what could lose
+     * or reorder bytes — and the document must hold exactly what was checked.
+     */
+    @Test
+    fun `the document holds the exact bytes of the staged archive`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isSuccess, "the export must succeed: ${result.exceptionOrNull()}")
+            assertContentEquals(
+                saf.stagedArchive(),
+                saf.bytesOf(document),
+                "the document must hold exactly the bytes that were staged and checked",
+            )
+        }
+
+    /**
+     * A staged archive that cannot be written leaves the document alone.
+     *
+     * The disk that holds the staging fills up before the document is even
+     * opened: there is nothing to publish, and the document that is there is
+     * untouched.
+     */
+    @Test
+    fun `a staging failure leaves the document untouched`() =
+        runTest {
+            val saf = FakeSafFileSystem().apply { failNextLocalWrite = true }
+            val document = saf.newDocument("backup.zip")
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must fail when the staging write fails")
+            assertContentEquals(
+                ByteArray(0),
+                saf.bytesOf(document),
+                "the document must not hold a byte when the archive was never staged",
+            )
+            assertFalse(
+                saf.events.contains("open-write:$document"),
+                "the document must not be opened when the archive was never staged: ${saf.events}",
+            )
+        }
+
+    /**
+     * A copy that fails leaves the document that was there before alone.
+     *
+     * The copy into a provider's document is not atomic, and it is not
+     * claimed to be: what must hold is that the document that was there
+     * before — the previous export's archive — is not the one that is written,
+     * and that it stays byte for byte as it was.
+     */
+    @Test
+    fun `a failed publication leaves the previous document byte for byte unchanged`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val previous = saf.newDocument("backup.zip")
+            val first =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = previous, includeAttachments = true),
+                )
+            assertTrue(first.isSuccess, "the first export failed: ${first.exceptionOrNull()}")
+            val before = saf.bytesOf(previous)
+
+            val next = saf.newDocument("backup.zip")
+            saf.failDocumentWriteAfterBytes = 0
+            val second =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = next, includeAttachments = true),
+                )
+
+            assertTrue(second.isFailure, "the export must fail when the copy into the document fails")
+            assertContentEquals(
+                before,
+                saf.bytesOf(previous),
+                "the document that was there before must survive a failed publication byte for byte",
+            )
+        }
+
+    /**
+     * The same name twice is two documents, and the first one is not touched.
+     *
+     * The provider owns the name: a name that is taken becomes another
+     * document, not a replacement of the first. So the second export goes
+     * into its own document, and the archive of the first export is still
+     * there, whole.
+     */
+    @Test
+    fun `a repeated export publishes a new document and leaves the previous one alone`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val first = saf.newDocument("backup.zip")
+            val firstResult =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = first, includeAttachments = true),
+                )
+            assertTrue(firstResult.isSuccess, "the first export failed: ${firstResult.exceptionOrNull()}")
+            val before = saf.bytesOf(first)
+            val eventsBefore = saf.events.size
+
+            val second = saf.newDocument("backup.zip")
+            val secondResult =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = second, includeAttachments = true),
+                )
+
+            assertTrue(secondResult.isSuccess, "the second export failed: ${secondResult.exceptionOrNull()}")
+            assertTrue(first != second, "the provider must make another document for the same name")
+            assertContentEquals(
+                before,
+                saf.bytesOf(first),
+                "the document of the first export must not be touched by the second one",
+            )
+            assertFalse(
+                saf.events.drop(eventsBefore).contains("open-write:$first"),
+                "the second export must not write into the document of the first one: ${saf.events}",
+            )
+            assertTrue(
+                saf.bytesOf(second).isNotEmpty(),
+                "the second export must publish its archive into its own document",
+            )
+        }
+
+    /**
+     * A document that already holds bytes is somebody's file.
+     *
+     * The export publishes into a document that is new. A document that is
+     * already there is refused — and the refusal leaves it exactly as it was.
+     */
+    @Test
+    fun `a document that already holds bytes is refused and left alone`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+            saf.writeBytes(document, "somebody else's archive".toByteArray())
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must refuse a document that already holds bytes")
+            assertIs<BackupStorageError.DestinationNotEmpty>(result.exceptionOrNull())
+            assertContentEquals(
+                "somebody else's archive".toByteArray(),
+                saf.bytesOf(document),
+                "the document that was there before must not be touched",
+            )
+        }
+
+    /**
+     * A half-written document is taken away when the provider allows it.
+     *
+     * The document was new, and the copy left it half written: the export
+     * takes it away, so the person is not left with a file that looks like a
+     * backup and is not one.
+     */
+    @Test
+    fun `a partial document is deleted when the provider allows it`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+            saf.failDocumentWriteAfterBytes = 0
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must fail when the copy into the document fails")
+            assertEquals(
+                listOf(document),
+                saf.deleteAttempts,
+                "the half-written document must be taken away",
+            )
+            assertFalse(saf.has(document), "the half-written document must be gone")
+        }
+
+    /**
+     * A provider that does not let a document go keeps it — and the export
+     * still fails with the failure that actually happened.
+     *
+     * The cleanup is attempted, not promised: a provider that refuses the
+     * deletion leaves the half-written document where it is, and the failure
+     * of the cleanup does not replace the failure of the copy.
+     */
+    @Test
+    fun `a partial document stays when the provider refuses the deletion`() =
+        runTest {
+            val saf = FakeSafFileSystem().apply { documentDeletionSupported = false }
+            val document = saf.newDocument("backup.zip")
+            saf.failDocumentWriteAfterBytes = 0
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must fail when the copy into the document fails")
+            assertEquals(
+                listOf(document),
+                saf.deleteAttempts,
+                "the cleanup must be attempted even when the provider may refuse it",
+            )
+            assertTrue(saf.has(document), "the document must stay where the provider left it")
+            assertIsNot<BackupStorageError.DestinationNotEmpty>(
+                result.exceptionOrNull(),
+                "the failure of the cleanup must not replace the failure of the copy",
+            )
+        }
+
+    /**
+     * A cancelled export leaves no staged file and opens no document.
+     *
+     * The staging file is litter once the export is over, cancelled or not,
+     * and the cleanup is not cut short by the cancellation it is handling.
+     */
+    @Test
+    fun `a cancelled export removes the staged file and touches no document`() =
+        runTest {
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+            val copying = CompletableDeferred<Unit>()
+            var caught: Throwable? = null
+            val job =
+                launch {
+                    try {
+                        exporter(saf, CancellingCodec(JvmBackupCodec(), copying)).export(
+                            ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                        )
+                    } catch (cancelled: CancellationException) {
+                        caught = cancelled
+                    }
+                }
+            copying.await()
+            job.cancelAndJoin()
+
+            assertNotNull(caught, "a cancelled export must not be a successful one")
+            assertEquals(
+                1,
+                saf.writtenFiles.size,
+                "the archive must have been staged before the cancellation",
+            )
+            assertFalse(
+                File(saf.writtenFiles.keys.single()).exists(),
+                "the staged archive must be gone after a cancelled export",
+            )
+            assertFalse(
+                saf.events.contains("open-write:$document"),
+                "the document must not be opened by a cancelled export: ${saf.events}",
             )
         }
 

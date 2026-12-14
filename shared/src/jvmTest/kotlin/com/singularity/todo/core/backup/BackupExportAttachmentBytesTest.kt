@@ -11,13 +11,11 @@ import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import java.io.File
-import java.io.IOException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -360,11 +358,113 @@ class BackupExportAttachmentBytesTest {
 
     // ── the harness ───────────────────────────────────────────────────────────
 
+    /**
+     * An attachment whose bytes are not the ones its row names stops the
+     * publication — and the document is not touched at all.
+     *
+     * The archive is staged in the app's own storage first, so the refusal
+     * happens while the archive is still there: the document is never opened,
+     * and the person is left with the export that failed rather than with a
+     * document that holds an archive nobody checked.
+     */
+    @Test
+    fun `an attachment whose bytes changed is refused and no document is published`() =
+        runTest {
+            val db = fixture.database()
+            val bytes = "the bytes of the attachment".toByteArray()
+            val file = File(fixture.directory(), "attachment.dat")
+            file.writeBytes(bytes)
+            seedAttachment(db, file, bytes)
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+
+            val rewritten = "the bytes of another attachment".toByteArray()
+            val result =
+                exporter(
+                    db = db,
+                    snapshot = RoomReadSnapshot(db),
+                    codec = MutatingCodec(JvmBackupCodec()) { file.writeBytes(rewritten) },
+                    fileSystem = saf,
+                ).export(
+                    exportOptions {
+                        userId = owner
+                        this.destPath = document
+                        includeAttachments = true
+                    },
+                )
+
+            assertTrue(result.isFailure, "the export must refuse an archive whose bytes are not the row's")
+            val error = assertIs<BackupPayloadError.InconsistentSnapshot>(result.exceptionOrNull())
+            assertTrue(
+                error.problems.any { it.contains("att-1") },
+                "the refusal must name the attachment whose bytes are wrong: ${error.problems}",
+            )
+            assertContentEquals(
+                ByteArray(0),
+                saf.bytesOf(document),
+                "the document must not hold a byte when the archive was refused",
+            )
+            assertFalse(
+                saf.events.contains("open-write:$document"),
+                "the document must not be opened when the archive was refused: ${saf.events}",
+            )
+        }
+
+    /**
+     * A file that was not read to its end stops the publication.
+     *
+     * The copy of the attachment stops before the file's end: the file has no
+     * digest, and an archive that says it holds a file nobody compared with
+     * anything is refused — before the document is opened.
+     */
+    @Test
+    fun `an attachment that was not read to its end is refused and no document is published`() =
+        runTest {
+            val db = fixture.database()
+            val bytes = "the bytes of the attachment".toByteArray()
+            val file = File(fixture.directory(), "attachment.dat")
+            file.writeBytes(bytes)
+            seedAttachment(db, file, bytes)
+            val saf = FakeSafFileSystem()
+            val document = saf.newDocument("backup.zip")
+
+            val result =
+                exporter(
+                    db = db,
+                    snapshot = RoomReadSnapshot(db),
+                    codec = UnreadAttachmentCodec(),
+                    fileSystem = saf,
+                ).export(
+                    exportOptions {
+                        userId = owner
+                        this.destPath = document
+                        includeAttachments = true
+                    },
+                )
+
+            assertTrue(result.isFailure, "the export must refuse an archive whose file was not read")
+            val error = assertIs<BackupPayloadError.InconsistentSnapshot>(result.exceptionOrNull())
+            assertTrue(
+                error.problems.any { it.contains("was not read to its end") },
+                "the refusal must name the file that was not read: ${error.problems}",
+            )
+            assertContentEquals(
+                ByteArray(0),
+                saf.bytesOf(document),
+                "the document must not hold a byte when the archive was refused",
+            )
+            assertFalse(
+                saf.events.contains("open-write:$document"),
+                "the document must not be opened when the archive was refused: ${saf.events}",
+            )
+        }
+
     /** The exporter, reading the account of [db]. */
     private fun exporter(
         db: AppDatabase,
         snapshot: ReadSnapshot,
         codec: BackupCodec = JvmBackupCodec(),
+        fileSystem: FileSystem = fs,
     ): BackupExporter =
         BackupExporter(
             taskDao = db.taskDao(),
@@ -387,8 +487,8 @@ class BackupExportAttachmentBytesTest {
             snapshot = snapshot,
             codec = codec,
             clock = Clock.System,
-            fs = fs,
-            cursors = BackupCursorStore(fs = fs, dir = File(fixture.directory(), "cursor").absolutePath),
+            fs = fileSystem,
+            cursors = BackupCursorStore(fs = fileSystem, dir = File(fixture.directory(), "cursor").absolutePath),
             backupDir = fixture.directory().absolutePath,
         )
 
@@ -438,62 +538,4 @@ class BackupExportAttachmentBytesTest {
             updatedAt = 1L,
             userId = owner.value,
         )
-}
-
-/**
- * A codec that changes the account's files as the export copies them.
- */
-private class MutatingCodec(private val delegate: BackupCodec, private val onExport: suspend () -> Unit) :
-    BackupCodec by delegate {
-    override suspend fun export(
-        manifestBytes: ByteArray,
-        payloadBytes: ByteArray,
-        attachments: List<Pair<String, String>>,
-        destPath: String,
-        fs: FileSystem,
-    ): Result<Unit> {
-        onExport()
-        return delegate.export(manifestBytes, payloadBytes, attachments, destPath, fs)
-    }
-}
-
-/**
- * A codec whose copy dies half way.
- *
- * The archive is half written and then the disk gives up — the failure the
- * export has to survive without publishing anything.
- */
-private class FailingCodec(private val delegate: BackupCodec = JvmBackupCodec()) : BackupCodec by delegate {
-    override suspend fun export(
-        manifestBytes: ByteArray,
-        payloadBytes: ByteArray,
-        attachments: List<Pair<String, String>>,
-        destPath: String,
-        fs: FileSystem,
-    ): Result<Unit> {
-        fs.writeBytes(destPath, byteArrayOf(0x50, 0x4B))
-        return Result.failure(IOException("the disk is full"))
-    }
-}
-
-/**
- * A codec that copies the archive and then waits to be cancelled.
- *
- * The wait is where the cancellation lands: the archive is on the disk, the
- * export has not published it, and the test cancels the export there —
- * without a timer and without a delay.
- */
-private class CancellingCodec(private val delegate: BackupCodec, private val copying: CompletableDeferred<Unit>) :
-    BackupCodec by delegate {
-    override suspend fun export(
-        manifestBytes: ByteArray,
-        payloadBytes: ByteArray,
-        attachments: List<Pair<String, String>>,
-        destPath: String,
-        fs: FileSystem,
-    ): Result<Unit> {
-        delegate.export(manifestBytes, payloadBytes, attachments, destPath, fs)
-        copying.complete(Unit)
-        awaitCancellation()
-    }
 }

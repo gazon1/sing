@@ -103,6 +103,10 @@ fun backupFailure(
             BackupFailure(DEVICE_NOT_AUTHORIZED, "This device is not allowed to back up on its own")
         }
 
+        is BackupStorageError.DestinationNotEmpty -> {
+            BackupFailure(DESTINATION_NOT_EMPTY, "That destination already holds a file — save under a new name")
+        }
+
         // A failure that is not one of the backup's own is still ours to phrase
         // when it carries a database constraint: see [notOurFailure].
         else -> {
@@ -185,3 +189,6 @@ const val FOREIGN_KEY_CONSTRAINT = "backup.foreign_key_constraint"
 
 /** The device is not allowed to push on its own. */
 const val DEVICE_NOT_AUTHORIZED = "backup.device_not_authorized"
+
+/** The destination already holds bytes, and is not this export's to write into. */
+const val DESTINATION_NOT_EMPTY = "backup.destination_not_empty"
