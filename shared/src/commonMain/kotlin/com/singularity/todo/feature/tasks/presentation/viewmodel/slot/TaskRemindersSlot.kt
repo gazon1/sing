@@ -195,9 +195,7 @@ class TaskRemindersSlot(
     private sealed interface CompensationResult {
         data object Restored : CompensationResult
 
-        data class CompensationFailed(
-            val message: String,
-        ) : CompensationResult
+        data class CompensationFailed(val message: String) : CompensationResult
     }
 
     private suspend fun compensateScheduleCancellation(
@@ -244,11 +242,15 @@ class TaskRemindersSlot(
                     }
                 val compensationError = deleteError ?: cancelError
                 return@withContext when (compensationError) {
-                    null -> CompensationResult.Restored
+                    null -> {
+                        CompensationResult.Restored
+                    }
+
                     is CancellationException -> {
                         compensationError.addSuppressed(original)
                         throw compensationError
                     }
+
                     else -> {
                         original.addSuppressed(compensationError)
                         CompensationResult.CompensationFailed(
@@ -281,11 +283,15 @@ class TaskRemindersSlot(
                     scheduling.reminderScheduler.schedule(previousReminder)
                 }
             when (rearmError) {
-                null -> CompensationResult.Restored
+                null -> {
+                    CompensationResult.Restored
+                }
+
                 is CancellationException -> {
                     rearmError.addSuppressed(original)
                     throw rearmError
                 }
+
                 else -> {
                     original.addSuppressed(rearmError)
                     CompensationResult.CompensationFailed(

@@ -519,12 +519,22 @@ class TaskRemindersSlotTest {
 
             assertTrue(errors.isEmpty(), "cancellation must propagate, not be surfaced as user error")
             assertTrue(
-                fakes.reminderRepo.reminders.value.isEmpty(),
+                fakes.reminderRepo.reminders.value
+                    .isEmpty(),
                 "cancelled new reminder must not leave a saved-but-unscheduled row",
             )
             assertEquals(1, fakes.scheduler.scheduled.size, "scheduler was attempted once")
-            assertEquals(1, fakes.scheduler.cancelledIds.size, "partial timer creation must be cancelled during compensation")
-            assertEquals(fakes.scheduler.scheduled.single().id, fakes.scheduler.cancelledIds.single())
+            assertEquals(
+                1,
+                fakes.scheduler.cancelledIds.size,
+                "partial timer creation must be cancelled during compensation",
+            )
+            assertEquals(
+                fakes.scheduler.scheduled
+                    .single()
+                    .id,
+                fakes.scheduler.cancelledIds.single(),
+            )
         }
 
     @Test
@@ -553,8 +563,17 @@ class TaskRemindersSlotTest {
             assertEquals(original.id, restored.id)
             assertEquals(original.offsetMinutes, restored.offsetMinutes)
             assertEquals(original.fireAt, restored.fireAt)
-            assertEquals(3, fakes.scheduler.scheduled.size, "initial + cancelled replacement + restored previous schedule")
-            assertEquals(original.fireAt, fakes.scheduler.scheduled.last().fireAt)
+            assertEquals(
+                3,
+                fakes.scheduler.scheduled.size,
+                "initial + cancelled replacement + restored previous schedule",
+            )
+            assertEquals(
+                original.fireAt,
+                fakes.scheduler.scheduled
+                    .last()
+                    .fireAt,
+            )
         }
 
     @Test
