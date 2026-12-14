@@ -49,11 +49,15 @@ class TaskRemindersSlot(
 ) : FeatureSlot<TaskRemindersState, TaskRemindersIntent> {
     private companion object {
         /**
-         * Shown instead of silently accepting the reminder. Deliberately names the
-         * platform rather than saying "not supported", so the user knows it is a
-         * property of the desktop app and not a malformed task.
+         * Shown instead of silently accepting the reminder.
+         *
+         * Desktop reminders are supported on Linux hosts with a systemd user session and
+         * a working notification backend; on other desktop environments the scheduler
+         * reports unsupported and this message is shown. It names "this desktop" so the
+         * user knows it is an environment limitation, not a malformed task.
          */
-        const val UNSUPPORTED_MESSAGE = "Reminders are not available on desktop — the app has no alarm scheduler here."
+        const val UNSUPPORTED_MESSAGE =
+            "Reminders are not available on this desktop (requires a systemd user session and notification support)."
 
         /**
          * Shown when the alarm can be armed but no notification can appear.

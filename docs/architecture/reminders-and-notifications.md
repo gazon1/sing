@@ -8,28 +8,18 @@
 > Moved out of the skill `singularity-todo-notifications` on 2026-10-15; the reason is recorded in
 > `docs/decisions/2026-10-15-reference-skills-become-documents.md`.
 
-## Current Architecture (2026-09-22)
+## Current Architecture
 
 ```
 ReminderScheduler (interface — commonMain)
     │
     ├── AlarmManagerReminderScheduler (androidMain)
-    │       └── AlarmManager.setAlarmClock — scheduled reminders
+    │       └── AlarmManager.setAlarmClock — exact, survives Doze/reboot/process death
     │
-    └── JvmReminderScheduler (jvmMain)  ← no-op
-
-AlarmReceiver (androidMain) — multi-action BroadcastReceiver
-    └── reads DB, then AndroidNotifier posts the notification
-
-AndroidNotifier (androidMain)
-    └── NotificationManagerCompat.notify()
-
-ReminderScheduler (interface — commonMain)
-    │
-    ├── AlarmManagerReminderScheduler (androidMain)
-    │       └── AlarmManager.setAlarmClock(fireAt, pending)
-    │
-    └── JvmReminderScheduler (jvmMain)  ← no-op
+    └── JvmReminderScheduler (jvmMain)
+            └── systemd --user transient timer → launches packaged app
+                (`fire-reminder <id> <userId>`) which reads fresh task
+                title from Room and posts via JvmNotifier (notify-send)
 
 AlarmReceiver (androidMain) — multi-action BroadcastReceiver
     ├── ACTION_REMINDER_FIRE        → read DB, post notification (stale-text fix)
@@ -37,6 +27,31 @@ AlarmReceiver (androidMain) — multi-action BroadcastReceiver
     ├── ACTION_BOOT_COMPLETED      → catch-up (≤20) + reschedule all
     └── ACTION_REMINDER_DATA_CHANGED → reschedule all
 ```
+
+## Supported contract (product)
+
+- **Android:** reminders are scheduled and delivered. `AlarmManagerReminderScheduler`
+  uses `setAlarmClock` (exempt from Doze / `SCHEDULE_EXACT_ALARM` permission);
+  `AlarmReceiver` posts the notification and catches up on `BOOT_COMPLETED`.
+- **JVM Desktop (Linux, systemd user session + `notify-send`):** reminders are
+  scheduled and delivered. `JvmReminderScheduler` arms one `systemd --user`
+  transient timer per reminder; the timer runs the packaged app launcher with
+  `fire-reminder <reminderId> <userId>`, which resolves the active profile,
+  reads the fresh task title from Room, posts through `JvmNotifier`, and retires
+  one-shot reminders. Desktop re-arms future reminders on app launch
+  (`JvmReminderRearm`) because transient timers do not survive user-manager
+  restart/logout/reboot.
+- **JVM Desktop without systemd user session or without `notify-send`:**
+  `ReminderScheduler.isSupported` is `false` (and the scheduler throws on
+  `schedule()`). Task-reminder UI refuses to persist/schedule and shows an error;
+  no reminder row is stored as "armed". This covers headless/CI/SSH sessions and
+  desktops that do not provide the required host capabilities.
+- **Project reminders:** not deliverable on any platform yet
+  (`PROJECT_REMINDERS_SUPPORTED = false`); the UI is gated off.
+
+The UI must check `ReminderScheduler.isSupported` (and notification permission via
+`Notifier.isSupported`) before persisting a reminder row. A stored row is a user-visible
+claim that the reminder exists.
 
 ## Why AlarmManager (not WorkManager)?
 
@@ -66,11 +81,18 @@ wired in the same commit — that is precisely what the deleted port got wrong.
 
 ```kotlin
 interface ReminderScheduler {
+    val isSupported: Boolean
+
     suspend fun schedule(reminder: Reminder)
     suspend fun cancel(id: ReminderId, userId: UserId)
     suspend fun cancelByTask(taskId: TaskId, userId: UserId)
 }
 ```
+
+`isSupported` is the capability gate: callers check it before persisting a reminder row.
+`schedule()` must throw `RemindersUnsupportedException` on an unsupported platform (never
+silently no-op); `cancel()`/`cancelByTask()` stay no-ops because "not armed" is already
+true.
 
 ## AlarmManagerReminderScheduler
 
@@ -91,16 +113,31 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
 }
 ```
 
+## JVM Desktop scheduler
+
+`JvmReminderScheduler` is backed by `systemd --user` transient timers:
+
+- `isSupported = userSystemdAvailable() && notifier.isSupported` (real capability probe).
+- `schedule()` stops any existing unit with the same name, then runs `systemd-run --user --unit=... --on-calendar=@<epoch-seconds> ... <launcher> fire-reminder <reminderId> <userId>`.
+- `cancel()`/`cancelByTask()` stop named units only (no host-wide enumeration).
+- `JvmReminderFireCommand.parse()` parses the fire command from argv; `JvmReminderFireRunner`
+  resolves the active profile before firing so profile-scoped repository reads see the row.
+- `JvmReminderRearm.run()` re-arms future reminders on desktop app launch.
+
+Limitations (current): transient timers die with the user manager (reboot/logout/daemon-reload);
+app launch re-arms future reminders, but a reminder due while the app/session is gone is not
+replayed except by normal re-arm/catch-up logic. Supported desktop target is Linux with a
+systemd user session and `notify-send`/notification daemon.
+
 ## Notification Channel
 
 Created by `AndroidNotifier` only.
 
 ## Fake for Testing
 
-The old fake went with the port. Tests that need to assert on
-scheduling now capture the `ReminderScheduler` directly — there is no common
-interface left to fake, which is the point: a fake of a deleted type is a test
-that passes without testing anything.
+Scheduling tests capture/fake `ReminderScheduler` (`FakeReminderScheduler`) and assert the
+capability gate before persistence. Delivery logic is pure in `ReminderFireLogic`; JVM
+scheduling/argv/re-arm are covered by JVM tests.
 
 ## Key Files
 
@@ -109,9 +146,14 @@ that passes without testing anything.
 | `shared/src/androidMain/.../core/notifications/AndroidNotifier.kt` | Posts notifications |
 | `shared/src/androidMain/.../feature/reminders/AlarmManagerReminderScheduler.kt` | setAlarmClock scheduling |
 | `shared/src/androidMain/.../feature/alarms/AlarmReceiver.kt` | Multi-action BroadcastReceiver |
-| `shared/src/jvmMain/.../feature/reminders/JvmReminderScheduler.kt` | no-op |
-| `shared/src/commonMain/.../feature/reminders/ReminderScheduler.kt` | Interface |
-| `shared/src/commonMain/.../feature/reminders/ReminderFireLogic.kt` | Pure business logic |
+| `shared/src/jvmMain/.../feature/reminders/JvmReminderScheduler.kt` | systemd --user timer scheduling |
+| `shared/src/jvmMain/.../feature/reminders/JvmReminderRearm.kt` | Re-arm future reminders on launch |
+| `shared/src/jvmMain/.../feature/reminders/JvmReminderFireCommand.kt` | Parse fire-reminder argv |
+| `shared/src/jvmMain/.../feature/reminders/JvmReminderFireRunner.kt` | Resolve profile then deliver |
+| `desktopApp/src/main/kotlin/com/singularity/todo/main.kt` | Desktop launch/re-arm/fire entry points |
+| `shared/src/commonMain/.../feature/reminders/ReminderScheduler.kt` | Interface + capability contract |
+| `shared/src/commonMain/.../feature/reminders/ReminderFireLogic.kt` | Pure fire-time content logic |
+| `shared/src/commonMain/.../feature/reminders/ReminderDelivery.kt` | Shared delivery (read/post/retire) |
 
 ## When to Use This Pattern
 

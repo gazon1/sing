@@ -152,7 +152,7 @@ class JvmReminderFireCommandTest {
                 )
 
             scheduler.schedule(reminder)
-            val argv = runner.calls.single()
+            val argv = runner.calls.single { it.firstOrNull() == "systemd-run" }
             val separator = argv.indexOf("--")
             assertTrue(separator > 0, "systemd option parsing must be terminated before the ids: $argv")
 

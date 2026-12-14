@@ -86,6 +86,13 @@ class JvmReminderScheduler(
         }
 
         val unit = unitName(reminder.userId, reminder.id)
+        // Replacing an existing timer must drop the old unit first: systemd-run refuses
+        // to create a transient unit whose name is already taken. The same reminder id is
+        // reused when the user changes the offset (same id, new fireAt), and a re-arm can
+        // meet a leftover unit from a previous run that did not exit cleanly. Stopping a
+        // unit that does not exist is harmless; we ignore the exit code.
+        stopUnit(unit)
+
         // `@<epoch-seconds>`: systemd resolves this against the **realtime** clock, so a
         // machine that suspends wakes up and still fires at the wall-clock time the user
         // chose. A relative `--on-active` timer would count monotonic time and fire late.
@@ -134,7 +141,14 @@ class JvmReminderScheduler(
         userId: UserId,
     ) {
         if (!armable) return
-        val unit = unitName(userId, id)
+        stopUnit(unitName(userId, id))
+    }
+
+    /**
+     * Stops the timer and its service. Ignores exit codes: a missing unit is already
+     * stopped, and a stop failure must not block a reschedule or a cleanup path.
+     */
+    private suspend fun stopUnit(unit: String) {
         runCommand(listOf("systemctl", "--user", "stop", "$unit.timer"))
         // The service may already be running even after its timer is stopped — a stop of
         // the timer alone would let a due reminder fire after the user cancelled it.

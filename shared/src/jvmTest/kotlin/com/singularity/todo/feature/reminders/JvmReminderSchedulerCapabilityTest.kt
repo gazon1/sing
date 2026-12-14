@@ -289,6 +289,10 @@ class JvmReminderSchedulerCapabilityTest {
      * `DBUS_SESSION_BUS_ADDRESS` is set because a user unit does not inherit the graphical
      * session's bus and `notify-send` would otherwise exit non-zero having shown nothing;
      * `--on-calendar=@` is wall-clock, so a machine that suspends still fires on time.
+     *
+     * Scheduling first stops any existing unit with the same name, then creates the
+     * transient timer. The stop is what makes rescheduling (same id, new fireAt) safe:
+     * systemd-run refuses to create a unit whose name is already taken.
      */
     @Test
     fun `arming produces one transient timer that runs this app's own launcher`() =
@@ -299,12 +303,15 @@ class JvmReminderSchedulerCapabilityTest {
 
             scheduler.schedule(reminder)
 
+            val unit = unitName(reminder.userId, reminder.id)
             assertEquals(
                 listOf(
+                    listOf("systemctl", "--user", "stop", "$unit.timer"),
+                    listOf("systemctl", "--user", "stop", "$unit.service"),
                     listOf(
                         "systemd-run",
                         "--user",
-                        "--unit=${unitName(reminder.userId, reminder.id)}",
+                        "--unit=$unit",
                         "--on-calendar=@1800000000",
                         "--timer-property=AccuracySec=1s",
                         "--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
@@ -332,11 +339,43 @@ class JvmReminderSchedulerCapabilityTest {
 
             scheduler.schedule(hostile)
 
-            val argv = runner.calls.single()
+            val argv = runner.calls.last()
             assertTrue("--" in argv, "option parsing must be terminated before the ids")
             assertTrue(
                 hostile.userId.value in argv,
                 "the hostile id must arrive as one opaque element, got $argv",
+            )
+        }
+
+    /**
+     * Rescheduling the same reminder (same id, new fireAt) must replace the old unit.
+     *
+     * The slot reuses the reminder id when the user changes the offset, so scheduling is
+     * how an update is expressed. `systemd-run` refuses to create a unit whose name is
+     * already taken; without the stop, the new time would never be armed.
+     */
+    @Test
+    fun `rescheduling the same reminder replaces the existing unit`() =
+        runTest {
+            val runner = RecordingRunner()
+            val scheduler = scheduler(runner = runner)
+            val reminder = reminder(fireAt = 1_800_000_000_000L)
+
+            scheduler.schedule(reminder)
+            scheduler.schedule(reminder.copy(fireAt = 1_800_003_600_000L))
+
+            val unit = unitName(reminder.userId, reminder.id)
+            val startCalls = runner.calls.filter { it.firstOrNull() == "systemd-run" }
+            assertEquals(2, startCalls.size, "both arms must be attempted")
+            val secondStartIndex = runner.calls.indexOfLast { it.firstOrNull() == "systemd-run" }
+            val stopBeforeSecondStart =
+                runner.calls
+                    .take(secondStartIndex)
+                    .any { it == listOf("systemctl", "--user", "stop", "$unit.timer") }
+            assertTrue(stopBeforeSecondStart, "the old unit must be stopped before the new one is created")
+            assertTrue(
+                startCalls.last().any { it == "--on-calendar=@1800003600" },
+                "the replacement must carry the new fire time",
             )
         }
 
