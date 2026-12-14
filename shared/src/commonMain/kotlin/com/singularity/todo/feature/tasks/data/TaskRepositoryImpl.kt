@@ -24,6 +24,7 @@ import com.singularity.todo.core.sync.SyncableEntity
 import com.singularity.todo.core.text.TaskDescriptionHtml
 import com.singularity.todo.feature.agenda.domain.logic.toDateRange
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
 import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
@@ -591,7 +592,7 @@ class TaskRepositoryImpl(
                             )
                         task.copy(archivedAt = task.archivedAt ?: now)
                     }
-                syncRepository.enqueue(tombstones).getOrThrow()
+                syncRepository.enqueue(tombstones, syncScopeForScopedUserId(userId)).getOrThrow()
                 removed
             }
         }

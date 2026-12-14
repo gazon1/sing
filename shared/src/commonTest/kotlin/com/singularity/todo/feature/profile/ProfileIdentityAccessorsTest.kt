@@ -5,6 +5,7 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileRepository
 import kotlinx.coroutines.flow.first
@@ -94,4 +95,17 @@ class ProfileIdentityAccessorsTest {
             )
             assertEquals(localUserId.value, live)
         }
+
+    @Test
+    fun syncScopeForScopedUserId_is_the_inverse_of_the_profile_scoping_rule() {
+        assertEquals(
+            SyncScope(ownerId = localUserId.value, profileId = ProfileId.default.value),
+            syncScopeForScopedUserId(localUserId),
+        )
+        val workProfile = ProfileId.fromString("work")
+        assertEquals(
+            SyncScope(ownerId = localUserId.value, profileId = workProfile.value),
+            syncScopeForScopedUserId(scopedUserIdFor(workProfile, localUserId)),
+        )
+    }
 }

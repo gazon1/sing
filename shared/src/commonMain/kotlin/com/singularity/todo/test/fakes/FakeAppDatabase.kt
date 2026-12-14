@@ -2663,7 +2663,7 @@ private class FakeAttachmentDao(private val store: MutableStateFlow<Map<String, 
 private class FakeAttachmentCleanupDao : AttachmentCleanupDao {
     val rows = mutableListOf<AttachmentCleanupEntity>()
 
-    override suspend fun listAll(): List<AttachmentCleanupEntity> = rows.toList()
+    override suspend fun listAll(): List<AttachmentCleanupEntity> = rows.sortedBy { it.localPath }
 
     override suspend fun insert(entity: AttachmentCleanupEntity) {
         rows.removeAll { it.localPath == entity.localPath }

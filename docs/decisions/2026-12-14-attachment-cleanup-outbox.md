@@ -43,10 +43,10 @@ is rolled back with the reset transaction.
 ## Rationale
 
 Files cannot be deleted before the reset transaction commits: a rollback must
-not take bytes away from a profile that still has its rows. The path alone is
-not a stable identity after the row is gone, so the outbox records the
-attachment id and path. Checking for a live row with the same path prevents a
-new attachment from being mistaken for a deleted one.
+not take bytes away from a profile that still has its rows. The attachment row
+is gone after the reset, so the path itself is the durable cleanup identity.
+Checking for a live row with the same path prevents a new attachment from being
+mistaken for a deleted one.
 
 ## Consequences
 

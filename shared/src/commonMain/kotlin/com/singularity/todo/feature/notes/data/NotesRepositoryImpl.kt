@@ -23,6 +23,7 @@ import com.singularity.todo.feature.notes.toEntity
 import com.singularity.todo.feature.notes.toLinksJson
 import com.singularity.todo.feature.notes.toNote
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -160,7 +161,7 @@ class NotesRepositoryImpl(
                         val note = row.toNote()
                         note.copy(deletedAt = note.deletedAt ?: now)
                     }
-                syncRepository.enqueue(tombstones).getOrThrow()
+                syncRepository.enqueue(tombstones, syncScopeForScopedUserId(userId)).getOrThrow()
                 removed
             }
         }

@@ -7,7 +7,7 @@ import androidx.room3.Query
 
 @Dao
 interface AttachmentCleanupDao {
-    @Query("SELECT * FROM attachment_cleanup")
+    @Query("SELECT * FROM attachment_cleanup ORDER BY localPath")
     suspend fun listAll(): List<AttachmentCleanupEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

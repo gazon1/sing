@@ -193,7 +193,7 @@ class ProfileContentResetCoordinator(
         // half-cleared draft set is recoverable (the editor just finds no
         // draft) while a half-wiped database would not be.
         TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix ->
-            draftStore.clearPrefix(prefix)
+            draftStore.clearPrefixForUser(uid, prefix)
         }
 
         return ContentResetResult(

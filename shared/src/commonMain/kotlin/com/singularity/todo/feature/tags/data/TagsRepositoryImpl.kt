@@ -11,6 +11,7 @@ import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncableEntity
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
 import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.TagsRepository
@@ -133,7 +134,7 @@ class TagsRepositoryImpl(
                 // disk for every tag it removed.
                 val tombstones: List<SyncableEntity> =
                     doomed.map { row -> row.toTag().copy(deletedAt = now) }
-                syncRepository.enqueue(tombstones).getOrThrow()
+                syncRepository.enqueue(tombstones, syncScopeForScopedUserId(userId)).getOrThrow()
                 removed
             }
         }

@@ -5,7 +5,15 @@ import androidx.room3.Query
 import androidx.room3.Upsert
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Attachment reads and lifecycle writes.
+ *
+ * The path-owner lookup belongs here with the rest of the attachment lifecycle;
+ * splitting it into another DAO would give Room a second interface over one table
+ * just to keep the function count below the threshold.
+ */
 @Dao
+@Suppress("TooManyFunctions")
 interface AttachmentDao {
     // ─── UserId-scoped reads (Phase 2.8 fix) ──────────────────────────────────
     @Query(

@@ -3,6 +3,7 @@ package com.singularity.todo.feature.profile
 import com.singularity.todo.core.auth.CurrentUser
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.CurrentUserContext
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +29,21 @@ fun scopedUserIdFor(
     } else {
         UserId.fromString("${profileId.value}/${userId.value}")
     }
+
+/** The sync scope represented by a profile-scoped user id. */
+fun syncScopeForScopedUserId(scopedUserId: UserId): SyncScope {
+    val value = scopedUserId.value
+    val separator = value.indexOf('/')
+    if (separator < 0) {
+        return SyncScope(ownerId = value, profileId = ProfileId.default.value)
+    }
+    val profileId = value.substring(0, separator)
+    val ownerId = value.substring(separator + 1)
+    require(profileId.isNotBlank() && ownerId.isNotBlank()) {
+        "a scoped user id needs a profile and an owner: '$value'"
+    }
+    return SyncScope(ownerId = ownerId, profileId = profileId)
+}
 
 /**
  * Wraps [CurrentUser] and adds per-profile isolation.

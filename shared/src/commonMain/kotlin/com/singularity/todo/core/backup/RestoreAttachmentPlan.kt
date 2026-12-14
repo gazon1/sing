@@ -41,12 +41,12 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
     suspend fun giveBack(
         storage: AttachmentStorage,
         log: Logger,
+        lockPaths: Boolean = true,
     ) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath == null) {
-                AttachmentStorage.pathLock
-                    .withLock { storage.deleteFile(file.finalPath) }
+                withPathLock(lockPaths) { storage.deleteFile(file.finalPath) }
                     .fold(
                         onSuccess = { deleted ->
                             if (!deleted) {
@@ -58,12 +58,11 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
                         },
                     )
             } else {
-                AttachmentStorage.pathLock
-                    .withLock {
-                        storage.moveFile(copyPath, file.finalPath)
-                    }.onFailure { error ->
-                        log.w(error) { "The attachment file ${file.finalPath} was not put back" }
-                    }
+                withPathLock(lockPaths) {
+                    storage.moveFile(copyPath, file.finalPath)
+                }.onFailure { error ->
+                    log.w(error) { "The attachment file ${file.finalPath} was not put back" }
+                }
             }
         }
     }
@@ -75,12 +74,12 @@ internal class RestoreAttachmentPlan(val files: List<RestoreAttachmentFile>) {
     suspend fun release(
         storage: AttachmentStorage,
         log: Logger,
+        lockPaths: Boolean = true,
     ) {
         for (file in files) {
             val copyPath = file.copyPath
             if (copyPath != null) {
-                AttachmentStorage.pathLock
-                    .withLock { storage.deleteFile(copyPath) }
+                withPathLock(lockPaths) { storage.deleteFile(copyPath) }
                     .fold(
                         onSuccess = { deleted ->
                             if (!deleted) {
@@ -117,6 +116,7 @@ internal suspend fun planRestoreFiles(
     payload: BackupPayload,
     attachmentBytes: Map<String, ByteArray>,
     log: Logger,
+    lockPaths: Boolean = true,
 ): RestoreAttachmentPlan {
     val token = nextId()
     val files = mutableListOf<RestoreAttachmentFile>()
@@ -131,7 +131,7 @@ internal suspend fun planRestoreFiles(
             val ext = att.mimeType?.substringAfterLast('/') ?: ""
             val finalPath = storage.localPathFor(att.taskId, att.id, ext)
             if (files.none { it.finalPath == finalPath }) {
-                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token)
+                val copy = copyOfTheAccountFile(storage, att.taskId, att.id, ext, finalPath, token, lockPaths)
                 val failure = copy.exceptionOrNull()
                 if (failure != null) {
                     throw failure
@@ -144,7 +144,7 @@ internal suspend fun planRestoreFiles(
     } finally {
         if (!planned) {
             withContext(NonCancellable) {
-                RestoreAttachmentPlan(files).release(storage, log)
+                RestoreAttachmentPlan(files).release(storage, log, lockPaths)
             }
         }
     }
@@ -164,8 +164,9 @@ private suspend fun copyOfTheAccountFile(
     ext: String,
     finalPath: String,
     token: String,
+    lockPaths: Boolean,
 ): Result<String?> =
-    AttachmentStorage.pathLock.withLock {
+    withPathLock(lockPaths) {
         if (!storage.fileExists(finalPath)) {
             Result.success(null)
         } else {
@@ -173,6 +174,11 @@ private suspend fun copyOfTheAccountFile(
             storage.copyFile(finalPath, path).map { copied -> if (copied) path else null }
         }
     }
+
+private suspend fun <T> withPathLock(
+    lockPaths: Boolean,
+    block: suspend () -> T,
+): T = if (lockPaths) AttachmentStorage.pathLock.withLock { block() } else block()
 
 /**
  * Whether the bytes in the archive are the bytes the row describes.

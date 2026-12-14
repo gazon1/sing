@@ -39,6 +39,7 @@ import com.singularity.todo.core.sync.RemoteConfigEntity
 import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import com.singularity.todo.core.sync.SyncRepository
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.text.FieldOwnedText
@@ -70,6 +71,7 @@ import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -223,7 +225,7 @@ class ProfileResetReachesTheWholeProfileTest {
             seedProfileContent(alice.value)
             seedProfileContent(bob.value)
             val sync = FakeSyncRepository()
-            val tagsDelegate = tagsRepo()
+            val tagsDelegate = tagsRepo(sync)
             val switchingTags =
                 object : TagsRepository by tagsDelegate {
                     override suspend fun deleteAllForUser(userId: UserId): Result<Int> {
@@ -234,6 +236,7 @@ class ProfileResetReachesTheWholeProfileTest {
                 }
 
             resetter(
+                syncRepository = sync,
                 taskRepository = taskRepo(syncRepository = sync),
                 tagsRepository = switchingTags,
             ).resetContent()
@@ -261,7 +264,59 @@ class ProfileResetReachesTheWholeProfileTest {
                     .toSet(),
                 "a profile switch must not add tombstones for the newly active profile",
             )
+            assertEquals(
+                setOf(SyncScope(ownerId = alice.value, profileId = "default")),
+                sync.enqueuedScopes.toSet(),
+                "every tombstone must be attributed to the profile captured at reset entry",
+            )
         }
+
+    @Test
+    fun `a profile switch during the reset keeps the draft cleanup on the captured profile`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "profile_switch_drafts.preferences_pb")
+                }
+            val delegate = DataStoreDraftStore(dataStore)
+            val aliceStore = UserScopedDraftStore(currentUser, delegate)
+            val bobStore = UserScopedDraftStore(FakeProfileAwareCurrentUser(initialUserId = bob), delegate)
+            aliceStore.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            bobStore.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            val sync = FakeSyncRepository()
+            val tagsDelegate = tagsRepo(sync)
+            val switchingTags =
+                object : TagsRepository by tagsDelegate {
+                    override suspend fun deleteAllForUser(userId: UserId): Result<Int> {
+                        authRepository.setUserId(bob)
+                        return tagsDelegate.deleteAllForUser(userId)
+                    }
+                }
+
+            resetter(
+                syncRepository = sync,
+                taskRepository = taskRepo(sync),
+                tagsRepository = switchingTags,
+                draftStore = aliceStore,
+            ).resetContent()
+
+            assertNull(
+                UserScopedDraftStore(FakeProfileAwareCurrentUser(initialUserId = alice), delegate)
+                    .load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the reset must clear the drafts of the profile captured at entry",
+            )
+            assertNotNull(
+                bobStore.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the profile that became active must keep its drafts",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
 
     @Test
     fun `the reset takes the trashed rows with it`() =
@@ -856,6 +911,77 @@ class ProfileResetReachesTheWholeProfileTest {
             assertTrue(
                 db.attachmentCleanupDao().listAll().isEmpty(),
                 "an already absent file is a successful cleanup and must be acknowledged",
+            )
+        }
+
+    @Test
+    fun `cleanup continues after an ordinary failure and returns the first error`() =
+        runTest {
+            val firstPath =
+                attachmentStorage()
+                    .saveBytes("task-a-cleanup", "attachment-a", "a".encodeToByteArray(), "txt")
+                    .getOrThrow()
+            val secondPath =
+                attachmentStorage()
+                    .saveBytes("task-b-cleanup", "attachment-b", "b".encodeToByteArray(), "txt")
+                    .getOrThrow()
+            db.attachmentCleanupDao().insert(AttachmentCleanupEntity(localPath = firstPath))
+            db.attachmentCleanupDao().insert(AttachmentCleanupEntity(localPath = secondPath))
+            val expected = AttachmentDeleteUnavailable()
+            val storage =
+                object : AttachmentStorage(
+                    fs = JvmFileSystem(),
+                    dir = fixture.directory().absolutePath,
+                ) {
+                    override suspend fun deleteFile(path: String): Result<Boolean> =
+                        if (path == firstPath) {
+                            Result.failure(expected)
+                        } else {
+                            super.deleteFile(path)
+                        }
+                }
+
+            val thrown =
+                assertFailsWith<AttachmentDeleteUnavailable> {
+                    resetter(attachmentStorage = storage).resetContent()
+                }
+
+            assertSame(expected, thrown, "the first ordinary failure must reach the caller")
+            assertTrue(storage.fileExists(firstPath), "the failed job must remain pending")
+            assertFalse(storage.fileExists(secondPath), "the later job must still run")
+            assertEquals(
+                listOf(firstPath),
+                db.attachmentCleanupDao().listAll().map { it.localPath },
+                "only the failed job stays in the outbox",
+            )
+        }
+
+    @Test
+    fun `cancellation during cleanup keeps the pending job`() =
+        runTest {
+            val path =
+                attachmentStorage()
+                    .saveBytes("task-cancel-cleanup", "attachment-cancel", "c".encodeToByteArray(), "txt")
+                    .getOrThrow()
+            db.attachmentCleanupDao().insert(AttachmentCleanupEntity(localPath = path))
+            val storage =
+                object : AttachmentStorage(
+                    fs = JvmFileSystem(),
+                    dir = fixture.directory().absolutePath,
+                ) {
+                    override suspend fun deleteFile(path: String): Result<Boolean> =
+                        throw CancellationException("cancelled before deleting $path")
+                }
+
+            assertFailsWith<CancellationException> {
+                resetter(attachmentStorage = storage).resetContent()
+            }
+
+            assertTrue(storage.fileExists(path), "cancellation must not delete the file")
+            assertEquals(
+                listOf(path),
+                db.attachmentCleanupDao().listAll().map { it.localPath },
+                "cancellation must leave the durable cleanup job in place",
             )
         }
 
@@ -1570,16 +1696,17 @@ class ProfileResetReachesTheWholeProfileTest {
     // ─── The resetter under test ────────────────────────────────────────────────
 
     private fun resetter(
-        taskRepository: TaskRepository = taskRepo(),
-        tagsRepository: TagsRepository = tagsRepo(),
+        syncRepository: SyncRepository = FakeSyncRepository(),
+        taskRepository: TaskRepository = taskRepo(syncRepository),
+        tagsRepository: TagsRepository = tagsRepo(syncRepository),
         draftStore: DraftStore = FakeDraftStore(),
         attachmentStorage: AttachmentStorage = attachmentStorage(),
     ) = ProfileContentResetCoordinator(
         deps =
             ProfileResetDeps(
                 taskRepository = taskRepository,
-                notesRepository = notesRepo(),
-                projectsRepository = projectsRepo(),
+                notesRepository = notesRepo(syncRepository),
+                projectsRepository = projectsRepo(syncRepository),
                 savedAgendaViewsRepository =
                     SavedAgendaViewsRepositoryImpl(
                         agendaViewDao = db.agendaViewDao(),
@@ -1595,7 +1722,7 @@ class ProfileResetReachesTheWholeProfileTest {
                         tagDao = db.tagDao(),
                         clock = clock,
                         currentUser = currentUser,
-                        syncRepository = FakeSyncRepository(),
+                        syncRepository = syncRepository,
                         unitOfWork = FakeUnitOfWork(),
                     ),
                 reminderDao = db.reminderDao(),
@@ -1675,23 +1802,23 @@ class ProfileResetReachesTheWholeProfileTest {
             unitOfWork = FakeUnitOfWork(),
         )
 
-    private fun notesRepo() =
+    private fun notesRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
         NotesRepositoryImpl(
             noteDao = db.noteDao(),
             textIndex = db.textIndex(currentUser),
             clock = clock,
             currentUser = currentUser,
-            syncRepository = FakeSyncRepository(),
+            syncRepository = syncRepository,
             unitOfWork = FakeUnitOfWork(),
         )
 
-    private fun projectsRepo() =
+    private fun projectsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
         ProjectsRepositoryImpl(
             projectDao = db.projectDao(),
             inheritedTagGroupDao = db.projectInheritedTagGroupDao(),
             clock = clock,
             currentUser = currentUser,
-            syncRepository = FakeSyncRepository(),
+            syncRepository = syncRepository,
             unitOfWork = FakeUnitOfWork(),
         )
 }
@@ -1725,6 +1852,14 @@ private class RefusingPrefixDraftStore(private val delegate: DraftStore, private
     override suspend fun clearPrefix(prefix: String) {
         if (prefix == failOn) throw DraftStoreUnavailable()
         delegate.clearPrefix(prefix)
+    }
+
+    override suspend fun clearPrefixForUser(
+        userId: UserId,
+        prefix: String,
+    ) {
+        if (prefix == failOn) throw DraftStoreUnavailable()
+        delegate.clearPrefixForUser(userId, prefix)
     }
 }
 

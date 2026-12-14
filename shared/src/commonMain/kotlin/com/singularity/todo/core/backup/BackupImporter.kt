@@ -181,35 +181,44 @@ class BackupImporter(
             // a snapshot of a file another restore has replaced in the
             // meantime, and the restore that fails would put that stale file
             // back where the account's newest one was.
-            var attachmentPlan: RestoreAttachmentPlan? = null
-            // The compensation belongs where it runs on both paths: a
-            // cancellation and a commit that did not make it are not less
-            // of a failure than an exception in the middle of the chain.
-            var landed = false
             val (outcome, merged) =
-                try {
-                    val applied =
-                        unitOfWork.write {
-                            val plan = planRestoreFiles(attachmentStorage, migrated, read.attachments, log)
-                            attachmentPlan = plan
-                            applyChain(
-                                options = options,
-                                migrated = migrated,
-                                decodedChanges = decodedChanges,
-                                attachments = read.attachments,
-                                kept = kept,
-                            )
-                        }
-                    landed = true
-                    applied
-                } finally {
-                    withContext(NonCancellable) {
-                        val plan = attachmentPlan
-                        if (plan != null) {
-                            if (landed) {
-                                plan.release(attachmentStorage, log)
-                            } else {
-                                plan.giveBack(attachmentStorage, log)
+                AttachmentStorage.pathLock.withLock {
+                    var attachmentPlan: RestoreAttachmentPlan? = null
+                    // The compensation belongs where it runs on both paths: a
+                    // cancellation and a commit that did not make it are not less
+                    // of a failure than an exception in the middle of the chain.
+                    var landed = false
+                    try {
+                        val applied =
+                            unitOfWork.write {
+                                val plan =
+                                    planRestoreFiles(
+                                        attachmentStorage,
+                                        migrated,
+                                        read.attachments,
+                                        log,
+                                        lockPaths = false,
+                                    )
+                                attachmentPlan = plan
+                                applyChain(
+                                    options = options,
+                                    migrated = migrated,
+                                    decodedChanges = decodedChanges,
+                                    attachments = read.attachments,
+                                    kept = kept,
+                                )
+                            }
+                        landed = true
+                        applied
+                    } finally {
+                        withContext(NonCancellable) {
+                            val plan = attachmentPlan
+                            if (plan != null) {
+                                if (landed) {
+                                    plan.release(attachmentStorage, log, lockPaths = false)
+                                } else {
+                                    plan.giveBack(attachmentStorage, log, lockPaths = false)
+                                }
                             }
                         }
                     }
@@ -836,15 +845,13 @@ class BackupImporter(
                     //
                     // Order matters: the write has to follow the copy, because `localPath`
                     // comes back from `saveBytes`.
-                    AttachmentStorage.pathLock.withLock {
-                        val path =
-                            attachmentStorage
-                                .saveBytes(att.taskId, att.id, bytes, ext)
-                                .getOrThrow()
-                        attachmentDao.upsert(
-                            att.toEntity(userId.value).copy(localPath = path),
-                        )
-                    }
+                    val path =
+                        attachmentStorage
+                            .saveBytes(att.taskId, att.id, bytes, ext)
+                            .getOrThrow()
+                    attachmentDao.upsert(
+                        att.toEntity(userId.value).copy(localPath = path),
+                    )
                     restoredCount++
                 } catch (e: CancellationException) {
                     throw e

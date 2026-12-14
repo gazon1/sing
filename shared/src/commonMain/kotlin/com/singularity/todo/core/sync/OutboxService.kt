@@ -98,6 +98,17 @@ internal class OutboxService(
             ).asAppError()
     }
 
+    /** Queues [entities] under the caller's captured [scope]. */
+    suspend fun enqueueAll(
+        entities: List<SyncableEntity>,
+        scope: SyncScope,
+    ): Result<Unit> =
+        if (entities.isEmpty()) {
+            Result.success(Unit)
+        } else {
+            insertAllCoalesced(entities, scope).asAppError()
+        }
+
     /**
      * The coalesce-then-insert pair for a whole batch.
      *
