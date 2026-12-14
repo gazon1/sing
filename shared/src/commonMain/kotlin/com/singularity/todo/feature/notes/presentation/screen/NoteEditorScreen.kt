@@ -5,10 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -28,8 +30,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mohamedrejeb.richeditor.ui.material3.RichTextEditor
-import com.mohamedrejeb.richeditor.ui.material3.RichTextEditorDefaults
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
 import com.singularity.todo.core.text.Revisioned
@@ -51,6 +51,7 @@ import com.singularity.todo.core.ui.rich.EditorToolbar
 import com.singularity.todo.core.ui.rich.InternalLinkPickerSheet
 import com.singularity.todo.core.ui.rich.LinkResult
 import com.singularity.todo.core.ui.rich.LinkUrlDialog
+import com.singularity.todo.core.ui.rich.RichTextEditor
 import com.singularity.todo.core.ui.rich.urlFor
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
@@ -125,7 +126,7 @@ internal fun NoteEditorScreen(
     // has to flush the editor's last keystrokes into the draft before the draft is
     // written, and only the screen entry holds both the session and the ViewModel.
     val session =
-        rememberEditorSession(editorState.draft) { _, html ->
+        rememberEditorSession(editorState.draft) { html ->
             viewModel.onIntent(NotesEditorIntent.EditBody(html))
         }
 
@@ -152,7 +153,7 @@ internal fun NoteEditorScreen(
 
     val onBack: () -> Unit = {
         titleFlush.flush()
-        session.dispatchHtml()
+        session.flush()
         // The editor's input closes **with the request**, not with the write: the
         // screen waits for the proposals' writes to settle below, and a keystroke
         // in that window would be text no store holds — the title's push lands
@@ -343,7 +344,7 @@ fun NoteEditorScreenContent(
                             // note came back without it. The flushes are no-ops when the
                             // dispatches have already happened.
                             titleFlush.flush()
-                            session.dispatchHtml()
+                            session.flush()
                             onSaveNow()
                         },
                         modifier = Modifier.testTag(TestTags.NOTE_EDITOR_SAVE),
@@ -365,11 +366,24 @@ fun NoteEditorScreenContent(
             // edge to edge, so the inset has to be applied here.
             Column(modifier = Modifier.imePadding()) {
                 EditorToolbar(
-                    richTextState = session.richTextState,
-                    onHtmlChange = { session.dispatchHtml() },
-                    onAiClick = { overlay.show(NoteEditorSheet.AiAction) },
+                    session = session,
                     onLinkClick = { overlay.show(NoteEditorSheet.External) },
                     onInternalLinkClick = { overlay.show(NoteEditorSheet.InternalPicker()) },
+                    // The AI affordance is the note's, not the toolbar's: the bar
+                    // offers a trailing action and the screen says what it is.
+                    trailingAction = {
+                        IconButton(
+                            onClick = { overlay.show(NoteEditorSheet.AiAction) },
+                            enabled = !readOnly,
+                        ) {
+                            Icon(
+                                Icons.Filled.AutoAwesome,
+                                contentDescription = "AI improve",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    },
                     // The bar edits the content behind the editor's back — it applies
                     // the action to the rich text state and dispatches the result.
                     // While the editor closes, that would change what the editor
@@ -489,8 +503,6 @@ private fun EditorTitleAndBody(
     titleState: TextFieldState,
     readOnly: Boolean = false,
 ) {
-    val richTextState = session.richTextState
-
     Column(modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
             state = titleState,
@@ -505,17 +517,14 @@ private fun EditorTitleAndBody(
         )
 
         RichTextEditor(
-            state = richTextState,
+            session = session,
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(horizontal = 16.dp)
                     .testTag(TestTags.NOTE_EDITOR_BODY),
-            colors =
-                RichTextEditorDefaults.richTextEditorColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                ),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
             placeholder = { Text("Start writing...") },
             readOnly = readOnly,
         )
@@ -535,7 +544,7 @@ private fun NoteEditorScreenEditingPreview() =
                 html = Revisioned.initial("<p>Discussed <b>Q4 goals</b> with the team.</p>"),
                 isDirty = false,
             )
-        val session = rememberEditorSession(draft) { _, _ -> }
+        val session = rememberEditorSession(draft) { }
         NotesPreviewWrapper {
             NoteEditorScreenContent(
                 editorState = DraftUiStateCompat(draft = draft),
@@ -564,7 +573,7 @@ private fun NoteEditorScreenDirtyPreview() =
                 html = Revisioned.initial("<p>Work in progress...</p>"),
                 isDirty = true,
             )
-        val session = rememberEditorSession(draft) { _, _ -> }
+        val session = rememberEditorSession(draft) { }
         NotesPreviewWrapper {
             NoteEditorScreenContent(
                 editorState = DraftUiStateCompat(draft = draft),

@@ -186,7 +186,17 @@ dependencies {
     implementation(libs.koin.core)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
-    implementation(libs.rich.editor.compose)
+    // The editor library is a *test* dependency here, and only a test dependency:
+    // the adapter that owns it lives in :shared, and no production source of the
+    // desktop app names the library. Its tests drive the library's surfaces
+    // directly, which is what a test of the adapter is allowed to do.
+    //
+    // It was `implementation` before, and that put the library on the compile
+    // classpath of production desktop code that has no business naming it. The
+    // runtime still finds it: :shared declares it as `implementation`, and an
+    // implementation dependency is on the runtime classpath of everything that
+    // consumes the module.
+    testImplementation(libs.rich.editor.compose)
     implementation(libs.compose.material)
     implementation(libs.coil.compose)
     implementation(libs.clikt)

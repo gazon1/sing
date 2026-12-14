@@ -1,0 +1,42 @@
+# spec-kit issue record - hand-written at change creation.
+# The registry gate fails on a change with no record, so this file is created
+# in the same step as the change itself.
+---
+version: '1.0'
+type: openspec-change
+slug: the-rich-text-engine-lives-behind-one-package
+date: '2026-12-13'
+title: The rich-text engine lives behind one package
+status: accepted
+change_type: active
+speckit_imported: false
+adr_refs:
+- sequence: '20261212'
+  slug: the-rich-text-engine-lives-behind-one-package
+  title: The rich-text engine lives behind one package, and the gate says so
+  status: accepted
+  notes: One package owns the editor library and publishes the session, the surfaces, the toolbar and the codec; an executable gate holds the boundary.
+- sequence: '20261212'
+  slug: the-editor-actions-are-computed-not-stored
+  title: The editor's action lists are computed, not stored
+  status: accepted
+  notes: The formatting vocabulary's lists are computed on every read, so a static initialiser cannot read an action that is still being initialised.
+- sequence: '20261002'
+  slug: note-body-canonical-html
+  title: HTML is the canonical note body
+  status: accepted
+  notes: Amended on 2026-12-12 - the allowlisted editor import is gone, and the rule that survives is that the Notes domain does not know the editor library.
+tags:
+- editor
+- refactor
+- architecture
+- notes
+- tasks
+documents:
+  proposal: openspec/changes/the-rich-text-engine-lives-behind-one-package/proposal.md
+  design: openspec/changes/the-rich-text-engine-lives-behind-one-package/design.md
+  adr: docs/decisions/2026-12-12-the-rich-text-engine-lives-behind-one-package.md
+  tasks: openspec/changes/the-rich-text-engine-lives-behind-one-package/tasks.md
+specs_dir: openspec/changes/the-rich-text-engine-lives-behind-one-package/specs
+is_stub: false
+openspec_path: openspec/changes/the-rich-text-engine-lives-behind-one-package

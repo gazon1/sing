@@ -16,13 +16,20 @@ private val LINK_REGEX =
     )
 
 /**
- * Extracts outgoing note/task links from HTML produced by
- * [com.mohamedrejeb.richeditor.model.RichTextState.toHtml].
+ * Extracts outgoing note/task links from the editor's HTML.
  *
- * The richeditor library serialises [com.mohamedrejeb.richeditor.model.RichSpanStyle.Link]
- * as `<a href="note://...">` or `<a href="task://...">`.  Walking the internal paragraph
- * tree is not possible because [com.mohamedrejeb.richeditor.model.RichParagraph] is `internal`,
- * so HTML is parsed instead — the format is deterministic and simple enough for regex.
+ * ## The anchor format
+ *
+ * The editor serialises a link as an anchor with an `href`:
+ * `<a href="note://...">` or `<a href="task://...">`.  The paragraph tree behind
+ * the HTML is not public API, so the HTML is parsed instead — the format is
+ * deterministic and simple enough for a regex.
+ *
+ * This is the one place in the project that knows the editor's serialised shape,
+ * and it states it in prose rather than in a link to the editor's own types: the
+ * format is a fact about the boundary, not about the library that happens to
+ * produce it today.  The rich-text engine's package owns the other side of that
+ * fact — see [com.singularity.todo.core.richtext.RichTextCodec].
  *
  * ## What is read here and what is read in `core`
  *

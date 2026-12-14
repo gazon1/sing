@@ -167,6 +167,29 @@ the platform holds a pointer down — the semantic action tests exactly that.
 | `seedTask(...)` / `seedBuyMilk()` | Writes a task through the repository |
 | `DesktopShell.TABS` / `.MENU_ENTRIES` | The drawer's labels |
 
+### A stopped frame clock does not move on its own
+
+`mainClock.autoAdvance = false` freezes the frames, and a frozen clock stays
+frozen: `waitUntil` polls the condition, but it does not advance the frames the
+clock owes. A test that stops the clock and then waits for something that only
+appears on the next frame waits for a frame that never comes — the wait times
+out, and the failure reads like a broken screen rather than a stopped clock.
+
+So the order is: stop the clock, make the change, let the clock run again, and
+only then wait:
+
+```kotlin
+mainClock.autoAdvance = false
+// ... the change, and the assertion that nothing has answered it yet
+mainClock.autoAdvance = true
+waitUntil { owner.hasTheNewDocument }
+```
+
+This is the way to test what happens **before** the next frame: with the clock
+stopped, the effect that a frame would have produced has not happened yet, and
+the test can say so. The rich-text editor's flush-before-save is tested that
+way — see `RichTextSessionUiTest`.
+
 ## Rules
 
 **Select the shell by contentDescription, not testTag.** The desktop drawer
