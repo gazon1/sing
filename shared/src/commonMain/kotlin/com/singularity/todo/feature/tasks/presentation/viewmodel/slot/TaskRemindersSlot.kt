@@ -8,6 +8,7 @@ import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderType
 import com.singularity.todo.feature.tasks.domain.model.Task
+import com.singularity.todo.feature.tasks.domain.model.TaskContextDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskCoreDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps
@@ -50,6 +51,7 @@ class TaskRemindersSlot(
     private val sourceViewId: SavedAgendaViewId? = null,
     private val core: TaskCoreDeps,
     private val scheduling: TaskSchedulingDeps,
+    private val context: TaskContextDeps,
     private val scope: CoroutineScope,
     taskFlow: StateFlow<Task?>,
     private val onError: (String) -> Unit,
@@ -99,6 +101,20 @@ class TaskRemindersSlot(
          * pick an offset.
          */
         const val MISSING_DUE_DATE_MESSAGE = "A reminder needs a due date to count back from"
+
+        /**
+         * Shown when the chosen offset places the reminder's fire moment at or before the
+         * current time.
+         *
+         * Both platform schedulers intentionally return without arming a timer for a
+         * past-due reminder, so persisting one would store a row that can never notify. The
+         * refusal happens before any write, and an edit of an existing reminder that lands
+         * in the past leaves the previous row and its armed timer untouched.
+         *
+         * Plain string read at the point of refusal, for the same dispatcher/test-clock
+         * reason as the messages above.
+         */
+        const val PAST_DUE_MESSAGE = "That reminder time is already in the past"
     }
 
     private val _state = MutableStateFlow(TaskRemindersState())
@@ -163,6 +179,14 @@ class TaskRemindersSlot(
                         offset,
                         scheduling.timeZoneProvider.current(),
                     )
+                // Before any read or write: a stored row whose fire moment has already passed
+                // is never armed by either platform scheduler, so persisting it would render a
+                // live reminder that cannot notify. Refuse without touching the previous row or
+                // its timer; `<=` also rejects fireAt == now.
+                if (fireAt <= context.clock.now().toEpochMilliseconds()) {
+                    onError(PAST_DUE_MESSAGE)
+                    return@withLock
+                }
                 // Read the previous row under the same lock that performs the mutation.
                 // StateFlow can lag behind repository writes and must not drive compensation.
                 val previousReminder =

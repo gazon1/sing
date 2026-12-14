@@ -31,8 +31,11 @@ AlarmReceiver (androidMain) — multi-action BroadcastReceiver
 ## Supported contract (product)
 
 - **Android:** reminders are scheduled and delivered. `AlarmManagerReminderScheduler`
-  uses `setAlarmClock` (exempt from Doze / `SCHEDULE_EXACT_ALARM` permission);
-  `AlarmReceiver` posts the notification and catches up on `BOOT_COMPLETED`.
+  uses `setAlarmClock` for exact, Doze-resistant timing. `setAlarmClock` is **not** exempt
+  from exact-alarm access: on API 31+ it throws `SecurityException` without
+  `USE_EXACT_ALARM` or `SCHEDULE_EXACT_ALARM`, both of which the manifest declares (see
+  `docs/decisions/2026-09-29-pomodoro-exact-alarm-crash.md`). `AlarmReceiver` posts the
+  notification and catches up on `BOOT_COMPLETED`.
 - **JVM Desktop (Linux, systemd user session + `notify-send`):** reminders are
   scheduled and delivered. `JvmReminderScheduler` arms one `systemd --user`
   transient timer per reminder; the timer runs the packaged app launcher with
@@ -60,7 +63,7 @@ claim that the reminder exists.
 | Exact timing in Doze | ❌ (approximate only) | ✅ (`setAlarmClock`) |
 | Survives process death | ✅ | ✅ |
 | Survives reboot | ✅ | ✅ (BOOT_COMPLETED) |
-| Permission | `SCHEDULE_EXACT_ALARM` | None (`setAlarmClock` exempt) |
+| Permission for exact alarms | `SCHEDULE_EXACT_ALARM` | `USE_EXACT_ALARM` or `SCHEDULE_EXACT_ALARM` (API 31+); `setAlarmClock` is **not** exempt |
 | Extra dependency | Heavy | None (built-in) |
 | Multi-action receiver | N/A | ✅ (Orgzly pattern) |
 
@@ -96,7 +99,12 @@ true.
 
 ## AlarmManagerReminderScheduler
 
-Uses `AlarmManager.setAlarmClock` — exempt from Doze, no permission needed.
+Uses `AlarmManager.setAlarmClock` for exact, Doze-resistant timing. It is **not** exempt
+from exact-alarm access: on API 31+ `setAlarmClock` throws `SecurityException` without
+`USE_EXACT_ALARM` or `SCHEDULE_EXACT_ALARM`. The manifest declares both — `USE_EXACT_ALARM`
+is the grant-on-install permission for alarm/timer apps, and `SCHEDULE_EXACT_ALARM` is the
+user-revocable special access declared alongside it. See
+`docs/decisions/2026-09-29-pomodoro-exact-alarm-crash.md`.
 
 Key format: `"reminder:${userId.value}:${id.value}"` (cross-profile isolation).
 
@@ -128,6 +136,7 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
 - `JvmReminderRearm.run()` re-arms future reminders on desktop app launch.
 
 Limitations (current, by implementation):
+
 - Transient timers disappear when the user manager stops (reboot, logout, `systemctl --user daemon-reload`).
 - On the next app launch, `JvmReminderRearm.run()` re-arms only reminders whose `fireAt` is still in the future (`fireAt > nowEpochMs`).
 - Reminders whose time passed while the user manager/app was gone are skipped and are **not** delivered automatically.

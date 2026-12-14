@@ -6,7 +6,10 @@ import com.singularity.todo.core.notifications.Notifier
 import com.singularity.todo.core.process.Subprocess
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 
 /**
@@ -59,7 +62,15 @@ class JvmReminderScheduler(
     private val notifier: Notifier,
     private val sessionBusAddress: String? = defaultSessionBusAddress(),
     private val launcherPath: String = REMINDER_LAUNCHER_PATH,
-    private val runCommand: suspend (List<String>) -> Int = { Subprocess.runQuietly(it) },
+    /**
+     * The dispatcher the blocking subprocess runner executes on. Injected (as in
+     * `JvmNotifier`) so production runs host commands on the blocking IO pool while tests
+     * supply their own runner and stay on the test dispatcher.
+     */
+    private val ioContext: CoroutineContext = Dispatchers.IO,
+    private val runCommand: suspend (List<String>) -> Int = { argv ->
+        withContext(ioContext) { Subprocess.runQuietly(argv, SUBPROCESS_TIMEOUT_MS) }
+    },
     private val userSystemdAvailable: () -> Boolean = ::probeUserSystemd,
 ) : ReminderScheduler {
     /**
@@ -203,6 +214,9 @@ class JvmReminderScheduler(
 
         const val MILLIS_PER_SECOND = 1000L
 
+        /** Upper bound for one host subprocess: a capability probe or a systemctl/systemd-run call. */
+        const val SUBPROCESS_TIMEOUT_MS = 10_000L
+
         /**
          * The session bus socket, or null when the host does not advertise one.
          *
@@ -221,7 +235,9 @@ class JvmReminderScheduler(
          * contact the manager, so it distinguishes "binary installed" from "user session
          * unavailable" (container/SSH session without a user manager).
          */
-        internal fun probeUserSystemd(runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it) }): Boolean =
+        internal fun probeUserSystemd(
+            runCommand: (List<String>) -> Int = { Subprocess.runQuietly(it, SUBPROCESS_TIMEOUT_MS) },
+        ): Boolean =
             runCommand(listOf(SYSTEMD_RUN, "--user", "--version")) == 0 &&
                 runCommand(listOf(SYSTEMCTL, "--user", "show-environment")) == 0
     }

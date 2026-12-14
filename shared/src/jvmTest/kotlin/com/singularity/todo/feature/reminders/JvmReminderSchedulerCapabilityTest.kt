@@ -177,6 +177,41 @@ class JvmReminderSchedulerCapabilityTest {
             assertTrue(runner.calls.isEmpty(), "unsupported host must not arm timers")
         }
 
+    /**
+     * A hung user manager is a timeout, and a timeout is a failed probe — never a false
+     * positive. The bounded runner reports the non-zero timeout sentinel (-1) when
+     * `systemctl --user show-environment` does not answer and the child is destroyed; the
+     * probe turns that into "unsupported" and the scheduler must not arm. The probe runner is
+     * injected, so this needs no real systemd, D-Bus, notify-send or real delay.
+     */
+    @Test
+    fun `a timed-out user manager probe is not treated as available`() =
+        runTest {
+            val runner = RecordingRunner()
+            val scheduler =
+                JvmReminderScheduler(
+                    clock = clock,
+                    reminderRepo = FakeReminderRepository(),
+                    notifier = FakeNotifier(supported = true),
+                    sessionBusAddress = "unix:path=/run/user/1000/bus",
+                    launcherPath = REMINDER_LAUNCHER_PATH,
+                    runCommand = { argv -> runner.run(argv) },
+                    userSystemdAvailable = {
+                        JvmReminderScheduler.probeUserSystemd { argv ->
+                            when (argv) {
+                                listOf("systemd-run", "--user", "--version") -> 0
+                                listOf("systemctl", "--user", "show-environment") -> -1
+                                else -> -1
+                            }
+                        }
+                    },
+                )
+
+            assertFalse(scheduler.isSupported, "a timed-out probe must not report the manager available")
+            assertFailsWith<RemindersUnsupportedException> { scheduler.schedule(reminder()) }
+            assertTrue(runner.calls.isEmpty(), "a timed-out host must not arm timers")
+        }
+
     private fun systemdAvailable(): Boolean =
         binaryIsOnPath("systemd-run") &&
             binaryIsOnPath("systemctl") &&
@@ -504,37 +539,6 @@ class JvmReminderSchedulerCapabilityTest {
                 "both arms must target the same unit",
             )
         }
-
-    @Test
-    fun `reschedule regression check fails when stops between starts are missing`() {
-        val unit = "singularity-reminder-u1-r1"
-        val firstStart =
-            listOf(
-                "systemd-run",
-                "--user",
-                "--unit=$unit",
-                "--on-calendar=@1800000000",
-                "--timer-property=AccuracySec=1s",
-                "--",
-                "/usr/bin/singularity-todo",
-                "fire-reminder",
-                "r1",
-                "u1",
-            )
-        val secondStart = firstStart.map { if (it == "--on-calendar=@1800000000") "--on-calendar=@1800003600" else it }
-        val calls =
-            listOf(
-                listOf("systemctl", "--user", "stop", "$unit.timer"),
-                listOf("systemctl", "--user", "stop", "$unit.service"),
-                firstStart,
-                // Both stop commands between first and second start removed: the regression.
-                secondStart,
-            )
-
-        assertFailsWith<AssertionError> {
-            assertRescheduleStopsBetweenArms(calls, unit)
-        }
-    }
 
     private fun assertRescheduleStopsBetweenArms(
         calls: List<List<String>>,

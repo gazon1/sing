@@ -176,13 +176,32 @@ object Subprocess {
      * user-authored text through it — a task title, a reminder id — and a shell would give
      * that text a way out of being data.
      */
-    fun runQuietly(argv: List<String>): Int =
+    fun runQuietly(
+        argv: List<String>,
+        timeoutMillis: Long = 0L,
+    ): Int =
         runCatching {
-            ProcessBuilder(argv)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
-                .waitFor()
+            val process =
+                ProcessBuilder(argv)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+            if (timeoutMillis <= 0L) {
+                process.waitFor()
+            } else if (process.waitFor(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                process.exitValue()
+            } else {
+                // A user manager that never answers must not leave its child hanging or block
+                // the caller forever. SIGTERM, then SIGKILL if it ignores it, and reap the child.
+                // Coroutine cancellation alone is not used: it does not stop a JVM Process.
+                subprocessLog.w { "subprocess timed out after ${timeoutMillis}ms, destroying child: $argv" }
+                process.destroy()
+                if (!process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                    process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }
+                TIMED_OUT_EXIT_CODE
+            }
         }.getOrDefault(-1)
 
     /**
@@ -335,6 +354,12 @@ object Subprocess {
 private val subprocessLog =
     co.touchlab.kermit.Logger
         .withTag("subprocess")
+
+/** Exit code reported when a bounded subprocess times out; non-zero like any failure. */
+private const val TIMED_OUT_EXIT_CODE = -1
+
+/** How long to wait for SIGTERM to reap a timed-out child before SIGKILL. */
+private const val DESTROY_GRACE_MILLIS = 1_000L
 
 /**
  * The child's output, line by line, each line capped at [maxLine] characters.
