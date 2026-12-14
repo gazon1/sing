@@ -7,8 +7,8 @@ import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 /**
@@ -177,40 +177,40 @@ class AttachmentRepositoryImpl(
     ): Result<Attachment> =
         runCatchingCancellable {
             AttachmentStorage.pathLock.withLock {
-            val uid = currentUser.scopedUserId.value
-            val id = AttachmentDomain.generateAttachmentId()
-            val ext = AttachmentDomain.extractExtension(sourcePath)
-            val detectedMime = mimeType ?: MimeTypes.fromExtension(ext)
-            val now = clock.now()
+                val uid = currentUser.scopedUserId.value
+                val id = AttachmentDomain.generateAttachmentId()
+                val ext = AttachmentDomain.extractExtension(sourcePath)
+                val detectedMime = mimeType ?: MimeTypes.fromExtension(ext)
+                val now = clock.now()
 
-            // Save to local storage
-            val localPath = storage.saveFile(taskId.value, id.value, sourcePath, ext).getOrThrow()
-            // Intentional degradation: a checksum failure must not fail the save —
-            // the file is already on disk and losing the whole attachment over a
-            // digest would be worse. The cost is that `checksum` is silently null,
-            // so downstream dedupe/upload cannot rely on it. Surfacing this needs a
-            // Logger in this class, which has no DI logger today; tracked in
-            // docs/decisions/2026-09-27-write-layer-soundness.md (ledger #15).
-            val checksum = storage.computeChecksum(localPath).getOrNull()
-            val fileSizeBytes = storage.fileSize(localPath)
+                // Save to local storage
+                val localPath = storage.saveFile(taskId.value, id.value, sourcePath, ext).getOrThrow()
+                // Intentional degradation: a checksum failure must not fail the save —
+                // the file is already on disk and losing the whole attachment over a
+                // digest would be worse. The cost is that `checksum` is silently null,
+                // so downstream dedupe/upload cannot rely on it. Surfacing this needs a
+                // Logger in this class, which has no DI logger today; tracked in
+                // docs/decisions/2026-09-27-write-layer-soundness.md (ledger #15).
+                val checksum = storage.computeChecksum(localPath).getOrNull()
+                val fileSizeBytes = storage.fileSize(localPath)
 
-            val attachment =
-                Attachment(
-                    id = id,
-                    taskId = taskId,
-                    userId = uid,
-                    type = if (MimeTypes.isImage(detectedMime)) AttachmentType.Image else AttachmentType.File,
-                    localPath = localPath,
-                    fileSizeBytes = fileSizeBytes,
-                    mimeType = detectedMime,
-                    checksum = checksum,
-                    syncStatus = AttachmentSyncStatus.Pending,
-                    createdAt = now,
-                    updatedAt = now,
-                )
+                val attachment =
+                    Attachment(
+                        id = id,
+                        taskId = taskId,
+                        userId = uid,
+                        type = if (MimeTypes.isImage(detectedMime)) AttachmentType.Image else AttachmentType.File,
+                        localPath = localPath,
+                        fileSizeBytes = fileSizeBytes,
+                        mimeType = detectedMime,
+                        checksum = checksum,
+                        syncStatus = AttachmentSyncStatus.Pending,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
 
-            dao.upsert(attachment.toEntity())
-            attachment
+                dao.upsert(attachment.toEntity())
+                attachment
             }
         }
 

@@ -6,7 +6,6 @@ import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.ids.nextId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**

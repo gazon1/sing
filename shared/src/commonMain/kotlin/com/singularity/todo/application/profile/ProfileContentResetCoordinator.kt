@@ -1,8 +1,6 @@
 package com.singularity.todo.application.profile
 
 import com.singularity.todo.core.attachments.AttachmentCleanupDao
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.withLock
 import com.singularity.todo.core.attachments.AttachmentCleanupEntity
 import com.singularity.todo.core.attachments.AttachmentDao
 import com.singularity.todo.core.attachments.AttachmentStorage
@@ -30,6 +28,8 @@ import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The dependencies of a profile reset.
