@@ -80,11 +80,14 @@ window open for every caller that is not the ViewModel.
   one, the preview one, and the test fakes — answers it.
 - The profile's content is wiped **inside** the delete's transaction now, so
   the wipe and the profile's row are one step. The attachment **files** are
-  still deleted by the resetter after its own transaction, and that resetter
-  transaction is now nested in ours: a rollback after the files were deleted
-  would leave the rows and the files out of step. The alternative — wiping
-  outside the transaction — would give up the atomicity of the whole delete,
-  which is the thing this decision is about.
+  deleted after that transaction commits, not inside it: a file is not a row and
+  cannot come back from a rollback, so the resetter registers the file deletion
+  with the delete's own registrar and the files go when the delete commits. See
+  ADR `2026-12-14-the-files-wait-for-the-commit-that-made-them-necessary`.
+- The writers that hold the deleted profile's identity are refused by the
+  database, not by a lock in this process: the write guard reads the profile row
+  inside the writer's own transaction. See ADR
+  `2026-12-14-a-writer-may-not-save-into-a-profile-that-is-gone`.
 - The active profile is switched to the default **after** the transaction, not
   inside it: the switch is a DataStore write, and a store write inside a
   database transaction cannot be rolled back with it.
@@ -97,6 +100,8 @@ window open for every caller that is not the ViewModel.
 - Issue #2685
 - ADR `2026-12-14-a-queue-that-cannot-be-counted-is-not-an-empty-queue`
 - ADR `2026-12-14-a-confirmation-answers-the-warning-on-screen`
+- ADR `2026-12-14-the-files-wait-for-the-commit-that-made-them-necessary`
+- ADR `2026-12-14-a-writer-may-not-save-into-a-profile-that-is-gone`
 - ADR `2026-10-05-who-owns-a-row-and-the-patch-that-describes-it`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/profile/ProfileRepositoryImpl.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/profile/domain/port/ProfileRepository.kt`

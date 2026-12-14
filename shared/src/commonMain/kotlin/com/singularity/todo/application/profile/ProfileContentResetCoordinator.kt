@@ -11,6 +11,7 @@ import com.singularity.todo.core.database.SavedSearchDao
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.draft.DraftStore
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
@@ -124,7 +125,7 @@ class ProfileContentResetCoordinator(
     private val draftStore: DraftStore,
     private val currentUser: CurrentUserContext,
 ) : ContentResetter {
-    override suspend fun resetContent(): ContentResetResult {
+    override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
         val uid = currentUser.scopedUserId.value
 
         // The attachment files are deleted after the transaction commits, not inside
@@ -133,45 +134,23 @@ class ProfileContentResetCoordinator(
         // gone — a broken attachment in a profile that is still there. A file that
         // outlives its row is the lesser evil: it is invisible, and the profile it
         // belonged to no longer exists.
-        deps.unitOfWork.write {
-            // The rows that hang off a parent first.
-            deps.proposalItemDao.deleteAllForUser(uid.value)
-            deps.annotationDao.deleteAllForUser(uid.value)
-
-            // The rows that stand on their own.
-            deps.proposalDao.deleteAllForUser(uid.value)
-            val attachmentRows = deps.attachmentDao.listAllForUser(uid.value)
-            attachmentRows.forEach { row ->
-                val path = row.localPath
-                if (path != null && path.isNotBlank()) {
-                    deps.attachmentCleanupDao.insert(
-                        AttachmentCleanupEntity(
-                            localPath = path,
-                        ),
-                    )
-                }
-            }
-            deps.attachmentDao.deleteAllForUser(uid.value)
-            deps.savedSearchDao.deleteAllForUser(uid.value)
-            deps.timeEntryDao.deleteAllForUser(uid.value)
-            deps.reminderDao.deleteAllForUser(uid.value)
-            deps.projectReminderDao.deleteAllForUser(uid.value)
-            deps.calendarImportEventDao.deleteAllForUser(uid.value)
-            deps.calendarSyncTaskMapDao.clearAll(uid.value)
-            deps.googleEventShadowDao.deleteAllForUser(uid.value)
-            // Messages carry a foreign key to conversations, so wipe them first.
-            deps.chatMessageDao.deleteAllForUser(uid.value)
-            deps.chatConversationDao.deleteAllForUser(uid.value)
-
-            // The rows that are the profile's content proper.
-            deps.tagsRepository.deleteAllForUser(uid).getOrThrow()
-            deps.tagGroupRepository.deleteAllForUser(uid).getOrThrow()
-            deps.taskRepository.deleteAllForUser(uid).getOrThrow()
-            deps.notesRepository.deleteAllForUser(uid).getOrThrow()
-            deps.projectsRepository.deleteAllForUser(uid).getOrThrow()
-            deps.savedAgendaViewsRepository.deleteAllForUser(uid).getOrThrow()
+        //
+        // The wait is for the transaction that **owns** the reset, not for this
+        // block: a reset that runs inside another transaction — the profile delete
+        // is one — has not committed when its own block returns, and deleting the
+        // files then would take the bytes away from rows a rollback is about to
+        // bring back. The caller that owns the transaction hands its registrar down,
+        // and the work runs when that transaction commits.
+        if (afterCommit == null) {
+            // Nobody owns a transaction around this call, so the reset opens one of
+            // its own and registers the cleanup with it.
+            deps.unitOfWork.writeWithAfterCommit { register -> wipeContent(uid, register) }
+        } else {
+            // The caller owns the transaction around this call: the rows are written
+            // into it, and the cleanup is registered with the caller's registrar, so
+            // it runs after the caller's transaction commits.
+            wipeContent(uid, afterCommit)
         }
-        processAttachmentCleanup()
 
         // The drafts are not in the database, so no database wipe reaches them.
         //
@@ -201,6 +180,58 @@ class ProfileContentResetCoordinator(
                 ProfileWipePlan.WIPED.keys.toList() +
                     ProfileWipePlan.EMPTIED_BY_CONSEQUENCE.keys.toList(),
         )
+    }
+
+    /**
+     * The rows of the profile, in the order the wipe plan names them.
+     *
+     * The cleanup work is registered with [registerAfterCommit], so the files are
+     * deleted when the transaction that owns the wipe commits — and never before.
+     */
+    private suspend fun wipeContent(
+        uid: UserId,
+        registerAfterCommit: (suspend () -> Unit) -> Unit,
+    ) {
+        // The rows that hang off a parent first.
+        deps.proposalItemDao.deleteAllForUser(uid.value)
+        deps.annotationDao.deleteAllForUser(uid.value)
+
+        // The rows that stand on their own.
+        deps.proposalDao.deleteAllForUser(uid.value)
+        val attachmentRows = deps.attachmentDao.listAllForUser(uid.value)
+        attachmentRows.forEach { row ->
+            val path = row.localPath
+            if (path != null && path.isNotBlank()) {
+                deps.attachmentCleanupDao.insert(
+                    AttachmentCleanupEntity(
+                        localPath = path,
+                    ),
+                )
+            }
+        }
+        deps.attachmentDao.deleteAllForUser(uid.value)
+        deps.savedSearchDao.deleteAllForUser(uid.value)
+        deps.timeEntryDao.deleteAllForUser(uid.value)
+        deps.reminderDao.deleteAllForUser(uid.value)
+        deps.projectReminderDao.deleteAllForUser(uid.value)
+        deps.calendarImportEventDao.deleteAllForUser(uid.value)
+        deps.calendarSyncTaskMapDao.clearAll(uid.value)
+        deps.googleEventShadowDao.deleteAllForUser(uid.value)
+        // Messages carry a foreign key to conversations, so wipe them first.
+        deps.chatMessageDao.deleteAllForUser(uid.value)
+        deps.chatConversationDao.deleteAllForUser(uid.value)
+
+        // The rows that are the profile's content proper.
+        deps.tagsRepository.deleteAllForUser(uid).getOrThrow()
+        deps.tagGroupRepository.deleteAllForUser(uid).getOrThrow()
+        deps.taskRepository.deleteAllForUser(uid).getOrThrow()
+        deps.notesRepository.deleteAllForUser(uid).getOrThrow()
+        deps.projectsRepository.deleteAllForUser(uid).getOrThrow()
+        deps.savedAgendaViewsRepository.deleteAllForUser(uid).getOrThrow()
+
+        // The cleanup work is registered inside the transaction, so it runs
+        // when the transaction that owns the wipe commits.
+        registerAfterCommit { processAttachmentCleanup() }
     }
 
     private suspend fun processAttachmentCleanup() {

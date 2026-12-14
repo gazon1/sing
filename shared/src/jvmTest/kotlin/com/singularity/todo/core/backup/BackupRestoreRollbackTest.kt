@@ -763,6 +763,15 @@ class BackupRestoreRollbackTest {
                 events += "end"
             }
         }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+            events += "begin"
+            try {
+                return delegate.writeWithAfterCommit(block)
+            } finally {
+                events += "end"
+            }
+        }
     }
 
     /** A transaction that stays open after its block, before the commit. */
@@ -774,6 +783,14 @@ class BackupRestoreRollbackTest {
         override suspend fun <R> write(block: suspend () -> R): R =
             delegate.write {
                 val result = block()
+                reachedEnd.complete(Unit)
+                finish.await()
+                result
+            }
+
+        override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R =
+            delegate.writeWithAfterCommit { register ->
+                val result = block(register)
                 reachedEnd.complete(Unit)
                 finish.await()
                 result

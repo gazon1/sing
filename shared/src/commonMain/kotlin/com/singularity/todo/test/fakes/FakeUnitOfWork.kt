@@ -34,4 +34,23 @@ class FakeUnitOfWork : UnitOfWork {
         opens++
         return block()
     }
+
+    override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+        opens++
+        // The fake opens no transaction, so there is no commit to wait for: the
+        // registered work runs right away, once the block has returned.
+        //
+        // The registrar the fake hands out collects the work instead of running
+        // it, because the work it is given is a suspend lambda: a registrar that
+        // cannot call it would be a registrar that does nothing.
+        //
+        // The fake cannot show what the real one shows — work that runs after the
+        // commit of a transaction that a rollback can undo. `UnitOfWorkIsAtomicTest`
+        // is the carrier that carries the guarantee; this one carries the shape.
+        val pending = mutableListOf<suspend () -> Unit>()
+        val registrar: (suspend () -> Unit) -> Unit = { action -> pending += action }
+        val result = block(registrar)
+        pending.forEach { action -> action() }
+        return result
+    }
 }

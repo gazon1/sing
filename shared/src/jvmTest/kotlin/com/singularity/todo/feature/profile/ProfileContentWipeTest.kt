@@ -787,6 +787,7 @@ class ProfileContentWipeTest {
         SavedAgendaViewsRepositoryImpl(
             agendaViewDao = db.agendaViewDao(),
             currentUser = currentUser(uid),
+            unitOfWork = RoomUnitOfWork(db),
             clock = Clock.System,
         )
 }

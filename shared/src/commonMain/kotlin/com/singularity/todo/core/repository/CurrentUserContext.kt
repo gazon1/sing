@@ -44,4 +44,23 @@ interface CurrentUserContext {
 
     /** The scoped identity for a one-shot read. */
     val current: UserId
+
+    /**
+     * Whether the profile [scopedUserId] names still exists.
+     *
+     * ## Why the write guard needs to ask the database
+     *
+     * A profile can be deleted while another part of the app still holds its
+     * identity: the identity is a `StateFlow`, and a switch — or a delete — is
+     * seen by the writers one dispatch later. A writer that holds the old
+     * identity would save rows into a profile that is gone, and the rows would
+     * be unreachable: nothing would ever read them again, and nothing would
+     * ever tell the server they exist.
+     *
+     * The check therefore has to be a fact about the database, not about the
+     * process: the profile row is the fact. The default implementation answers
+     * yes — a context that knows nothing about profiles cannot know that one
+     * is gone.
+     */
+    suspend fun isScopeAlive(scopedUserId: UserId): Boolean = true
 }

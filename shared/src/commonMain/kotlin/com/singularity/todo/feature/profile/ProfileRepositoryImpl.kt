@@ -213,7 +213,7 @@ class ProfileRepositoryImpl(
                         "No current user is available to count the unsent changes of ${profileId.value}",
                     )
             val outcome =
-                unitOfWork.write {
+                unitOfWork.writeWithAfterCommit { registerAfterCommit ->
                     if (profileDao.count() <= 1) {
                         error("Cannot delete the last remaining profile")
                     }
@@ -223,7 +223,7 @@ class ProfileRepositoryImpl(
                         // and the caller is told what the queue holds now.
                         ProfileDeleteOutcome.UnsentChangesChanged(unsent)
                     } else {
-                        wipeProfile(profileId)
+                        wipeProfile(profileId, registerAfterCommit)
                         ProfileDeleteOutcome.Deleted
                     }
                 }
@@ -240,13 +240,21 @@ class ProfileRepositoryImpl(
      * scoped userId. The resetter is active-profile scoped, so the current user is
      * pointed at the profile being deleted for the duration — and put back where it
      * was, whatever happens.
+     *
+     * The [registerAfterCommit] of the transaction this delete runs in is handed to
+     * the resetter: the files of the deleted attachments are deleted when this
+     * transaction commits, and not before — a rollback brings the rows back, and it
+     * cannot bring the files back.
      */
-    private suspend fun wipeProfile(id: ProfileId) {
+    private suspend fun wipeProfile(
+        id: ProfileId,
+        registerAfterCommit: (suspend () -> Unit) -> Unit,
+    ) {
         val currentUser = collaborators.currentUserProvider()
         val previousProfileId = currentUser?.profileId?.value
         try {
             currentUser?.switchToProfileNow(id)
-            collaborators.contentResetterProvider()?.resetContent()
+            collaborators.contentResetterProvider()?.resetContent(registerAfterCommit)
         } finally {
             if (previousProfileId != null && previousProfileId != id) {
                 currentUser?.switchToProfileNow(previousProfileId)

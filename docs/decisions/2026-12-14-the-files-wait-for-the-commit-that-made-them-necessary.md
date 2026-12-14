@@ -1,0 +1,100 @@
+---
+title: "The files wait for the commit that made them necessary"
+date: 2026-12-14
+status: accepted
+tags: [profiles, safety, database, files]
+issue: "#3527"
+---
+
+# The files wait for the commit that made them necessary
+
+## Context
+
+A profile reset deletes rows, and it deletes the files those rows pointed at.
+The two halves are not the same kind of thing: a row comes back on a rollback, a
+file does not. So a file that is deleted inside the transaction leaves a hole a
+rollback cannot mend - the rows are back and the bytes are gone, and the row
+points at a file that is not there any more.
+
+The reset used to run in a transaction of its own, and the profile delete runs
+in a transaction of its own. When the reset was called from inside the delete,
+the reset's transaction was *nested* in the delete's - and a nested transaction
+is not a commit. The reset's own commit was the delete's commit, so the files
+were deleted before the delete committed, and a failure after that point rolled
+the rows back and left the files gone.
+
+## Idea
+
+The owner of the transaction hands out a registrar: a way to say "this work may
+only happen once the transaction that owns it commits". Whoever has the work -
+the reset, here - registers it with the registrar it was given, and the owner
+runs it after the commit. A rollback means the work never runs, which is right:
+the rows it belongs to are coming back too.
+
+## Decision
+
+**`UnitOfWork.write` hands its block a registrar, and the work registered with it
+runs after the transaction commits.**
+
+- `UnitOfWork.writeWithAfterCommit(block)` calls the block with a registrar. The
+  registrar is the way out for work that a rollback cannot undo - today, the
+  deletion of an attachment file. It is a **second** method rather than a second
+  parameter of `write`: a parameter would give every existing `write { }` block an
+  implicit `it`, and the blocks that use `it` for something else would quietly
+  change meaning.
+- `RoomUnitOfWork` runs the registered work after `withWriteTransaction` returns.
+  A failed transaction throws, so the work stays unregistered and never runs.
+- The owner of the transaction is the one that holds the registrar that means
+  "after the commit". A nested `write` gets a registrar of its own, whose work
+  runs when the nested block returns - which is before the outer transaction
+  commits. So a caller that wants post-commit work has to be **given** the outer
+  registrar; it cannot find it by asking.
+- `ContentResetter.resetContent(afterCommit)` takes that registrar. With one, the
+  reset writes its rows into the caller's transaction and registers its cleanup
+  with the caller's registrar. Without one, nobody owns a transaction around the
+  call, so the reset opens a transaction of its own and registers the work with
+  it.
+- The profile delete passes its own registrar to the resetter: the files of the
+  deleted attachments go when the delete commits.
+- A file deletion that fails keeps its journal row, so a later run can finish
+  the work. The journal is the durable half of the guarantee; the registrar is
+  the timely half.
+
+## Rationale
+
+The alternatives were both worse. Deleting the files inside the transaction is
+the hole this decision closes. Deleting them *after* the transaction - from the
+repository, after the delete returned - would put the work outside the delete's
+boundary: the delete would be over before the files it made necessary were
+taken away, and a caller that saw the delete succeed could not know whether the
+files were gone.
+
+Handing the registrar down is more honest than making every caller find the
+right transaction. The nested reset does not know whether it is the outermost
+transaction or not, and it does not need to: the owner of the transaction says
+which registrar is the one that waits for the commit.
+
+## Consequences
+
+- `UnitOfWork` grew a method: every implementation - the Room one, the fake, and
+  the test doubles - hands a registrar to the block of `writeWithAfterCommit`. The
+  fake runs the registered work right away, because it opens no transaction; the
+  real one runs it after the commit.
+- The reset no longer deletes files itself when it is called from inside a
+  transaction: it registers the work with the registrar it was given.
+- A rollback leaves the files alone and the rows come back - the two halves stay
+  in step. A commit takes both.
+- The work that runs after the commit is not part of the transaction: a failure
+  there cannot roll the transaction back, and it is reported to the caller of
+  the transaction instead. That is why the journal exists: the work that failed
+  is still owed, and the journal says what.
+
+## Links
+
+- Issue #3527
+- ADR `2026-12-14-the-delete-counts-the-queue-where-the-delete-happens`
+- ADR `2026-12-14-attachment-cleanup-outbox`
+- ADR `2026-10-05-who-owns-a-row-and-the-patch-that-describes-it`
+- `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/UnitOfWork.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/wipe/ContentResetter.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileContentResetCoordinator.kt`

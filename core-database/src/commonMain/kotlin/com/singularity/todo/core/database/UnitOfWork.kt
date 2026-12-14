@@ -45,6 +45,29 @@ interface UnitOfWork {
      *   has it.
      */
     suspend fun <R> write(block: suspend () -> R): R
+
+    /**
+     * Runs [block] inside one write transaction, and hands it a **registrar**: a way
+     * to register work that may only happen once the transaction has committed.
+     *
+     * Some of the work a transaction sets up is not a row — a file cannot be
+     * un-deleted by a rollback — and doing it inside the transaction leaves the two
+     * halves of the operation out of step: the rows come back on a rollback and the
+     * files do not. The registrar is the way out of that. The owner of the transaction
+     * passes it down to whoever has the work, and the work runs when the transaction
+     * that owns it commits.
+     *
+     * A nested call gets a registrar of its own, and that registrar's work runs
+     * when the *nested* block returns — which is before the outer transaction
+     * commits. So the registrar that means "after the commit" is the one the
+     * **outermost** owner holds, and the owner has to hand it down: a nested caller
+     * that wants post-commit work has to be given the outer registrar, because it
+     * cannot find it by asking.
+     *
+     * @return whatever [block] returns, so a call site that needs the written row still
+     *   has it.
+     */
+    suspend fun <R> writeWithAfterCommit(block: suspend (registerAfterCommit: (suspend () -> Unit) -> Unit) -> R): R
 }
 
 /**
@@ -58,4 +81,43 @@ interface UnitOfWork {
  */
 class RoomUnitOfWork(private val database: AppDatabase) : UnitOfWork {
     override suspend fun <R> write(block: suspend () -> R): R = database.withWriteTransaction { block() }
+
+    override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+        val afterCommit = PostCommitWork()
+        // The transaction commits inside `withWriteTransaction`: the work that
+        // waits for the commit runs after it returns, and never after a rollback —
+        // a failed transaction throws, and the work stays unregistered.
+        val result = database.withWriteTransaction { block(afterCommit::register) }
+        afterCommit.run()
+        return result
+    }
+}
+
+/**
+ * The work that waits for the commit of the transaction it was registered in.
+ *
+ * A file is not a row: the database can give a row back on a rollback, and it
+ * cannot give a file back. So the deletion of a file has to wait for the commit
+ * that made it necessary — and a failure of the file operation has to leave the
+ * work registered, so that a later run can try again.
+ */
+private class PostCommitWork {
+    private val work = mutableListOf<suspend () -> Unit>()
+
+    fun register(action: suspend () -> Unit) {
+        work += action
+    }
+
+    /**
+     * Runs the registered work, in order.
+     *
+     * A failure stops the run and reaches the caller of the transaction: the work
+     * that failed is still owed, and the journal says what — so the failure is not
+     * swallowed and not turned into a successful transaction.
+     */
+    suspend fun run() {
+        for (action in work) {
+            action()
+        }
+    }
 }

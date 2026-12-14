@@ -330,7 +330,7 @@ class ProfileRepositoryGuardedDeleteTest {
 
     /** A resetter that says when the delete's own write began. */
     private class RecordingResetter(private val events: MutableList<String>) : ContentResetter {
-        override suspend fun resetContent(): ContentResetResult {
+        override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
             events.add("wipe")
             return ContentResetResult(emptyList())
         }

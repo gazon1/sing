@@ -759,6 +759,65 @@ class ProfileResetReachesTheWholeProfileTest {
             )
         }
 
+    /**
+     * A reset that runs inside another transaction waits for **that** transaction.
+     *
+     * The profile delete is one: it counts the queue, wipes the content and
+     * removes the profile in a single transaction, and the files of the deleted
+     * attachments belong to that transaction's commit. A reset that deleted them
+     * on its own would take the bytes away from rows a rollback is about to bring
+     * back — a row pointing at a file that is not there any more.
+     */
+    @Test
+    fun `the files wait for the commit of the transaction that owns the reset`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path = seedAttachmentFile(storage)
+
+            RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                resetter(attachmentStorage = storage).resetContent(registerAfterCommit)
+
+                assertTrue(
+                    storage.fileExists(path),
+                    "the file is still there while the transaction that owns the reset is open",
+                )
+            }
+
+            assertFalse(
+                storage.fileExists(path),
+                "the file goes when the transaction that owns the reset commits",
+            )
+            assertTrue(
+                db.attachmentCleanupDao().listAll().isEmpty(),
+                "the journal row is acknowledged when the cleanup has run",
+            )
+        }
+
+    @Test
+    fun `a rollback of the transaction that owns the reset leaves the file and the row`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path = seedAttachmentFile(storage)
+
+            assertFailsWith<IllegalStateException> {
+                RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                    resetter(attachmentStorage = storage).resetContent(registerAfterCommit)
+                    error("the transaction fails after the reset")
+                }
+            }
+
+            assertTrue(
+                storage.fileExists(path),
+                "the file is still there: a rollback brings the row back and cannot bring " +
+                    "the file back, so the file must not have gone before the commit",
+            )
+            assertEquals(
+                1,
+                db.attachmentDao().listAllForUser(alice.value).size,
+                "the row is back after the rollback",
+            )
+        }
+
     @Test
     fun `a failed attachment deletion leaves the file and journal row in place`() =
         runTest {
@@ -1711,6 +1770,7 @@ class ProfileResetReachesTheWholeProfileTest {
                     SavedAgendaViewsRepositoryImpl(
                         agendaViewDao = db.agendaViewDao(),
                         currentUser = currentUser,
+                        unitOfWork = RoomUnitOfWork(db),
                         clock = clock,
                     ),
                 tagsRepository = tagsRepository,
