@@ -105,9 +105,6 @@ class DesktopTestHarnessEnforcementTest {
                 .filter { it.isFile && it.extension == "kt" }
                 // The harness itself is allowed.
                 .filter { it.name != "DesktopAppHarness.kt" }
-                // The shared timeout runner is the harness too: it names the
-                // API it wraps, so the text scan would report its explanation.
-                .filter { it.name != "DesktopTestTimeouts.kt" }
                 // This file, too, and not because it is allowed to bypass — because it
                 // NAMES the entry point it forbids. Its KDoc has to, to explain the
                 // rule, and so does the `contains` call below. Found by planting a

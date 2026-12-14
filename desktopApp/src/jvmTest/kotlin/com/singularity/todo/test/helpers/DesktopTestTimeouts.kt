@@ -29,10 +29,10 @@ internal const val DESKTOP_CONDITION_TIMEOUT_MS = 30_000L
 /**
  * Runs a desktop Compose test with an explicit `runTest` timeout.
  *
- * `runDesktopComposeUiTest` creates an outer `runTest` with its own one-minute
- * default, so passing a timeout to the inner Compose test cannot extend the
- * real test-body budget. Constructing the test directly keeps the budget in
- * [DESKTOP_TEST_TIMEOUT] instead of inheriting that hidden default.
+ * The convenience desktop runner creates an outer `runTest` with its own
+ * one-minute default, so passing a timeout to the inner Compose test cannot
+ * extend the real test-body budget. Constructing the test directly keeps the
+ * budget in [DESKTOP_TEST_TIMEOUT] instead of inheriting that hidden default.
  */
 @OptIn(ExperimentalTestApi::class)
 internal fun runDesktopComposeTest(
