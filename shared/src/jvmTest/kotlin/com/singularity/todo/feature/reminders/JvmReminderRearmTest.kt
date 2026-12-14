@@ -232,9 +232,15 @@ class JvmReminderRearmTest {
 
                     override suspend fun schedule(reminder: Reminder): Unit = throw CancellationException("cancelled")
 
-                    override suspend fun cancel(id: ReminderId, userId: UserId) = Unit
+                    override suspend fun cancel(
+                        id: ReminderId,
+                        userId: UserId,
+                    ) = Unit
 
-                    override suspend fun cancelByTask(taskId: TaskId, userId: UserId) = Unit
+                    override suspend fun cancelByTask(
+                        taskId: TaskId,
+                        userId: UserId,
+                    ) = Unit
                 }
 
             assertFailsWith<CancellationException> {

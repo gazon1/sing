@@ -237,7 +237,10 @@ class JvmReminderSchedulerCapabilityTest {
                     scheduler.schedule(reminder.copy(fireAt = 1_800_003_600_000L))
                 }
 
-            assertTrue(thrown.message?.contains("was NOT scheduled") == true, "failure must be explicit: ${thrown.message}")
+            assertTrue(
+                thrown.message?.contains("was NOT scheduled") == true,
+                "failure must be explicit: ${thrown.message}",
+            )
             assertRescheduleStopsBetweenArms(runner.calls, unitName(reminder.userId, reminder.id))
             val startCalls = runner.calls.filter { it.firstOrNull() == "systemd-run" }
             assertEquals(2, startCalls.size, "the replacement attempt must happen after stopping the old unit")
@@ -422,7 +425,14 @@ class JvmReminderSchedulerCapabilityTest {
                 startCalls[1].any { it == "--on-calendar=@1800003600" },
                 "the replacement must carry the new fire time",
             )
-            assertTrue(startCalls.all { it.any { arg -> arg == "--unit=$unit" } }, "both arms must target the same unit")
+            assertTrue(
+                startCalls.all {
+                    it.any { arg ->
+                        arg == "--unit=$unit"
+                    }
+                },
+                "both arms must target the same unit",
+            )
         }
 
     @Test
