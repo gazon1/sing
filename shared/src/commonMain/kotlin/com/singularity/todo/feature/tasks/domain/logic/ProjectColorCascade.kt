@@ -20,15 +20,6 @@ import com.singularity.todo.feature.tasks.domain.model.Task
  * tree package that imports the task and project models states a rule of the
  * product in a place that is supposed to know nothing about the product, so the
  * rule sits in the Tasks domain, and the tree package keeps the algorithm.
- *
- * ## A defect this move carries along
- *
- * The rule calls the walk without a predicate, and the walk's default rejects
- * every value - so the rule answers `null` today, and answered `null` before
- * the move. That is a defect of the rule, not of the move, and this change is a
- * package move: it does not repair it. A repair changes what the rule answers,
- * and belongs in a change of its own.
- *
  * @param allTasks All tasks in the current context — used for ancestor lookup.
  * @param allProjects All projects — each project carries a colour value.
  */
@@ -44,5 +35,6 @@ fun Task.cascadeProjectColor(
         extract = { task ->
             task.projectId?.let { projectId -> projectIndex[projectId]?.color }
         },
+        stopOn = { true },
     )
 }

@@ -43,6 +43,7 @@ fun applicationModule(): Module =
                         timeEntryDao = get(),
                         savedSearchDao = get(),
                         attachmentDao = get(),
+                        attachmentCleanupDao = get(),
                         annotationDao = get(),
                         attachmentStorage = get(),
                         proposalDao = get(),

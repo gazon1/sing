@@ -5,6 +5,7 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.ids.nextId
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
 /**
@@ -22,7 +23,7 @@ import kotlinx.coroutines.withContext
  * **Thread safety**: implementations must be safe for concurrent use from
  * multiple coroutines (all existing implementations are).
  */
-class AttachmentStorage(
+open class AttachmentStorage(
     private val fs: FileSystem,
     private val dir: String,
     private val log: Logger = Logger.withTag("AttachmentStorage"),
@@ -274,11 +275,23 @@ class AttachmentStorage(
         }
 
     /** Deletes the file at `path`. Returns `true` if the file existed. */
-    suspend fun deleteFile(path: String): Result<Boolean> =
+    open suspend fun deleteFile(path: String): Result<Boolean> =
         runCatchingCancellable {
             fs.delete(path)
         }
 
     /** Returns `true` if a file exists at `path`. */
     suspend fun fileExists(path: String): Boolean = fs.exists(path)
+
+    companion object {
+        /**
+         * The one lock for decisions that create, reuse, or remove an attachment path.
+         *
+         * A caller that changes both the file and the row that points at it holds
+         * this lock across both writes. Cleanup holds it across the live-owner check,
+         * the filesystem operation, and the outbox acknowledgement, so neither side
+         * can linearise in the middle of the other.
+         */
+        val pathLock: Mutex = Mutex()
+    }
 }

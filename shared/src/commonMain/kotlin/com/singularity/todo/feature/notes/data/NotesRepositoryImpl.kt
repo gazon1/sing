@@ -6,6 +6,7 @@ import com.singularity.todo.core.database.NoteDao
 import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.core.search.FreeTextRule
@@ -22,6 +23,7 @@ import com.singularity.todo.feature.notes.toEntity
 import com.singularity.todo.feature.notes.toLinksJson
 import com.singularity.todo.feature.notes.toNote
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.search.domain.port.SearchTextIndex
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -145,10 +147,10 @@ class NotesRepositoryImpl(
      * The snapshot is taken *before* the delete: afterwards the rows are gone and
      * there is nothing left to describe.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = noteDao.listAllForUser(uid)
                 val now = clock.now()
                 val removed = noteDao.deleteAllForUser(uid)
@@ -159,10 +161,12 @@ class NotesRepositoryImpl(
                         val note = row.toNote()
                         note.copy(deletedAt = note.deletedAt ?: now)
                     }
-                syncRepository.enqueue(tombstones).getOrThrow()
+                syncRepository.enqueue(tombstones, syncScopeForScopedUserId(userId)).getOrThrow()
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     override suspend fun restore(id: NoteId): Result<Unit> =
         runCatchingCancellable {

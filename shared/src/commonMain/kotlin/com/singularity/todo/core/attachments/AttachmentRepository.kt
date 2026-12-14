@@ -8,6 +8,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 /**
@@ -35,6 +36,9 @@ interface AttachmentRepository {
 
     /** Creates or updates an attachment. Returns the saved attachment. */
     suspend fun create(attachment: Attachment): Result<Attachment>
+
+    /** Creates an attachment while the caller already owns [AttachmentStorage.pathLock]. */
+    suspend fun createAssumingPathLock(attachment: Attachment): Result<Attachment> = create(attachment)
 
     /** Deletes an attachment by [id]. */
     suspend fun delete(id: AttachmentId): Result<Unit>
@@ -103,8 +107,20 @@ class AttachmentRepositoryImpl(
 
     override suspend fun create(attachment: Attachment): Result<Attachment> =
         runCatchingCancellable {
+            AttachmentStorage.pathLock.withLock {
+                createAssumingPathLock(attachment).getOrThrow()
+            }
+        }
+
+    override suspend fun createAssumingPathLock(attachment: Attachment): Result<Attachment> =
+        runCatchingCancellable {
             // Stamp with the current user so a caller cannot inject attachments on behalf of another user.
             val owned = attachment.copy(userId = currentUser.scopedUserId.value)
+            // A rebound path must still point at a file that exists on disk;
+            // otherwise a cleanup that already removed it would leave a dangling row.
+            owned.localPath?.takeIf { it.isNotBlank() }?.let { path ->
+                require(storage.fileExists(path)) { "attachment file missing: $path" }
+            }
             dao.upsert(owned.toEntity())
             owned
         }
@@ -123,26 +139,37 @@ class AttachmentRepositoryImpl(
 
     override suspend fun restore(id: AttachmentId): Result<Unit> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            val ts = clock.now().toEpochMilliseconds()
-            val rows = dao.restoreForUser(id.value, ts, uid.value)
-            require(rows > 0) { "Attachment $id not found or not owned by current user" }
+            AttachmentStorage.pathLock.withLock {
+                val uid = currentUser.scopedUserId.value
+                val ts = clock.now().toEpochMilliseconds()
+                val rows = dao.restoreForUser(id.value, ts, uid.value)
+                require(rows > 0) { "Attachment $id not found or not owned by current user" }
+            }
         }
 
     override suspend fun cleanupDeleted(olderThanMillis: Long): Result<Int> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            val rows = dao.listDeletedForUser(uid.value)
-            var count = 0
-            for (row in rows) {
-                val deletedAt = row.deletedAt
-                if (deletedAt != null && !(olderThanMillis > 0 && deletedAt >= olderThanMillis)) {
-                    row.localPath?.takeIf { it.isNotBlank() }?.let { storage.deleteFile(it) }
-                    dao.deleteForUser(row.id, uid.value)
-                    count++
+            AttachmentStorage.pathLock.withLock {
+                val uid = currentUser.scopedUserId.value
+                val rows = dao.listDeletedForUser(uid.value)
+                var count = 0
+                for (row in rows) {
+                    val deletedAt = row.deletedAt
+                    if (deletedAt != null && !(olderThanMillis > 0 && deletedAt >= olderThanMillis)) {
+                        val path = row.localPath?.takeIf { it.isNotBlank() }
+                        if (path != null && dao.listByLocalPath(path).isEmpty()) {
+                            val result = storage.deleteFile(path)
+                            if (result.isFailure) {
+                                throw result.exceptionOrNull()
+                                    ?: IllegalStateException("attachment file deletion failed: $path")
+                            }
+                        }
+                        dao.deleteForUser(row.id, uid.value)
+                        count++
+                    }
                 }
+                count
             }
-            count
         }
 
     // ─── Domain methods ─────────────────────────────────────────────────────
@@ -160,40 +187,42 @@ class AttachmentRepositoryImpl(
         mimeType: String?,
     ): Result<Attachment> =
         runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            val id = AttachmentDomain.generateAttachmentId()
-            val ext = AttachmentDomain.extractExtension(sourcePath)
-            val detectedMime = mimeType ?: MimeTypes.fromExtension(ext)
-            val now = clock.now()
+            AttachmentStorage.pathLock.withLock {
+                val uid = currentUser.scopedUserId.value
+                val id = AttachmentDomain.generateAttachmentId()
+                val ext = AttachmentDomain.extractExtension(sourcePath)
+                val detectedMime = mimeType ?: MimeTypes.fromExtension(ext)
+                val now = clock.now()
 
-            // Save to local storage
-            val localPath = storage.saveFile(taskId.value, id.value, sourcePath, ext).getOrThrow()
-            // Intentional degradation: a checksum failure must not fail the save —
-            // the file is already on disk and losing the whole attachment over a
-            // digest would be worse. The cost is that `checksum` is silently null,
-            // so downstream dedupe/upload cannot rely on it. Surfacing this needs a
-            // Logger in this class, which has no DI logger today; tracked in
-            // docs/decisions/2026-09-27-write-layer-soundness.md (ledger #15).
-            val checksum = storage.computeChecksum(localPath).getOrNull()
-            val fileSizeBytes = storage.fileSize(localPath)
+                // Save to local storage
+                val localPath = storage.saveFile(taskId.value, id.value, sourcePath, ext).getOrThrow()
+                // Intentional degradation: a checksum failure must not fail the save —
+                // the file is already on disk and losing the whole attachment over a
+                // digest would be worse. The cost is that `checksum` is silently null,
+                // so downstream dedupe/upload cannot rely on it. Surfacing this needs a
+                // Logger in this class, which has no DI logger today; tracked in
+                // docs/decisions/2026-09-27-write-layer-soundness.md (ledger #15).
+                val checksum = storage.computeChecksum(localPath).getOrNull()
+                val fileSizeBytes = storage.fileSize(localPath)
 
-            val attachment =
-                Attachment(
-                    id = id,
-                    taskId = taskId,
-                    userId = uid,
-                    type = if (MimeTypes.isImage(detectedMime)) AttachmentType.Image else AttachmentType.File,
-                    localPath = localPath,
-                    fileSizeBytes = fileSizeBytes,
-                    mimeType = detectedMime,
-                    checksum = checksum,
-                    syncStatus = AttachmentSyncStatus.Pending,
-                    createdAt = now,
-                    updatedAt = now,
-                )
+                val attachment =
+                    Attachment(
+                        id = id,
+                        taskId = taskId,
+                        userId = uid,
+                        type = if (MimeTypes.isImage(detectedMime)) AttachmentType.Image else AttachmentType.File,
+                        localPath = localPath,
+                        fileSizeBytes = fileSizeBytes,
+                        mimeType = detectedMime,
+                        checksum = checksum,
+                        syncStatus = AttachmentSyncStatus.Pending,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
 
-            dao.upsert(attachment.toEntity())
-            attachment
+                dao.upsert(attachment.toEntity())
+                attachment
+            }
         }
 
     override suspend fun addUrlAttachment(

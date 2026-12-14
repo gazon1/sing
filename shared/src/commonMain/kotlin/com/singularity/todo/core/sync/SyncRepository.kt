@@ -54,6 +54,15 @@ interface SyncRepository : AutoCloseable {
     suspend fun enqueue(entities: List<SyncableEntity>): Result<Unit>
 
     /**
+     * Enqueues [entities] under an explicit [scope], without reading the active
+     * profile. A profile reset uses this after capturing its identity once.
+     */
+    suspend fun enqueue(
+        entities: List<SyncableEntity>,
+        scope: SyncScope,
+    ): Result<Unit> = enqueue(entities)
+
+    /**
      * Runs one push + pull cycle.
      */
     suspend fun syncOnce(): SyncOutcome

@@ -21,6 +21,7 @@ import com.singularity.todo.core.sync.Hlc
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncableEntity
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectDocument
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -169,10 +170,10 @@ class ProjectsRepositoryImpl(
      * The snapshot is taken *before* the delete: afterwards the rows are gone and
      * there is nothing left to describe.
      */
-    override suspend fun deleteAllForCurrentProfile(): Result<Int> =
+    override suspend fun deleteAllForUser(userId: UserId): Result<Int> =
         runCatchingCancellable {
             unitOfWork.write {
-                val uid = currentUser.scopedUserId.value.value
+                val uid = userId.value
                 val doomed = projectDao.listAllForUser(uid)
                 // The inherited tag groups are part of the project document, and the
                 // join table is emptied with the projects — so the sets are read
@@ -198,10 +199,12 @@ class ProjectsRepositoryImpl(
                             )
                         project.copy(isDeleted = true, deletedAt = project.deletedAt ?: now)
                     }
-                syncRepository.enqueue(tombstones).getOrThrow()
+                syncRepository.enqueue(tombstones, syncScopeForScopedUserId(userId)).getOrThrow()
                 removed
             }
         }
+
+    override suspend fun deleteAllForCurrentProfile(): Result<Int> = deleteAllForUser(currentUser.scopedUserId.value)
 
     override suspend fun restore(id: ProjectId): Result<Unit> =
         runCatchingCancellable {

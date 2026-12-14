@@ -168,6 +168,13 @@ interface TaskRepository : SoftDeletable<Task, TaskId> {
      */
     suspend fun deleteAllForCurrentProfile(): Result<Int>
 
+    /**
+     * Hard-deletes every task owned by [userId], archived ones included.
+     *
+     * The current-profile variant delegates to this with the ambient identity.
+     */
+    suspend fun deleteAllForUser(userId: UserId): Result<Int>
+
     suspend fun softDelete(id: TaskId): Result<Unit>
 
     /**

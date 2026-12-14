@@ -1,5 +1,6 @@
 package com.singularity.todo.core.draft
 
+import com.singularity.todo.core.ids.UserId
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationStrategy
 
@@ -64,4 +65,18 @@ interface DraftStore {
      * only the keys, so the prefix is passed in rather than guessed here.
      */
     suspend fun clearPrefix(prefix: String)
+
+    /**
+     * Deletes every draft whose key starts with [prefix] for [userId].
+     *
+     * The identity is explicit because a profile reset may outlive the moment the
+     * active profile changes. A store that is not user-scoped has no identity to
+     * bind, so the default delegates to [clearPrefix].
+     */
+    suspend fun clearPrefixForUser(
+        userId: UserId,
+        prefix: String,
+    ) {
+        clearPrefix(prefix)
+    }
 }

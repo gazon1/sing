@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.projects.domain.port
 
 import com.singularity.todo.core.database.ProjectWithCountRow
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.GenericUserScopedRepository
 import com.singularity.todo.core.repository.SoftDeletable
 import com.singularity.todo.feature.projects.domain.model.Project
@@ -57,6 +58,8 @@ interface ProjectsRepository :
      * @return the number of rows removed.
      */
     suspend fun deleteAllForCurrentProfile(): Result<Int>
+
+    suspend fun deleteAllForUser(userId: UserId): Result<Int>
 
     /** Single project by [id] for the current user. */
     fun observeProject(id: ProjectId): Flow<Project?>
