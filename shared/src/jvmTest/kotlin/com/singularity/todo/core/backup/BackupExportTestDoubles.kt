@@ -50,8 +50,34 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
     /** Fails the copy into a document once this many bytes are in it. */
     var failDocumentWriteAfterBytes: Int? = null
 
+    /**
+     * Whether the provider refuses to open the document for writing.
+     *
+     * A document the export never opened is not one it wrote into, and a
+     * document it did not touch is not its to delete.
+     */
+    var failDocumentOpen: Boolean = false
+
+    /**
+     * Whether the provider reports the size of a document.
+     *
+     * A provider that does not report a size answers 0 for a document it
+     * knows nothing about — and 0 is what an empty document answers too.
+     */
+    var reportDocumentSize: Boolean = true
+
     /** Whether the provider lets a document be deleted. */
     var documentDeletionSupported: Boolean = true
+
+    /**
+     * Whether the provider fails when the document's stream is closed.
+     *
+     * The close is what makes the bytes real: the last piece of the archive
+     * is still in the provider's buffer until the stream is closed. A close
+     * that fails means the document may hold a truncated archive, and the
+     * export must fail rather than report a success that is not there.
+     */
+    var failDocumentClose: Boolean = false
 
     /**
      * The document the create-document flow would make.
@@ -128,7 +154,8 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
     override suspend fun stat(path: String): FileStat? =
         if (isDocument(path)) {
             documents[path]?.let {
-                FileStat(path, lastModifiedEpochMillis = 0L, sizeBytes = it.size.toLong(), isDirectory = false)
+                val size = if (reportDocumentSize) it.size.toLong() else 0L
+                FileStat(path, lastModifiedEpochMillis = 0L, sizeBytes = size, isDirectory = false)
             }
         } else {
             delegate.stat(path)
@@ -143,7 +170,10 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
 
     override fun openWrite(path: String): ByteSink {
         events += "open-write:$path"
-        if (isDocument(path)) return documentSink(path)
+        if (isDocument(path)) {
+            if (failDocumentOpen) throw IOException("the provider refuses to open the document")
+            return documentSink(path)
+        }
         if (failNextLocalWrite) {
             failNextLocalWrite = false
             throw IOException("the disk is full")
@@ -173,6 +203,7 @@ class FakeSafFileSystem(private val delegate: FileSystem = JvmFileSystem()) : Fi
 
             override fun close() {
                 events += "close-write:$uri"
+                if (failDocumentClose) throw IOException("the provider refuses to close the document")
                 // A document that is gone stays gone: closing a stream must
                 // not bring back what the cleanup took away.
                 if (uri in documents) documents[uri] = written.toByteArray()

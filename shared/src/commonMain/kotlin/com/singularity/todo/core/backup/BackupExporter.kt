@@ -16,7 +16,6 @@ import com.singularity.todo.core.database.TagDao
 import com.singularity.todo.core.database.TagGroupDao
 import com.singularity.todo.core.database.TaskDao
 import com.singularity.todo.core.error.runCatchingCancellable
-import com.singularity.todo.core.files.ByteSink
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.ids.nextId
 import com.singularity.todo.core.serialization.StableJson
@@ -289,12 +288,14 @@ class BackupExporter(
      *
      * ## What happens, in this order
      *
-     * 1. The destination is checked: a document that already holds bytes is a
-     *    document somebody else wrote, and the export publishes into a **new**
-     *    document — never over one that is there.
-     * 2. The archive is built in the app's own storage, under a unique name,
+     * 1. The archive is built in the app's own storage, under a unique name,
      *    and the copied attachments are checked there. A failure here touches
      *    the document not at all.
+     * 2. The destination is checked: a document that already holds bytes is a
+     *    document somebody else wrote, and the export publishes into a **new**
+     *    document — never over one that is there. The question is asked just
+     *    before the publication, so the document is untouched until the
+     *    archive is whole, and the answer is fresh.
      * 3. The staged archive is copied into the document, in pieces.
      * 4. The staged file is deleted, on every path.
      *
@@ -303,8 +304,8 @@ class BackupExporter(
      * The copy into a provider's document is not atomic: the provider decides
      * what a write means, and a copy that dies half way can leave half an
      * archive in the document. What the staging buys is that the archive is
-     * whole, and checked, before the document is opened at all — and that a
-     * document which was there before is never the one that is written.
+     * whole, and checked, before the document is opened for writing — and that
+     * a document which was there before is never the one that is written.
      *
      * @return the size of the published archive.
      */
@@ -317,11 +318,6 @@ class BackupExporter(
         copied: Map<String, CopiedFileDigest>,
         digesting: FileSystem,
     ): Long {
-        // The URI alone does not prove that a document is new: the provider
-        // does. A document that already holds bytes is somebody's file, and
-        // the export says so instead of overwriting it.
-        refuseADocumentThatAlreadyHoldsBytes(options.destPath)
-
         val staging = stagingPath()
         try {
             codec
@@ -333,6 +329,17 @@ class BackupExporter(
             val byteSize =
                 fs.stat(staging)?.sizeBytes
                     ?: throw BackupStorageError.FileNotFound(staging)
+            // The URI alone does not prove that a document is new: the
+            // provider does. A document that already holds bytes is
+            // somebody's file, and the export says so instead of
+            // overwriting it.
+            //
+            // The question is asked here, after the archive is whole and
+            // checked and just before the document is opened: until then the
+            // document is not touched at all, and the answer is fresh — the
+            // document may have been filled by somebody else while the
+            // archive was being built.
+            refuseADocumentThatAlreadyHoldsBytes(options.destPath)
             publishStagedArchive(staging, options.destPath)
             return byteSize
         } finally {
@@ -359,61 +366,86 @@ class BackupExporter(
      * does not, the partial document stays, and the export still fails with
      * the failure that actually happened: a cleanup that fails never replaces
      * the reason the export failed.
+     *
+     * The close is part of the copy: the last piece of the archive is still
+     * in the provider's buffer until the stream is closed, so a close that
+     * failed is a failure of the export — the document may hold a truncated
+     * archive, and the export says so instead of reporting a success that is
+     * not there. A close that fails while the copy already failed does not
+     * replace the failure that made the copy fail.
      */
     private suspend fun publishStagedArchive(
         staging: String,
         destination: String,
     ) {
-        runCatchingCancellable {
+        // Whether the document was opened for writing, and whether the copy of
+        // the archive into it finished: a document that was never opened is
+        // not half written, and a document that is not ours must not be taken
+        // away.
+        var opened = false
+        var copied = false
+        // The failure of the close that makes the bytes real. It is kept here
+        // and raised after the cleanup, so that it neither masks a failure
+        // that already happened nor is lost: a close that failed means the
+        // document may hold a truncated archive, and the export must not say
+        // "Backup created" about that.
+        var closeFailure: Throwable? = null
+        try {
             val source = fs.openRead(staging)
-            // Whether the document was opened for writing, and whether the
-            // copy of the archive into it finished: a document that was
-            // never opened is not half written, and a document that is not
-            // ours must not be taken away.
-            var opened = false
-            var copied = false
-            var sink: ByteSink? = null
             try {
                 val out = fs.openWrite(destination)
-                sink = out
                 opened = true
-                val buffer = ByteArray(COPY_CHUNK_BYTES)
-                while (true) {
-                    val read = source.read(buffer, 0, buffer.size)
-                    if (read < 0) break
-                    out.write(buffer, 0, read)
+                try {
+                    val buffer = ByteArray(COPY_CHUNK_BYTES)
+                    while (true) {
+                        val read = source.read(buffer, 0, buffer.size)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                    }
+                    copied = true
+                } finally {
+                    // Closing is what makes the bytes real: the last piece of
+                    // the archive is still in the provider's buffer until the
+                    // stream is closed. The stream is closed even when the
+                    // copy failed: the provider holds the document open until
+                    // it is, and a document that is still open cannot be taken
+                    // away.
+                    closeFailure = runCatchingCancellable { out.close() }.exceptionOrNull()
+                    // A close that failed means the archive may be truncated:
+                    // the copy is not finished, whatever the loop said.
+                    if (closeFailure != null) copied = false
                 }
-                copied = true
             } finally {
-                // Closing is what makes the bytes real: the last piece of the
-                // archive is still in the provider's buffer until the stream is
-                // closed. The streams are closed even when the copy failed:
-                // the provider holds the document open until they are, and a
-                // document that is still open cannot be taken away. A stream
-                // that failed to close must not mask the failure that made it
-                // fail.
-                runCatchingCancellable { sink?.close() }
                 runCatchingCancellable { source.close() }
-                // The document was new, and the copy left it half written: it
-                // is closed by now, so the provider can be asked to take it
-                // away. The cleanup happens on the cancelled copy too — the
-                // finally block runs on the way out — and it never replaces
-                // the failure that made the copy fail.
-                if (opened && !copied) {
-                    removeTheHalfWrittenDocument(destination)
-                }
             }
-        }.getOrThrow()
+        } finally {
+            // The document was new, and the copy left it half written: it is
+            // closed by now, so the provider can be asked to take it away.
+            // The cleanup happens on the cancelled copy too — the finally
+            // block runs on the way out — and it never replaces the failure
+            // that made the copy fail.
+            if (opened && !copied) {
+                removeTheHalfWrittenDocument(destination)
+            }
+        }
+        // A close that failed is the export's failure: the export does not
+        // report a success about a document that may hold half an archive.
+        closeFailure?.let { throw it }
     }
 
     /**
      * The half-written document, taken away if the provider lets it go.
      *
-     * The document was new, and the copy left it half written. It is closed
-     * by now, so the provider can be asked to take it away; the one that does
-     * not let it go leaves it where it is — the export does not promise a
-     * cleanup the provider does not support, and the failure of the cleanup
-     * does not replace the failure of the copy.
+     * The document was written into by this export, and the copy left it half
+     * written. It is closed by now, so the provider can be asked to take it
+     * away; the one that does not let it go leaves it where it is — the export
+     * does not promise a cleanup the provider does not support, and the
+     * failure of the cleanup does not replace the failure of the copy.
+     *
+     * A document this export never opened is not taken away: the export does
+     * not know whether it made that document or found it there, and a document
+     * it did not touch is not its to delete. A document it did open, it also
+     * emptied — and an emptied document is worse than a half-written one.
      */
     private suspend fun removeTheHalfWrittenDocument(destination: String) {
         runCatchingCancellable {
@@ -440,15 +472,73 @@ class BackupExporter(
      * provider is asked: a document that already holds bytes is somebody's
      * file, and this export does not write into it.
      *
-     * The check is as good as the provider's answer: a provider that does not
-     * report a document's size cannot be asked, and such a document passes.
+     * The check has two pieces of evidence, because one is not enough: the
+     * size the provider reports, and the bytes the document yields. A
+     * provider that does not report a size answers 0 for a document it knows
+     * nothing about — and 0 is what an empty document answers too — so the
+     * document's own bytes are what a size-less provider is asked for.
+     *
+     * An **empty** document is the limit of what the platform can say: a
+     * provider does not tell a document that was just created from a document
+     * that was there before and happened to be empty, so the export cannot
+     * tell them apart. What makes the document new is the flow that made it
+     * — the create-document dialog — and this check is the second line of
+     * defence, not the first.
+     *
+     * The question is asked just before the publication: until then the
+     * document is not touched at all, and the answer is fresh — the document
+     * may have been filled by somebody else while the archive was being
+     * built. The document is only read here; it is never written.
      */
     private suspend fun refuseADocumentThatAlreadyHoldsBytes(destination: String) {
-        val size = fs.stat(destination)?.sizeBytes ?: return
-        if (size > 0) {
+        // The provider's answer about the size is the first evidence: a
+        // document that already holds bytes is somebody's file.
+        val size = fs.stat(destination)?.sizeBytes
+        if (size != null && size > 0L) {
+            throw BackupStorageError.DestinationNotEmpty(destination)
+        }
+        // A provider that does not report a size answers 0 for a document it
+        // knows nothing about — and 0 is what an empty document answers too.
+        // The document's own bytes are the second evidence: a document that
+        // yields a byte holds bytes, whatever the provider said about its
+        // size. Without it, the export would open a document that holds an
+        // archive and truncate it — the one thing it must never do, and the
+        // one thing the read prevents as far as the provider lets it.
+        if (theDocumentHoldsAByte(destination)) {
             throw BackupStorageError.DestinationNotEmpty(destination)
         }
     }
+
+    /**
+     * Whether the document yields at least one byte.
+     *
+     * A provider that will not let the document be read cannot be asked at
+     * all, and the answer it gives is the answer of the create-document flow:
+     * the document is new. The export does not fail on a provider it cannot
+     * question — it fails on a document it can see holding bytes.
+     *
+     * That is the hole in the check, and it is named rather than hidden: a
+     * provider that reports no size **and** refuses to let the document be
+     * read gives the export no evidence at all, and such a document is
+     * treated as empty — and opened for writing with a truncating mode. It
+     * is truncated. Failing closed instead would break every provider that
+     * cannot hand out an empty document for reading, and an export that
+     * always fails is not an export.
+     */
+    private fun theDocumentHoldsAByte(destination: String): Boolean =
+        runCatchingCancellable {
+            val source = fs.openRead(destination)
+            try {
+                val buffer = ByteArray(1)
+                // A source that answers 0 for a one-byte read has not said
+                // that the document is empty — the project's own `ByteSource`
+                // allows a short read that is not the end of the stream. Only
+                // a byte that was really read is a byte the document holds.
+                source.read(buffer, 0, 1) > 0
+            } finally {
+                runCatchingCancellable { source.close() }
+            }
+        }.getOrDefault(false)
 
     /**
      * The account's rows, read in one snapshot, and the archive they make.

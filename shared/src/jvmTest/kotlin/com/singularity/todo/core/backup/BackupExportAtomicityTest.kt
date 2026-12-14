@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -223,14 +224,17 @@ class BackupExportAtomicityTest {
         }
 
     /**
-     * The document is opened only after the staged archive is whole.
+     * The document is touched only after the staged archive is whole.
      *
      * The staging is what protects the document: an archive that is still
      * being written, or that has not been checked, must not reach the
-     * document at all. The order is the promise, so the test watches it.
+     * document at all. The order is the promise, so the test watches it —
+     * and it watches every way the export touches the document, not only the
+     * write: the emptiness check reads the document too, and it must happen
+     * after the archive is whole, not before.
      */
     @Test
-    fun `the document is opened only after the staged archive is whole`() =
+    fun `the document is touched only after the staged archive is whole`() =
         runTest {
             val saf = FakeSafFileSystem()
             val document = saf.newDocument("backup.zip")
@@ -240,12 +244,20 @@ class BackupExportAtomicityTest {
                 )
 
             assertTrue(result.isSuccess, "the export must succeed: ${result.exceptionOrNull()}")
+            // The staged archive is the first write that is closed, and it is
+            // a local file — its path ends in the temporary suffix, not in
+            // the document's URI.
             val staged = saf.events.indexOfFirst { it.startsWith("close-write:") && !it.endsWith(document) }
             val published = saf.events.indexOf("open-write:$document")
+            val touched = saf.events.indexOfFirst { it.endsWith(document) }
             assertTrue(staged >= 0, "the archive must be staged: ${saf.events}")
             assertTrue(
+                touched > staged,
+                "the document must not be touched before the staged archive is whole: ${saf.events}",
+            )
+            assertTrue(
                 published > staged,
-                "the document must be opened only after the staged archive is whole: ${saf.events}",
+                "the document must be written only after the staged archive is whole: ${saf.events}",
             )
         }
 
@@ -405,6 +417,70 @@ class BackupExportAtomicityTest {
                 saf.bytesOf(document),
                 "the document that was there before must not be touched",
             )
+            assertFalse(
+                File(saf.writtenFiles.keys.single()).exists(),
+                "the staged archive must be gone after the refusal: it is litter either way",
+            )
+        }
+
+    /**
+     * A document that holds bytes is refused even when the provider does not
+     * report its size.
+     *
+     * A provider that does not report a size answers 0 for a document it
+     * knows nothing about — and 0 is what an empty document answers too. The
+     * export opens a document for writing with a truncating mode, so a
+     * document it cannot see the size of must be asked for its bytes: an
+     * archive that was there before must not be truncated away.
+     */
+    @Test
+    fun `a document that holds bytes is refused when the provider does not report its size`() =
+        runTest {
+            val saf = FakeSafFileSystem().apply { reportDocumentSize = false }
+            val document = saf.newDocument("backup.zip")
+            saf.writeBytes(document, "somebody else's archive".toByteArray())
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must refuse a document that already holds bytes")
+            assertIs<BackupStorageError.DestinationNotEmpty>(result.exceptionOrNull())
+            assertContentEquals(
+                "somebody else's archive".toByteArray(),
+                saf.bytesOf(document),
+                "the document that was there before must not be truncated away",
+            )
+            assertFalse(
+                saf.events.contains("open-write:$document"),
+                "the document must not be opened for writing: ${saf.events}",
+            )
+        }
+
+    /**
+     * A document the export never opened is not taken away.
+     *
+     * The provider refuses to open the document for writing, so the export
+     * never wrote a byte into it — and a document it did not touch is not its
+     * to delete.
+     */
+    @Test
+    fun `a document that cannot be opened is not deleted`() =
+        runTest {
+            val saf = FakeSafFileSystem().apply { failDocumentOpen = true }
+            val document = saf.newDocument("backup.zip")
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must fail when the document cannot be opened")
+            assertEquals(
+                emptyList(),
+                saf.deleteAttempts,
+                "a document the export never opened must not be deleted",
+            )
+            assertTrue(saf.has(document), "the document must be left where it was")
         }
 
     /**
@@ -432,6 +508,71 @@ class BackupExportAtomicityTest {
                 "the half-written document must be taken away",
             )
             assertFalse(saf.has(document), "the half-written document must be gone")
+        }
+
+    /**
+     * A close that fails fails the export.
+     *
+     * The close is what makes the bytes real: the last piece of the archive
+     * is still in the provider's buffer until the stream is closed. A
+     * provider that fails the close may have left a truncated archive in the
+     * document, and the export must say so instead of reporting "Backup
+     * created" — and the document it wrote into is taken away, when the
+     * provider allows it.
+     */
+    @Test
+    fun `a close that fails fails the export and takes the half written document away`() =
+        runTest {
+            val saf = FakeSafFileSystem().apply { failDocumentClose = true }
+            val document = saf.newDocument("backup.zip")
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must fail when the close of the document fails")
+            val failure = result.exceptionOrNull()
+            assertIs<IOException>(failure)
+            assertEquals(
+                "the provider refuses to close the document",
+                failure.message,
+                "the export must report the failure of the close, not some other one",
+            )
+            assertEquals(
+                listOf(document),
+                saf.deleteAttempts,
+                "the document that may hold a truncated archive must be taken away",
+            )
+            assertFalse(saf.has(document), "the document must not be left holding a truncated archive")
+        }
+
+    /**
+     * A close that fails while the copy already failed does not replace the
+     * failure of the copy.
+     *
+     * Two failures happened, and the export reports the first one: the copy
+     * is what went wrong, and the close is what the cleanup had to deal with
+     * afterwards.
+     */
+    @Test
+    fun `a close that fails after a failed copy does not replace the failure of the copy`() =
+        runTest {
+            val saf = FakeSafFileSystem().apply { failDocumentClose = true }
+            val document = saf.newDocument("backup.zip")
+            saf.failDocumentWriteAfterBytes = 0
+            val result =
+                exporter(saf).export(
+                    ExportOptions(userId = owner, destPath = document, includeAttachments = true),
+                )
+
+            assertTrue(result.isFailure, "the export must fail when the copy into the document fails")
+            val failure = result.exceptionOrNull()
+            assertIs<IOException>(failure)
+            assertEquals(
+                "the provider refuses the write",
+                failure.message,
+                "the failure of the copy must not be replaced by the failure of the close",
+            )
         }
 
     /**

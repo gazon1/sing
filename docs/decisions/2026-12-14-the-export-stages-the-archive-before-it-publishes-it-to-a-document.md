@@ -57,18 +57,28 @@ into a document that is new.**
 
 For a document destination the export now:
 
-1. asks the provider whether the destination already holds bytes, and refuses it
-   if it does (`BackupStorageError.DestinationNotEmpty`);
-2. builds the archive in a uniquely named file inside the app's own storage,
+1. builds the archive in a uniquely named file inside the app's own storage,
    where the attachment digests are verified and where a file that was not read
    to its end is refused — **before** the document is opened at all;
+2. asks the provider whether the destination already holds bytes — the size it
+   reports, and the bytes the document yields — and refuses it if it does
+   (`BackupStorageError.DestinationNotEmpty`). The question is asked just before
+   the publication: until then the document is not touched at all, and the answer
+   is fresh — the document may have been filled by somebody else while the
+   archive was being built;
 3. copies the staged archive into the document in pieces, through
    `FileSystem.openRead` and `FileSystem.openWrite`, so neither the archive nor an
-   attachment is ever whole in memory;
+   attachment is ever whole in memory — and treats the **close** of that stream as
+   part of the copy: the last piece of the archive is still in the provider's
+   buffer until the stream is closed, so a close that failed is a failure of the
+   export, not a detail to be swallowed;
 4. deletes the staged file on every path — the success, the failure and the
    cancellation alike, the cleanup running in `NonCancellable`;
-5. deletes the half-written document when the copy failed and the provider lets
-   it be deleted, and keeps the original failure when the cleanup fails.
+5. deletes the half-written document when the copy failed — or when the close
+   that makes the bytes real failed — and the provider lets it be deleted, and
+   keeps the original failure when the cleanup fails. A document the export never
+   opened is not deleted: the export does not know whether it made that document
+   or found it there.
 
 The file destination keeps what it had: a temporary sibling, a move over the
 destination once the archive is whole, and the temporary file deleted on every
@@ -79,18 +89,37 @@ path.
 - **A file destination:** atomic replacement. The destination is the old archive
   or the new one, never half of each other.
 - **A document destination:** the archive is whole, and checked, before the
-  document is touched. The copy into the document is **not** atomic — a provider
-  decides what its write means, and a copy that dies half way can leave half an
-  archive in the document. The export does not claim otherwise.
-- **No existing document is ever overwritten.** The publication only ever writes
-  into a document that was empty when the export received it, and the document
-  that was there before is not opened at all.
+  document is opened for writing. The copy into the document is **not** atomic —
+  a provider decides what its write means, and a copy that dies half way can
+  leave half an archive in the document. The export does not claim otherwise.
+- **No existing document is overwritten.** The publication only ever writes into a
+  document that was empty when the check was made — the check happens
+  immediately before the publication, so the answer is the fresh one. The
+  document that was there before is read once — to ask whether it holds bytes —
+  and never written.
 
 ### The limits, stated rather than papered over
 
-- **The provider's answer is the only evidence.** "The document is new" is decided
-  by the size the provider reports. A provider that does not report a size cannot
-  be asked, and such a document passes the check.
+- **The evidence is the size the provider reports and the bytes the document
+  yields.** One is not enough: a provider that does not report a size answers 0
+  for a document it knows nothing about, and 0 is what an empty document answers
+  too. The export opens a document for writing with a truncating mode, so a
+  document whose size the provider did not report is asked for its bytes — a
+  document that yields a byte holds bytes and is refused. The asking reads the
+  document, never writes it, and happens after the archive is whole.
+- **An empty document is the limit of the platform.** A provider does not tell a
+  document that was just created from a document that was there before and happened
+  to be empty. What makes the document new is the flow that made it — the
+  create-document dialog — and the emptiness check is the second line of defence, not
+  the first.
+- **A provider that will not let the document be read cannot be asked.** A
+  provider that neither reports a size nor lets the document be read gives the
+  export no evidence at all; the document then comes from the create-document flow,
+  and that is where it is new. This is the hole in the check, and it is named
+  here rather than hidden: such a document is treated as empty and is opened for
+  writing with a truncating mode, so it **is** truncated. Failing closed instead
+  would break every provider that cannot hand out an empty document for reading,
+  and an export that always fails is not an export.
 - **The cleanup is a request, not a promise.** `ContentResolver.delete` is what
   takes a document away, and a provider that refuses the deletion leaves the
   half-written document where it is. The export still fails with the failure that
