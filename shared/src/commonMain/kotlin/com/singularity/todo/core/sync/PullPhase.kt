@@ -86,7 +86,15 @@ internal class PullPhase(
         // Merge the received HLC into the local clock so the local device advances to
         // meet the remote clock. Without this, a device behind a day never catches up
         // and loses every field conflict silently (#179).
-        event.hlc?.let { hlcFactory.tock(it) }
+        event.hlc?.let {
+            // The clock factory loads its node id and its stored clock in the
+            // background, and a pull on a freshly started instance can reach the
+            // merge before those loads are done. The merge waits for them here:
+            // a pull that failed on a clock that was not ready yet lost the event
+            // it was carrying, and the row it belonged to never arrived.
+            hlcFactory.awaitReady()
+            hlcFactory.tock(it)
+        }
         val handler = getHandlers()[event.entityType] ?: return PullStep.Unappliable
         return when (val outcome = handler.apply(event)) {
             is ApplyOutcome.Applied -> {

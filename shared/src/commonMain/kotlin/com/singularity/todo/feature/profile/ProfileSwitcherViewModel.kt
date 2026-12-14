@@ -8,6 +8,7 @@ import com.singularity.todo.core.observability.reportingScope
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.core.ui.MviViewModel
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -67,6 +68,15 @@ data class ProfileDeleteWarning(val profileId: ProfileId, val profileName: Strin
  * of the phase that came after it: the table holds a different token.
  */
 private class PendingDelete(val profileId: ProfileId, val stage: DeleteStage)
+
+/**
+ * A confirmation that was accepted, and the number the warning it answers named.
+ *
+ * The number is kept because the queue is counted again before the delete: the
+ * warning's number is what the user was shown, and a queue that moved since then
+ * is a queue the user has not seen.
+ */
+private class Confirmation(val request: PendingDelete, val unsentChanges: Int)
 
 /**
  * The stages a delete goes through.
@@ -266,9 +276,13 @@ class ProfileSwitcherViewModel(
                 // Zero changes: the profile goes. The registration is held
                 // until the delete is done — a request that arrives while the
                 // repository is deleting must not start a second delete.
-                val deleting = markDeleting(owned) ?: return@launch
+                val deleting = startDelete(owned) ?: return@launch
                 owned = deleting
-                deleteNow(id)
+                // The count is what the user was shown — and it is checked again
+                // where the delete happens, because a change that is queued
+                // between the count and the delete is a change the user was
+                // never warned about.
+                owned = deleteWithGuard(owned, id, unsent)
             } finally {
                 // The registration belongs to the phase that is running, and
                 // only to it. A warning that is still standing keeps it — the
@@ -318,18 +332,26 @@ class ProfileSwitcherViewModel(
     /**
      * Hands the request over to the delete that is happening now.
      *
+     * The warning the user answered goes with it: the answer was about that
+     * warning, and a warning that outlives its answer asks the same question
+     * twice.
+     *
      * @return the token of the delete that is happening now, or null when the
      *   request was answered while it was counting — such a request does not
      *   delete anything.
      */
-    private suspend fun markDeleting(request: PendingDelete): PendingDelete? =
+    private suspend fun startDelete(request: PendingDelete): PendingDelete? =
         deleteMutex.withLock {
-            if (deletesInFlight[request.profileId] === request) {
+            if (deletesInFlight[request.profileId] !== request) {
+                null
+            } else {
+                val warning = _deleteWarning.value
+                if (warning?.profileId == request.profileId) {
+                    _deleteWarning.value = null
+                }
                 val deleting = PendingDelete(request.profileId, DeleteStage.Deleting)
                 deletesInFlight[request.profileId] = deleting
                 deleting
-            } else {
-                null
             }
         }
 
@@ -370,32 +392,137 @@ class ProfileSwitcherViewModel(
      * The warning is read and consumed together, so a second confirmation
      * that arrives while the first is still being handled finds nothing to
      * confirm — and the profile is deleted once, not twice.
+     *
+     * The count is read again before the delete, because the number the
+     * warning names was true when the warning was shown and may not be true
+     * now. A queue that moved is not deleted on the strength of the old
+     * number: the user is shown the number that is actually at stake and has
+     * to answer again.
      */
     private fun confirmDelete(id: ProfileId) {
         vmScope.launch {
-            val deleting =
+            val accepted =
                 deleteMutex.withLock {
                     val warning = _deleteWarning.value
                     val pending = deletesInFlight[id]
-                    if (warning == null || warning.profileId != id || pending == null) {
+                    val answered = answerToWarning(warning, pending, id)
+                    if (answered == null) {
                         null
                     } else {
                         // The warning is consumed; the registration is not.
-                        // The profile is still being deleted, and a request
-                        // that arrives now must find it busy — the delete has
-                        // its own token, and it holds the registration until
-                        // the profile is gone.
-                        _deleteWarning.value = null
-                        val token = PendingDelete(id, DeleteStage.Deleting)
-                        deletesInFlight[id] = token
-                        token
+                        // The request moves on to the re-count, and a second
+                        // confirmation finds no warning to answer — so the
+                        // profile is deleted once, not twice. The registration
+                        // is held throughout, so a request that arrives now
+                        // finds the profile busy.
+                        val rechecking = PendingDelete(id, DeleteStage.Counting)
+                        deletesInFlight[id] = rechecking
+                        Confirmation(rechecking, answered)
                     }
                 }
-            if (deleting == null) return@launch
+            if (accepted == null) return@launch
+            var owned = accepted.request
             try {
-                deleteNow(id)
+                val fresh = unsentChangesOf(id)
+                if (fresh == null) {
+                    // The queue could not be read: the profile stays, and the
+                    // warning goes with the answer it was waiting for — a
+                    // warning nobody can answer any more is a question that
+                    // is never settled.
+                    deleteMutex.withLock { _deleteWarning.value = null }
+                    return@launch
+                }
+                if (fresh != accepted.unsentChanges && fresh > 0) {
+                    // The warning the user saw is stale. The profile stays, and
+                    // the number that is actually at stake is shown instead.
+                    owned = warnBeforeDelete(owned, id, fresh)
+                    return@launch
+                }
+                // The queue is empty now, or it is the one the user answered:
+                // the delete goes, and the guard checks it once more where the
+                // delete happens.
+                val deleting = startDelete(owned) ?: return@launch
+                owned = deleting
+                owned = deleteWithGuard(owned, id, fresh)
             } finally {
-                endDelete(deleting)
+                if (owned.stage != DeleteStage.AwaitingConfirmation) {
+                    endDelete(owned)
+                }
+            }
+        }
+    }
+
+    /**
+     * The number a confirmation answers — or null when it answers nothing.
+     *
+     * A confirmation is an answer to one warning about one profile, and only a
+     * request that waits for that answer may act on it. A warning about another
+     * profile, a confirmation without a warning, and a request that is counting
+     * or deleting are all answers to nothing.
+     */
+    private fun answerToWarning(
+        warning: ProfileDeleteWarning?,
+        pending: PendingDelete?,
+        id: ProfileId,
+    ): Int? {
+        if (warning == null || warning.profileId != id) return null
+        if (pending?.stage != DeleteStage.AwaitingConfirmation) return null
+        return warning.unsentChanges
+    }
+
+    /**
+     * Deletes the profile, and checks the queue where the delete happens.
+     *
+     * The check the repository makes is the one that counts: it happens in the
+     * same transaction as the delete, so a change that is queued after the
+     * count the user saw is caught before anything is deleted. A queue that
+     * moved is not an error — it is the number the user has to be shown again.
+     *
+     * @return the token of the phase that is running now: the one that is
+     *   deleting, or the one that is waiting for a new answer.
+     */
+    private suspend fun deleteWithGuard(
+        request: PendingDelete,
+        id: ProfileId,
+        expectedUnsentChanges: Int,
+    ): PendingDelete {
+        var expected = expectedUnsentChanges
+        while (true) {
+            val outcome =
+                try {
+                    profileRepository.deleteWithUnsentChanges(id, expected)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") failure: Exception,
+                ) {
+                    log.w { "Could not delete the profile ${id.value}: ${failure.message}" }
+                    _errorMessage.value = "Could not delete the profile"
+                    return request
+                }
+            outcome.onFailure { failure ->
+                log.w { "Failed to delete the profile ${id.value}: ${failure.message}" }
+                _errorMessage.value = "Could not delete the profile"
+            }
+            if (outcome.isFailure) return request
+            when (val result = outcome.getOrThrow()) {
+                is ProfileDeleteOutcome.Deleted -> {
+                    return request
+                }
+
+                is ProfileDeleteOutcome.UnsentChangesChanged -> {
+                    if (result.unsentChanges == 0 && expected != 0) {
+                        // The queue emptied between the check and the delete:
+                        // there is nothing left to lose, so the delete goes -
+                        // and it goes with the count the repository reads
+                        // where it deletes.
+                        expected = 0
+                    } else {
+                        // The queue holds something else now: the profile stays,
+                        // and the user is shown the number that is at stake.
+                        return warnBeforeDelete(request, id, result.unsentChanges)
+                    }
+                }
             }
         }
     }
@@ -448,12 +575,6 @@ class ProfileSwitcherViewModel(
                 deletesInFlight.remove(warning.profileId)
             }
         }
-    }
-
-    private suspend fun deleteNow(id: ProfileId) {
-        catchTo("Failed to delete profile", { msg -> _errorMessage.value = msg }) {
-            profileRepository.delete(id).onFailure { log.w { "Failed to delete profile ${id.value}" } }
-        }.join()
     }
 
     private fun switchTo(id: ProfileId) {

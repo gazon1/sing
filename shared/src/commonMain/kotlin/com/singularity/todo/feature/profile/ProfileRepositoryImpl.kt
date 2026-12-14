@@ -4,9 +4,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.sync.SyncOutboxDao
 import com.singularity.todo.core.wipe.ContentResetter
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -36,11 +38,16 @@ import kotlin.time.Instant
  * @property syncOutboxDaoProvider the queue the profile's unsent changes are counted
  *   in. Null when the process has no queue to look at — and a count that cannot be
  *   read is not a count of zero, so the absence is reported rather than answered.
+ * @property unitOfWorkProvider the transaction the delete and its queue check run in.
+ *   The check and the delete are one step only because they share a transaction:
+ *   a count that is read in one moment and a delete that happens in another is a
+ *   window, and a change that lands in the window is a change nobody warned about.
  */
 data class ProfileRepositoryCollaborators(
     val contentResetterProvider: () -> ContentResetter? = { null },
     val currentUserProvider: () -> ProfileAwareCurrentUser? = { null },
     val syncOutboxDaoProvider: () -> SyncOutboxDao? = { null },
+    val unitOfWorkProvider: () -> UnitOfWork? = { null },
 )
 
 /**
@@ -133,18 +140,108 @@ class ProfileRepositoryImpl(
             updated.toDomain()
         }
 
-    override suspend fun delete(id: ProfileId): Result<Unit> {
-        if (fixedProfileId != null && id == fixedProfileId) {
-            return Result.failure(
-                IllegalStateException("Cannot delete the profile this process works as"),
-            )
+    /**
+     * Deletes the profile — but only while its queue is empty.
+     *
+     * The generic delete is the safe default: a profile that still holds changes
+     * the server has not seen is not deleted behind the user's back, and the caller
+     * that wants the other answer asks for it by name — see
+     * [deleteWithUnsentChanges].
+     */
+    override suspend fun delete(id: ProfileId): Result<Unit> =
+        deleteWithUnsentChanges(id, expectedUnsentChanges = 0).fold(
+            onSuccess = { outcome ->
+                when (outcome) {
+                    is ProfileDeleteOutcome.Deleted -> {
+                        Result.success(Unit)
+                    }
+
+                    is ProfileDeleteOutcome.UnsentChangesChanged -> {
+                        Result.failure(
+                            IllegalStateException(
+                                "The profile ${id.value} still holds ${outcome.unsentChanges} unsent changes",
+                            ),
+                        )
+                    }
+                }
+            },
+            onFailure = { failure -> Result.failure(failure) },
+        )
+
+    /**
+     * Deletes the profile only while its queue still holds [expectedUnsentChanges]
+     * changes — and counts the queue where the delete happens.
+     *
+     * The count and the delete share one transaction, and that is the whole point.
+     * A count that is read in the ViewModel and a delete that happens later are two
+     * moments with a window between them: a change that is queued in that window
+     * goes with the profile, and the user was warned about a number that no longer
+     * held. Inside one transaction the queue is either the one the user was shown
+     * or a different one that is reported instead of acted upon.
+     *
+     * A transaction also serializes the delete against the writes that queue
+     * changes: they are writes to the same database, so a change that is committed
+     * before the delete is counted by it, and a change committed after it belongs
+     * to a profile that is already gone rather than to one that was deleted on a
+     * stale count.
+     */
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> =
+        runCatchingCancellable {
+            if (fixedProfileId != null && profileId == fixedProfileId) {
+                error("Cannot delete the profile this process works as")
+            }
+            val unitOfWork =
+                collaborators.unitOfWorkProvider()
+                    ?: error(
+                        "No unit of work is available to delete the profile ${profileId.value} safely",
+                    )
+            val outbox =
+                collaborators.syncOutboxDaoProvider()
+                    ?: error(
+                        "No sync queue is available to count the unsent changes of ${profileId.value}",
+                    )
+            val owner =
+                collaborators
+                    .currentUserProvider()
+                    ?.userId
+                    ?.value
+                    ?.value
+                    ?: error(
+                        "No current user is available to count the unsent changes of ${profileId.value}",
+                    )
+            val outcome =
+                unitOfWork.write {
+                    if (profileDao.count() <= 1) {
+                        error("Cannot delete the last remaining profile")
+                    }
+                    val unsent = outbox.countForScope(owner, profileId.value)
+                    if (unsent != expectedUnsentChanges) {
+                        // The queue moved since the caller counted it: the profile stays,
+                        // and the caller is told what the queue holds now.
+                        ProfileDeleteOutcome.UnsentChangesChanged(unsent)
+                    } else {
+                        wipeProfile(profileId)
+                        ProfileDeleteOutcome.Deleted
+                    }
+                }
+            if (outcome is ProfileDeleteOutcome.Deleted) {
+                switchActiveProfileIfItWasDeleted(profileId)
+            }
+            outcome
         }
-        if (profileDao.count() <= 1) {
-            return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
-        }
-        // Cascade the profile's content first, so the rows do not orphan under
-        // the profile's scoped userId. The resetter is active-profile scoped, so
-        // point the current user at the profile being deleted for the duration.
+
+    /**
+     * The delete itself: the profile's content first, then the profile's row.
+     *
+     * The content goes first so that the rows do not orphan under the profile's
+     * scoped userId. The resetter is active-profile scoped, so the current user is
+     * pointed at the profile being deleted for the duration — and put back where it
+     * was, whatever happens.
+     */
+    private suspend fun wipeProfile(id: ProfileId) {
         val currentUser = collaborators.currentUserProvider()
         val previousProfileId = currentUser?.profileId?.value
         try {
@@ -156,15 +253,22 @@ class ProfileRepositoryImpl(
             }
         }
         profileDao.deleteById(id.value)
-        // If we deleted the active profile, switch to default. A process with a fixed
-        // profile has no active profile of its own to switch, and no store to switch it in.
+    }
+
+    /**
+     * Points the process at the default profile when the profile it was working as
+     * is gone.
+     *
+     * A process with a fixed profile has no active profile of its own to switch, and
+     * no store to switch it in.
+     */
+    private suspend fun switchActiveProfileIfItWasDeleted(id: ProfileId) {
         if (_activeProfileId.value == id && activeProfileState != null) {
             val default = profileDao.getDefault()
             if (default != null) {
                 activeProfileState.write(ProfileId.fromString(default.id))
             }
         }
-        return Result.success(Unit)
     }
 
     // ── Profile-specific observers ─────────────────────────────────────────────

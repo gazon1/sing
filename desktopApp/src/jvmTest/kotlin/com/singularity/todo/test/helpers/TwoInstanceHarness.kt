@@ -4,6 +4,8 @@ import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.AppDatabaseFactory
+import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.SyncApiClient
@@ -59,11 +61,12 @@ import kotlin.time.Instant
  * `get<AppDatabase>()`, so rebinding the database reaches every DAO, and the
  * sync/auth bindings are replaced wholesale.
  *
- * The `UnitOfWork` is *not* replaced: the test platform module binds the
- * pass-through fake, which runs the block unchanged. These tests never roll a
- * block back, so a fake that cannot roll back is not a difference they can
- * observe. A carrier that needs rollback semantics must bind the real
- * `RoomUnitOfWork` instead.
+ * The `UnitOfWork` *is* replaced, with the real `RoomUnitOfWork` over the
+ * instance's own database: the guarded profile delete counts the queue and
+ * deletes the profile in one transaction, and a pass-through fake — which
+ * cannot roll back and holds no lock — could not say whether that transaction
+ * holds. The other carriers never roll a block back, so for them the
+ * difference is invisible; for the delete guard it is the whole point.
  *
  * ## No process-wide state
  *
@@ -429,6 +432,11 @@ class TwoInstanceHarness private constructor(
                 val overrides =
                     module {
                         single<AppDatabase> { database }
+                        // The real transaction, not the pass-through fake: the
+                        // guarded profile delete counts the queue and deletes in
+                        // one transaction, and a fake that cannot roll back cannot
+                        // say whether that transaction holds.
+                        single<UnitOfWork> { RoomUnitOfWork(database) }
                         single<SyncApiClient> { connection }
                         // Deterministic local auth: carriers call signIn/syncOnce and must
                         // never reach Supabase or the network. testPlatformModule() also

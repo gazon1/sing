@@ -93,6 +93,7 @@ import com.singularity.todo.feature.checklist.domain.port.ChecklistRepository
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectDocument
@@ -3867,19 +3868,57 @@ class FakeProfileRepository : ProfileRepository {
         }
 
     override suspend fun delete(id: ProfileId): Result<Unit> {
+        val outcome = deleteWithUnsentChanges(id, expectedUnsentChanges = 0).getOrThrow()
+        if (outcome is ProfileDeleteOutcome.UnsentChangesChanged) {
+            return Result.failure(
+                IllegalStateException(
+                    "The profile ${id.value} still holds ${outcome.unsentChanges} unsent changes",
+                ),
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    /**
+     * Deletes the profile only while its queue still holds what the caller expected.
+     *
+     * The check happens here, where the delete happens — the same place the real
+     * repository makes it, and for the same reason: a count that is read in the
+     * ViewModel and a delete that happens later are two moments, and a change
+     * that lands between them is a change nobody warned about.
+     */
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> {
         deleteAttempts++
         deleteEntered?.complete(Unit)
         deleteFailure?.let { return Result.failure(it) }
         deleteGate?.await()
+        // The hook runs before the queue is counted, so a test can make the queue
+        // move in the window between the caller's count and this one.
+        deleteCheckHook?.invoke(profileId)
+        val unsent = unsentChangeCounts[profileId] ?: 0
+        if (unsent != expectedUnsentChanges) {
+            return Result.success(ProfileDeleteOutcome.UnsentChangesChanged(unsent))
+        }
         if (_profiles.value.size <= 1) {
             return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
         }
-        _profiles.value = _profiles.value.filter { it.id != id }
-        if (_activeProfileId.value == id) {
+        _profiles.value = _profiles.value.filter { it.id != profileId }
+        if (_activeProfileId.value == profileId) {
             _activeProfileId.value = _profiles.value.first().id
         }
-        return Result.success(Unit)
+        return Result.success(ProfileDeleteOutcome.Deleted)
     }
+
+    /**
+     * Runs just before the queue is counted at delete time.
+     *
+     * A test that needs the queue to move between the count the ViewModel made and
+     * the count the repository makes hangs its change here.
+     */
+    var deleteCheckHook: (suspend (ProfileId) -> Unit)? = null
 
     /**
      * Makes the delete fail, leaving the profile where it is.

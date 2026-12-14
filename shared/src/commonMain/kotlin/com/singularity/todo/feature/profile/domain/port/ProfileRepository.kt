@@ -7,6 +7,26 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
+ * What a guarded delete did.
+ *
+ * The guard is the point of the type: a delete that is refused because the queue
+ * moved is not a failure — it is an answer, and the answer is the number the
+ * caller has to warn about.
+ */
+sealed interface ProfileDeleteOutcome {
+    /** The profile is gone. */
+    data object Deleted : ProfileDeleteOutcome
+
+    /**
+     * The profile is still there, because its queue holds a different number of
+     * changes than the caller expected.
+     *
+     * @property unsentChanges how many changes the profile holds now.
+     */
+    data class UnsentChangesChanged(val unsentChanges: Int) : ProfileDeleteOutcome
+}
+
+/**
  * Repository for profile CRUD and active-profile selection.
  *
  * Profile records live in Room (durable, syncable), while the active-profile
@@ -46,4 +66,25 @@ interface ProfileRepository : GenericUserScopedRepository<Profile, ProfileId> {
      * them. That is what the delete warning is about.
      */
     suspend fun unsentChangeCount(profileId: ProfileId): Int
+
+    /**
+     * Deletes the profile — but only while its queue still holds exactly
+     * [expectedUnsentChanges] changes.
+     *
+     * The check and the delete are one step, not two: a count that is read now
+     * and a delete that happens later are two moments, and a change that lands
+     * between them is a change the user was never warned about. So the queue is
+     * counted where the delete happens, and a queue that moved in between is
+     * reported instead of acted upon.
+     *
+     * @param expectedUnsentChanges the number of changes the user has been shown,
+     *   or acknowledged. Zero is the safe default: nothing queued, nothing lost.
+     * @return [ProfileDeleteOutcome.Deleted] when the profile is gone, and
+     *   [ProfileDeleteOutcome.UnsentChangesChanged] when the queue moved — the
+     *   profile is still there, and the caller decides what to warn about.
+     */
+    suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome>
 }
