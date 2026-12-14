@@ -65,6 +65,7 @@ import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
+import com.singularity.todo.feature.tasks.domain.logic.TaskComputed
 import com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec
 import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
@@ -881,7 +882,7 @@ private fun TaskEditorScaffold(
         notificationsEnabled = model.notificationsEnabled,
         reminderCallbacks = callbacks.reminder?.withoutClearWhen(isCompleted),
         deadline = model.deadline,
-        deadlineIsOverdue = isDeadlineOverdue(model.deadline, today, isCompleted),
+        deadlineIsOverdue = TaskComputed.isDeadlineOverdue(model.deadline, today, isCompleted),
         deadlineCallbacks = callbacks.deadline?.withoutClearWhen(isCompleted),
         startDate = model.startDate,
         startTime = model.startTime,

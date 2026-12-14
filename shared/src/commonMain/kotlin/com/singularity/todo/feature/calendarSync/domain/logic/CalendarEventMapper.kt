@@ -1,15 +1,13 @@
 package com.singularity.todo.feature.calendarSync.domain.logic
 
 import com.singularity.todo.feature.calendarSync.domain.model.CalendarSyncEvent
+import com.singularity.todo.feature.calendarSync.domain.model.isAllDay
+import com.singularity.todo.feature.calendarSync.domain.model.toInstant
 import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.tasks.domain.TaskLinkSpec
 import com.singularity.todo.feature.tasks.domain.model.Task
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atStartOfDayIn
-import kotlinx.datetime.number
-import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
 /**
@@ -24,10 +22,9 @@ object CalendarEventMapper {
      *
      * - If [reminder] is provided and has a [Reminder.recurringPattern],
      *   an RRULE is generated via [RruleGenerator].
-     * - All-day vs timed is inferred from whether [task.dueTime] is set:
-     *   - null → all-day event on [task.dueDate]
-     *   - non-null → timed event; end = start + 1 hour
-     * - If [task.dueDate] is null, the task syncs as an all-day event on today.
+     * - The window comes from [DefaultEventWindow], the one rule the app has
+     *   about how long an event it creates lasts: a timed task gets an hour, an
+     *   all-day task gets the day, and a task with no date gets today.
      */
     fun mapToEvent(
         task: Task,
@@ -36,42 +33,17 @@ object CalendarEventMapper {
         existingEventId: Long?,
     ): CalendarSyncEvent {
         val tz = TimeZone.currentSystemDefault()
-        val effectiveDate =
-            task.dueDate
-                ?: todayInSystemZone(tz)
-
-        val dueTime = task.dueTime
-        val startMs =
-            if (dueTime != null) {
-                val ldt =
-                    LocalDateTime(
-                        year = effectiveDate.year,
-                        month = effectiveDate.month,
-                        day = effectiveDate.day,
-                        hour = dueTime.hour,
-                        minute = dueTime.minute,
-                        second = 0,
-                        nanosecond = 0,
-                    )
-                ldt
-                    .toInstant(tz)
-                    .toEpochMilliseconds()
-            } else {
-                effectiveDate
-                    .atStartOfDayIn(tz)
-                    .toEpochMilliseconds()
-            }
-
-        val endMs =
-            if (task.dueTime != null) {
-                startMs + 3_600_000L // 1-hour duration
-            } else {
-                // All-day: end = start of next day
-                val tomorrow = effectiveDate.nextDay()
-                tomorrow
-                    .atStartOfDayIn(tz)
-                    .toEpochMilliseconds()
-            }
+        val window =
+            DefaultEventWindow.forTaskOrToday(
+                task.dueDate,
+                task.dueTime,
+                todayInSystemZone(tz),
+                tz,
+            )
+        // The device calendar stores instants; the window keeps calendar days as days until
+        // here, so an all-day event lands on its own date in whatever zone the device is in.
+        val startMs = window.start.toInstant(tz).toEpochMilliseconds()
+        val endMs = window.end.toInstant(tz).toEpochMilliseconds()
 
         val rrule =
             reminder?.recurringPattern?.let { pattern ->
@@ -111,7 +83,7 @@ object CalendarEventMapper {
                 description = description,
                 startMs = startMs,
                 endMs = endMs,
-                allDay = task.dueTime == null,
+                allDay = window.start.isAllDay,
                 rrule = rrule,
                 color = task.accentColor,
             )
@@ -123,27 +95,4 @@ object CalendarEventMapper {
             .fromEpochMilliseconds(System.currentTimeMillis())
             .toLocalDateTime(tz)
             .date
-
-    private fun LocalDate.nextDay(): LocalDate {
-        val dim = daysInMonth(year, month.number)
-        val nextD = day + 1
-        return when {
-            nextD <= dim -> LocalDate(year, month.number, nextD)
-            month.number == 12 -> LocalDate(year + 1, 1, 1)
-            else -> LocalDate(year, month.number + 1, 1)
-        }
-    }
-
-    private fun daysInMonth(
-        year: Int,
-        month: Int,
-    ): Int =
-        when (month) {
-            1, 3, 5, 7, 8, 10, 12 -> 31
-            4, 6, 9, 11 -> 30
-            2 -> if (isLeapYear(year)) 29 else 28
-            else -> 30
-        }
-
-    private fun isLeapYear(year: Int): Boolean = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }

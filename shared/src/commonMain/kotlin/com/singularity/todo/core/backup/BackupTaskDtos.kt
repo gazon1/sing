@@ -68,7 +68,16 @@ data class TaskDto(
     val startDate: String? = null,
     @Serializable(with = LocalTimeSerializer::class)
     val startTime: LocalTime? = null,
+    /**
+     * The deadline — the bound by which the work has to be done.
+     *
+     * The payload's shape is unchanged across v1–v9; what the field *means* is written
+     * down in `2026-12-13-the-deadline-is-a-deadline-and-an-event-end-is-not-a-task-field.md`. A value that
+     * came from the Google sync is the end of a calendar event rather than a promise, and
+     * the two cannot be told apart after the fact — see that ADR's classification table.
+     */
     val endDate: String? = null,
+    /** The deadline's time, when the value carries one. */
     @Serializable(with = LocalTimeSerializer::class)
     val endTime: LocalTime? = null,
     val accentColor: Long? = null,

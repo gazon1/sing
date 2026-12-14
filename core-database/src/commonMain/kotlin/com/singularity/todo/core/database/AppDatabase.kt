@@ -52,7 +52,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
  * The tests now read this. A migration that forgot to bump the annotation still
  * fails them, which is the behaviour worth keeping.
  */
-const val SCHEMA_VERSION = 56
+const val SCHEMA_VERSION = 57
 
 /**
  * The oldest schema version this build can upgrade a database from.
@@ -175,6 +175,8 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         // 55 -> 56 adds the built-in chat transcript tables. Room derives the
         // tables, indices and foreign key from the entities.
         AutoMigration(from = 55, to = 56, spec = Migration55To56::class),
+        // 56 -> 57 is manual: a Google event's identity is (user, calendar, event),
+        // and a primary key cannot be altered in place. See Migration56To57.
     ],
     exportSchema = true,
 )

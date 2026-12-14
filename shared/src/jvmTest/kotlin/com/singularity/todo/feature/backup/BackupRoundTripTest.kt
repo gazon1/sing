@@ -38,6 +38,7 @@ import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
+import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -48,6 +49,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * The backup round-trip: what a task was, is what comes back.
@@ -137,6 +139,52 @@ class BackupRoundTripTest {
                 "the rich description must survive the round trip",
             )
             assertEquals("Backup description", restoredTasks.first().description)
+        }
+
+    /**
+     * A deadline survives the real archive, unchanged.
+     *
+     * The deadline is the user's own promise about the work, and a restore that dropped
+     * it would silently change what the app says the task is late for. There is no
+     * migration for the field: the value in the archive is the value that comes back,
+     * because an old archive's value cannot be classified — it may be a deadline the user
+     * set, or the end of a calendar event that the sync once copied here.
+     */
+    @Test
+    fun `a deadline survives export and restore unchanged`() =
+        runTest {
+            val owner = UserId("backup-user")
+            seedTaskWithDeadline(owner)
+
+            val fs = JvmFileSystem()
+            val destPath = File(fixture.directory(), "deadline-round-trip.zip").absolutePath
+
+            val exported =
+                exporter(fs).export(
+                    exportOptions {
+                        this.userId = owner
+                        this.destPath = destPath
+                        includeAttachments = false
+                    },
+                )
+            assertTrue(exported.isSuccess, "export failed: ${exported.exceptionOrNull()}")
+
+            val restored =
+                importer(fs).import(
+                    importOptions {
+                        sourcePath = destPath
+                        targetUserId = owner
+                    },
+                )
+            assertTrue(restored.isSuccess, "import failed: ${restored.exceptionOrNull()}")
+
+            val restoredTask = targetDb.taskDao().listAllForUser(owner.value).single()
+            assertEquals("2026-03-04", restoredTask.endDate, "the deadline must survive the archive")
+            assertEquals(
+                "18:00:00",
+                restoredTask.endTime,
+                "the deadline's time must survive the archive",
+            )
         }
 
     /**
@@ -393,6 +441,37 @@ class BackupRoundTripTest {
                 // task that was never claimed would restore as `Open` whether
                 // the field travelled or not.
                 workflowState = TaskWorkflowState.InProgress,
+            ),
+        )
+    }
+
+    /** A task with a deadline: a date and a time, the way the editor writes it. */
+    private suspend fun seedTaskWithDeadline(owner: UserId) {
+        val auth = FakeAuthRepository(Session.Anonymous(owner))
+        val currentUser = FakeProfileAwareCurrentUser(auth)
+        // A clock the test owns: the archive's contents are what the test asserts on,
+        // and a timestamp read from the machine would only make the fixture depend on
+        // when the test happens to run.
+        val clock = MutableClock(Instant.fromEpochMilliseconds(1_700_000_000_000))
+        val repository =
+            TaskRepositoryImpl(
+                taskDao = sourceDb.taskDao(),
+                textIndex = sourceDb.textIndex(currentUser),
+                clock = clock,
+                currentUser = currentUser,
+                syncRepository = FakeSyncRepository(),
+                dependencyValidator = DependencyValidatorImpl(sourceDb.taskDao(), currentUser),
+                unitOfWork = FakeUnitOfWork(),
+            )
+        repository.create(
+            Task(
+                id = TaskId("deadline-round-trip-task"),
+                title = "Backup round trip with a deadline",
+                userId = owner,
+                createdAt = clock.now(),
+                updatedAt = clock.now(),
+                endDate = kotlinx.datetime.LocalDate(2026, 3, 4),
+                endTime = kotlinx.datetime.LocalTime(18, 0),
             ),
         )
     }

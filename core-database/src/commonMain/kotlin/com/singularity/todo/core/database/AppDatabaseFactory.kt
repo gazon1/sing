@@ -83,6 +83,10 @@ object AppDatabaseFactory {
             // Adds tasks.sort_order without rewriting the `tasks` table: subtasks
             // keep a stable order. See Migration54To55.
             Migration54To55(),
+            // A Google event's identity is (user, calendar, event): the id is unique
+            // inside one calendar, so the old key could not hold two of them. See
+            // Migration56To57.
+            Migration56To57(),
             // Creates the full-text indexes — virtual tables, which an
             // AutoMigrationSpec cannot describe. See Migration42To43.
             Migration42To43(),
