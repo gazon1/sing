@@ -145,7 +145,15 @@ class AttachmentRepositoryImpl(
             for (row in rows) {
                 val deletedAt = row.deletedAt
                 if (deletedAt != null && !(olderThanMillis > 0 && deletedAt >= olderThanMillis)) {
-                    row.localPath?.takeIf { it.isNotBlank() }?.let { path -> AttachmentStorage.pathLock.withLock { storage.deleteFile(path) } }
+                    val path = row.localPath?.takeIf { it.isNotBlank() }
+                    if (path != null) {
+                        val result =
+                            AttachmentStorage.pathLock.withLock { storage.deleteFile(path) }
+                        if (result.isFailure) {
+                            throw result.exceptionOrNull()
+                                ?: IllegalStateException("attachment file deletion failed: $path")
+                        }
+                    }
                     dao.deleteForUser(row.id, uid.value)
                     count++
                 }
