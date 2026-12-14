@@ -200,7 +200,10 @@ only finds out when they need the backup. A refused export is a person who sees
   account's state.
 - An archive whose links do not resolve is not published. The failure is
   `BackupPayloadError.InconsistentSnapshot`, which names the links that do not
-  resolve.
+  resolve. The refusal is a failure of its own: `backupFailure` maps it to the
+  code `backup.inconsistent_snapshot` and to a sentence that says what happened
+  without naming the rows and the checks that failed — not to the generic
+  fallback that says only "something else went wrong".
 - An archive whose attachment bytes are not the bytes their rows describe is not
   published either, and the failure is the same one. Where the destination is a
   document (`content://`), the archive is staged in the app's own storage and

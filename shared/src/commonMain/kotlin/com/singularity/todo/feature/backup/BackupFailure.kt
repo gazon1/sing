@@ -95,6 +95,13 @@ fun backupFailure(
             BackupFailure(FOREIGN_ARCHIVE, "That file is not a Singularity backup")
         }
 
+        is BackupPayloadError.InconsistentSnapshot -> {
+            BackupFailure(
+                INCONSISTENT_SNAPSHOT,
+                "This backup could not be made because the account's data does not hold together — nothing was changed",
+            )
+        }
+
         is BackupStorageError.FileNotFound -> {
             BackupFailure(FILE_NOT_FOUND, "That backup is not on the device")
         }
@@ -180,6 +187,9 @@ const val SCHEMA_TOO_OLD = "backup.schema_too_old"
 
 /** The archive names another application. */
 const val FOREIGN_ARCHIVE = "backup.foreign_archive"
+
+/** The account's data does not hold together, so the archive was refused. */
+const val INCONSISTENT_SNAPSHOT = "backup.inconsistent_snapshot"
 
 /** The file is not on the device. */
 const val FILE_NOT_FOUND = "backup.file_not_found"
