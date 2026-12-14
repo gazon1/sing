@@ -99,7 +99,10 @@ class ReminderDelivery(
 
         val posted = post(reminder, userId)
         if (!posted) {
-            logger.w { "Failed to post reminder ${reminderId.value}; keeping row for retry" }
+            logger.w {
+                "Failed to post reminder ${reminderId.value}; one-shot reminder row was not deleted " +
+                    "(desktop has no automatic retry for missed reminders)"
+            }
             return Outcome.NoNotifier
         }
 
@@ -131,7 +134,10 @@ class ReminderDelivery(
 
         val posted = post(reminder, reminder.userId)
         if (!posted) {
-            logger.w { "Failed to post reminder ${reminder.id.value}; keeping row for retry" }
+            logger.w {
+                "Failed to post reminder ${reminder.id.value}; one-shot reminder row was not deleted " +
+                    "(desktop has no automatic retry for missed reminders)"
+            }
             return Outcome.NoNotifier
         }
 

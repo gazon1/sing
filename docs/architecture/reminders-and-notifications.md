@@ -133,6 +133,7 @@ Limitations (current, by implementation):
 - Reminders whose time passed while the user manager/app was gone are skipped and are **not** delivered automatically.
 - JVM Desktop has no Android `BOOT_COMPLETED`-style catch-up for missed reminders.
 - Starting the app again does not replay missed notifications; it only re-arms future ones.
+- If a one-shot Desktop reminder fires but `notify-send` fails, `ReminderDelivery` does not delete the row (so it is not silently lost), but there is no automatic retry path for that missed fire on Desktop; the row may remain until user action or a future product decision adds explicit retry semantics.
 - Reschedule is not atomic: the old unit is stopped before the replacement is created. If replacement `systemd-run` fails, the scheduler throws; the UI compensates by deleting/restoring the reminder row, but the old timer may already have been removed.
 
 Supported desktop target is Linux with a systemd user session and `notify-send`/notification daemon.

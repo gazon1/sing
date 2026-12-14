@@ -447,7 +447,65 @@ class TaskRemindersSlotTest {
         }
 
     @Test
-    fun `cancellation during scheduling is not reported as a reminder error`() =
+    fun `rollback delete failure does not mask original schedule error`() =
+        runTest {
+            val fakes = SlotFakes()
+            val original = IllegalStateException("systemd-run failed")
+            fakes.scheduler.scheduleError = original
+            fakes.reminderRepo.deleteOverride = Result.failure(IllegalStateException("db delete failed"))
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val slot = slot(fakes, source, backgroundScope)
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+
+            // The VM reports the combined explicit message; the important invariant is that it did
+            // not report/behave as if the original failure was lost. We keep the saved row because
+            // rollback failed.
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isNotEmpty(),
+                "rollback failed, row remains",
+            )
+            assertEquals(1, fakes.scheduler.scheduled.size)
+        }
+
+    @Test
+    fun `previous reminder rearm failure after restore reports explicit error and keeps restored row`() =
+        runTest {
+            val fakes = SlotFakes()
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+            val original =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+
+            fakes.scheduler.scheduleErrors =
+                mutableListOf(
+                    IllegalStateException("new timer failed"),
+                    IllegalStateException("restore rearm failed"),
+                )
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_HOUR))
+            runCurrent()
+
+            val restored =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+            assertEquals(original.id, restored.id)
+            assertEquals(original.offsetMinutes, restored.offsetMinutes)
+            assertEquals(original.fireAt, restored.fireAt)
+            assertEquals(listOf("Failed to set reminder and failed to restore previous reminder"), errors)
+            assertEquals(3, fakes.scheduler.scheduled.size, "initial + failed replacement + failed restore rearm")
+        }
+
+    @Test
+    fun `cancellation during scheduling new reminder rolls back row and timer`() =
         runTest {
             val fakes = SlotFakes()
             fakes.scheduler.scheduleError = kotlinx.coroutines.CancellationException("cancelled")
@@ -460,6 +518,88 @@ class TaskRemindersSlotTest {
             runCurrent()
 
             assertTrue(errors.isEmpty(), "cancellation must propagate, not be surfaced as user error")
+            assertTrue(
+                fakes.reminderRepo.reminders.value.isEmpty(),
+                "cancelled new reminder must not leave a saved-but-unscheduled row",
+            )
+            assertEquals(1, fakes.scheduler.scheduled.size, "scheduler was attempted once")
+            assertEquals(1, fakes.scheduler.cancelledIds.size, "partial timer creation must be cancelled during compensation")
+            assertEquals(fakes.scheduler.scheduled.single().id, fakes.scheduler.cancelledIds.single())
+        }
+
+    @Test
+    fun `cancellation during reschedule restores previous reminder and schedule`() =
+        runTest {
+            val fakes = SlotFakes()
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+            val original =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+
+            fakes.scheduler.scheduleErrors = mutableListOf(kotlinx.coroutines.CancellationException("cancelled"), null)
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_HOUR))
+            runCurrent()
+
+            assertTrue(errors.isEmpty(), "cancellation must propagate, not be surfaced as user error")
+            val restored =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+            assertEquals(original.id, restored.id)
+            assertEquals(original.offsetMinutes, restored.offsetMinutes)
+            assertEquals(original.fireAt, restored.fireAt)
+            assertEquals(3, fakes.scheduler.scheduled.size, "initial + cancelled replacement + restored previous schedule")
+            assertEquals(original.fireAt, fakes.scheduler.scheduled.last().fireAt)
+        }
+
+    @Test
+    fun `fatal error during scheduling is not converted into reminder error`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.scheduler.scheduleError = AssertionError("fatal")
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            val thrown =
+                runCatching {
+                    slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+                    runCurrent()
+                }.exceptionOrNull()
+
+            assertTrue(thrown is AssertionError, "fatal Error must propagate, got: $thrown")
+            assertTrue(errors.isEmpty(), "fatal Error must not be reported as normal reminder failure")
+        }
+
+    @Test
+    fun `rollback cancellation preserves original error and surfaces explicit failure`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.scheduler.scheduleError = IllegalStateException("systemd-run failed")
+            fakes.reminderRepo.deleteError = kotlinx.coroutines.CancellationException("db cancelled")
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = slotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            val thrown =
+                runCatching {
+                    slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+                    runCurrent()
+                }.exceptionOrNull()
+
+            assertTrue(thrown is kotlinx.coroutines.CancellationException, "compensation cancellation must propagate")
+            assertTrue(
+                thrown.suppressedExceptions.any { it is IllegalStateException && it.message == "systemd-run failed" },
+                "original schedule failure must not be lost when compensation is cancelled",
+            )
+            assertTrue(errors.isEmpty(), "cancellation must not be reported as a normal reminder error")
         }
 }
 

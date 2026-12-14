@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.core.ui.featureSlot.FeatureSlot
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
@@ -15,10 +16,12 @@ import com.singularity.todo.feature.tasks.domain.state.TaskRemindersIntent
 import com.singularity.todo.feature.tasks.domain.util.dueInstant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Reminders for the task, including the platform alarm that fires them.
@@ -178,37 +181,130 @@ class TaskRemindersSlot(
             try {
                 scheduling.reminderScheduler.schedule(reminder)
             } catch (ce: CancellationException) {
+                val compensationError = compensateScheduleCancellation(previousReminder, reminder, userId)
+                if (compensationError != null) ce.addSuppressed(compensationError)
                 throw ce
-            } catch (e: Throwable) {
-                if (previousReminder == null) {
-                    val rollback = scheduling.reminderRepo.delete(reminder.id)
-                    if (rollback.isFailure) {
-                        onError("Failed to set reminder and failed to roll back saved reminder")
-                    } else {
-                        onError("Failed to set reminder")
+            } catch (e: Exception) {
+                when (val compensation = compensateScheduleFailure(previousReminder, reminder, userId, e)) {
+                    is CompensationResult.Restored -> onError("Failed to set reminder")
+                    is CompensationResult.CompensationFailed -> onError(compensation.message)
+                }
+            }
+        }
+
+    private sealed interface CompensationResult {
+        data object Restored : CompensationResult
+
+        data class CompensationFailed(
+            val message: String,
+        ) : CompensationResult
+    }
+
+    private suspend fun compensateScheduleCancellation(
+        previousReminder: Reminder?,
+        reminder: Reminder,
+        userId: UserId,
+    ): Throwable? =
+        withContext(NonCancellable) {
+            if (previousReminder == null) {
+                val deleteError = scheduling.reminderRepo.delete(reminder.id).exceptionOrNull()
+                val cancelError =
+                    runCatchingCancellableValue {
+                        scheduling.reminderScheduler.cancel(reminder.id, userId)
                     }
-                } else {
-                    val restore = scheduling.reminderRepo.upsert(previousReminder)
-                    val restoreScheduleError =
-                        if (restore.isSuccess) {
-                            try {
-                                scheduling.reminderScheduler.schedule(previousReminder)
-                                null
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (restoreError: Throwable) {
-                                restoreError
-                            }
-                        } else {
-                            null
+                deleteError ?: cancelError
+            } else {
+                val restoreError = scheduling.reminderRepo.upsert(previousReminder).exceptionOrNull()
+                if (restoreError != null) {
+                    val cancelError =
+                        runCatchingCancellableValue {
+                            scheduling.reminderScheduler.cancel(reminder.id, userId)
                         }
-                    if (restore.isFailure || restoreScheduleError != null) {
-                        onError("Failed to set reminder and failed to restore previous reminder")
-                    } else {
-                        onError("Failed to set reminder")
+                    if (cancelError != null) restoreError.addSuppressed(cancelError)
+                    return@withContext restoreError
+                }
+                runCatchingCancellableValue {
+                    scheduling.reminderScheduler.schedule(previousReminder)
+                }
+            }
+        }
+
+    private suspend fun compensateScheduleFailure(
+        previousReminder: Reminder?,
+        reminder: Reminder,
+        userId: UserId,
+        original: Exception,
+    ): CompensationResult =
+        withContext(NonCancellable) {
+            if (previousReminder == null) {
+                val deleteError = scheduling.reminderRepo.delete(reminder.id).exceptionOrNull()
+                val cancelError =
+                    runCatchingCancellableValue {
+                        scheduling.reminderScheduler.cancel(reminder.id, userId)
+                    }
+                val compensationError = deleteError ?: cancelError
+                return@withContext when (compensationError) {
+                    null -> CompensationResult.Restored
+                    is CancellationException -> {
+                        compensationError.addSuppressed(original)
+                        throw compensationError
+                    }
+                    else -> {
+                        original.addSuppressed(compensationError)
+                        CompensationResult.CompensationFailed(
+                            message = "Failed to set reminder and failed to roll back saved reminder",
+                        )
                     }
                 }
             }
+
+            val restoreError = scheduling.reminderRepo.upsert(previousReminder).exceptionOrNull()
+            if (restoreError != null) {
+                val cancelError =
+                    runCatchingCancellableValue {
+                        scheduling.reminderScheduler.cancel(reminder.id, userId)
+                    }
+                if (cancelError is CancellationException) {
+                    cancelError.addSuppressed(original)
+                    cancelError.addSuppressed(restoreError)
+                    throw cancelError
+                }
+                if (cancelError != null) original.addSuppressed(cancelError)
+                original.addSuppressed(restoreError)
+                return@withContext CompensationResult.CompensationFailed(
+                    message = "Failed to set reminder and failed to restore previous reminder",
+                )
+            }
+
+            val rearmError =
+                runCatchingCancellableValue {
+                    scheduling.reminderScheduler.schedule(previousReminder)
+                }
+            when (rearmError) {
+                null -> CompensationResult.Restored
+                is CancellationException -> {
+                    rearmError.addSuppressed(original)
+                    throw rearmError
+                }
+                else -> {
+                    original.addSuppressed(rearmError)
+                    CompensationResult.CompensationFailed(
+                        message = "Failed to set reminder and failed to restore previous reminder",
+                    )
+                }
+            }
+        }
+
+    private suspend fun runCatchingCancellableValue(block: suspend () -> Unit): Throwable? =
+        try {
+            block()
+            null
+        } catch (ce: CancellationException) {
+            // Compensation runs in NonCancellable; preserve cancellation as a throwable
+            // so the original cancellation can still be rethrown with this suppressed.
+            ce
+        } catch (e: Exception) {
+            e
         }
 
     private fun clearReminder() =
