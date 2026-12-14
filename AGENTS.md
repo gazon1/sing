@@ -106,6 +106,11 @@ KOIN-W003 (graph unverifiable). Используй list composition:
 
 Миграционные тесты помечены `@Tag("slow")`; запуск: `./gw :shared:jvmTest -Ptest.tags=slow`.
 
+**Маршрутизация тест-тасков для агентов — `docs/testing/test-task-routing.md`:** какой
+change type → какой owning guarantee → какой focused test task → какая валидация перед
+handoff; пустая выборка `test-impact-map.py` не зелёный вердикт для production/build/test
+изменений.
+
 ## expect/actual порты
 
 Порт — интерфейс в `commonMain`, два actual, `single<Port>` в обоих
