@@ -1,13 +1,22 @@
 # Smoke: long-press opens context menu (not editor), archive acts on the task.
 #
 # Merged from:
-#   smoke/10-archive-task-smoke.yaml  — complete → archive via long-press menu
+#   smoke/10-archive-task-smoke.yaml  — complete -> archive via long-press menu
 #   smoke/13-task-context-menu-smoke.yaml — long-press opens sheet, not editor
 #
 # Covers:
 #   1. Long-press opens context menu sheet (not task editor)
 #   2. Sheet shows Archive, Open, Mark as completed actions
-#   3. Completing then archiving removes the task from the list
+#   3. Completing from the sheet moves the task out of the list, and the Undo
+#      brings it back
+#   4. Archiving from the sheet removes the task from the list
+#
+# A completion in the agenda moves the task to the trash (see
+# docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md), so the
+# row cannot be long-pressed again after the completion. The flow undoes the
+# completion, which is what puts the row back for the archive step — and it
+# takes the offer straight away, because the offer is open for five seconds and
+# a tap costs seconds of its own on a device.
 appId: com.singularity.todo
 name: tasks-archive-via-menu
 tags:
@@ -36,15 +45,28 @@ tags:
 - assertVisible:
     id: task_action_mark_as_completed
 
-# Complete it first — archiving is a lifecycle action on done work. The row's
-# checkbox sits behind the sheet's scrim (it is unreachable while the sheet is
-# open), so completion goes through the sheet's own action row.
+# Complete it through the sheet's own action row: the row's checkbox sits behind
+# the sheet's scrim (it is unreachable while the sheet is open), so completion
+# goes through the sheet's action row.
 - tapOn:
     id: task_action_mark_as_completed
+
+# The undo offer arrives in a snackbar. Its action is addressed by id, never by
+# the label: the device runs in Russian, so the button reads "Отменить" and a
+# `text:` selector could never pass.
 - extendedWaitUntil:
     visible:
-      id: task_checkbox_buy_milk
-      checked: true
+      id: snackbar_action
+    timeout: 8000
+
+# Undo takes the task out of the trash and opens it again, so the row is back
+# where the sheet can be opened on it.
+- tapOn:
+    id: snackbar_action
+    waitToSettleTimeoutMs: 500
+- extendedWaitUntil:
+    visible:
+      id: task_item_buy_milk
     timeout: 8000
 
 # Long-press again to re-open the context menu.

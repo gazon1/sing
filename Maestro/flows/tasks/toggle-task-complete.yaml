@@ -1,8 +1,20 @@
 # Toggle a task's completion checkbox.
 #
-# The checkbox carries TestTags.taskCheckbox(title); asserting `checked: true`
-# after the tap is what makes this a state assertion rather than a tap-counting
-# smoke test.
+# A completed task leaves the list at once: the completion moves the task to
+# the trash, and the agenda offers an Undo for it (see
+# docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md). The
+# row therefore cannot be asserted on after the tap — what the flow asserts is
+# that the Undo brings the task back open, and that a task completed again
+# leaves the list at once.
+#
+# The order of the two completions is the order the flow can afford: the Undo
+# offer is open for five seconds, and the tap that takes it costs seconds of its
+# own on a device, so the offer is taken first and the assertion about the row
+# leaving the list is made on the second completion, where nothing has to be
+# taken before the clock runs out.
+#
+# The checkbox carries TestTags.taskCheckbox(title); the assertion is a state
+# assertion rather than a tap-counting smoke test.
 appId: com.singularity.todo
 name: tasks-toggle-task-complete
 tags:
@@ -12,8 +24,26 @@ tags:
 - runFlow: ../../helpers/seed-task.yaml
 - tapOn:
     id: task_checkbox_buy_milk
+# The undo offer arrives in a snackbar. Its action is addressed by id, never by
+# the label: the device runs in Russian, so the button reads "Отменить" and a
+# `text:` selector could never pass.
 - extendedWaitUntil:
     visible:
-      id: task_checkbox_buy_milk
-      checked: true
+      id: snackbar_action
+    timeout: 8000
+# Undo takes the task out of the trash and opens it again, so the row is back in
+# the list it left.
+- tapOn:
+    id: snackbar_action
+    waitToSettleTimeoutMs: 500
+- extendedWaitUntil:
+    visible:
+      id: task_item_buy_milk
+    timeout: 8000
+# Complete it again: the completed task leaves the list at once.
+- tapOn:
+    id: task_checkbox_buy_milk
+- extendedWaitUntil:
+    notVisible:
+      id: task_item_buy_milk
     timeout: 8000

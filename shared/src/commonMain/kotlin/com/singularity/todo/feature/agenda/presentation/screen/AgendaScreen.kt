@@ -34,7 +34,7 @@ import com.singularity.todo.feature.agenda.presentation.nav.AgendaNavigator
 import com.singularity.todo.feature.agenda.presentation.nav.LocalAgendaNavigator
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
 import com.singularity.todo.feature.agenda.presentation.viewmodel.AgendaViewModel
-import com.singularity.todo.feature.agenda.presentation.viewmodel.PendingDelete
+import com.singularity.todo.feature.agenda.presentation.viewmodel.PendingUndo
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaSeedStore
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesPlanner
 import com.singularity.todo.feature.tasks.presentation.model.TaskUi
@@ -90,7 +90,7 @@ fun AgendaScreen(
             parametersOf(definition, isTodayTab)
         }
     val state by vm.stateFlow.collectAsStateWithLifecycle()
-    val pendingDelete by vm.pendingDelete.collectAsStateWithLifecycle()
+    val pendingUndo by vm.pendingUndo.collectAsStateWithLifecycle()
     val countdownProgress by vm.countdownProgress.collectAsStateWithLifecycle()
 
     val navigator = LocalAgendaNavigator.current
@@ -106,9 +106,9 @@ fun AgendaScreen(
     var showMultiDatePicker by remember { mutableStateOf(false) }
 
     UndoSnackbar(
-        pendingDelete = pendingDelete,
+        pendingUndo = pendingUndo,
         snackbarHostState = snackbarHostState,
-        onUndo = { vm.onIntent(AgendaIntent.UndoDeleteTapped) },
+        onUndo = { vm.onIntent(AgendaIntent.UndoTapped) },
     )
 
     CollectEvents(vm.events) { event ->
@@ -326,8 +326,8 @@ private fun BlockedCloseDialog(
 }
 
 /**
- * Shows the undo affordance while a delete is pending, and takes it down when the
- * pending delete clears.
+ * Shows the undo affordance while a task that left the list is pending, and takes
+ * it down when the pending offer clears.
  *
  * The ViewModel's window is the only clock here. Material 3 offers no custom
  * duration, so pairing `UNDO_WINDOW_MS` with `Short` or `Long` only ever gets the
@@ -342,12 +342,12 @@ private fun BlockedCloseDialog(
  */
 @Composable
 private fun UndoSnackbar(
-    pendingDelete: PendingDelete?,
+    pendingUndo: PendingUndo?,
     snackbarHostState: SnackbarHostState,
     onUndo: () -> Unit,
 ) {
-    LaunchedEffect(pendingDelete) {
-        val pending = pendingDelete
+    LaunchedEffect(pendingUndo) {
+        val pending = pendingUndo
         if (pending == null) {
             // No `SnackbarHostState.dismiss()` at this Material3 version — the handle
             // is on the shown item. This resolves the pending `showSnackbar` as
@@ -355,9 +355,14 @@ private fun UndoSnackbar(
             snackbarHostState.currentSnackbarData?.dismiss()
             return@LaunchedEffect
         }
+        val message =
+            when (pending) {
+                is PendingUndo.Deleted -> "\"${pending.label}\" deleted"
+                is PendingUndo.Completed -> "\"${pending.label}\" completed"
+            }
         val result =
             snackbarHostState.showSnackbar(
-                message = "\"${pending.label}\" deleted",
+                message = message,
                 actionLabel = "Undo",
                 duration = SnackbarDuration.Indefinite,
             )

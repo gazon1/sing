@@ -375,7 +375,7 @@ rendering, no wall-clock sleep:
 |---|---|---|
 | list → detail → change → list | `agenda.tasks` (Inbox) → `tasks.task-detail` → back to the list | the change reaches the repository *and* the next list render |
 | project list → task → complete | `agenda.tasks` (project) → `tasks.task-detail` | the list is project-scoped: another project's task is refused, not dispatched |
-| complete + create | `agenda.tasks` + the real task editor | a completion and a created task both appear in the list |
+| complete + create | `agenda.tasks` + the real task editor | a completion leaves the list (the task goes to the trash) and a created task joins it |
 
 `JourneyScreens.kt` is the fixture: one `SlotFakes` aggregate behind every screen, so the agenda,
 the coordinator and the editor read and write the same `FakeTaskRepository`. That shared store is

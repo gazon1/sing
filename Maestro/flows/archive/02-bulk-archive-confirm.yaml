@@ -9,6 +9,13 @@
 # headless owner: the long-press task context sheet, the archive overflow popup
 # resource IDs, and the result dialog's modal window covering the list.
 #
+# The fixture is a completed task that is still live, because that is what the
+# sweep takes (completed_at IS NOT NULL AND archived_at IS NULL). A completion
+# in the agenda moves the task to the trash at once (see
+# docs/decisions/2026-12-14-a-closed-task-leaves-the-agenda-at-once.md), so the
+# fixture is produced by completing the task and restoring it from the Archive
+# screen: the restore brings the task back as it was — completed, and live.
+#
 # See docs/decisions/2026-11-11-the-bulk-archive-lives-in-the-overflow.md.
 appId: com.singularity.todo
 name: archive-bulk-confirm
@@ -17,8 +24,9 @@ tags:
   - archive
 ---
 - runFlow: ../../helpers/seed-task.yaml
-# Complete it first: the sweep only takes completed tasks. Long-press opens the
-# context sheet on Android; the sheet presentation is a device observation.
+# Complete it in the agenda: the completion moves the task to the trash at once,
+# so the task is in the Archive before the sweep is asked for. Long-press opens
+# the context sheet on Android; the sheet presentation is a device observation.
 - longPressOn:
     id: task_item_buy_milk
 - extendedWaitUntil:
@@ -28,12 +36,37 @@ tags:
 - tapOn:
     id: task_action_mark_as_completed
 - extendedWaitUntil:
-    visible:
-      id: task_checkbox_buy_milk
-      checked: true
+    notVisible:
+      id: task_item_buy_milk
     timeout: 8000
 # Open the Archive screen from the menu sheet.
 - runFlow: ../../helpers/open-archive.yaml
+- extendedWaitUntil:
+    visible:
+      id: task_item_buy_milk
+    timeout: 8000
+# Restore it from its detail screen: the restore brings the task back as it was
+# — completed, and live — which is what the sweep takes.
+- tapOn:
+    id: task_item_buy_milk
+- extendedWaitUntil:
+    visible:
+      id: task_editor_title_input
+    timeout: 5000
+- tapOn:
+    id: task_editor_more_menu
+- extendedWaitUntil:
+    visible:
+      id: overflow_restore
+    timeout: 5000
+- tapOn:
+    id: overflow_restore
+# The restored task is not in the archive any more, and the archive is empty
+# again: the sweep has a completed live task to take.
+- extendedWaitUntil:
+    notVisible:
+      id: task_item_buy_milk
+    timeout: 8000
 - extendedWaitUntil:
     visible:
       id: archive_empty

@@ -13,7 +13,7 @@ This skill captures the pattern, the common pitfalls, and the key design split �
 
 - **Full** (has routing intents for sheets): `TaskDetailViewModel`, `TaskEditorViewModel`
 - **Minimal** (no sheets — only domain mutations + navigation): `ProjectDetailViewModel`
-- **Evaluate + mutate (definition injected, evaluated in-process)**: `AgendaViewModel`. The `definition` is injected at construction and the VM watches all tasks via `TaskFilter.All`, evaluating them in memory with `AgendaEvaluator.evaluate()` — but it is **not** a read-through VM. It extends `MviViewModel`, keeps a read-only state flow, and carries five mutation intents: `TaskCheckClicked`, `TaskPinClicked`, `TaskDeleteClicked`, `DeleteSelected`, `CompleteSelected`, plus `UndoDeleteTapped`. Use it as the example of a VM whose sections are derived from a repository while its own commands are not.
+- **Evaluate + mutate (definition injected, evaluated in-process)**: `AgendaViewModel`. The `definition` is injected at construction and the VM watches all tasks via `TaskFilter.All`, evaluating them in memory with `AgendaEvaluator.evaluate()` — but it is **not** a read-through VM. It extends `MviViewModel`, keeps a read-only state flow, and carries five mutation intents: `TaskCheckClicked`, `TaskPinClicked`, `TaskDeleteClicked`, `DeleteSelected`, `CompleteSelected`, plus `UndoTapped`. Use it as the example of a VM whose sections are derived from a repository while its own commands are not.
 
 > This entry used to describe `AgendaViewModel` as "evaluate-only, no mutation intents" and
 > name it the canonical `combine + stateIn(WhileSubscribed)` case. Neither was true. A stale
