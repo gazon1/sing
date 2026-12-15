@@ -91,10 +91,8 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `gw` | 97 | KEEP | local loop | Sets the worktree-private `GRADLE_USER_HOME` and execs Gradle. Environment glue with no policy in it. |
 | `check.sh` | 96 | KEEP | local loop | The human entry point: it picks a profile and hands over to `hk`. Which steps run lives in `hk.pkl`, not here. |
 | `.githooks/pre-commit` | 26 | KEEP | local loop | Delegates to `hk`; the steps live in `hk.pkl`. |
-| `.githooks/post-checkout` | 13 | KEEP | local loop | Delegates to the hk lifecycle hook. |
-| `.githooks/post-merge` | 20 | KEEP | local loop | Delegates to the hk lifecycle hook. |
-| `scripts/hooks/post-checkout-tasks.sh` | 31 | KEEP | local loop | Two guarded calls — the digest rebuild and the Gradle home — with a failure message. |
-| `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
+| `.githooks/post-checkout` | 26 | KEEP | local loop | Runs the worktree's Gradle-home provisioning and forwards git's arguments to it, because only a branch checkout needs it. |
+| `scripts/hooks/post-checkout-tasks.sh` | 36 | KEEP | local loop | One guarded call — the Gradle home — with a failure message. |
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |

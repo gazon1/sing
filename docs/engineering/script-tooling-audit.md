@@ -280,12 +280,11 @@ one of:
 | `scripts/release/verify-rpm-repository.py` | Verify an HTTPS DNF repository with a real Fedora package manager. | — | scripts ×1; docs ×1 | yes | KEEP |
 | `scripts/release/verify-staging-gone.sh` | Prove a run-scoped staging repository is no longer publicly readable. | — | release.yml; scripts ×1 | yes | KEEP |
 
-### hooks (2)
+### hooks (1)
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/hooks/post-checkout-tasks.sh` | post-checkout tasks (called by hk) | — | hk.pkl; docs ×1 | no | KEEP |
-| `scripts/hooks/post-merge-tasks.sh` | post-merge tasks (called by hk) | — | hk.pkl; docs ×1 | no | KEEP |
+| `scripts/hooks/post-checkout-tasks.sh` | post-checkout tasks: the worktree's private Gradle home | — | `.githooks/post-checkout`; docs ×1 | yes | KEEP |
 
 ### local loop (40)
 
@@ -530,7 +529,6 @@ Named by hk, CI, Just or a hook, and by no test file:
 `check-coverage-contract.py`, `check-selectable-text-coverage.py`,
 `check_adr_status.py`, `ci/check-tag-entity-normalized.py`,
 `dependabot_bump.py`, `dependency_decision.py`,
-`hooks/post-checkout-tasks.sh`, `hooks/post-merge-tasks.sh`,
 `instrumented-run-summary.py`, `print-source-tree.py`,
 `refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
 `run-evals.py`.
