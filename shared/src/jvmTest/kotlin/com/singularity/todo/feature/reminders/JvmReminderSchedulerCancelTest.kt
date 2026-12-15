@@ -46,7 +46,7 @@ class JvmReminderSchedulerCancelTest {
     private class ScriptedRunner(private val exitFor: (List<String>) -> Int) {
         val calls = mutableListOf<List<String>>()
 
-        suspend fun run(argv: List<String>): Int {
+        fun run(argv: List<String>): Int {
             calls += argv
             return exitFor(argv)
         }

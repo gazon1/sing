@@ -331,7 +331,7 @@ class GoogleTaskApplierReminderMoveTest {
             arms += reminder
             when (arms.size) {
                 cancelOnArm -> throw CancellationException("the sync was cancelled")
-                failOnArm -> throw IllegalStateException("the alarm could not be armed (test)")
+                failOnArm -> error("the alarm could not be armed (test)")
             }
             armed[key(reminder.id, reminder.userId)] = reminder
         }

@@ -75,12 +75,12 @@ open class FakeReminderScheduler(
     private val armCounts = mutableMapOf<String, Int>()
 
     override suspend fun schedule(reminder: Reminder) {
-        if (failOnSchedule) throw IllegalStateException("alarm could not be armed (test)")
+        if (failOnSchedule) error("alarm could not be armed (test)")
         val key = armKey(reminder.id, reminder.userId)
         val arms = (armCounts[key] ?: 0) + 1
         armCounts[key] = arms
         if (refuseFirstReplacementArm && arms == 2) {
-            throw IllegalStateException(
+            error(
                 "the replacement alarm for ${reminder.id.value} was refused (test)",
             )
         }

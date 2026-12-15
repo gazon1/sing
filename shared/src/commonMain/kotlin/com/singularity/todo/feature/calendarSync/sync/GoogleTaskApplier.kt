@@ -53,7 +53,7 @@ import kotlin.time.Instant
  */
 class GoogleTaskApplier(
     private val taskRepository: TaskRepository,
-    private val reminderRepository: ReminderRepository,
+    reminderRepository: ReminderRepository,
     /**
      * Re-arms the OS alarm for a reminder whose time moved.
      *
@@ -64,7 +64,7 @@ class GoogleTaskApplier(
      * had no alarm at all. Correct data, no user-visible effect, which is the hardest kind to
      * notice. Both platforms implement the port, so there is no desktop path to stub out.
      */
-    private val reminderScheduler: ReminderScheduler,
+    reminderScheduler: ReminderScheduler,
     /**
      * The lock every change to a reminder takes.
      *
