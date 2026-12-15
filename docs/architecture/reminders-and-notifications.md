@@ -165,6 +165,61 @@ in the past is not a move: both schedulers refuse a past-due arm, so the reminde
 its old time, and the next re-arm decides what happens to a moment that has passed. See
 `docs/decisions/2026-12-15-a-reminder-move-writes-the-row-last.md`.
 
+## One lock for every reminder mutation
+
+`ReminderMutationCoordinator` is the single lock every change to a reminder takes — the
+task detail screen, the calendar sync, the task deletion path and the delivery. A reminder
+is two halves (the row and the alarm) and the halves only mean something while they agree,
+so the unit of serialization is *one reminder, changed by one owner, from one snapshot of
+the row*.
+
+- **Lock order: coordinator → scheduler.** The scheduler's own mutex (the one that
+  serializes the `systemctl` calls) is always the inner one. No path takes them the
+  other way round — a scheduler call that reached back for the coordinator would deadlock
+  against a caller that holds the coordinator and waits for the scheduler.
+- **The lock is not reentrant.** An owner that needs two steps takes it once and does both
+  inside it.
+- **The lock is process-local.** A lock does not cross a process boundary. The Desktop
+  `fire-reminder` unit runs in another process, so the operations that run there have to
+  be safe on their own — they re-read the row before they act on it.
+
+The calendar sync takes the lock around the *task write and the reminder move together*,
+not around the reminder move alone: the task write is what makes the new due moment
+known, and a reminder the user wrote after that point already accounts for the new moment.
+Moving such a row by the same delta would land it a delta too far. The lock is held for
+one task's change and not for the whole import — the rest of the pass does not touch
+reminders.
+
+The delivery retires a one-shot row under the same lock, and only if the row still says
+what the fired reminder said (the same fire moment and the same offset). A row that
+changed in between belongs to whoever changed it — the user picked a new time in the task
+detail — and deleting it would retire a reminder they have not seen yet.
+
+See `docs/decisions/2026-12-15-one-lock-for-every-reminder-mutation.md`.
+
+## A cancelled move is repaired before the cancellation propagates
+
+The move above compensates for ordinary failures. A **cancellation** is not an ordinary
+failure: `runCatchingResult` deliberately lets `CancellationException` through, and the
+coroutine that would have run the compensation is gone. So the repair is made explicitly,
+in a context that cannot be cancelled, and the cancellation is rethrown afterwards.
+
+The repair reads the row again, because a cancelled write is not a write that did not
+happen — the row may have committed before the cancellation reached the caller. The row
+decides which alarm has to exist:
+
+- the **new** row is there → the alarm for the new moment is armed;
+- the **old** row is there → the alarm that may be armed (the new one) is stopped first,
+  and only a *confirmed* stop allows the old one to be armed;
+- **no** row → nobody's reminder any more, so no alarm may deliver it.
+
+A repair that fails is attached to the cancellation as a **suppressed** error. The
+cancellation stays the reason the import stopped; the failed repair is a fact about the
+repair. A cancellation is never turned into an ordinary import failure, and the cancelled
+coroutine never continues.
+
+See `docs/decisions/2026-12-15-a-cancelled-move-is-repaired-before-the-cancellation-propagates.md`.
+
 ## AlarmReceiver (Multi-action)
 
 ```kotlin
@@ -197,7 +252,7 @@ Limitations (current, by implementation):
 - JVM Desktop has no Android `BOOT_COMPLETED`-style catch-up for missed reminders.
 - Starting the app again does not replay missed notifications; it only re-arms future ones.
 - If a one-shot Desktop reminder fires but `notify-send` fails, `ReminderDelivery` does not delete the row (so it is not silently lost), but there is no automatic retry path for that missed fire on Desktop; the row may remain until user action or a future product decision adds explicit retry semantics.
-- Reschedule is not atomic: the old unit is stopped before the replacement is created. If the replacement arm fails (including a raced past-due refusal), the scheduler throws and the slot compensates under its mutation mutex: for a new reminder it deletes the row and cancels the alarm; for an edit it restores the previous row and re-arms the previous reminder's timer. The stopped old unit is re-created by that re-arm; the stop-to-re-arm window remains non-atomic.
+- Reschedule is not atomic: the old unit is stopped before the replacement is created. If the replacement arm fails (including a raced past-due refusal), the scheduler throws and the slot compensates under the shared reminder lock: for a new reminder it deletes the row and cancels the alarm; for an edit it restores the previous row and re-arms the previous reminder's timer. The stopped old unit is re-created by that re-arm; the stop-to-re-arm window remains non-atomic.
 - Subprocess cleanup is bounded, not a guarantee of termination. A timed-out or interrupted `systemctl`/`systemd-run`/`notify-send` child is sent SIGTERM, given a bounded grace wait, then SIGKILL and a second bounded reap wait. If even the post-SIGKILL wait does not confirm the child exited, the runner logs that the reap could not be confirmed (including the argv) and still returns the existing `-1` timeout/interrupt code; it does not wait indefinitely or claim the process is gone.
 - A **repeated** interrupt during the cleanup does not cut the escalation short: an interrupted grace wait is recorded as "not confirmed", the SIGKILL step still runs, and the thread's interrupt flag is restored only after the last wait — restoring it earlier would make the next bounded wait throw at once. The interrupt stays the primary cause; the cleanup's own trouble is logged as an extra, never as a replacement for it.
 
@@ -228,6 +283,7 @@ scheduling/argv/re-arm are covered by JVM tests.
 | `shared/src/commonMain/.../feature/reminders/ReminderScheduler.kt` | Interface + capability contract |
 | `shared/src/commonMain/.../feature/reminders/ReminderFireLogic.kt` | Pure fire-time content logic |
 | `shared/src/commonMain/.../feature/reminders/ReminderDelivery.kt` | Shared delivery (read/post/retire) |
+| `shared/src/commonMain/.../feature/reminders/ReminderMutationCoordinator.kt` | The one lock every reminder change takes |
 
 ## When to Use This Pattern
 
