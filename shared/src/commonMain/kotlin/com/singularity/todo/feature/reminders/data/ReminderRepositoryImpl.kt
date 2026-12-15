@@ -5,6 +5,7 @@ package com.singularity.todo.feature.reminders.data
 import com.singularity.todo.core.database.ReminderDao
 import com.singularity.todo.core.database.toEpochMillis
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.assertCanWrite
 import com.singularity.todo.core.repository.observeForCurrentUser
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -47,18 +48,17 @@ class ReminderRepositoryImpl(
         return dao.getById(id.value, uid.value)?.toReminder()
     }
 
+    override suspend fun get(
+        id: ReminderId,
+        userId: UserId,
+    ): Reminder? = dao.getById(id.value, userId.value)?.toReminder()
+
     override suspend fun upsert(reminder: Reminder): Result<Unit> =
         runCatchingCancellable {
             val uid = currentUser.scopedUserId.value
             currentUser.assertCanWrite(entityId = reminder.id.value, entityUserId = reminder.userId)
             val toInsert = reminder.copy(userId = uid)
             dao.upsert(toInsert.toEntity(clock.now().toEpochMillis()))
-        }
-
-    override suspend fun delete(id: ReminderId): Result<Unit> =
-        runCatchingCancellable {
-            val uid = currentUser.scopedUserId.value
-            dao.delete(id.value, uid.value)
         }
 
     override suspend fun delete(

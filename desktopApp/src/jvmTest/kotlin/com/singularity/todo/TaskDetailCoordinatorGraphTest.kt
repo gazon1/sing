@@ -148,6 +148,7 @@ class TaskDetailCoordinatorGraphTest {
                 com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps(
                     reminderRepo = koin.get(),
                     reminderScheduler = koin.get(),
+                    reminderMutationCoordinator = koin.get(),
                     timeZoneProvider = koin.get(),
                     notifier = koin.get(),
                 ),

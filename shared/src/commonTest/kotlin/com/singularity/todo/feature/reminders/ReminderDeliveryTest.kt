@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.reminders
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeNotifier
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -35,6 +37,9 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class ReminderDeliveryTest {
+    /** The lock every reminder change takes; one per test, as in production. */
+    private val coordinator = ReminderMutationCoordinator()
+
     private fun reminder(
         taskId: TaskId = TaskId("t1"),
         recurring: String? = null,
@@ -52,7 +57,7 @@ class ReminderDeliveryTest {
         reminderRepo: FakeReminderRepository = FakeReminderRepository(),
         taskRepo: FakeTaskRepository = FakeTaskRepository(),
         notifier: com.singularity.todo.core.notifications.Notifier = FakeNotifier(supported = true),
-    ) = ReminderDelivery(reminderRepo, taskRepo, notifier)
+    ) = ReminderDelivery(reminderRepo, taskRepo, notifier, coordinator)
 
     /**
      * The title is read now, not remembered from arm time.
@@ -152,6 +157,42 @@ class ReminderDeliveryTest {
             assertTrue(
                 reminderRepo.reminders.value.containsKey(reminder.id.value),
                 "the caller re-arms a recurring reminder; deleting it here would end the series",
+            )
+        }
+
+    /**
+     * A row that changed since it fired is not retired.
+     *
+     * The delivery acts on a row it did not write: it reads the reminder that fired,
+     * shows it, and deletes it because a one-shot has been shown. The row it deletes is
+     * keyed by id — and the task detail screen *edits* the reminder under the same id.
+     * So a row that changed in between belongs to whoever changed it: the user picked a
+     * new time in the task detail, and deleting the row now would retire a reminder
+     * they have not seen yet, while the alarm armed for it would find no row and show
+     * nothing.
+     *
+     * The row is what both owners can agree on — a delivery that runs in another
+     * process does not share the lock — so the comparison is made against the row as it
+     * is now, not against the snapshot the caller held.
+     */
+    @Test
+    fun `a one-shot whose row changed since it fired is not retired`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val reminder = reminder(recurring = null)
+            reminderRepo.seed(reminder)
+            // Somebody else changed the row after the alarm was armed: the user picked
+            // a new time in the task detail.
+            val changed = reminder.copy(fireAt = reminder.fireAt + 3_600_000)
+            reminderRepo.upsert(changed)
+
+            val outcome = delivery(reminderRepo).fireKnown(reminder)
+
+            assertEquals(ReminderDelivery.Outcome.Posted, outcome)
+            assertEquals(
+                changed.fireAt,
+                assertNotNull(reminderRepo.reminders.value[reminder.id.value]).fireAt,
+                "the row belongs to whoever changed it; the delivery does not retire it",
             )
         }
 
@@ -262,7 +303,7 @@ class ReminderDeliveryTest {
                 ).apply { seed(reminder) }
 
             val outcome =
-                ReminderDelivery(reminderRepo, FakeTaskRepository(), notifier)
+                ReminderDelivery(reminderRepo, FakeTaskRepository(), notifier, coordinator)
                     .fire(reminder.id, reminder.userId)
 
             assertEquals(

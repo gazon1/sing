@@ -91,6 +91,7 @@ import com.singularity.todo.feature.auth.OwnerScopedReassigner
 import com.singularity.todo.feature.backup.BackupViewModel
 import com.singularity.todo.feature.reminders.AlarmHandler
 import com.singularity.todo.feature.reminders.ReminderDelivery
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.data.ProjectRemindersRepositoryImpl
 import com.singularity.todo.feature.reminders.data.ReminderRepositoryImpl
 import com.singularity.todo.feature.reminders.domain.port.ProjectRemindersRepository
@@ -337,10 +338,15 @@ fun coreModule(): org.koin.core.module.Module =
         }
 
         single<ReminderRepository> { ReminderRepositoryImpl(get(), get(), get()) }
+        // One lock for every change to a reminder, whoever makes it: the task detail
+        // slot, the calendar sync, the task lifecycle and the delivery all take it.
+        // A singleton on purpose — two instances would be two locks, which is the failure
+        // this binding exists to remove.
+        single { ReminderMutationCoordinator() }
         // Both platforms fire reminders through this one object. It lives in common code
         // precisely so the Android BroadcastReceiver and the Desktop `fire-reminder` launcher
         // cannot drift on the four steps that decide what the user actually sees.
-        single { ReminderDelivery(get(), get(), get()) }
+        single { ReminderDelivery(get(), get(), get(), get()) }
         // Common code even though only Android raises alarms: the decisions live here so they
         // can be tested without a `BroadcastReceiver`, and the receiver is left with the
         // `Intent` parsing and `goAsync()` that are genuinely Android's.

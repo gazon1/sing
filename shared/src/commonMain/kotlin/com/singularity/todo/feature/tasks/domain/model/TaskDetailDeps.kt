@@ -17,6 +17,7 @@ import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
 import com.singularity.todo.feature.proposals.domain.usecase.ApplyProposalItemUseCase
 import com.singularity.todo.feature.proposals.domain.usecase.EditProposalItemUseCase
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
@@ -136,6 +137,15 @@ data class TaskChildrenDeps(
 data class TaskSchedulingDeps(
     val reminderRepo: ReminderRepository,
     val reminderScheduler: ReminderScheduler,
+    /**
+     * The lock every change to a reminder takes.
+     *
+     * The slot used to hold a mutex of its own, which serialized the slot against
+     * itself and against nothing else: the calendar sync and the delivery changed the
+     * same rows without knowing the slot existed. The lock is shared, so a reminder is
+     * changed by one owner at a time whichever owner that is.
+     */
+    val reminderMutationCoordinator: ReminderMutationCoordinator,
     val timeZoneProvider: TimeZoneProvider,
     /**
      * Whether a notification can be shown *right now*.

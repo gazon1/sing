@@ -174,6 +174,11 @@ class TaskLifecycleSlot(
      */
     private suspend fun cancelReminders(task: Task) {
         val userId = core.taskRepo.currentUserId()
-        scheduling.reminderScheduler.cancelByTask(task.id, userId)
+        // Under the shared reminder lock, so a calendar sync that is moving this task's
+        // reminders right now cannot re-arm an alarm for a task that is being deleted:
+        // the two would interleave, and the alarm the sync armed would outlive the task.
+        scheduling.reminderMutationCoordinator.mutate {
+            scheduling.reminderScheduler.cancelByTask(task.id, userId)
+        }
     }
 }

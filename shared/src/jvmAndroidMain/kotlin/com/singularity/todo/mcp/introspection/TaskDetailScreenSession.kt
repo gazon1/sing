@@ -423,6 +423,7 @@ internal class TaskDetailScreenSession private constructor(
                         TaskSchedulingDeps(
                             reminderRepo = koin.get(),
                             reminderScheduler = koin.get(),
+                            reminderMutationCoordinator = koin.get(),
                             timeZoneProvider = koin.get(),
                             notifier = koin.get(),
                         ),

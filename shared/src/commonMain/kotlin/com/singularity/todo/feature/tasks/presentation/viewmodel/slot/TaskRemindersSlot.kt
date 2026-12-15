@@ -23,8 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -122,7 +120,6 @@ class TaskRemindersSlot(
     override val state: StateFlow<TaskRemindersState> = _state.asStateFlow()
 
     private val parentTask: StateFlow<Task?> = taskFlow
-    private val reminderMutationMutex = Mutex()
 
     init {
         scope.launch {
@@ -142,16 +139,16 @@ class TaskRemindersSlot(
     private fun setReminder(offset: ReminderOffset) =
         scope.launch {
             val task = parentTask.value ?: return@launch
-            reminderMutationMutex.withLock {
+            scheduling.reminderMutationCoordinator.mutate {
                 if (offset == ReminderOffset.AT_DUE) {
                     clearReminders(task)
-                    return@withLock
+                    return@mutate
                 }
                 // Checked before the write, not after: the row is the half the user can see, and a
                 // stored row renders as a live reminder forever while the alarm stays unarmed.
                 if (!scheduling.reminderScheduler.isSupported) {
                     onError(UNSUPPORTED_MESSAGE)
-                    return@withLock
+                    return@mutate
                 }
                 // The second gate: the platform can arm the alarm, but cannot show a
                 // notification. The alarm would fire into nothing, and the stored row
@@ -160,7 +157,7 @@ class TaskRemindersSlot(
                 // runs, so the answer is read per write.
                 if (!scheduling.notifier.isSupported) {
                     onError(NOTIFICATIONS_OFF_MESSAGE)
-                    return@withLock
+                    return@mutate
                 }
                 // The third gate: a relative reminder counts back from the due
                 // moment, and a task without a date has no such moment. Created
@@ -170,7 +167,7 @@ class TaskRemindersSlot(
                 val dueDate = task.dueDate
                 if (dueDate == null) {
                     onError(MISSING_DUE_DATE_MESSAGE)
-                    return@withLock
+                    return@mutate
                 }
                 val userId = core.taskRepo.currentUserId()
                 val fireAt =
@@ -186,7 +183,7 @@ class TaskRemindersSlot(
                 // its timer; `<=` also rejects fireAt == now.
                 if (fireAt <= context.clock.now().toEpochMilliseconds()) {
                     onError(PAST_DUE_MESSAGE)
-                    return@withLock
+                    return@mutate
                 }
                 // Read the previous row under the same lock that performs the mutation.
                 // StateFlow can lag behind repository writes and must not drive compensation.
@@ -209,7 +206,7 @@ class TaskRemindersSlot(
                 val upserted = scheduling.reminderRepo.upsert(reminder)
                 if (upserted.isFailure) {
                     onError("Failed to set reminder")
-                    return@withLock
+                    return@mutate
                 }
 
                 try {
@@ -245,7 +242,8 @@ class TaskRemindersSlot(
     ): Throwable? =
         withContext(NonCancellable) {
             if (previousReminder == null) {
-                val deleteError = captureResultError { scheduling.reminderRepo.delete(reminder.id) }
+                val deleteError =
+                    captureResultError { scheduling.reminderRepo.delete(reminder.id, reminder.userId) }
                 val cancelError =
                     captureCompensationError {
                         scheduling.reminderScheduler.cancel(reminder.id, userId)
@@ -274,7 +272,8 @@ class TaskRemindersSlot(
     ): CompensationResult =
         withContext(NonCancellable) {
             if (previousReminder == null) {
-                val deleteError = captureResultError { scheduling.reminderRepo.delete(reminder.id) }
+                val deleteError =
+                    captureResultError { scheduling.reminderRepo.delete(reminder.id, reminder.userId) }
                 val cancelError =
                     captureCompensationError {
                         scheduling.reminderScheduler.cancel(reminder.id, userId)
@@ -374,7 +373,7 @@ class TaskRemindersSlot(
     private fun clearReminder() =
         scope.launch {
             val task = parentTask.value ?: return@launch
-            reminderMutationMutex.withLock {
+            scheduling.reminderMutationCoordinator.mutate {
                 clearReminders(task)
             }
         }

@@ -10,6 +10,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
 import com.singularity.todo.feature.tasks.domain.logic.RecurrenceCalculator
@@ -221,6 +222,12 @@ internal class SlotFakes(
     val tagsRepo = FakeTagsRepository(currentUser = currentUser)
     val checklistRepo = FakeChecklistRepository()
     val reminderRepo = FakeReminderRepository(currentUser = currentUser)
+
+    /**
+     * One coordinator for the whole fixture, so the slot and everything else that
+     * changes a reminder in the same test serialize against each other.
+     */
+    val reminderMutationCoordinator = ReminderMutationCoordinator()
     val attachmentsRepo = FakeAttachmentRepository(currentUser = currentUser)
     val notesRepo = FakeNotesRepository(currentUser = currentUser)
     val timeTrackingRepo = FakeTimeTrackingRepository(FakeClock(SLOT_NOW))
@@ -279,6 +286,7 @@ internal class SlotFakes(
         TaskSchedulingDeps(
             reminderRepo = reminderRepo,
             reminderScheduler = scheduler,
+            reminderMutationCoordinator = reminderMutationCoordinator,
             timeZoneProvider = TEST_TZ,
             notifier = notifier,
         )

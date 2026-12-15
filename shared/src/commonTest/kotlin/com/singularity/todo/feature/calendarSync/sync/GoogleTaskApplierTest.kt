@@ -13,6 +13,7 @@ import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
 import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeAppDatabase
@@ -69,6 +70,7 @@ class GoogleTaskApplierTest {
         GoogleTaskApplier(
             taskRepository = taskRepo,
             reminderRepository = reminders,
+            reminderMutationCoordinator = ReminderMutationCoordinator(),
             reminderScheduler = scheduler,
             shadowDao = db.googleEventShadowDao(),
             importDao = db.calendarImportEventDao(),

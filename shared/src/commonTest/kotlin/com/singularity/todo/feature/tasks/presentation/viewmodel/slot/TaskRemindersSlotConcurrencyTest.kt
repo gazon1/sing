@@ -20,9 +20,10 @@ import kotlin.test.assertTrue
 /**
  * Real mutual exclusion for reminder mutations.
  *
- * Every set/update/delete for one slot goes through a single `reminderMutationMutex`. These
- * tests genuinely hold that mutex across a suspended scheduler call: the failing replacement
- * arm enters a one-shot [CompletableDeferred] gate while its slot coroutine holds the lock, and
+ * Every set/update/delete goes through the one shared reminder lock
+ * (`ReminderMutationCoordinator`). These tests genuinely hold that lock across a suspended
+ * scheduler call: the failing replacement arm enters a one-shot [CompletableDeferred] gate while
+ * its slot coroutine holds the lock, and
  * only then is a second intent fired. The second coroutine must be queued on the mutex — no
  * repository write and no scheduler call from it — until the first arm fails, runs its
  * `NonCancellable` compensation (restore/delete + re-arm/cancel) and releases the lock. Only
@@ -78,7 +79,7 @@ class TaskRemindersSlotConcurrencyTest {
 
             // The replacement B (-60) fails; the compensation re-arm of A then succeeds (the
             // explicit null is the successful re-arm result). The gate blocks B inside the
-            // scheduler, while the slot coroutine holds the mutation mutex.
+            // scheduler, while the slot coroutine holds the shared reminder lock.
             fakes.scheduler.scheduleErrors =
                 mutableListOf(IllegalStateException("old reschedule failed"), null)
             val (entered, release) = fakes.gateReplacementArm()

@@ -46,6 +46,18 @@ class ReminderDelivery(
     private val reminderRepo: ReminderRepository,
     private val taskRepo: TaskRepository,
     private val notifier: Notifier,
+    /**
+     * The lock every reminder change takes, so a delivery cannot retire a row that
+     * another owner is changing right now.
+     *
+     * The delivery is the one owner that acts on a row it did not write: it reads the
+     * reminder that fired, shows it, and then deletes it because a one-shot has been
+     * shown. The row it deletes is keyed by id — and the task detail slot *edits* a
+     * reminder under the same id. So without this lock the delivery could delete the row
+     * the user has just changed: the user's new reminder would be gone, and the alarm
+     * armed for it would find no row and show nothing.
+     */
+    private val reminderMutationCoordinator: ReminderMutationCoordinator,
     private val logger: Logger = Logger.withTag("ReminderDelivery"),
 ) {
     /** What happened when a reminder was fired. */
@@ -107,10 +119,7 @@ class ReminderDelivery(
         }
 
         if (ReminderFireLogic.shouldDeleteAfterFire(reminder)) {
-            // `runCatchingCancellable`, not `runCatching`: the latter also swallows
-            // CancellationException, which would let a cancelled delete report success.
-            runCatchingCancellable { reminderRepo.delete(reminderId, userId) }
-                .onFailure { logger.w { "Failed to delete reminder ${reminderId.value}: ${it.message}" } }
+            retire(reminder, userId)
         }
         return Outcome.Posted
     }
@@ -142,10 +151,47 @@ class ReminderDelivery(
         }
 
         if (ReminderFireLogic.shouldDeleteAfterFire(reminder)) {
-            runCatchingCancellable { reminderRepo.delete(reminder.id, reminder.userId) }
-                .onFailure { logger.w { "Failed to delete reminder ${reminder.id.value}: ${it.message}" } }
+            retire(reminder, reminder.userId)
         }
         return Outcome.Posted
+    }
+
+    /**
+     * Retires a one-shot row — but only the row that actually fired.
+     *
+     * The row is deleted under the coordinator lock and only if it still says what the
+     * fired reminder said: the same fire moment and the same offset. A row that changed
+     * in between belongs to whoever changed it — the user picked a new time in the task
+     * detail — and deleting it would retire a reminder the user has not seen yet.
+     *
+     * The comparison is what makes this safe outside this process as well: a delivery
+     * that runs in another process (the Desktop `fire-reminder` unit) does not share the
+     * lock, and the row is the only thing both processes can agree on.
+     */
+    private suspend fun retire(
+        reminder: Reminder,
+        userId: UserId,
+    ) {
+        reminderMutationCoordinator.mutate {
+            // The owner's own row, not the active profile's: a catch-up fire belongs to
+            // the profile it was enumerated for, which is not necessarily the active one.
+            val current = reminderRepo.get(reminder.id, userId)
+            if (current == null) {
+                logger.w { "Reminder ${reminder.id.value} was already gone; nothing to retire" }
+                return@mutate
+            }
+            if (current.fireAt != reminder.fireAt || current.offsetMinutes != reminder.offsetMinutes) {
+                logger.w {
+                    "Reminder ${reminder.id.value} changed since it fired " +
+                        "(${current.fireAt} != ${reminder.fireAt}); it was not retired"
+                }
+                return@mutate
+            }
+            // `runCatchingCancellable`, not `runCatching`: the latter also swallows
+            // CancellationException, which would let a cancelled delete report success.
+            runCatchingCancellable { reminderRepo.delete(reminder.id, userId) }
+                .onFailure { logger.w { "Failed to delete reminder ${reminder.id.value}: ${it.message}" } }
+        }
     }
 
     /**

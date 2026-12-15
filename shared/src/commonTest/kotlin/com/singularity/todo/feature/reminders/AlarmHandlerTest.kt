@@ -4,6 +4,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.alarms.AlarmContract
 import com.singularity.todo.feature.pomodoro.PomodoroPhase
 import com.singularity.todo.feature.reminders.ReminderCancelOutcome
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotifier
@@ -43,6 +44,9 @@ import kotlin.time.Duration.Companion.seconds
  */
 @Tag("fast")
 class AlarmHandlerTest {
+    /** The lock every reminder change takes; one per test, as in production. */
+    private val coordinator = ReminderMutationCoordinator()
+
     private val clock = FakeClock()
     private val notifier = FakeNotifier()
     private val reminderRepo = FakeReminderRepository()
@@ -86,7 +90,7 @@ class AlarmHandlerTest {
         AlarmHandler(
             reminderRepo = reminderRepo,
             reminderScheduler = scheduler,
-            delivery = ReminderDelivery(reminderRepo, FakeTaskRepository(), notifier),
+            delivery = ReminderDelivery(reminderRepo, FakeTaskRepository(), notifier, coordinator),
             notifier = notifier,
             clock = clock,
         )
@@ -279,7 +283,7 @@ class AlarmHandlerTest {
             AlarmHandler(
                 reminderRepo = reminderRepo,
                 reminderScheduler = RecordingScheduler(),
-                delivery = ReminderDelivery(reminderRepo, FakeTaskRepository(), notifierPort),
+                delivery = ReminderDelivery(reminderRepo, FakeTaskRepository(), notifierPort, coordinator),
                 notifier = notifierPort,
                 clock = clock,
             ).reminderFired(r.id, r.userId)
@@ -330,7 +334,7 @@ class AlarmHandlerTest {
             AlarmHandler(
                 reminderRepo = repo,
                 reminderScheduler = scheduler,
-                delivery = ReminderDelivery(repo, FakeTaskRepository(), notifier),
+                delivery = ReminderDelivery(repo, FakeTaskRepository(), notifier, coordinator),
                 notifier = notifier,
                 clock = clock,
             ).catchUp()

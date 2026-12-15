@@ -2,6 +2,7 @@ package com.singularity.todo.feature.reminders
 
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.notifications.Notifier
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotifier
@@ -37,6 +38,9 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class JvmReminderFireCommandTest {
+    /** The lock every reminder change takes; one per test, as in production. */
+    private val coordinator = ReminderMutationCoordinator()
+
     /** The path systemd executes; `args[0]` in `fun main(args)`. */
     private val launcher = "/usr/bin/singularity-todo"
 
@@ -195,7 +199,7 @@ class JvmReminderFireCommandTest {
                         viewId: String?,
                     ): Unit = error("notify-send exited 1")
                 }
-            val delivery = ReminderDelivery(reminderRepo, taskRepo, notifier)
+            val delivery = ReminderDelivery(reminderRepo, taskRepo, notifier, coordinator)
 
             val outcome = delivery.fire(reminder.id, reminder.userId)
 
