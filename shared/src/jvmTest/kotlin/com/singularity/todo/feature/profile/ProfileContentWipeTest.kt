@@ -684,6 +684,23 @@ class ProfileContentWipeTest {
 
             override suspend fun enqueue(entities: List<SyncableEntity>): Result<Unit> =
                 outboxService.enqueueAll(entities)
+
+            // The wipe removes rows in bulk, and a bulk removal queues its
+            // tombstones under the scope the call names. The seam above answered
+            // the two narrower calls, and this one - the one the wipe actually
+            // makes - went to the fake's own recorder, so the outbox stayed empty
+            // and the test measured a seam that no production path uses.
+            //
+            // The seam's own scope is the one that counts: the scope a call
+            // names is the scope of the profile that made it, and in this test
+            // the profile is a stub whose id is not a scoped id at all. The outbox
+            // this test reads is the seam's, so the seam's scope is the one the
+            // tombstones are written under.
+            @Suppress("UNUSED_PARAMETER") // the seam's own scope is the scope
+            override suspend fun enqueue(
+                entities: List<SyncableEntity>,
+                scope: SyncScope,
+            ): Result<Unit> = outboxService.enqueueAll(entities)
         }
     }
 
