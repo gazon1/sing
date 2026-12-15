@@ -66,6 +66,34 @@ class EditorHistoryTest {
         assertTrue(session.canUndo, "the redone edits can be undone again")
     }
 
+    @Test
+    fun `toolbar undo and redo availability follow history`() {
+        val session = session("<p>Hello</p>")
+
+        assertFalse(isUndoEnabled(enabled = true, canUndo = session.canUndo))
+        assertFalse(isRedoEnabled(enabled = true, canRedo = session.canRedo))
+
+        edit(session)
+        assertTrue(isUndoEnabled(enabled = true, canUndo = session.canUndo))
+        assertFalse(isRedoEnabled(enabled = true, canRedo = session.canRedo))
+
+        undoAll(session)
+        assertFalse(isUndoEnabled(enabled = true, canUndo = session.canUndo))
+        assertTrue(isRedoEnabled(enabled = true, canRedo = session.canRedo))
+
+        redoAll(session)
+        assertTrue(isUndoEnabled(enabled = true, canUndo = session.canUndo))
+        assertFalse(isRedoEnabled(enabled = true, canRedo = session.canRedo))
+    }
+
+    @Test
+    fun `disabled toolbar keeps undo and redo unavailable`() {
+        val session = session("<p>Hello</p>")
+        edit(session)
+        assertFalse(isUndoEnabled(enabled = false, canUndo = session.canUndo))
+        assertFalse(isRedoEnabled(enabled = false, canRedo = session.canRedo))
+    }
+
     /** Undoes every step the history holds. */
     private fun undoAll(session: EditorSession) {
         var steps = 0

@@ -317,6 +317,45 @@ private fun activeActionTint(isActive: Boolean): Color =
         MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+/** Undo is available only when the bar is enabled and the history has something to undo. */
+internal fun isUndoEnabled(enabled: Boolean, canUndo: Boolean): Boolean = enabled && canUndo
+
+/** Redo is available only when the bar is enabled and the history has something to redo. */
+internal fun isRedoEnabled(enabled: Boolean, canRedo: Boolean): Boolean = enabled && canRedo
+
+/**
+ * Whether an action is offered by the toolbar in the current context.
+ *
+ * Link actions belong to the caller; remove-link is offered only on a link.
+ */
+internal fun EditorAction.isOffered(
+    hasExternalLink: Boolean,
+    hasInternalLink: Boolean,
+    isLink: Boolean,
+): Boolean =
+    when (target) {
+        EditorAction.Target.EXTERNAL_LINK -> hasExternalLink
+        EditorAction.Target.INTERNAL_LINK -> hasInternalLink
+        EditorAction.Target.REMOVE_LINK -> isLink
+        EditorAction.Target.DOCUMENT -> true
+    }
+
+internal fun visibleOverflowGroups(
+    hasExternalLink: Boolean,
+    hasInternalLink: Boolean,
+    isLink: Boolean,
+): List<List<EditorAction>> =
+    EditorAction.overflowGroups
+        .map { group ->
+            group.filter { action ->
+                action.isOffered(
+                    hasExternalLink = hasExternalLink,
+                    hasInternalLink = hasInternalLink,
+                    isLink = isLink,
+                )
+            }
+        }.filter { it.isNotEmpty() }
+
 /**
  * Sticky formatting toolbar for the rich-text editor.
  * Stateless — every button click routes through [EditorSession], which applies the
@@ -353,16 +392,11 @@ fun EditorToolbar(
     // Whether an action is offered at all: the link actions belong to the
     // caller, and a link can only be removed while the selection is on one.
     fun isVisible(button: ToolbarButton): Boolean =
-        when (button.action.target) {
-            EditorAction.Target.EXTERNAL_LINK -> onLinkClick != null
-
-            EditorAction.Target.INTERNAL_LINK -> onInternalLinkClick != null
-
-            // A link can only be removed while the selection is on one.
-            EditorAction.Target.REMOVE_LINK -> session.isLink
-
-            EditorAction.Target.DOCUMENT -> true
-        }
+        button.action.isOffered(
+            hasExternalLink = onLinkClick != null,
+            hasInternalLink = onInternalLinkClick != null,
+            isLink = session.isLink,
+        )
 
     Row(
         modifier =
@@ -399,7 +433,7 @@ fun EditorToolbar(
         val canUndo = session.canUndo
         IconButton(
             onClick = { session.undo() },
-            enabled = enabled && canUndo,
+            enabled = isUndoEnabled(enabled = enabled, canUndo = canUndo),
             colors =
                 IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -414,7 +448,7 @@ fun EditorToolbar(
         val canRedo = session.canRedo
         IconButton(
             onClick = { session.redo() },
-            enabled = enabled && canRedo,
+            enabled = isRedoEnabled(enabled = enabled, canRedo = canRedo),
             colors =
                 IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,

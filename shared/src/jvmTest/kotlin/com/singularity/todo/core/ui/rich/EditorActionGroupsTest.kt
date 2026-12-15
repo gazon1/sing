@@ -51,6 +51,43 @@ class EditorActionGroupsTest {
     }
 
     @Test
+    fun `visible groups keep order and drop hidden families without empty dividers`() {
+        assertEquals(
+            listOf(
+                listOf("H1", "H2", "H3"),
+                listOf("Strike", "Code"),
+                listOf("Bullet", "Ordered"),
+                listOf("AlignLeft", "AlignCenter", "AlignRight"),
+                listOf("ExternalLink", "InternalLink"),
+            ),
+            visibleOverflowGroups(hasExternalLink = true, hasInternalLink = true, isLink = false).names(),
+        )
+
+        assertEquals(
+            listOf(
+                listOf("H1", "H2", "H3"),
+                listOf("Strike", "Code"),
+                listOf("Bullet", "Ordered"),
+                listOf("AlignLeft", "AlignCenter", "AlignRight"),
+            ),
+            visibleOverflowGroups(hasExternalLink = false, hasInternalLink = false, isLink = false).names(),
+        )
+
+        assertEquals(
+            listOf(
+                listOf("H1", "H2", "H3"),
+                listOf("Strike", "Code"),
+                listOf("Bullet", "Ordered"),
+                listOf("AlignLeft", "AlignCenter", "AlignRight"),
+                listOf("InternalLink", "RemoveLink"),
+            ),
+            visibleOverflowGroups(hasExternalLink = false, hasInternalLink = true, isLink = true).names(),
+        )
+    }
+
+    private fun List<List<EditorAction>>.names(): List<List<String>> = map { group -> group.map { it.toString() } }
+
+    @Test
     fun `the flat list is the families, flattened`() {
         assertEquals(
             EditorAction.overflowGroups.flatten().map { it.toString() },

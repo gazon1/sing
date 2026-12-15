@@ -115,6 +115,22 @@ class NoteSwipeActionTest {
     }
 
     @Test
+    fun `each action maps to its exact colour and icon`() {
+        assertEquals(com.singularity.todo.core.ui.theme.NoteSwipeColors.Pin, noteSwipeLook(NoteSwipeAction.Pin).color)
+        assertTrue(noteSwipeLook(NoteSwipeAction.Pin).icon?.name?.endsWith("PushPin") == true)
+
+        assertEquals(com.singularity.todo.core.ui.theme.NoteSwipeColors.UnArchive, noteSwipeLook(NoteSwipeAction.Unarchive).color)
+        assertTrue(noteSwipeLook(NoteSwipeAction.Unarchive).icon?.name?.endsWith("Autorenew") == true)
+
+        assertEquals(com.singularity.todo.core.ui.theme.NoteSwipeColors.Delete, noteSwipeLook(NoteSwipeAction.Delete).color)
+        assertTrue(noteSwipeLook(NoteSwipeAction.Delete).icon?.name?.endsWith("Delete") == true)
+
+        val none = noteSwipeLook(NoteSwipeAction.None)
+        assertEquals(Color.Transparent, none.color, "None must not paint a colour")
+        assertNull(none.icon, "None must not show an icon")
+    }
+
+    @Test
     fun `every direction and archived state has one action, and the background shows that one`() {
         // The table the handler and the background share, written down here so a
         // change to either of them has to be a deliberate change to this list.
