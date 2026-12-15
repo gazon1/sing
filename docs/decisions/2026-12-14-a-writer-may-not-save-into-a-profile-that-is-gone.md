@@ -87,6 +87,16 @@ read and nobody can push.
 - Writes that do not go through `assertCanWrite` - the ones that write under a
   user id the caller names - are not covered by this decision. They are listed
   in the write-pipeline audit; the archive and restore paths are among them.
+  The paths that are not covered are tracked in issue #3626: archive and restore,
+  `ReminderRepositoryImpl.delete(id, userId)`, `TimeTrackingRepositoryImpl`,
+  `ProposalRepositoryImpl`, and the sanctioned
+  `SavedAgendaViewsRepositoryImpl.duplicateForProfile`.
+- The audit that came with this decision walked every `assertCanWrite` call site
+  in the project and checked the transaction boundary of each one: the guard and
+  the row write it protects are in the same transaction, in every repository that
+  calls it. A guard read outside the transaction it protects is a timing argument,
+  and the point of the decision is that the answer comes from the database
+  instead.
 
 ## Links
 
