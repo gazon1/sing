@@ -144,9 +144,9 @@ CI runs **two populations**, and the decision is made in ONE place — the
 | PR into `dev` without the `run-full-tests` label | `fast` | the fast classes |
 | PR into `dev` with the label | `full` | everything |
 | PR into `main` (`dev -> main` or an emergency head) | `full` | everything, regardless of labels |
-| `push` to `dev` or `main` | `fast` | the fast classes; the `tests` job is skipped on `push main` so a merged `dev -> main` PR does not repeat full CI |
+| `push` to `dev` or `main` | `fast` | the fast classes; `push main` is the minimal exact-SHA post-merge release gate without coverage/slow/detekt, so it never repeats the full suite |
 | `schedule` (nightly, 01:00 UTC) | `full` | everything |
-| `workflow_dispatch` | requested | defaults to `full`; the name is validated against the populations file |
+| `workflow_dispatch` | requested | defaults to `full`; syntax is checked before output and the whole populations file plus exact key membership are validated through `workflow_gradle` |
 
 A population is a NAME. The tags it selects live in
 `config/test-populations.properties` — one file, read by the build, by the

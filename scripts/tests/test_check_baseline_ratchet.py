@@ -22,9 +22,11 @@ attempt, in ways that would have shipped a gate that could not fail:
 import contextlib
 import importlib.util
 import io
+import os
 import pathlib
 import tempfile
 import unittest
+import unittest.mock
 
 from click.testing import CliRunner
 
@@ -296,6 +298,69 @@ class MergeBaseComparisonTest(unittest.TestCase):
         comparison_ref, label = ratchet.resolve_comparison_ref(None)
         self.assertEqual('HEAD', comparison_ref)
         self.assertIn('no base branch found', label)
+
+    def test_a_missing_explicit_base_is_not_replaced_by_head(self):
+        with self.assertRaises(ratchet.UnmeasurableComparison):
+            ratchet.resolve_comparison_ref('origin/does-not-exist')
+
+    def test_a_missing_sgate_base_ref_is_not_replaced_by_head(self):
+        with unittest.mock.patch.dict(
+            os.environ,
+            {'SGATE_BASE_REF': 'origin/does-not-exist'},
+        ):
+            with self.assertRaises(ratchet.UnmeasurableComparison):
+                ratchet.resolve_comparison_ref(None)
+
+
+class MissingNamedBaseCliTest(unittest.TestCase):
+    """A named base that cannot be measured fails the CLI closed."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = pathlib.Path(self._tmp.name) / 'repo'
+        (self.repo / 'config' / 'detekt').mkdir(parents=True)
+        self.env = sandbox_env(self.repo)
+        _git('init', '-b', 'main', cwd=self.repo, env=self.env)
+        (self.repo / 'config' / 'detekt' / 'detekt.yml').write_text(
+            'style:\n  MagicNumber:\n    active: false\n',
+            encoding='utf-8',
+        )
+        (self.repo / 'config' / 'detekt' / 'baseline-shared.xml').write_text(
+            '<?xml version="1.0" ?>\n'
+            '<SmellBaseline>\n'
+            '  <ManuallySuppressedIssues/>\n'
+            '  <CurrentIssues>\n'
+            '    <ID>Rule0:File.kt:Fqcn$member0</ID>\n'
+            '  </CurrentIssues>\n'
+            '</SmellBaseline>\n',
+            encoding='utf-8',
+        )
+        _git('add', '-A', cwd=self.repo, env=self.env)
+        _git('commit', '-m', 'the base', cwd=self.repo, env=self.env)
+        self._original_root = ratchet.ROOT
+        ratchet.ROOT = self.repo
+        self.addCleanup(lambda: setattr(ratchet, 'ROOT', self._original_root))
+
+    def _invoke(self, *args: str) -> str:
+        result = CliRunner().invoke(ratchet.cli, ['--root', str(self.repo), *args])
+        self.assertNotEqual(0, result.exit_code, result.output)
+        self.assertNotIn('WARNING', result.output)
+        return result.output
+
+    def test_missing_explicit_base_fails(self):
+        output = self._invoke('--base', 'origin/does-not-exist')
+        self.assertIn('origin/does-not-exist', output)
+        self.assertIn('does not exist', output)
+
+    def test_missing_sgate_base_ref_fails(self):
+        with unittest.mock.patch.dict(
+            os.environ,
+            {'SGATE_BASE_REF': 'origin/does-not-exist'},
+        ):
+            output = self._invoke()
+        self.assertIn('SGATE_BASE_REF', output)
+        self.assertIn('does not exist', output)
 
 
 class TypedBaselineTest(unittest.TestCase):

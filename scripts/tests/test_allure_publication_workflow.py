@@ -365,6 +365,8 @@ class GateScriptTest(unittest.TestCase):
 
     def _run_gate(self, **overrides) -> subprocess.CompletedProcess:
         environment = dict(os.environ)
+        environment["GITHUB_EVENT_NAME"] = "pull_request"
+        environment["GITHUB_REF"] = "refs/pull/1/merge"
         environment.update(self.RESULTS)
         environment.update(overrides)
         return subprocess.run(
@@ -401,6 +403,56 @@ class GateScriptTest(unittest.TestCase):
     def test_a_failed_leaf_fails_the_gate(self):
         result = self._run_gate(STATIC="failure", ALLURE="success")
         self.assertNotEqual(0, result.returncode)
+        self.assertIn("FAILED: failure", result.stdout)
+
+    def test_post_merge_requires_release_critical_leaves_to_succeed(self):
+        result = self._run_gate(
+            GITHUB_EVENT_NAME="push",
+            GITHUB_REF="refs/heads/main",
+            STATIC="success",
+            TESTS="skipped",
+            CONCURRENCY="success",
+            ANDROID="success",
+            CHANGES="success",
+            QUICK="skipped",
+            DETEKT="skipped",
+            ALLURE="skipped",
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(
+            "post-merge release gate expected success, got skipped",
+            result.stdout,
+        )
+
+    def test_post_merge_passes_with_release_critical_leaves_successful(self):
+        result = self._run_gate(
+            GITHUB_EVENT_NAME="push",
+            GITHUB_REF="refs/heads/main",
+            STATIC="success",
+            TESTS="success",
+            CONCURRENCY="success",
+            ANDROID="success",
+            CHANGES="success",
+            QUICK="skipped",
+            DETEKT="skipped",
+            ALLURE="skipped",
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+    def test_post_merge_still_fails_on_a_failed_optional_leaf(self):
+        result = self._run_gate(
+            GITHUB_EVENT_NAME="push",
+            GITHUB_REF="refs/heads/main",
+            STATIC="success",
+            TESTS="success",
+            CONCURRENCY="success",
+            ANDROID="success",
+            CHANGES="success",
+            QUICK="skipped",
+            DETEKT="failure",
+            ALLURE="skipped",
+        )
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("FAILED: failure", result.stdout)
 
 

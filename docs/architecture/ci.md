@@ -36,9 +36,9 @@ default branch, `main` как production/release. Обычные изменен�
 | PR в `dev` с меткой `run-full-tests` | `full` | то же плюс slow-тесты и coverage floors |
 | PR `dev -> main` (и любой PR в `main`) | `full` | полный набор независимо от меток; метка не может понизить его до `fast` |
 | push в `dev` | `fast` | быстрый прогон интеграционной ветки и публикация Allure |
-| push в `main` | `fast` | только дешёвый static/CI gate для точного SHA релиза; тяжёлый набор не дублируется |
+| push в `main` | `fast` | минимальный exact-SHA post-merge gate: fast JVM-набор без coverage/slow, static, Android compile/test-compile и concurrency; `CI gate` строго требует success этих пяти листьев |
 | nightly schedule | `full` | полный набор и публикация Allure |
-| `workflow_dispatch` | явно выбранный | default `full`; синтаксис имени и точное наличие ключа проверяются по `config/test-populations.properties` |
+| `workflow_dispatch` | явно выбранный | default `full`; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
@@ -46,7 +46,16 @@ Gradle-вызов в `tests` читает его. `quick` — отдельный
 веткой PR (`SGATE_BASE_REF`), а не подменяет обязательный прогон.
 `SGATE_BASE_REF` передаётся только шагам `detekt baseline ratchet` и
 `Select the affected tests`: глобальная переменная workflow протекла бы в
-изолированные Git-тесты gate tooling.
+изолированные Git-тесты gate tooling. Если явно заданный base (`--base` или
+`SGATE_BASE_REF`) не разрешается в merge-base, ratchet падает; fallback на `HEAD`
+остаётся только для локального репозитория без запрошенного base.
+
+`push main` — это отдельный post-merge release gate для финального squash-коммита:
+PR `dev -> main` уже прогнал полный набор на своём synthetic merge SHA, а push в
+`main` проверяет сам итоговый SHA быстрым населением и release-critical
+компиляциями/тестами, не повторяя slow-тесты, coverage и detekt. `release.yml`
+по-прежнему требует успешный `ci.yml` именно для SHA тега; проверка точного SHA не
+ослабляется.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок

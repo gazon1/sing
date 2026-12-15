@@ -54,9 +54,9 @@ different question:
 | job | what it answers | when it runs |
 |---|---|---|
 | `static` | do the gates pass, and can they still fail? | a change to the gates, or on `dev` / a `main` push |
-| `detekt` | is the code clean? | wherever the suite runs |
+| `detekt` | is the code clean? | pull requests, `dev` pushes, schedule, manual dispatch; skipped on `push main` to keep the exact-SHA post-merge gate minimal |
 | `quick` | do the tests THIS change can break pass? | a `dev` pull request running the fast population |
-| `tests` | is the suite green, and (where asked) is the coverage floor met? | wherever app code changed; fast on `dev` PRs and `dev` pushes, full on `dev -> main`, the schedule, manual dispatch or a PR labelled `run-full-tests` |
+| `tests` | is the suite green, and (where asked) is the coverage floor met? | wherever app code changed; fast on `dev` PRs, `dev` pushes and `push main` (the minimal exact-SHA post-merge release gate), full on `dev -> main`, the schedule, manual dispatch or a PR labelled `run-full-tests` |
 
 Three facts about them are not obvious from the file:
 
@@ -66,7 +66,10 @@ Three facts about them are not obvious from the file:
   are gated on `COVERAGE_ENABLED`, which is on for a `dev -> main` PR, a push
   to `dev`, the schedule, a manual run, or a PR labelled `run-full-tests`. The
   agent is a property of the CONFIGURATION, so dropping a coverage task from
-  an invocation does not drop the cost.
+  an invocation does not drop the cost. `push main` runs the fast population
+  without coverage as the release-critical exact-SHA post-merge gate; `CI gate`
+  on that path requires static, tests, concurrency, Android and changes to
+  succeed rather than be skipped.
 - **The gate suite's own tests are conditional.** They run when the gate
   corpus changed (`scripts/**`, `config/**`, `.github/**`) or on the schedule —
   the `changes` job computes that and the `meta` job reads the answer. A

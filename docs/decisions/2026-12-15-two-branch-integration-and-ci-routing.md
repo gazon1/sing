@@ -54,16 +54,21 @@ agent review.
 
 Unknown or missing labels never promote or downgrade a run by accident. A
 label cannot make `dev -> main` fast. Unexpected PR bases or push branches fail
-closed instead of producing an empty population.
+closed instead of producing an empty population. A manual value is
+syntax-checked before it is written to `GITHUB_OUTPUT`; the `changes` job then
+validates the whole properties file and requires an exact key match through the
+shared `workflow_gradle` reader before any downstream Gradle job can run.
 
 **Work per event.** A `dev` PR runs `quick` (the affected-test fast signal)
 beside the fast suite. A `dev -> main` PR runs the full suite, slow-test
 integrity, coverage floors, static gates, detekt, Android compile/test-compile
 with `quick` skipped because it would duplicate a subset. A push to
-`dev` runs the fast integration-trunk path. A push to `main` runs only the cheap
-static/`CI gate` path so release still finds a successful exact-SHA `ci.yml`
-run, but it does not repeat the full suite already run by the `dev -> main` PR.
-The schedule and manual dispatch paths keep full validation available.
+`dev` runs the fast integration-trunk path. A push to `main` is the minimal
+exact-SHA post-merge gate: it runs the fast JVM population without coverage or
+slow tests, static gates, Android compile/test-compile and concurrency, and
+`CI gate` requires those five leaves to succeed rather than be skipped. It does
+not repeat the full suite already run by the `dev -> main` PR. The schedule and
+manual dispatch paths keep full validation available.
 
 **One base, scoped to its consumers.** The same expression names
 `SGATE_BASE_REF` on exactly two steps: `static` / `detekt baseline ratchet`
@@ -72,7 +77,9 @@ workflow-level variable, because that would leak into the gate tooling's
 isolated temporary-repository tests. The expression is the PR target branch on
 `pull_request`, the replaced commit on `push`, and the checked-out ref's
 remote-tracking ref on schedule/manual runs. `quick` passes that base to
-`test-impact-map.py`; the baseline ratchet already reads it.
+`test-impact-map.py`; the baseline ratchet already reads it. A named base that
+cannot be resolved to a merge-base fails closed; the announced `HEAD` fallback
+remains only for a local repository where no base was requested.
 
 **Required and separate workflows.** `ci.yml` owns the product verdict behind
 the stable `CI gate` check. `android-device-tests.yml` and `e2e.yml` stay
@@ -109,8 +116,10 @@ in `docs/architecture/ci.md` and the tracking issue.
   means "no measurement on the fast pull-request path".
 - A push to `dev` still duplicates the fast suite after merge; it is retained
   deliberately as the trunk verification and Allure publication path.
-- A push to `main` is cheap and can be green while device and Maestro workflows
-  remain red; those workflows are separate by contract.
+- A push to `main` runs the fast population without coverage and the
+  release-critical static/Android/concurrency checks; it can be green while
+  device and Maestro workflows remain red because those workflows are separate
+  by contract.
 - `publish-allure` follows push to `dev` and schedule/manual runs, not push to
   `main`. Full PR evidence remains in artifacts.
 - GitHub rulesets are an external setting; the repository cannot make them

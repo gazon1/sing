@@ -222,6 +222,10 @@ jobs:
               esac
               ;;
             pull_request)
+              if [ -z "${PR_BASE:-}" ] || [ -z "${PR_HEAD:-}" ] || [ "${PR_BASE:-}" = "${PR_HEAD:-}" ]; then
+                echo "::error::unexpected pull_request branch pair '${PR_BASE:-} -> ${PR_HEAD:-}'" >&2
+                exit 1
+              fi
               case "${PR_BASE:-}" in
                 main)
                   # dev -> main is the normal release path and always runs the
@@ -230,10 +234,6 @@ jobs:
                   echo "TEST_POPULATION=full" >> "$GITHUB_OUTPUT"
                   ;;
                 dev)
-                  if [ "${PR_HEAD:-}" = "dev" ]; then
-                    echo "::error::unexpected pull_request branch pair 'dev -> dev'" >&2
-                    exit 1
-                  fi
                   if has_full_label; then
                     echo "TEST_POPULATION=full" >> "$GITHUB_OUTPUT"
                   else
@@ -254,33 +254,45 @@ jobs:
 
       # The population parity gate compares the SELECTED POPULATIONS and cannot
       # see what is behind the variable: an empty TEST_POPULATION would silently
-      # mean "the Gradle default", which excludes slow. This step closes that
-      # hole: the name has to be one the populations file declares, or the job
-      # stops here. The file is the definition — the shell does not keep a
-      # second list of the names.
+      # mean "the Gradle default", which excludes slow. This step asks the one
+      # reader for the populations file to validate its whole structure
+      # (population/property lines, unique keys, non-empty tags, declared
+      # property owners) and then requires an exact key match. A broken file or
+      # an unknown name fails `changes` before any downstream Gradle job runs.
       #
-      # The file carries more than the names: each population's PROPERTIES live
-      # there too ("does this population include the slow half?"), and the
-      # steps that ask such a question read the answer from the file rather
-      # than comparing the name to a literal. That is what keeps a population
-      # nobody has written yet from needing a line in this workflow.
+      # The same file carries each population's PROPERTIES ("does this
+      # population include the slow half?"), and the steps that ask such a
+      # question read the answer from the file rather than comparing the name
+      # to a literal.
       - name: Test population is one of the known ones
+        id: population-validation
         env:
           TEST_POPULATION: ${{ steps.population.outputs.TEST_POPULATION }}
         run: |
-          set -euo pipefail
-          if [ -z "${TEST_POPULATION:-}" ]; then
-            echo "::error::TEST_POPULATION is empty" >&2
-            exit 1
-          fi
-          if ! awk -F= -v population="$TEST_POPULATION" '
-            $1 == population { found = 1 }
-            END { exit(found ? 0 : 1) }
-          ' config/test-populations.properties; then
-            echo "unknown TEST_POPULATION='$TEST_POPULATION' — the known ones are:"
-            awk -F= '/^[A-Za-z0-9][A-Za-z0-9_-]*=/ { print $1 }' config/test-populations.properties
-            exit 1
-          fi
+          python3 - "$TEST_POPULATION" <<'PY'
+          import sys
+
+          sys.path.insert(0, "scripts/src")
+          import workflow_gradle as wg
+
+          selected = sys.argv[1]
+          if not selected:
+              print("::error::TEST_POPULATION is empty", file=sys.stderr)
+              raise SystemExit(1)
+          try:
+              populations = wg.load_populations()
+          except RuntimeError as error:
+              for line in str(error).splitlines():
+                  print(f"::error::{line}", file=sys.stderr)
+              raise SystemExit(1)
+          if selected not in populations:
+              known = ", ".join(sorted(populations))
+              print(
+                  f"::error::unknown TEST_POPULATION={selected!r} — known ones: {known}",
+                  file=sys.stderr,
+              )
+              raise SystemExit(1)
+          PY
 
   # ~2 min, no JVM, no Gradle. Runs the retained tree checks, one step each.
   static:
@@ -315,6 +327,7 @@ jobs:
         || needs.changes.outputs.gates == 'true'
         || needs.changes.outputs.all == 'true'
         || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+        || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
         || github.event_name == 'schedule'
         || github.event_name == 'workflow_dispatch'
       )
@@ -564,9 +577,10 @@ jobs:
 
   # ── The detekt job ───────────────────────────────────────────────────────
   #
-  # Detekt's verdict, and nothing else. It runs wherever the suite job runs —
-  # a pull request, a push to the trunk, the schedule — because detekt is
-  # judged on every path, not only on pull requests.
+  # Detekt's verdict, and nothing else. It runs on pull requests, a push to
+  # dev, the schedule and manual dispatch, and skips push main because the full
+  # dev -> main PR already judged it and the post-merge gate is deliberately
+  # minimal.
   #
   # Detekt used to be judged TWICE: once by the `static` job (which auto-fixed
   # the tree it had already checked) and once by the suite job's invocation.
@@ -595,6 +609,7 @@ jobs:
         || needs.changes.outputs.desktop == 'true'
         || needs.changes.outputs.all == 'true'
         || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+        || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
         || github.event_name == 'schedule'
         || github.event_name == 'workflow_dispatch'
       )
@@ -952,23 +967,19 @@ jobs:
     # conclusion is about the clock.
     timeout-minutes: 75
     needs: [changes]
-    # Run when any app code changed, or on the integration trunk, the schedule
-    # or workflow_dispatch. A push to main follows a dev -> main PR whose full
-    # suite already ran, so it does not repeat the suite.
+    # Run when any app code changed, on a push to the integration or production
+    # trunk, the schedule or workflow_dispatch. On push main this is the fast
+    # population without coverage: the minimal exact-SHA post-merge validation;
+    # slow tests and the coverage agent were already run by the dev -> main PR.
     if: >
-      (
-        github.event_name != 'push'
-        || github.ref != 'refs/heads/main'
-      )
-      && (
-        needs.changes.outputs.android == 'true'
-        || needs.changes.outputs.shared == 'true'
-        || needs.changes.outputs.desktop == 'true'
-        || needs.changes.outputs.all == 'true'
-        || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-        || github.event_name == 'schedule'
-        || github.event_name == 'workflow_dispatch'
-      )
+      needs.changes.outputs.android == 'true'
+      || needs.changes.outputs.shared == 'true'
+      || needs.changes.outputs.desktop == 'true'
+      || needs.changes.outputs.all == 'true'
+      || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+      || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
+      || github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
     permissions:
       actions: read # flake analysis downloads the previous run's results
       contents: read
@@ -1821,9 +1832,8 @@ jobs:
     name: Concurrency tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # A push to main follows a dev -> main PR whose full suite already ran
-    # these classes. Every other event still runs them.
-    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+    # These four release-critical classes run on every event, including the
+    # exact final SHA on push main.
     permissions:
       actions: read
       contents: read
@@ -1876,22 +1886,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: [changes]
-    # Run when android/shared code changed, or on the integration trunk, the
-    # schedule or workflow_dispatch. A push to main follows a dev -> main PR
-    # whose compile/test-compile legs already ran.
+    # Run when android/shared code changed, or on the integration or production
+    # trunk, the schedule or workflow_dispatch. The push-main leg is part of the
+    # exact-SHA post-merge release gate: production and test-source compilation.
     if: >
-      (
-        github.event_name != 'push'
-        || github.ref != 'refs/heads/main'
-      )
-      && (
-        needs.changes.outputs.android == 'true'
-        || needs.changes.outputs.shared == 'true'
-        || needs.changes.outputs.all == 'true'
-        || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-        || github.event_name == 'schedule'
-        || github.event_name == 'workflow_dispatch'
-      )
+      needs.changes.outputs.android == 'true'
+      || needs.changes.outputs.shared == 'true'
+      || needs.changes.outputs.all == 'true'
+      || (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+      || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
+      || github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -1979,10 +1984,10 @@ jobs:
   # `skipped`, so checking only for "no failures" would pass on a skipped job.
   #
   # Needs [static, tests, concurrency, android, changes, quick, detekt, publish-allure].
-  # When a PR touches only scripts/:
-  # - static runs (scripts changed), tests/android are skipped by their if: condition.
-  # - ci-gate still runs (always()) and waits for static + changes to complete.
-  # - The success check below allows skipped (tests/android) as valid outcomes.
+  # On a pull request, path-filtered jobs may be skipped. On push main the gate
+  # is the post-merge release-critical gate for the exact final SHA: static,
+  # tests (fast population), concurrency, android and changes must all succeed;
+  # skipped is not accepted for those five leaves.
   #
   # `quick` and `detekt` are in the list because they now carry verdicts: the
   # affected-test job is the pull request's fast signal, and detekt is judged
@@ -2018,8 +2023,9 @@ jobs:
         run: |
           echo "job results: $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $QUICK $DETEKT"
           echo "allure publication: $ALLURE"
-          # static must pass; tests/android may be skipped (path-filtered).
-          # A skipped job has result "skipped" — not a failure.
+          # A skipped job is valid only for path-filtered pull-request jobs and
+          # for jobs not required on push main. A failure or cancellation always
+          # fails the gate.
           #
           # `concurrency` is not one of the path-filtered jobs: it runs the
           # concurrency classes on every pull request, because a merge gate
@@ -2030,6 +2036,16 @@ jobs:
               *) echo "FAILED: $r"; exit 1 ;;
             esac
           done
+          # On push main this is the release-critical post-merge gate for the
+          # exact final SHA: none of these five may be skipped.
+          if [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ "${GITHUB_REF:-}" = "refs/heads/main" ]; then
+            for r in $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES; do
+              case "$r" in
+                success) ;;
+                *) echo "FAILED: post-merge release gate expected success, got $r"; exit 1 ;;
+              esac
+            done
+          fi
           # The report publication is advisory: its failure is named here and
           # does not fail the gate. A cancelled publication is not a failure
           # of the report but of the run, and it is judged like any other.
