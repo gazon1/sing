@@ -32,6 +32,13 @@ docs = [
     "ruamel.yaml==0.19.1",
 ]
 
+[tool.uv]
+# The documentation check is not an optional extra: scripts/tests loads it
+# directly, so a plain sync of this project must bring its parser along.
+# `default-groups` keeps the `docs` group the single source of the pin while
+# making `uv sync --project scripts/src` install it.
+default-groups = ["docs"]
+
 [project.scripts]
 sgate = "sgate.cli:main"
 ensure-emulator = "emulator._cli:main"

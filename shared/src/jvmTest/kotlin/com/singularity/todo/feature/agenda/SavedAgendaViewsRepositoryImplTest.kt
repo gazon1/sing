@@ -11,6 +11,7 @@ import com.singularity.todo.feature.agenda.domain.port.SavedAgendaViewsRepositor
 import com.singularity.todo.test.fakes.FakeAppDatabase
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -42,7 +43,7 @@ class SavedAgendaViewsRepositoryImplTest {
                 initialSession = Session.SignedIn(UserId("u1"), "test@test.com", "token", "refresh"),
             )
         val currentUser = FakeProfileAwareCurrentUser(authRepository = auth)
-        return SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), currentUser) to db.agendaViewDao()
+        return SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), currentUser, FakeUnitOfWork()) to db.agendaViewDao()
     }
 
     private fun makeView(

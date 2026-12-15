@@ -35,9 +35,9 @@ default branch, `main` как production/release. Обычные изменен�
 на `push` и на PR в `main` `static`, `tests` и `android` запускаются
 независимо от фильтров, а `detekt` запускается так же, кроме push в `main`.
 `quick` существует только для `dev` PR с population `fast`, а `publish-allure`
-— только для push в `dev`, schedule и manual dispatch. `adr-gate` остаётся
-отдельным листом вне `CI gate`: он идёт по фильтру `adr`, на push в `dev`,
-schedule и manual dispatch.
+— только для push в `dev`, schedule и manual dispatch. Проверка ADR-корпуса
+идёт шагом внутри `static` (`adr status vocabulary holds`), отдельного
+`adr-gate` job больше нет.
 
 | событие | population | что запускается |
 |---|---|---|

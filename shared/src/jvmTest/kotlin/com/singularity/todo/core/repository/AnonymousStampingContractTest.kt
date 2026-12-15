@@ -2,6 +2,7 @@ package com.singularity.todo.core.repository
 
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.database.textIndex
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
@@ -345,6 +346,7 @@ class AnonymousStampingContractTest {
         SavedAgendaViewsRepositoryImpl(
             agendaViewDao = db.agendaViewDao(),
             currentUser = currentUser,
+            unitOfWork = RoomUnitOfWork(db),
             clock = Clock.System,
         )
 

@@ -3,6 +3,7 @@ package com.singularity.todo.feature.profile
 import com.singularity.todo.core.auth.CurrentUser
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.ProfileDao
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.crashReportingFailureHandler
 import com.singularity.todo.core.repository.CurrentUserContext
@@ -57,8 +58,13 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                     clock = clock,
                     scope = scope,
                     fixedProfileId = fixedProfileId,
-                    contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
-                    currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                    collaborators =
+                        ProfileRepositoryCollaborators(
+                            contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
+                            currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                            syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
+                            unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                        ),
                 )
             } else {
                 ProfileRepositoryImpl(
@@ -70,8 +76,13 @@ fun profileModule(fixedProfileId: ProfileId? = null): Module =
                     legacyProfileStateStore = get(named("user_settings")),
                     clock = clock,
                     scope = scope,
-                    contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
-                    currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                    collaborators =
+                        ProfileRepositoryCollaborators(
+                            contentResetterProvider = { get<com.singularity.todo.core.wipe.ContentResetter>() },
+                            currentUserProvider = { get<ProfileAwareCurrentUser>() },
+                            syncOutboxDaoProvider = { get<com.singularity.todo.core.sync.SyncOutboxDao>() },
+                            unitOfWorkProvider = { getOrNull<UnitOfWork>() },
+                        ),
                 )
             }
         }
