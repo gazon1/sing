@@ -191,11 +191,6 @@ kotlinx указывают, где корутина была, умерла он�
    код выхода пайпа — это код выхода `tail`, а не команды, и `git push` уходит с 141, не
    отправив ничего. Перенаправляй в файл (`cmd > /tmp/probe/push.log 2>&1`) и читай файл.
    Замер: 6 пушей в одной сессии ушли с 141 и «успешным» кодом выхода.
-9. **Пушить по SSH без keepalive, когда pre-push длинный** — git открывает соединение с
-   GitHub *до* хука, и пока хук крутит detekt (несколько минут), соединение простаивает:
-   GitHub закрывает его, и пуш падает с 141, хотя хук только что напечатал
-   `=== Pre-push OK ===`. Это тот же 141, но другая причина. Лечится keepalive:
-   `git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10"`.
 
 ## 🗂 Коммиты
 
@@ -240,7 +235,7 @@ Issue tracker — `docs/agents/issue-tracker.md`; доменные доки — 
 
 ## Build/test/lint discipline (heavy)
 
-Run tests, type checks, linters and builds through the project's tasks (`just ...`), or as `heavy -- <command>` when there is no task. `heavy` is a machine-wide counting semaphore for heavy commands (installed via `mise` from `mise.toml`). `./gw` self-wraps through `heavy` when present and not in `CI` (with `HEAVY_HELD`/`GW_HEAVY_WRAPPED` guards to avoid recursion). CI needs the binary present (it runs commands at once when `CI` is set, but `heavy` must be installed). In git hooks use `heavy --timeout 300 --on-timeout run -- ...` (600s for `pre-push-verdict.py`) so busy machines slow hooks down but never fail them; wrappers fall back to running directly if `heavy` is missing.
+Run tests, type checks, linters and builds through the project's tasks (`just ...`), or as `heavy -- <command>` when there is no task. `heavy` is a machine-wide counting semaphore for heavy commands (installed via `mise` from `mise.toml`). `./gw` self-wraps through `heavy` when present and not in `CI` (with `HEAVY_HELD`/`GW_HEAVY_WRAPPED` guards to avoid recursion). CI needs the binary present (it runs commands at once when `CI` is set, but `heavy` must be installed). In git hooks use `heavy --timeout 300 --on-timeout run -- ...` so busy machines slow hooks down but never fail them; wrappers fall back to running directly if `heavy` is missing.
 
 ## Easement (architecture quality gate)
 

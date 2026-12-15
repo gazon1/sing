@@ -6,6 +6,14 @@
 > It goes stale whenever the tooling changes; a change to the tooling updates
 > this file in the same commit.
 >
+> **#3643 delta.** The pre-push hook and the machinery it owned are gone:
+> `.githooks/pre-push`, `scripts/pre-push-hook.py`, `scripts/pre-push-verdict.py`,
+> `scripts/pre-push-ratchet.py`, `scripts/measure-verdict-cost.py`,
+> `scripts/run-gate-tests.py`, `scripts/package-binding.py` and
+> `scripts/rumdl-advisory-files.py` are deleted, and the rows below that still
+> name them describe the `af40cdc` snapshot, not the current tree. CI judges
+> the merge result, and `main` requires it.
+>
 > **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
 > `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
 > below still says 657 and 205. The package manifest is now the one under

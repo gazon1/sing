@@ -278,7 +278,7 @@ jobs:
       # The tooling's own tests.
       #
       # The scripts under `scripts/` are tools this repository runs on itself:
-      # the checks below, the pre-push hook, the release bookkeeping. A tool
+      # the checks below, the commit hook, the release bookkeeping. A tool
       # that broke and still answers is the worst kind of broken, and the only
       # proof is a test.
       #
@@ -619,7 +619,7 @@ jobs:
       # `--auto-correct` works; the claim that it was inert is superseded by
       # docs/decisions/2026-10-17-detekt-auto-correct-works-use-it.md. It runs
       # before the verdict below, so that verdict measures a corrected tree —
-      # the same order `just detekt-fix` and the pre-push hook use.
+      # the same order `just detekt-fix` and the CI job use.
       #
       # One Gradle invocation per module, never several in one. Measured on
       # 2026-10-17 with a planted StringTemplate violation: `:shared:detekt
@@ -1017,7 +1017,7 @@ jobs:
       # went.
       #
       # A property of the task rather than of the invocation, so it holds in the
-      # pre-push hook and in a local run too, and it cannot be forgotten by the
+      # CI and in a local run too, and it cannot be forgotten by the
       # next step that adds a Gradle call.
       # --no-parallel: org.gradle.parallel=true in gradle.properties lets this ONE
       # invocation's several test tasks fork JVMs concurrently, and they share one
@@ -1026,7 +1026,7 @@ jobs:
       # 2026-11-09-the-parallel-flag-stays-because-its-price-is-not-measurable
       # records the measurement that says the flag costs nothing measurable).
       # The CLI flag overrides the property; determinism is worth the lost
-      # cross-project parallelism (same call the pre-push hook makes).
+      # cross-project parallelism.
       # The Gradle log is captured so check-test-runs.py can exempt UP-TO-DATE tasks
       # from the freshness check (a second consecutive run would otherwise falsely flag
       # a legitimately cached task as stale).

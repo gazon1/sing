@@ -83,9 +83,8 @@ runner.
 
 Usage: python3 scripts/check-ui-wait-budgets.py [--json] [--quiet] [--root DIR]
 
-`--root` names the tree to check. The pre-push hook uses it: the hook checks the
-tree that is being pushed, not the worktree it happens to run in, and a gate
-that checked the worktree would report green for a tree nobody pushed.
+`--root` names the tree to check, so that a gate can judge a tree that is not
+the worktree it happens to run in.
 """
 from __future__ import annotations
 

@@ -1,9 +1,12 @@
 ---
 title: The verdict names the commit, and the claim names the run
 date: 2026-10-23
-status: accepted
+status: superseded
+superseded-by: 2026-12-15-the-push-is-a-transport-operation
 tags: [process, gates, review]
 ---
+
+> **Superseded (2026-12-15):** the local pre-push verdict is retired — CI judges the merge result and `main` requires it (ADR `2026-12-15-the-push-is-a-transport-operation`). The decision below is kept as the record of how the hook worked, and of what it was careful about.
 
 # The verdict names the commit, and the claim names the run
 

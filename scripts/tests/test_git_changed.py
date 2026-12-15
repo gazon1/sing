@@ -1,4 +1,4 @@
-"""Tests for rumdl advisory wiring and git_changed helper (Phase 1+2)."""
+"""Tests for the git_changed helper — the changed files of a tree."""
 import importlib.util
 import pathlib
 import subprocess
@@ -23,8 +23,6 @@ def _load(name, path):
 
 
 git_changed = _load("git_changed_phase12", SCRIPTS / "git_changed.py")
-rumdl_advisory = _load("rumdl_advisory_files", SCRIPTS / "rumdl-advisory-files.py")
-
 
 def _git(repo, *args):
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
@@ -126,44 +124,6 @@ class GitChangedTest(unittest.TestCase):
                 "origin/nope", pathspec=("*.md",), root=root, cwd=root, require_base=False
             )
         self.assertEqual(out, [name])
-
-
-class RumdlAdvisoryTest(unittest.TestCase):
-    def test_skip_when_rumdl_missing(self):
-        with mock.patch("shutil.which", return_value=None):
-            rc = rumdl_advisory.main(["--files-from", "/nope", "--advisory"])
-        self.assertEqual(rc, 0)
-
-    def test_advisory_returns_zero_on_findings(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = pathlib.Path(td)
-            (root / "x.md").write_text("x")
-            lst = root / "list.txt"
-            lst.write_text("x.md\n")
-            old = pathlib.Path.cwd()
-            try:
-                import os
-                os.chdir(root)
-                with mock.patch("shutil.which", return_value="/bin/rumdl"), mock.patch(
-                    "subprocess.run", return_value=subprocess.CompletedProcess([], 1)
-                ):
-                    rc = rumdl_advisory.main(["--files-from", str(lst), "--advisory"])
-            finally:
-                os.chdir(old)
-        self.assertEqual(rc, 0)
-
-
-class PrePushRumdlWiringTest(unittest.TestCase):
-    def test_rumdl_gate_uses_advisory_files_script(self):
-        pre_push = _load(
-            "sgate_gatekit_pre_push_p12",
-            ROOT / "scripts" / "src" / "sgate" / "gatekit" / "pre_push.py",
-        )
-        rumdl = [s for s in pre_push.PRE_PUSH_STEPS if s.label == "rumdl gate"][0]
-        self.assertEqual(rumdl.script, "scripts/rumdl-advisory-files.py")
-        self.assertEqual(rumdl.args, ("--files-from", "@TOUCHED_MD@", "--advisory"))
-        self.assertIn(r"if-touched:\.md$", rumdl.when)
-
 
 if __name__ == "__main__":
     unittest.main()

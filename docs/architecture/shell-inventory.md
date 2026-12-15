@@ -40,7 +40,7 @@ Owners name the surface that owns the file: *local loop*, *CI*, *tooling*, *rele
 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
-| `.githooks/pre-push` | 1561 lines of Bash | MIGRATE | tooling | `scripts/pre-push-hook.py`; the hook file is now a 43-line Python entrypoint. Unit-tested for argument handling, environment isolation, touched-file selection, gate-suite scope and error propagation. |
+| `.githooks/pre-push` | 1561 lines of Bash | DELETE | tooling | The hook is gone (#3643): CI judges the merge result, and `main` requires it (ADR `2026-12-15-the-push-is-a-transport-operation.md`). |
 | `scripts/check-detekt-registrations.sh` | 164 lines | MIGRATE | tooling | `scripts/check-detekt-registrations.py`. Six registry invariants, now unit-tested. |
 | `scripts/ci/preflight-gate-tools.sh` | 192 lines | DELETE | tooling | `mise install` and `uv sync --locked` are the setup. Missing commands fail at the command that needs them. |
 | `scripts/check-doc-links.sh` | 60 lines | DIRECT | docs | The lychee invocation is now the doc-links step in `hk.pkl` and the `static` job. |
@@ -123,6 +123,8 @@ inventory marks `OUT OF SCOPE` because the repository does not own them.
 - **No new orchestration framework.** The gate registry, the verdict writer and the
   ratchet were already Python (`scripts/src/sgate/`); the Bash layers duplicated
   their policy, and the duplication is gone rather than re-implemented.
-- **The selection contract of the pre-push hook did not change.** Which files a push
-  validates is unchanged; only the implementation moved. #3286 is the place where
-  the selection itself is discussed.
+- **The pre-push hook is gone.** A push validates nothing locally any more:
+  CI judges the merge result, and `main` requires it (ADR
+  `2026-12-15-the-push-is-a-transport-operation.md`). Which files a change
+  touches is still decided by the same graph — #3286 is the place where the
+  selection itself is discussed.

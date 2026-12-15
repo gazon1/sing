@@ -82,13 +82,6 @@ the snapshot.
   prose (`My gate says something`); the local step is prefixed (`gate: my gate
   says something`) so it sorts with the other gates and is recognisable in
   `hk --step`.
-- **The pre-push hook is a separate list.** A gate that must run against the tree
-  being pushed is a `PrePushStep` in `PRE_PUSH_STEPS`
-  (`scripts/src/sgate/gatekit/pre_push.py`); the hook runs those steps with
-  the environment `tree_env()` builds — the repository names removed, the
-  object store of the commits being pushed kept — so a rule that reads a tree
-  of its own must build its own environment — see
-  `scripts/src/sgate/gatekit/gitenv.py` (`tree_env()`, the owner of that answer).
 
 ## Who owns which check
 
@@ -136,3 +129,24 @@ Two things are worth naming about the table:
   repository's Markdown policy has called it opt-in since it was introduced
   (ADR `docs/decisions/2026-12-15-the-commit-runs-only-cheap-staged-checks.md`),
   and the CI verdict of a commit is a report, run by hand.
+
+## The rule was proved, not assumed
+
+A rule that was only written down is a rule nobody has seen work. On 2026-12-15
+pull request #3657 carried one file that breaks a required check on purpose —
+`scripts/proof_required_check.py`, which violates the repository's ruff rules.
+The result:
+
+- `Static gates` failed on the violation, and `CI gate`, the aggregate that judges
+  it, failed with it — a required context, red;
+- `easement`, the other required context, stayed green, so the block belonged to
+  the failing check and not to something else that happened to be red;
+- the pull request's merge state was `BLOCKED`;
+- GitHub refused the merge outright:
+  `2 of 2 required status checks have not succeeded: 1 expected and 1 failing.`
+  (HTTP 405 from `PUT /repos/gazon1/sing/pulls/3657/merge`).
+
+The pull request was closed and its branch deleted after the verdict was read.
+What it proves is the one thing the local pre-push hook could not: the merge
+result is what GitHub checks, and a red required check stops the merge on the
+server, not on somebody's machine.

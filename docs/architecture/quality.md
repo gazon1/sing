@@ -51,7 +51,7 @@ The second run is the one the rules that need a resolved symbol
 (`UnusedPrivateFunction`, `UseOrEmpty`, `NoNameShadowing`, …) live in: without a classpath
 they are skipped, so the light run alone is not the whole verdict. It costs roughly twice as
 much, and it is wired into `:module:detekt` itself, so every entry point — `hk`, CI,
-`check.sh`, the pre-push hook — gets it without naming another task.
+`check.sh`, the commit hook — gets it without naming another task.
 
 The typed baseline is a file of its own because one file cannot hold both runs' findings
 without either growing the light baseline (which the ratchet forbids) or hiding the new
@@ -210,7 +210,7 @@ that the code review kept missing. The ones that bite most often:
 | When | What runs | Scope |
 |---|---|---|
 | On commit | `.githooks/pre-commit` | ktlint over the staged Kotlin files and an advisory markdown check over the staged Markdown files — seconds, and no Gradle. The compile of the modules a change touches is Gradle's job, not the commit's (ADR `2026-12-15-the-commit-runs-only-cheap-staged-checks`). |
-| On push | `.githooks/pre-push` | The structural gates + `detekt --auto-correct` on the pushable tree. |
+| On pull request | `.github/workflows/ci.yml` | The static gates, detekt and the test lanes, on the merge result. The merge is blocked while `CI gate` or `easement` is red. |
 | Locally, on demand | `./gw :shared:detekt` | The whole module. |
 | Everywhere | `hk check --all` | Every gate of the local loop — one line per step. |
 

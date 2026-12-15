@@ -205,6 +205,58 @@ class LifecycleHookTest(unittest.TestCase):
         tasks = (ROOT / 'scripts' / 'hooks' / 'post-checkout-tasks.sh').read_text(encoding='utf-8')
         self.assertNotIn('refresh-decisions-digest', tasks)
 
+    def test_running_the_hook_again_is_safe(self):
+        """A checkout that runs twice is two checkouts, not a broken one.
+
+        The provisioning is idempotent (`scripts/tests/test_setup_gradle_home.py`
+        proves that of the script); this is the hook around it: run again, and
+        the checkout still succeeds.
+        """
+        hook = str(self.repo / '.githooks' / 'post-checkout')
+        for _ in range(2):
+            result = subprocess.run(
+                [hook, 'old', 'new', '1'],
+                cwd=self.repo,
+                capture_output=True,
+                text=True,
+                check=False,
+                env=self._env(self.repo),
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        self.assertEqual(2, len(self._recorded_trees()))
+        self.assertEqual('', self._git('status', '--short', cwd=self.repo).stdout)
+
+    def test_a_failed_gradle_home_setup_leaves_the_checkout_alive(self):
+        """A failed optimisation must not fail the checkout.
+
+        The private Gradle home is an optimisation: without it, builds fall
+        back to the shared home. A checkout that says so and succeeds is the
+        contract; a checkout that fails because a home could not be built is
+        a broken repository.
+        """
+        failing = self.repo / 'scripts' / 'setup-gradle-home.py'
+        failing.write_text(
+            '#!/usr/bin/env python3\n'
+            'import sys\n'
+            'print("the private home could not be created", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+            encoding='utf-8',
+        )
+        failing.chmod(0o755)
+
+        result = subprocess.run(
+            [str(self.repo / '.githooks' / 'post-checkout'), 'old', 'new', '1'],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=self._env(self.repo),
+        )
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn('share', result.stdout + result.stderr)
+
     def test_there_is_no_post_merge_hook(self):
         """A merge has nothing to provision: the worktree it happens in is already set up."""
         self.assertFalse((HOOKS / 'post-merge').exists())

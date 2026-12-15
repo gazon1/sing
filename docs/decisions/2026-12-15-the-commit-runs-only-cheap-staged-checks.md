@@ -85,6 +85,30 @@ blocks.
   decided that the commit compiles what the change reaches, the second that the
   commit's steps include that compile.
 
+## The measured cost
+
+The saving was measured, not assumed. One representative commit of each kind was
+staged in this checkout, and the hook was timed against it — once as the hook is
+now, and once with the `compile-changed` step restored, so both numbers come from
+the same machine, the same Gradle home and the same tree.
+
+| What the commit carries | Before | After | The removed step |
+|---|---|---|---|
+| a Kotlin file in `:shared` | 3 m 24 s | 5.5 s | 198 s (`:shared:compileKotlinJvm` + `:shared:compileTestKotlinJvm`) |
+| a Markdown file | 1.2 s | 1.1 s | 0.2 s (the change touches no module) |
+| a script under `scripts/` | 1.2 s | 1.1 s | 0.2 s (the change touches no module) |
+| a document under `docs/` | 1.2 s | 1.1 s | 0.2 s (the change touches no module) |
+
+The Kotlin row is the one the change is about: a commit that carried Kotlin used to
+pay a Gradle compilation, and now pays a lint. The other three rows are the honest
+half of the story — the helper had already been narrowed to the modules a change
+touches, so a commit that carried no Kotlin was already cheap. What the change
+removes is the wait, not a wait that was everywhere.
+
+The measurements were taken with the toolchain this repository pins (`hk` 1.23.0,
+ktlint 1.8.0, Gradle 9.9.1) on the machine the decision was made on; they are a
+record of one checkout, not a promise about every machine.
+
 ## Links
 
 - `hk.pkl` — the pre-commit steps

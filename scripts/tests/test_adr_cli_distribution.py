@@ -11,7 +11,10 @@ itself is exactly what was removed:
   * CI installs the distribution from the checkout and validates the corpus with it.
 """
 
+import os
 import pathlib
+import shutil
+import subprocess
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -19,6 +22,10 @@ JUSTFILE = ROOT / 'justfile'
 CI_WORKFLOW = ROOT / '.github' / 'workflows' / 'ci.yml'
 ADR_CLI = ROOT / 'adr-cli' / 'src' / 'main' / 'kotlin' / 'com' / 'singularity' / 'todo' / 'adr' / 'cli'
 DISTRIBUTION = 'adr-cli/build/install/singularity-adr/bin/singularity-adr'
+
+#: The behavioral control is skipped unless this is set to `1` — the same
+#: trade-off the gate suite documents for its Gradle-backed checks.
+GRADLE_ENV = 'ADR_CLI_DISTRIBUTION_GRADLE'
 
 
 def _just_recipe(name: str) -> str:
@@ -114,6 +121,64 @@ class CiDistributionTest(unittest.TestCase):
     def test_ci_does_not_use_a_wrapper(self):
         workflow = CI_WORKFLOW.read_text(encoding='utf-8')
         self.assertNotIn('.githooks/singularity-adr', workflow)
+
+
+class CleanCheckoutDistributionTest(unittest.TestCase):
+    """The distribution works when the checkout has never built one.
+
+    Everything above reads text. The claim that matters is a behaviour: a
+    checkout with no distribution in it builds one with Gradle and the binary
+    that comes out validates the corpus. That is what CI does on every pull
+    request, and it is what `just adr` does for a developer.
+
+    Skipped unless ``ADR_CLI_DISTRIBUTION_GRADLE=1``; see the module
+    docstring of `scripts/tests/test_inspector_release_boundary.py` for why,
+    and `hk.pkl` for where it is set.
+    """
+
+    @unittest.skipUnless(
+        os.environ.get(GRADLE_ENV) == '1',
+        f'set {GRADLE_ENV}=1 to run the Gradle-backed distribution control',
+    )
+    def test_gradle_builds_the_distribution_and_it_validates_the_corpus(self):
+        installed = ROOT / 'adr-cli' / 'build' / 'install'
+        shutil.rmtree(installed, ignore_errors=True)
+        self.assertFalse(
+            (ROOT / DISTRIBUTION).exists(),
+            'the distribution was not removed — this control would prove nothing',
+        )
+
+        build = subprocess.run(
+            ['./gw', '-q', ':adr-cli:installDist'],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+        self.assertEqual(
+            0,
+            build.returncode,
+            f':adr-cli:installDist failed. Output:\n{(build.stdout + build.stderr)[-4000:]}',
+        )
+
+        binary = ROOT / DISTRIBUTION
+        self.assertTrue(binary.is_file(), 'Gradle did not install the distribution')
+
+        validate = subprocess.run(
+            [str(binary), 'validate'],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        self.assertEqual(
+            0,
+            validate.returncode,
+            'the distribution built from a clean checkout does not validate the corpus. '
+            f'Output:\n{(validate.stdout + validate.stderr)[-4000:]}',
+        )
 
 
 if __name__ == '__main__':
