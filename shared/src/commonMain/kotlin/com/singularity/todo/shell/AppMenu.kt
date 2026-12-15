@@ -5,17 +5,27 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.DestinationKind
 import com.singularity.todo.feature.nav.icon
+import com.singularity.todo.feature.nav.titleRes
+import org.jetbrains.compose.resources.StringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.menu_profile_sync
+import singularity_todo.shared.generated.resources.menu_quick_search
 
 /**
  * One entry of the app menu.
  *
  * @param id The stable id of the entry. It is what a test addresses the entry
  *   by, and it must not move when the label is reworded.
- * @param label The text the user reads.
+ * @param labelRes The text the user reads.
  * @param destination Where the entry goes.
  * @param icon The icon of the entry, if it has one.
  */
-data class MenuEntry(val id: String, val label: String, val destination: AppDestination, val icon: ImageVector? = null)
+data class MenuEntry(
+    val id: String,
+    val labelRes: StringResource,
+    val destination: AppDestination,
+    val icon: ImageVector? = null,
+)
 
 /**
  * The app menu, as one model both platforms draw.
@@ -45,13 +55,13 @@ object AppMenu {
         listOf(
             MenuEntry(
                 id = TestTags.MENU_SETTINGS,
-                label = "Profile & sync",
+                labelRes = Res.string.menu_profile_sync,
                 destination = AppDestination.Settings,
                 icon = AppDestination.Settings.icon,
             ),
             MenuEntry(
                 id = TestTags.MENU_PROFILES,
-                label = AppDestination.ProfileSwitcher.title,
+                labelRes = AppDestination.ProfileSwitcher.titleRes(),
                 destination = AppDestination.ProfileSwitcher,
                 icon = AppDestination.ProfileSwitcher.icon,
             ),
@@ -65,7 +75,7 @@ object AppMenu {
         listOf(
             MenuEntry(
                 id = TestTags.MENU_QUICK_SEARCH,
-                label = "Quick search",
+                labelRes = Res.string.menu_quick_search,
                 destination = AppDestination.Search,
                 // The same icon the search action uses in the shell: an entry
                 // without one is laid out with its label in the icon column and
@@ -78,7 +88,7 @@ object AppMenu {
     val attachAccount: MenuEntry =
         MenuEntry(
             id = TestTags.MENU_ATTACH_ACCOUNT,
-            label = AppDestination.AttachAccount.title,
+            labelRes = AppDestination.AttachAccount.titleRes(),
             destination = AppDestination.AttachAccount,
             icon = AppDestination.AttachAccount.icon,
         ).let { if (it.icon == null) it.copy(icon = it.destination.icon) else it }
@@ -94,7 +104,7 @@ object AppMenu {
             val entry =
                 MenuEntry(
                     id = menuItemId(destination),
-                    label = destination.title,
+                    labelRes = destination.titleRes(),
                     destination = destination,
                     icon = destination.icon,
                 )

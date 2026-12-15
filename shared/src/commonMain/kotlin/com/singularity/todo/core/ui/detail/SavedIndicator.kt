@@ -13,18 +13,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.saved
 
 /**
- * Animated "Saved" indicator — fades in/out with a 300ms alpha animation.
+ * Animated save indicator — fades in/out with a 300ms alpha animation.
  *
- * Replaces the inline pattern:
- * ```kotlin
- * var savedVisible by remember { mutableStateOf(false) }
- * // onSaved: savedVisible = true; LaunchedEffect: savedVisible = false
- * if (savedVisible || savedAlpha > 0f) {
- *     Text("Saved", modifier = Modifier.alpha(savedAlpha), ...)
- * }
- * ```
+ * The label comes from string resources so localized builds render the same
+ * wording as the rest of the editor.
  *
  * @param visible Whether the indicator should be shown.
  * @param modifier Modifier for the row.
@@ -48,7 +45,7 @@ fun SavedIndicator(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Saved",
+            text = stringResource(Res.string.saved),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Medium,

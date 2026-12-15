@@ -275,6 +275,55 @@
     <string name="subtask_deleted">Подзадача «%1$s» удалена</string>
     <string name="series_deleted">Серия удалена</string>
 
+    <!-- Discard-changes dialog (shared). -->
+    <string name="discard_changes_title">Отменить изменения?</string>
+    <string name="discard_changes_message">У вас есть несохранённые изменения. Если вы уйдёте сейчас, они будут потеряны.</string>
+    <string name="discard_changes_discard">Отменить</string>
+    <string name="discard_changes_keep_editing">Продолжить редактирование</string>
+
+    <!-- Save indicator. -->
+    <string name="saved">Сохранено</string>
+
+    <!-- Destination names (shell). -->
+    <string name="destination_pomodoro">Помодоро</string>
+    <string name="destination_statistics">Статистика</string>
+    <string name="destination_calendar">Календарь</string>
+    <string name="destination_notes">Заметки</string>
+    <string name="destination_ai_chat">ИИ-чат</string>
+    <string name="destination_search">Поиск</string>
+    <string name="destination_external_agent">Внешний агент</string>
+    <string name="destination_proposals">Предложения</string>
+    <string name="destination_archive">Архив</string>
+    <string name="destination_settings">Настройки</string>
+    <string name="destination_ai_usage">Использование ИИ</string>
+    <string name="destination_profiles">Профили</string>
+    <string name="destination_attach_account">Привязать аккаунт</string>
+    <string name="destination_change_password">Сменить пароль</string>
+    <string name="destination_verify_email">Подтвердить почту</string>
+    <string name="destination_tasks">Задачи</string>
+    <string name="destination_project_tasks">Задачи проекта</string>
+    <string name="destination_new_project">Новый проект</string>
+    <string name="destination_project">Проект</string>
+    <string name="destination_attachment">Вложение</string>
+    <string name="destination_projects">Проекты</string>
+    <string name="destination_inbox">Входящие</string>
+    <string name="destination_today">Сегодня</string>
+    <string name="destination_upcoming">Предстоящие</string>
+    <string name="destination_saved_views">Сохранённые виды</string>
+    <string name="destination_saved_view">Сохранённый вид</string>
+    <string name="destination_edit_view">Изменить вид</string>
+    <string name="destination_new_view">Новый вид</string>
+    <string name="destination_blocked">Заблокированные</string>
+    <string name="destination_stagnant">Застоявшиеся</string>
+    <string name="destination_overdue">Просроченные</string>
+    <string name="destination_tags">Теги</string>
+    <string name="destination_tag">Тег</string>
+    <string name="menu_profile_sync">Профиль и синхронизация</string>
+    <string name="menu_quick_search">Быстрый поиск</string>
+    <string name="menu_account">Аккаунт</string>
+    <string name="menu_search_section">Поиск</string>
+    <string name="menu_destinations">Разделы</string>
+
     <!-- Экран резервных копий: заголовок, два вида копий, действия с архивом
          и вопросы диалогов. Экран объясняет, что в архиве и что делает
          пароль, поэтому объясняет это на языке экрана (#3459). -->

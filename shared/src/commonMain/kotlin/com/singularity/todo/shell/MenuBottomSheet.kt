@@ -30,6 +30,11 @@ import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeUiState
 import kotlinx.collections.immutable.persistentSetOf
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.menu_account
+import singularity_todo.shared.generated.resources.menu_destinations
+import singularity_todo.shared.generated.resources.menu_search_section
 
 /**
  * Bottom-sheet menu shown when the user taps the "Menu" bottom-bar item.
@@ -117,15 +122,19 @@ fun MenuBottomSheet(
                 val accountItems = AppMenu.accountEntries(showAttachAccount)
                 val sections =
                     listOf(
-                        MenuSection(title = "Account", items = accountItems),
-                        MenuSection(title = "Search", items = AppMenu.search),
-                        MenuSection(title = "Destinations", items = AppMenu.sheetDestinations),
+                        MenuSection(title = stringResource(Res.string.menu_account), items = accountItems),
+                        MenuSection(title = stringResource(Res.string.menu_search_section), items = AppMenu.search),
+                        MenuSection(
+                            title = stringResource(Res.string.menu_destinations),
+                            items = AppMenu.sheetDestinations,
+                        ),
                     )
                 sections.forEach { section ->
                     SectionHeader(section.title)
                     section.items.forEach { item ->
+                        val label = stringResource(item.labelRes)
                         NavigationDrawerItem(
-                            label = { Text(item.label) },
+                            label = { Text(label) },
                             selected = item.destination == currentDestination,
                             onClick = { onSelect(item.destination) },
                             icon = item.iconContent(),
