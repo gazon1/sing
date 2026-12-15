@@ -1,0 +1,120 @@
+"""Tests for the ADR CLI distribution path (#3646).
+
+The wrapper is gone. What is left is a distribution Gradle builds and two ways to
+reach it: a developer's `just adr`, and CI's installed distribution on `PATH`.
+Those two are what this file pins down, because a launcher that decides staleness by
+itself is exactly what was removed:
+
+  * no launcher remains that judges the binary's freshness with mtimes or a diff;
+  * the developer's recipe builds with Gradle and then runs the built binary, so a
+    clean checkout with no distribution yet is an ordinary case, not a special one;
+  * CI installs the distribution from the checkout and validates the corpus with it.
+"""
+
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+JUSTFILE = ROOT / 'justfile'
+CI_WORKFLOW = ROOT / '.github' / 'workflows' / 'ci.yml'
+ADR_CLI = ROOT / 'adr-cli' / 'src' / 'main' / 'kotlin' / 'com' / 'singularity' / 'todo' / 'adr' / 'cli'
+DISTRIBUTION = 'adr-cli/build/install/singularity-adr/bin/singularity-adr'
+
+
+def _just_recipe(name: str) -> str:
+    """The body of one `just` recipe.
+
+    @param name the recipe name.
+    @return the recipe's lines, or an empty string when it is absent.
+    """
+    lines = JUSTFILE.read_text(encoding='utf-8').splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith(f'{name} ')), None)
+    if start is None:
+        return ''
+    body: list[str] = []
+    for line in lines[start + 1:]:
+        if line and not line.startswith((' ', '\t', '#')):
+            break
+        body.append(line)
+    return '\n'.join(body)
+
+
+class NoLauncherTest(unittest.TestCase):
+    """Nothing decides freshness without Gradle."""
+
+    def test_the_wrapper_launcher_is_gone(self):
+        self.assertFalse((ROOT / '.githooks' / 'singularity-adr').exists())
+
+    def test_no_staleness_judgement_survives(self):
+        """The wrapper's own freshness rule must not live on under another name."""
+        for path in list((ROOT / 'scripts').rglob('*.py')) + list((ROOT / '.githooks').glob('*')):
+            if not path.is_file() or path == pathlib.Path(__file__):
+                continue
+            text = path.read_text(encoding='utf-8', errors='replace')
+            self.assertNotIn('def decide_staleness', text, f'{path} still judges staleness')
+            self.assertNotIn('needs_build', text, f'{path} still judges staleness')
+
+    def test_the_cli_has_no_upgrade_command(self):
+        """`upgrade` rebuilt the binary it ran from; Gradle owns that job."""
+        surface = (ADR_CLI / 'AdrSurface.kt').read_text(encoding='utf-8')
+        self.assertNotIn('"upgrade"', surface)
+        self.assertFalse((ADR_CLI / 'AdrUpgrade.kt').exists())
+
+
+class DeveloperInvocationTest(unittest.TestCase):
+    """`just adr` builds with Gradle and runs the distribution."""
+
+    def test_the_recipe_builds_the_distribution_with_gradle(self):
+        recipe = _just_recipe('adr')
+        self.assertIn(':adr-cli:installDist', recipe)
+        self.assertIn(DISTRIBUTION, recipe)
+
+    def test_the_recipe_builds_before_it_runs(self):
+        """A clean checkout has no binary to run, so the build comes first."""
+        recipe = _just_recipe('adr')
+        self.assertLess(recipe.index(':adr-cli:installDist'), recipe.index(DISTRIBUTION))
+
+    def test_the_recipe_does_not_judge_staleness_itself(self):
+        recipe = _just_recipe('adr')
+        for marker in ('mtime', 'git diff', 'st_mtime', 'stat -c'):
+            self.assertNotIn(marker, recipe, f'the recipe judges freshness by {marker}')
+
+    def test_the_recipe_forwards_the_arguments_whole(self):
+        """An argument with a space is one argument: a title, not two words."""
+        recipe = _just_recipe('adr')
+        self.assertIn('"$@"', recipe)
+
+    def test_just_passes_arguments_as_positional_parameters(self):
+        """Without this, `just` drops the recipe's arguments on the floor."""
+        self.assertIn('set positional-arguments := true', JUSTFILE.read_text(encoding='utf-8'))
+
+    def test_the_cli_recipe_is_not_a_second_build_system(self):
+        """The recipe runs Gradle; it does not shell out to a freshness helper."""
+        recipe = _just_recipe('adr')
+        self.assertIn('./gw', recipe)
+        self.assertNotRegex(recipe, r'compile-changed')
+
+
+class CiDistributionTest(unittest.TestCase):
+    """CI validates the corpus with the distribution built from the checkout."""
+
+    def test_ci_installs_the_distribution(self):
+        workflow = CI_WORKFLOW.read_text(encoding='utf-8')
+        self.assertIn(':adr-cli:installDist', workflow)
+        self.assertIn('adr-cli/build/install/singularity-adr/bin', workflow)
+
+    def test_ci_puts_the_distribution_on_path(self):
+        workflow = CI_WORKFLOW.read_text(encoding='utf-8')
+        self.assertRegex(workflow, r'>> "\$GITHUB_PATH"')
+
+    def test_ci_validates_with_the_installed_binary(self):
+        workflow = CI_WORKFLOW.read_text(encoding='utf-8')
+        self.assertRegex(workflow, r'(?m)^\s*run: singularity-adr validate\s*$')
+
+    def test_ci_does_not_use_a_wrapper(self):
+        workflow = CI_WORKFLOW.read_text(encoding='utf-8')
+        self.assertNotIn('.githooks/singularity-adr', workflow)
+
+
+if __name__ == '__main__':
+    unittest.main()

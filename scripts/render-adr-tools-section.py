@@ -380,8 +380,8 @@ def render() -> str:
     lines += [
         '#### Before you push', '',
         '```bash',
-        'singularity-adr validate   # what check_adr_status.py will enforce',
-        'singularity-adr stale      # decisions the gate will reject next push',
+        'just adr validate   # what check_adr_status.py will enforce',
+        'just adr stale      # decisions the gate will reject next push',
         '```', '',
         'Both wrap the repository\'s own Python gates rather than reimplementing them, so a',
         'preview and the gate cannot disagree.',

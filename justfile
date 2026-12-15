@@ -21,6 +21,10 @@ mod traceability '.just/traceability'
 
 set shell := ["bash", "-uc"]
 set unstable
+# Recipe arguments reach the recipe as positional parameters, so an argument with
+# a space stays one argument. The ADR CLI takes titles like "a title with
+# spaces", and a recipe that re-splits them would write a different decision.
+set positional-arguments := true
 
 # ==============================================================================
 # 🎯 DEFAULT
@@ -176,6 +180,18 @@ setup-hooks:
 [group('tooling')]
 sgate *ARGS:
     uv run --project scripts/src --group docs sgate {{ARGS}}
+
+# The ADR command line. Gradle builds the distribution and owns its freshness —
+# the recipe never decides on its own whether the binary is stale, because a
+# hand-maintained input list is a second opinion about Gradle's task inputs, and
+# a wrong one is worse than none.
+[doc('Build the ADR CLI with Gradle and run it (e.g. `just adr list`)')]
+[group('tooling')]
+adr *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ./gw :adr-cli:installDist >&2
+    exec adr-cli/build/install/singularity-adr/bin/singularity-adr "$@"
 
 [group('tooling')]
 maestro *ARGS:
