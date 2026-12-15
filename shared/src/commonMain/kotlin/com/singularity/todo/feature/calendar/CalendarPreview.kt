@@ -13,6 +13,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 
 /**
  * @Preview composables for the Calendar screen.
@@ -80,12 +81,12 @@ private object CalendarPreviewData {
                     .groupedByDate()
                     .mapValues { (_, tasks) -> tasks.toImmutableList() }
                     .toImmutableMap(),
-            // A fixed date, not the host's today. A preview that highlights
+            // A fixed moment, not the host's now. A preview that highlights
             // "now" changes what it renders from one day to the next, which is
             // the same host-dependence #91 is about, in a file nobody thought to
             // check: this used to be `private val today = todayInSystemZone()` on
             // the data holder above.
-            today = LocalDate(2026, 9, 16),
+            now = LocalDateTime(2026, 9, 16, 10, 30),
             selectedDate = anchor,
             isMiniCalendarOpen = isMiniOpen,
             headerLabel = "September 2026",

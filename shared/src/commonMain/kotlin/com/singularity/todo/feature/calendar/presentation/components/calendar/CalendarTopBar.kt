@@ -280,6 +280,7 @@ private fun CalendarControls(
                 Modifier
                     .touchTarget()
                     .size(20.dp)
+                    .testTag(TestTags.CALENDAR_MINI_TOGGLE)
                     .clickable { onIntent(CalendarIntent.ToggleMiniCalendar) },
         )
 

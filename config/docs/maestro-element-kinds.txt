@@ -59,6 +59,7 @@ backup_create_button button
 backup_password_field dialog
 backup_push button
 backup_restore_button button
+calendar_mini_close button
 calendar_month_title text
 calendar_sync_google_connect_button button
 calendar_sync_provider_system_calendar button

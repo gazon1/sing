@@ -107,6 +107,8 @@ their logic.
 | `session-signedout.yaml` | Flows needing a signed-out app — the auth screen |
 | `calendar-day-cell.yaml` | Flows waiting for a calendar day cell by its date tag |
 | `calendar-tap-day-cell.yaml` | Flows opening a calendar day by its date tag |
+| `calendar-mini-day-cell.yaml` | Flows waiting for a day cell of the mini calendar's grid by its date tag |
+| `calendar-tap-mini-day-cell.yaml` | Flows opening a day from the mini calendar's grid by its date tag |
 | `calendar-day-cell-task-count.yaml` | Flows asserting how many tasks a calendar day holds (`DAY_CELL`, `TASK_COUNT`) — the count, because a month cell clips the dots it cannot fit |
 | `open-attachments-sheet.yaml` | Opens the task detail's attachments sheet. A task with no attachment is reached through the `+ Ещё` sheet; a task that already has one draws the section, and the sheet does not offer what is already on the screen |
 | `reveal-attachments-section.yaml` | Scrolls an already-open attachments section's rows into view, so a flow can assert on a tile rather than on the header |
