@@ -4,32 +4,36 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.draft.DraftStore
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
+import kotlinx.datetime.TimeZone
+import kotlin.time.Clock
 
 /**
  * Dependencies injected into [CalendarViewModel].
  *
  * @param reminderRepo Provides [ReminderRepository.observeRecurringTaskIds] to enrich
  *   [com.singularity.todo.feature.calendar.domain.model.CalendarTaskUi.isRecurring].
- * @param today Today's date, pre-computed at construction to avoid blocking in the VM.
- *   In production, compute via `kotlin.time.Clock.System.now().toLocalDateTime(zone).date`.
- *   In tests, pass any fixed [LocalDate] for deterministic behavior.
+ * @param clock The clock the calendar reads "now" from.
+ * @param timeZone The zone "now" is read in — the user's own wall clock, so the
+ *   now-line sits on the hour the user sees on their own watch.
  *
- * `clock` was removed 2026-10-05. It defaulted to `Clock.System` and was read
- * nowhere in `feature/calendar/`; the only construction site
- * (`CalendarDiModule.kt`) never passed it. The date the calendar actually runs on
- * is [today], and the fact that the DI module computes *that* from the system
- * clock is the real defect — tracked in #91, not fixed here, because it changes
- * what the module wires rather than what this class declares.
+ * The calendar's current date and current time are one reading of one clock in
+ * one zone. The screen used to take the date from here and the hour from the
+ * system clock inside the time grid, so a test could pin the date and not the
+ * hour; and a time zone whose offset crossed midnight could put the now-line
+ * on a day the header did not call today. Passing the clock and the zone
+ * instead of a pre-computed date keeps the two readings together.
  *
- * The `@file:Suppress("NoDirectClockSystem")` that used to sit on line 1 went
- * with it. It had no reason attached, and the only `Clock.System` it covered
- * here was that dead default — a suppression over the one line that had been
- * written correctly.
+ * `clock` was removed from here on 2026-10-05 and is back on 2026-12-15, for
+ * the reason above: the date and the hour of the calendar have to be one
+ * reading. It is a required parameter rather than a defaulted one — a default
+ * `Clock.System` here would be exactly the machine-dependent reading the
+ * injected clock is here to remove.
  */
 data class CalendarDeps(
     val taskRepo: TaskRepository,
     val reminderRepo: ReminderRepository,
-    val today: kotlinx.datetime.LocalDate,
+    val clock: Clock,
+    val timeZone: TimeZone,
     val logger: Logger,
     /**
      * Where the picked days are written before the editor is opened.

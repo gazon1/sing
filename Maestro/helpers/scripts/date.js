@@ -53,3 +53,28 @@ output.DAY15_CELL = cell(15);
 // flow can address a day by it.
 output.TODAY_DAY = String(d.getDate());
 
+// The first and the last cell of the mini calendar's month grid.
+//
+// The grid is Monday-anchored and six weeks long, so its first cell is the
+// Monday of the week the first of the month falls in, and its last cell is
+// 41 days later. The panel's edge cells are the ones a panel that did not
+// fit its window used to hide, so a flow that wants to reach them has to
+// know which dates they are.
+var firstOfMonth = new Date(year, month - 1, 1);
+// Date's weekdays are Sunday-first; the grid is Monday-first, so Sunday is
+// offset 6 and Monday is offset 0.
+var mondayOffset = (firstOfMonth.getDay() + 6) % 7;
+var gridStart = new Date(firstOfMonth.getTime());
+gridStart.setDate(gridStart.getDate() - mondayOffset);
+var gridEnd = new Date(gridStart.getTime());
+gridEnd.setDate(gridEnd.getDate() + 41);
+
+// The testTag of the mini calendar's day cell of the given date.
+function miniCell(date) {
+    return "calendar_mini_day_" + date.getFullYear() + "_" +
+        pad2(date.getMonth() + 1) + "_" + pad2(date.getDate());
+}
+
+output.MINI_FIRST_CELL = miniCell(gridStart);
+output.MINI_LAST_CELL = miniCell(gridEnd);
+
