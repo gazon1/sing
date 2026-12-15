@@ -370,6 +370,7 @@ class TestTagCoverageTest {
                 "slow:migration",
                 "slow:compose",
                 "slow:data",
+                "slow:load",
                 "slow:platform",
             )
 

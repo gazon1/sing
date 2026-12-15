@@ -11,18 +11,18 @@ import androidx.room3.withReadTransaction
  * written between two of them is in neither of them or in both. That is the
  * whole promise, and it is a promise about *the reads inside the block*.
  *
- * It is not a promise about the archive as a whole. The exporter reads most
- * of its tables outside this transaction, so the archive is a picture of
- * several moments, not of one — and this port does not say otherwise. Making
- * the archive atomic across every table would mean one long transaction over
- * the whole export, which is a decision about the archive's contract, not a
- * detail a port can settle on its own.
+ * It is not a promise about anything outside the block: the files an export
+ * copies and the archive it writes happen after the transaction has closed,
+ * so no transaction spans the copying of the account's files. Where the
+ * exporter draws that line is a decision about the archive's contract, not a
+ * detail a port can settle on its own; see
+ * `docs/decisions/2026-12-14-the-export-reads-the-account-in-one-snapshot.md`.
  *
  * ## Why this exists
  *
- * What this port is for is the case where two tables hold one thing and have
- * to be read together. The chat transcript is that case: a message hangs off
- * a conversation by a foreign key, and that key checks the id and not the
+ * What this port is for is the case where several tables hold one thing and
+ * have to be read together. The chat transcript is that case: a message hangs
+ * off a conversation by a foreign key, and that key checks the id and not the
  * owner. Read apart, the archive can miss a message that was written while
  * the export ran — a word of the account that the archive does not carry, and
  * nobody is told — and it can carry a message whose conversation it has not

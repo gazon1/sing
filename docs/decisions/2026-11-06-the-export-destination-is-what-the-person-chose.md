@@ -101,6 +101,14 @@ into it. Any other destination is written under a temporary sibling and moved in
 place once the archive is whole, so a failed export leaves no half-written archive
 behind.
 
+> **Superseded in part (2026-12-14):** the sentence "the archive is written
+> straight into it" no longer holds. A document is now **staged** in the app's own
+> storage, checked there, and only then copied into a document that is new — and the
+> copy into a provider's document is not atomic.
+> See [2026-12-14-the-export-stages-the-archive-before-it-publishes-it-to-a-document.md](2026-12-14-the-export-stages-the-archive-before-it-publishes-it-to-a-document.md).
+> The rest of this decision — what a destination may be, and who owns the backup
+> directory — still stands.
+
 ## Consequences
 
 - A destination carrying `://`, a `content:` prefix, or a path separator is a

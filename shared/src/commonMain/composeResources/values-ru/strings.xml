@@ -48,6 +48,15 @@
     <string name="menu_restore">Восстановить</string>
     <string name="menu_archive">Архивировать</string>
     <string name="menu_delete">Удалить</string>
+    <!-- Раздел меню с проектами: заголовок, путь к полному списку и два
+         состояния дерева — свёрнуто и развёрнуто. Подпись и значок говорят
+         одно и то же, поэтому говорят это одними словами (#2821). -->
+    <string name="menu_projects">Проекты</string>
+    <string name="menu_all_projects">Все проекты</string>
+    <string name="menu_projects_collapse">Свернуть проекты</string>
+    <string name="menu_projects_expand">Развернуть проекты</string>
+    <string name="menu_project_collapse">Свернуть %1$s</string>
+    <string name="menu_project_expand">Развернуть %1$s</string>
     <!-- The agenda top bar; the same rows as in values/strings.xml. -->
     <string name="agenda_saved_views">Сохранённые подборки</string>
     <string name="agenda_save_current">Сохранить текущую подборку</string>
@@ -230,6 +239,31 @@
     <string name="recurrence_option_yearly_on_date">Ежегодно в дату</string>
     <string name="task_no_start_date">Без даты начала</string>
 
+    <!-- Что говорит редактор задачи, когда отменяет правило. Задача на несколько
+         дат не является серией, и об этом сообщают на языке экрана (#2330). -->
+    <string name="task_recurrence_dropped">Повтор отменён: выбрано несколько дат</string>
+
+    <!-- Экран аккаунта: карточки, действия и то, что они говорят о сеансе.
+         Заголовки и кнопки называют одно и то же, поэтому называют это
+         одинаково (#2821). -->
+    <string name="account_active_profile">Активный профиль</string>
+    <string name="account_signed_in">Вы вошли в аккаунт</string>
+    <string name="account_signed_in_as">Вы вошли как</string>
+    <string name="account_not_signed_in">Аккаунт не подключён</string>
+    <string name="account_standalone_explanation">Это устройство работает само по себе. Подключите аккаунт, чтобы данные не зависели от одного устройства.</string>
+    <string name="account_title">Аккаунт</string>
+    <string name="account_checking_session">Проверяем сеанс…</string>
+    <string name="account_security">Безопасность</string>
+    <string name="account_change_password">Сменить пароль</string>
+    <string name="account_profiles">Профили</string>
+    <string name="account_switch_profile">Сменить профиль</string>
+    <string name="account_switch_profile_explanation">Переключитесь на другой профиль («Личный», «ИИ-агент» и т. п.). У каждого профиля свои задачи, проекты и метки.</string>
+    <string name="account_attach">Подключить аккаунт</string>
+    <string name="account_attach_explanation">Создайте аккаунт на основе данных текущего анонимного сеанса.</string>
+    <string name="account_sign_out">Выйти</string>
+    <string name="account_sign_out_signed_in">Вы выйдете из этого аккаунта на этом устройстве. Ваши задачи останутся на этом устройстве.</string>
+    <string name="account_sign_out_anonymous">Вы не вошли в аккаунт. Выход вернёт вас на экран входа. Ваши задачи останутся на этом устройстве.</string>
+
     <!-- The undo offers. The toast that offers to reverse a deletion says what
          was deleted and offers the way back — in the language the screen is
          drawn in, because the toast is part of the screen. -->
@@ -290,6 +324,60 @@
     <string name="action_create_task">Создать задачу</string>
     <string name="empty_something_went_wrong">Что-то пошло не так</string>
     <string name="action_retry">Повторить</string>
+
+    <!-- Экран резервных копий: заголовок, два вида копий, действия с архивом
+         и вопросы диалогов. Экран объясняет, что в архиве и что делает
+         пароль, поэтому объясняет это на языке экрана (#3459). -->
+    <string name="backup_title">Резервная копия и восстановление</string>
+    <string name="backup_back">Назад</string>
+    <string name="backup_create">Создать копию</string>
+    <string name="backup_restore">Восстановить…</string>
+    <string name="backup_restore_action">Восстановить</string>
+    <string name="backup_archive_contents">Архив хранит содержимое вашего аккаунта — задачи, заметки, проекты, метки, напоминания, сохранённые подборки, вложения и историю чатов, среди прочего. Ожидающие предложения ИИ и отложенные импорты календаря в архив не попадают, а настройки выгружаются отдельно.</string>
+    <string name="backup_export_settings">Экспорт настроек</string>
+    <string name="backup_import_settings">Импорт настроек</string>
+    <string name="backup_working">Выполняется…</string>
+    <string name="backup_last_backup">Последняя копия создана</string>
+    <string name="backup_items_count">%1$d элементов</string>
+    <string name="backup_local_backups">Локальные копии</string>
+    <string name="backup_none_yet">Копий пока нет</string>
+    <string name="backup_cloud_backups">Облачные копии</string>
+    <string name="backup_device_backs_up">Это устройство само создаёт облачные копии</string>
+    <string name="backup_let_device_back_up">Разрешить устройству создавать копии самостоятельно</string>
+    <string name="backup_load_cloud">Загрузить облачные копии</string>
+    <string name="backup_no_archives_in_cloud">В облаке нет архивов</string>
+    <string name="backup_settings_ready">Снимок настроек готов</string>
+    <string name="backup_share">Поделиться</string>
+    <string name="backup_push_to_cloud">Загрузить в облако</string>
+    <string name="backup_push_text">Архив шифруется этим паролем до того, как покинет устройство. Сервер его не видит, и без пароля архив никто не откроет.</string>
+    <string name="backup_push">Загрузить</string>
+    <string name="backup_restore_from_cloud">Восстановить из облака</string>
+    <string name="backup_restore_from_cloud_text">Восстановление заменит текущие данные архивом %1$s. Архив зашифрован — введите пароль, которым он был загружен.</string>
+    <string name="backup_authorize_title">Копии без участия человека</string>
+    <string name="backup_authorize_text">Это устройство будет хранить копию ваших данных в облаке каждый день, без того чтобы кто-то вводил пароль. Введите пароль резервной копии один раз: он оборачивает ключ, который остаётся на этом устройстве, и тот же пароль понадобится для восстановления архива. Архивы, которые уже лежат в облаке, хранят пароль, которым были созданы.</string>
+    <string name="backup_authorize">Разрешить</string>
+    <string name="backup_save_to_file">Сохранить в файл</string>
+    <string name="backup_delete">Удалить</string>
+    <string name="backup_restore_dialog_title">Восстановить копию</string>
+    <string name="backup_restore_dialog_text">Восстановление перезапишет текущие данные. Продолжить?</string>
+    <string name="backup_delete_dialog_title">Удалить копию</string>
+    <string name="backup_delete_dialog_text">Эта копия будет удалена безвозвратно. Отменить это действие нельзя.</string>
+    <string name="backup_password">Пароль</string>
+
+    <!-- Карточка предложений ИИ: что это, два ответа и поля, которые она
+         спрашивает. Три значка в строке — самая доступная часть карточки,
+         поэтому у каждого есть своё произносимое имя (#3460). -->
+    <string name="proposal_suggestions_title">Предложения ИИ</string>
+    <string name="proposal_accept_all">Принять все</string>
+    <string name="proposal_dismiss">Отклонить</string>
+    <string name="proposal_send">Отправить</string>
+    <string name="proposal_reason_placeholder">Причина (необязательно)</string>
+    <string name="proposal_value_label">Значение, которое нужно</string>
+    <string name="proposal_cannot_be_applied">Это изменение нельзя применить: %1$s</string>
+    <string name="proposal_outcome_with_reason">%1$s — %2$s</string>
+    <string name="proposal_accept_label">Принять</string>
+    <string name="proposal_turn_down_label">Отклонить</string>
+    <string name="proposal_edit_label">Изменить значение</string>
 
 </resources>
 

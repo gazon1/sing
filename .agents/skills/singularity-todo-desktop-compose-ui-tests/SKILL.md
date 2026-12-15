@@ -309,6 +309,15 @@ New `-D` flags for the suite:
 
 ## Timing profile
 
+The desktop harness owns its wall-clock budget. `runDesktopAppTest` and
+`runIsolatedComposeTest` go through `runDesktopComposeTest`, which passes
+`DESKTOP_TEST_TIMEOUT` (5 minutes) to the real `runTest`; it does not inherit the
+hidden one-minute default from `runDesktopComposeUiTest`. The budget is a hang
+detector, not a latency assertion. An asynchronous UI condition that must
+succeed gets `DESKTOP_CONDITION_TIMEOUT_MS` (30 seconds), not an unexplained
+magic number. A class whose budget can expire under host load also carries
+`@Tag("slow:load")`.
+
 ```bash
 ./gradlew :desktopApp:test -Dsingularity.test.steps=true
 python3 scripts/step-duration-report.py
