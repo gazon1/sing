@@ -29,6 +29,11 @@ What the calendar renders today (`CalendarTaskUi`, `CalendarTaskMapper`,
   placed in the hour row matching `startTime.hour`. There is no end hour, no
   height proportional to duration, and no overlap geometry — timed tasks in the
   same hour stack vertically inside one fixed 64 dp row.
+- The mapper's date is `task.dueDate ?: today` — a task with no `dueDate` falls
+  back to the current date the mapper is given (`CalendarViewModel` passes the
+  clock's current date). This is a placement fallback inside the mapper, not a
+  rule that every dateless task enters the calendar: which tasks are shown at
+  all is decided by the query the view model runs (`TaskFilter.ByDateRange`).
 - Month grid shows day cells with task markers/chips; it also has no interval.
 
 What already exists for external calendars (`DefaultEventWindow`,
@@ -57,8 +62,9 @@ Accepted decisions that constrain this one:
 
 **Duration-bearing / time-blocked local calendar items are not in product scope
 now.** The local calendar remains a point-in-time view: a task is placed at its
-due date/time (or in the all-day strip when it has no time). No interval is
-modeled, stored, or implied.
+due date/time — falling back to the current date when it has no due date — or in
+the all-day strip when it has no time. No interval is modeled, stored, or
+implied.
 
 **Overlap-column layout is explicitly deferred.** There is no interval to lay
 out, so an overlap algorithm would invent duration semantics the model does not
@@ -104,11 +110,12 @@ closed as not planned once this decision is recorded.
 4. **How do recurring tasks, all-day items, cross-midnight events and time-zone
    changes behave?** Under the current (point-in-time) model:
    - *All-day* — `dueTime == null` → rendered in the all-day strip on `dueDate`;
-     no duration. (External all-day events use exclusive-next-day end per
-     `EventBoundary.Day` / `DefaultEventWindow`, but that is the external-event
-     contract, not a local task interval.)
-   - *Timed* — rendered at `dueTime` on `dueDate`; no end, no cross-midnight
-     span.
+     no duration. A task with no `dueDate` at all lands on the current date
+     (`dueDate ?: today` in the mapper). (External all-day events use
+     exclusive-next-day end per `EventBoundary.Day` / `DefaultEventWindow`, but
+     that is the external-event contract, not a local task interval.)
+   - *Timed* — rendered at `dueTime` on `dueDate` (`dueDate ?: today` when the
+     task has no due date); no end, no cross-midnight span.
    - *Recurring* — recurrence is a reminder/series concern; each occurrence is
      placed by its due date/time like any other task. No per-occurrence
      duration.
@@ -128,6 +135,9 @@ closed as not planned once this decision is recorded.
 - Do not reinterpret `endDate` / `endTime` as event end.
 - Do not use `estimateMinutes` as event duration.
 - Do not silently apply `DefaultEventWindow` to the local calendar.
+- Keep the mapper's existing placement fallback: a task without `dueDate` is
+  placed on the current date (`dueDate ?: today`). It does not widen which
+  tasks the calendar shows — that stays with `TaskFilter.ByDateRange`.
 - No Room column, backup field, sync allow-list entry, or importer mapping for a
   duration/end concept before a product decision and compatibility plan exist.
 - No overlap algorithm for point-in-time items.
