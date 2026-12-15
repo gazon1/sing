@@ -25,7 +25,13 @@ import kotlinx.coroutines.launch
  * A deleted task's reminders are removed first — the alarm stopped and the row deleted.
  * Leaving the alarm scheduled would make it fire for a task the user can no longer see,
  * and leaving the row behind would leave a reminder nobody can remove. Archiving is the
- * same step for the same reason: both are the task leaving the active lists.
+ * same step for the same reason: both are the task leaving the active lists. A series is
+ * the same step once more: `archiveSeries` archives task rows and knows nothing about
+ * reminders, so the reminders of every member are removed before the series goes.
+ *
+ * The undo puts the tasks back and **not** the reminders: the reminders were removed on
+ * purpose, and re-arming them silently would be a promise nobody asked for. A restored
+ * task is a task without a reminder until the user sets one again.
  *
  * [TaskLifecycleState.recentlyDeleted] is deliberately not part of the screen's assembled
  * state — nothing renders it, and keeping it out means a delete does not recompute the
@@ -135,6 +141,24 @@ class TaskLifecycleSlot(
         scope.launch {
             val task = taskFlow.value ?: return@launch
             val seriesId = task.seriesId ?: return@launch
+            // The series' reminders go with it, exactly as one task's do.
+            //
+            // `archiveSeries` archives the members through the task dao, and the task
+            // dao knows nothing about reminders: it soft-deletes task rows. So the
+            // reminders of a series used to survive the archive — armed, deliverable, and
+            // attached to tasks the user can no longer see in the active lists. The
+            // cleanup therefore happens here, before the archive, for every member as
+            // the repository lists them now.
+            //
+            // A failed cleanup stops the archive: a series that went away while its
+            // reminders stayed behind is a set of reminders the user can neither see
+            // nor remove.
+            val members = core.taskRepo.seriesMembers(seriesId)
+            val removed = removeReminders(members)
+            if (removed.isFailure) {
+                onError("Failed to delete the series")
+                return@launch
+            }
             core.taskRepo
                 .archiveSeries(seriesId)
                 .onSuccess { ids ->
@@ -148,6 +172,11 @@ class TaskLifecycleSlot(
      * Every id is restored on its own: one that cannot be restored is reported
      * and the others still come back, because a partly restored series is
      * better than a series that stayed in the trash.
+     *
+     * The reminders are not restored with the tasks: they were removed when the series
+     * was archived, and a restore that silently re-armed them would deliver
+     * notifications for occurrences the user has already been reminded about. The
+     * restored series has no reminders until the user sets them again.
      */
     private fun restoreSeries(taskIds: List<TaskId>) =
         scope.launch {
@@ -212,11 +241,31 @@ class TaskLifecycleSlot(
      * them fires for a task the user can no longer see there. Two implementations of one
      * destructive lifecycle step are two contracts, and they drift.
      */
-    private suspend fun removeReminders(task: Task): Result<Unit> {
+    private suspend fun removeReminders(task: Task): Result<Unit> = removeReminders(listOf(task))
+
+    /**
+     * Removes the reminders of several tasks in one critical section.
+     *
+     * One [ReminderMutationCoordinator] block for the whole batch, and not one per task:
+     * the lock is not reentrant, so a nested `mutate` would wait for itself forever. The
+     * batch is also the right unit of work — a series is archived in one transaction, and
+     * its reminders are cleaned in one step with it.
+     *
+     * Every member is attempted even when one of them fails: the cleanup that can be done
+     * is done, and the first failure is what is reported. The series is not archived in
+     * that case — see [deleteSeries].
+     */
+    private suspend fun removeReminders(tasks: List<Task>): Result<Unit> {
+        if (tasks.isEmpty()) return Result.success(Unit)
         val userId = core.taskRepo.currentUserId()
         return scheduling.reminderMutationCoordinator.mutate {
-            scheduling.reminderScheduler.cancelByTask(task.id, userId)
-            scheduling.reminderRepo.deleteByTask(task.id)
+            var failure: Result<Unit> = Result.success(Unit)
+            tasks.forEach { task ->
+                scheduling.reminderScheduler.cancelByTask(task.id, userId)
+                val deleted = scheduling.reminderRepo.deleteByTask(task.id)
+                if (deleted.isFailure) failure = deleted
+            }
+            failure
         }
     }
 }

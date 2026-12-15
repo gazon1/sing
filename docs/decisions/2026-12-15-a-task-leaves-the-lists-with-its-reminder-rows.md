@@ -24,6 +24,11 @@ assumption that the reminder rows go with the task. They do not. So after a dele
 Archiving took the same repository call but not the same cleanup: it went straight to the
 soft delete, so an archived task kept its reminders armed.
 
+A series was a third copy of the same step. `TaskWriter.archiveSeries()` archives the
+members through the task dao — a soft delete of task rows that touches nothing in the
+reminder store — so the reminders of every member stayed armed and deliverable, attached
+to tasks the user can no longer see in the active lists.
+
 ## Idea
 
 1. **Cancel the alarms, then soft-delete the task.** The alarm that cannot be confirmed is
@@ -57,6 +62,18 @@ while its reminder row is still there is a reminder the user can neither see nor
 **The soft delete happens only after the reminders are gone.** The order is: stop the
 alarms, delete the rows, soft-delete the task.
 
+**A series is the same step, once more.** The members are read from the repository, and
+their reminders are removed under the same reminder lock — one critical section for the
+whole batch, because the lock is not reentrant and the series is archived in one
+transaction. The archive happens only if that cleanup succeeded: a series that went away
+while its reminders stayed behind is a set of reminders the user can neither see nor
+remove.
+
+**The undo restores the tasks, not the reminders.** The reminders were removed on purpose,
+and a restore that silently re-armed them would deliver notifications for occurrences the
+user has already been reminded about. A restored task is a task without a reminder until
+the user sets one again — the same contract the single delete and archive already had.
+
 ## Rationale
 
 **Why the row deletion decides the outcome.** The two halves fail differently. The alarm
@@ -84,6 +101,10 @@ implementations of one destructive lifecycle step are two contracts, and they dr
   retried rather than half-done.
 - The soft delete no longer implies the reminders are gone by itself: every destructive
   path has to say so.
+- An archived series has no reminder rows either, and the series' members' alarms are
+  stopped before the archive.
+- A failed cleanup of a series keeps the series, exactly as a failed cleanup keeps a
+  single task.
 
 ## Links
 

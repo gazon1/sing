@@ -276,6 +276,15 @@ delete the rows, and only then soft-delete the task.
 - A **failed** row deletion keeps the task: the task stays where the user can see it and
   try again, and the error is reported. A task that is gone while its reminder row is
   still there is a reminder the user can neither see nor remove.
+- **A series is the same step once more.** `TaskWriter.archiveSeries()` archives the
+  members through the task dao, and the task dao knows nothing about reminders. So the
+  reminders of every member are removed before the archive — one critical section for the
+  whole batch, under the same reminder lock — and a cleanup that fails keeps the series
+  where the user can try again.
+- **The undo restores the tasks, not the reminders.** The reminders were removed on
+  purpose; a restore that silently re-armed them would deliver notifications for
+  occurrences the user has already been reminded about. A restored task is a task without
+  a reminder until the user sets one again.
 
 See `docs/decisions/2026-12-15-a-task-leaves-the-lists-with-its-reminder-rows.md`.
 

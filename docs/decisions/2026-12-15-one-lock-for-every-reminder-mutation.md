@@ -109,10 +109,20 @@ now are the facts that decide whether the row is still the one that fired.
 - The compensation for a failed move runs inside the lock, so it cannot race with the next
   owner.
 - The lock is process-local, so the Desktop one-shot fire in another process is protected by
-  the row comparison rather than by the lock.
+  the row comparison rather than by the lock. *(Amended: the Desktop now also takes a
+  cross-process lock — see the amendment below.)*
 - A new owner of reminders — a widget, a voice assistant, an import — has to take this
   lock. There is no second place to take it, and no way to take it in the wrong order
   without a deadlock.
+
+## Amendment
+
+The **process-local** part of this decision was superseded by
+`docs/decisions/2026-12-15-the-desktop-reminder-lock-is-a-file.md`: on the Desktop the
+coordinator now takes a cross-process lock as well, because the `fire-reminder` process
+has its own mutex and a mutex does not cross a process boundary. The row comparison stays,
+but it is the second line of defence — it protects the row, while the lock protects the
+notification.
 
 ## Links
 
@@ -122,4 +132,5 @@ now are the facts that decide whether the row is still the one that fired.
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/viewmodel/slot/TaskRemindersSlot.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/reminders/ReminderDelivery.kt`
 - `docs/decisions/2026-12-15-a-reminder-move-writes-the-row-last.md`
+- `docs/decisions/2026-12-15-the-desktop-reminder-lock-is-a-file.md`
 - `docs/architecture/reminders-and-notifications.md`

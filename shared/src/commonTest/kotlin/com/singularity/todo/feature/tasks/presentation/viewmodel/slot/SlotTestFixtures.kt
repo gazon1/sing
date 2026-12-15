@@ -208,6 +208,16 @@ internal class SlotFakes(
      * to another, so a repository with a different one would read an empty store.
      */
     taskRepository: (ProfileAwareCurrentUser) -> FakeTaskRepository = { FakeTaskRepository(explicitCurrentUser = it) },
+    /**
+     * The reminder repository the fakes read and write through.
+     *
+     * A factory for the same reason as [taskRepository]: a test that needs a reminder
+     * store that fails for one task and not for the next supplies its own. The user
+     * has to be the fakes' own, or a row seeded for one user is invisible to it.
+     */
+    reminderRepository: (
+        ProfileAwareCurrentUser,
+    ) -> FakeReminderRepository = { FakeReminderRepository(currentUser = it) },
 ) {
     val scheduler = RecordingReminderScheduler(isSupported = remindersSupported)
     val notifier = FakeNotifier(supported = notificationsSupported)
@@ -220,7 +230,7 @@ internal class SlotFakes(
     val projectsRepo = FakeProjectsRepository(currentUser = currentUser)
     val tagsRepo = FakeTagsRepository(currentUser = currentUser)
     val checklistRepo = FakeChecklistRepository()
-    val reminderRepo = FakeReminderRepository(currentUser = currentUser)
+    val reminderRepo = reminderRepository(currentUser)
 
     /**
      * One coordinator for the whole fixture, so the slot and everything else that
