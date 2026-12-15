@@ -35,6 +35,14 @@ import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.attachments.annotation.AttachmentAnnotationPanel
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.attachment_no_handler
+import singularity_todo.shared.generated.resources.attachment_open_again
+import singularity_todo.shared.generated.resources.attachment_opening_in_another_app
+import singularity_todo.shared.generated.resources.attachment_pass_to_another_app
+import singularity_todo.shared.generated.resources.attachment_share
+import singularity_todo.shared.generated.resources.back
 
 /**
  * The single place an attachment is turned into a screen.
@@ -154,7 +162,10 @@ private fun NoHandlerScreen(
                 title = { Text(title, maxLines = 1) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(Res.string.back),
+                        )
                     }
                 },
             )
@@ -163,21 +174,21 @@ private fun NoHandlerScreen(
     ) { innerPadding ->
         ViewerBody(innerPadding) {
             SelectableText(
-                text = "No installed app can open $mimeType.",
+                text = stringResource(Res.string.attachment_no_handler, mimeType),
                 style = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.Center),
             )
             SelectableText(
-                text = "You can pass it to another app instead.",
+                text = stringResource(Res.string.attachment_pass_to_another_app),
                 style = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             onShare?.let {
                 OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) {
-                    Text("Share")
+                    Text(stringResource(Res.string.attachment_share))
                 }
             }
             OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                Text("Back")
+                Text(stringResource(Res.string.back))
             }
         }
     }
@@ -200,7 +211,10 @@ private fun ExternalOpenScreen(
                 title = { Text(title, maxLines = 1) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(Res.string.back),
+                        )
                     }
                 },
             )
@@ -209,22 +223,22 @@ private fun ExternalOpenScreen(
     ) { innerPadding ->
         ViewerBody(innerPadding) {
             Text(
-                text = "Opening $mimeType in another app.",
+                text = stringResource(Res.string.attachment_opening_in_another_app, mimeType),
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center,
             )
             onOpenExternally?.let {
                 OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) {
-                    Text("Open again")
+                    Text(stringResource(Res.string.attachment_open_again))
                 }
             }
             onShare?.let {
                 OutlinedButton(onClick = it, modifier = Modifier.fillMaxWidth()) {
-                    Text("Share")
+                    Text(stringResource(Res.string.attachment_share))
                 }
             }
             OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                Text("Back")
+                Text(stringResource(Res.string.back))
             }
         }
     }

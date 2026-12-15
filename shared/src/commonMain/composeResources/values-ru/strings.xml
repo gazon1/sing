@@ -379,5 +379,137 @@
     <string name="proposal_turn_down_label">Отклонить</string>
     <string name="proposal_edit_label">Изменить значение</string>
 
+    <!-- Группы тегов: список групп и удаление одной из них. Собственное имя
+         группы — это данные пользователя, они не переводятся. -->
+    <string name="tag_groups_empty">Пока нет групп тегов</string>
+    <string name="tag_group_delete_description">Удалить группу тегов</string>
+    <string name="tag_group_delete_title">Удалить группу тегов?</string>
+    <string name="tag_group_delete_message">Теги этой группы будут разгруппированы. Сами теги сохранятся.</string>
+
+    <!-- Выбор иконки проекта: оформление окна и поиск по каталогу эмодзи.
+         Сами эмодзи — это значения, а не текст интерфейса. -->
+    <string name="project_icon_close">Закрыть</string>
+    <string name="project_icon_title">Иконка</string>
+    <string name="project_icon_none">Нет</string>
+    <string name="project_icon_recent">Недавние</string>
+    <string name="project_icon_emoji">Эмодзи</string>
+    <string name="project_icon_custom">Своё эмодзи</string>
+    <string name="project_icon_add">Добавить</string>
+    <string name="project_icon_search">Поиск эмодзи</string>
+    <string name="project_icon_clear_search">Очистить поиск</string>
+    <string name="project_icon_no_match">Нет эмодзи по запросу &quot;%1$s&quot;</string>
+
+    <!-- Выбор цвета проекта. -->
+    <string name="project_color_title">Цвет</string>
+
+    <!-- Разрушающее действие в диалоге, где нет меню, которое его называет. -->
+    <string name="action_delete">Удалить</string>
+    <string name="action_edit">Изменить</string>
+
+    <!-- Диалоги сохранённых поисков: имя поиска и его переименование. Само
+         имя — то, что ввёл человек, поэтому в каталог оно не попадает. -->
+    <string name="search_save_title">Сохранить поиск</string>
+    <string name="search_rename_title">Переименовать поиск</string>
+    <string name="search_name_label">Название поиска</string>
+    <string name="search_rename_action">Переименовать</string>
+
+    <!-- Переключатель, который говорит, какой вопрос задаёт поиск, и чего
+         стоит более медленный из двух ответов. -->
+    <string name="search_mode_word">Слово</string>
+    <string name="search_mode_contains">Содержит</string>
+    <string name="search_mode_contains_note">Режим «Содержит» читает каждую запись — это медленнее поиска по слову.</string>
+
+    <!-- Просмотр вложения: что устройство может и не может сделать с файлом,
+         и два выхода с экрана, который не открылся. -->
+    <string name="attachment_share">Поделиться</string>
+    <string name="attachment_open_again">Открыть снова</string>
+    <string name="attachment_no_handler">Ни одно установленное приложение не открывает %1$s.</string>
+    <string name="attachment_pass_to_another_app">Его можно передать другому приложению.</string>
+    <string name="attachment_opening_in_another_app">Открываем %1$s в другом приложении.</string>
+
+    <!-- Панель аннотаций: заметки, которые человек сделал поверх текста
+         вложения. Сам текст и сама заметка — данные пользователя. -->
+    <plurals name="annotations_title">
+        <item quantity="one">Аннотация (%1$d)</item>
+        <item quantity="few">Аннотации (%1$d)</item>
+        <item quantity="many">Аннотаций (%1$d)</item>
+        <item quantity="other">Аннотации (%1$d)</item>
+    </plurals>
+    <string name="annotations_empty">Аннотаций пока нет.</string>
+    <string name="annotations_label">Заметки</string>
+    <plurals name="annotations_count">
+        <item quantity="one">Заметки (%1$d)</item>
+        <item quantity="few">Заметки (%1$d)</item>
+        <item quantity="many">Заметки (%1$d)</item>
+        <item quantity="other">Заметки (%1$d)</item>
+    </plurals>
+    <string name="annotation_new">Новая аннотация</string>
+    <string name="annotation_edit_title">Изменить аннотацию</string>
+    <string name="annotation_text_changed">текст изменился</string>
+    <string name="annotation_no_note">(без заметки)</string>
+    <string name="annotation_start">Начало</string>
+    <string name="annotation_end">Конец</string>
+    <string name="annotation_selected_text">Выделенный текст</string>
+    <string name="annotation_note">Заметка</string>
+
+    <!-- Экран статистики: вкладки, счётчики и состояния, в которых может
+         быть каждый запрос. Имена задач, проектов и сохранённых видов —
+         данные пользователя, в каталог они не попадают. -->
+    <string name="statistics_title">Статистика</string>
+    <string name="statistics_tab_tasks">Задачи</string>
+    <string name="statistics_tab_time">Время</string>
+    <string name="statistics_tab_health">Здоровье</string>
+    <string name="statistics_loading">Загрузка…</string>
+    <string name="statistics_completed">Выполнено</string>
+    <string name="statistics_avg_per_day">В среднем/день</string>
+    <string name="statistics_nothing_recorded">Пока ничего не записано</string>
+    <string name="statistics_by_project">По проектам</string>
+    <string name="statistics_more_projects">ещё %1$d</string>
+    <string name="statistics_no_time_entries">Нет записей времени за последние %1$d дней</string>
+    <string name="statistics_task_health_unavailable">Здоровье задач недоступно</string>
+    <string name="statistics_open_tasks">Открытые задачи</string>
+    <string name="statistics_bucket_blocked">Заблокированные</string>
+    <string name="statistics_bucket_stagnant">Давно не трогали</string>
+    <string name="statistics_bucket_fine">В порядке</string>
+    <string name="statistics_bucket_overdue_hint">Срок прошёл, а задача не закрыта</string>
+    <string name="statistics_bucket_blocked_hint">Ждёт незавершённого дела</string>
+    <string name="statistics_bucket_stagnant_hint">Без даты и без изменений дольше вашего порога</string>
+    <string name="statistics_bucket_fine_hint">Нет просроченных, заблокированных и застойных задач</string>
+    <string name="statistics_median_untouched">Медиана простоя: %1$s</string>
+    <string name="statistics_under_a_day">меньше дня</string>
+    <string name="statistics_completion_rate">Доля выполнения: %1$s</string>
+    <string name="statistics_completion_rate_empty">Доля выполнения: пока ничего не создано</string>
+    <string name="statistics_attention_unavailable">Список требующего внимания недоступен</string>
+    <string name="statistics_nothing_needs_attention">Сейчас ничего не требует внимания</string>
+    <string name="statistics_needs_attention">Требует внимания</string>
+    <string name="statistics_set_aside">Отложить на потом</string>
+    <string name="statistics_and_more">и ещё %1$d</string>
+    <!-- Счётчики на экране — это счётчики дней и элементов, а русский читатель
+         считает их тремя формами, а не двумя. -->
+    <plurals name="statistics_last_days">
+        <item quantity="one">Последний %1$d день</item>
+        <item quantity="few">Последние %1$d дня</item>
+        <item quantity="many">Последние %1$d дней</item>
+        <item quantity="other">Последние %1$d дней</item>
+    </plurals>
+    <plurals name="statistics_range_days">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дня</item>
+        <item quantity="many">%1$d дней</item>
+        <item quantity="other">%1$d дней</item>
+    </plurals>
+    <plurals name="statistics_days_count">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дня</item>
+        <item quantity="many">%1$d дней</item>
+        <item quantity="other">%1$d дней</item>
+    </plurals>
+    <plurals name="statistics_items_not_shown">
+        <item quantity="one">%1$d элемент сейчас не показан</item>
+        <item quantity="few">%1$d элемента сейчас не показаны</item>
+        <item quantity="many">%1$d элементов сейчас не показаны</item>
+        <item quantity="other">%1$d элемента сейчас не показаны</item>
+    </plurals>
+
 </resources>
 

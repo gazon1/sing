@@ -40,6 +40,14 @@ import com.singularity.todo.feature.tags.domain.model.TagGroupId
 import com.singularity.todo.feature.tags.presentation.viewmodel.TagGroupsUiState
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_delete
+import singularity_todo.shared.generated.resources.tag_group_delete_description
+import singularity_todo.shared.generated.resources.tag_group_delete_message
+import singularity_todo.shared.generated.resources.tag_group_delete_title
+import singularity_todo.shared.generated.resources.tag_groups_empty
 
 @Composable
 fun TagGroupsScreen(
@@ -50,7 +58,7 @@ fun TagGroupsScreen(
     RefreshableContent {
         StatefulContent(
             state = state.toContentState(),
-            emptyTitle = "No tag groups yet",
+            emptyTitle = stringResource(Res.string.tag_groups_empty),
             modifier = modifier,
         ) { groups, contentModifier ->
             TagGroupList(groups = groups, modifier = contentModifier, onDelete = onDelete)
@@ -118,7 +126,7 @@ private fun TagGroupCard(
         IconButton(onClick = { showDeleteConfirm = true }) {
             Icon(
                 Icons.Default.Delete,
-                contentDescription = "Delete tag group",
+                contentDescription = stringResource(Res.string.tag_group_delete_description),
                 tint = MaterialTheme.colorScheme.error,
             )
         }
@@ -129,10 +137,10 @@ private fun TagGroupCard(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete tag group?") },
+            title = { Text(stringResource(Res.string.tag_group_delete_title)) },
             text = {
                 SelectableText(
-                    text = "Tags in this group will be ungrouped. The tags themselves are kept.",
+                    text = stringResource(Res.string.tag_group_delete_message),
                 )
             },
             confirmButton = {
@@ -142,11 +150,13 @@ private fun TagGroupCard(
                         onDelete()
                     },
                 ) {
-                    Text("Delete")
+                    Text(stringResource(Res.string.action_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(Res.string.action_cancel))
+                }
             },
         )
     }
