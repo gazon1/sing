@@ -2,13 +2,10 @@ name: Dependabot auto-merge
 
 # WHY THE CHECK-RUN INSTEAD OF `.mergeable_state`
 #
-# This repository has no branch protection (see
-# docs/decisions/2026-10-07-branch-protection-is-unavailable.md), so
-# `.mergeable_state` is not a statement about the checks: it is `clean` when
-# nothing is required and `unstable` when a check fails, and the old version of
-# this workflow accepted both. A dependabot pull request whose CI gate was red
-# was therefore merged, and main went red with it — the Kotlin bump that
-# red-lined main is the recorded instance.
+# This workflow only considers Dependabot pull requests targeting the
+# integration branch, `dev`. `.mergeable_state` is not a reliable statement
+# about a particular check: the `CI gate` check-run on the pull request's head
+# commit is the one thing that is actually green or not.
 #
 # The `CI gate` check-run on the pull request's head commit is the one thing
 # that is actually green or not, and it is checked here by name.
@@ -33,12 +30,13 @@ jobs:
   merge:
     if: >-
       github.event_name != 'pull_request_target' ||
-      github.event.pull_request.user.login == 'dependabot[bot]'
+      (github.event.pull_request.user.login == 'dependabot[bot]' &&
+       github.event.pull_request.base.ref == 'dev')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.ref || 'main' }}
+          ref: ${{ github.event.pull_request.base.ref || 'dev' }}
 
       - name: The pull requests to consider
         id: candidates
@@ -51,7 +49,7 @@ jobs:
             echo "$EVENT_PR" > "$RUNNER_TEMP/candidates.txt"
           else
             gh api "repos/${{ github.repository }}/pulls?state=open&per_page=100" \
-              --jq '.[] | select(.user.login == "dependabot[bot]") | .number' \
+              --jq '.[] | select(.user.login == "dependabot[bot]" and .base.ref == "dev") | .number' \
               > "$RUNNER_TEMP/candidates.txt"
           fi
           echo "candidates: $(tr '\n' ' ' < "$RUNNER_TEMP/candidates.txt")"

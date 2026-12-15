@@ -419,6 +419,34 @@ class CommandTest(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertIn('origin/no-such-base-ref', stderr.getvalue())
 
+    def test_an_empty_base_ref_is_refused(self):
+        with self.assertRaises(impact.UnresolvableBaseRef):
+            impact.changed_paths('')
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = impact.main(['--command', '--base', ''])
+        self.assertNotEqual(0, code)
+        self.assertIn('does not resolve', stderr.getvalue())
+
+    def test_a_broken_populations_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'config').mkdir()
+            (root / 'config' / 'test-populations.properties').write_text(
+                'fast=fast\nfast=fast,slow\n',
+                encoding='utf-8',
+            )
+            original_root = impact.ROOT
+            impact.ROOT = root
+            try:
+                with self.assertRaises(impact.UnknownPopulation):
+                    impact.populations()
+                code = impact.main(['--command'])
+            finally:
+                impact.ROOT = original_root
+        self.assertEqual(2, code)
+
     def test_a_class_outside_the_population_is_dropped(self):
         """A filter that names a class the population excludes runs nothing.
 
