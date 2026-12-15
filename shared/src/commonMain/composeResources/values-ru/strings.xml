@@ -372,6 +372,7 @@
     <string name="menu_quick_search">Быстрый поиск</string>
     <string name="menu_account">Аккаунт</string>
     <string name="menu_search_section">Поиск</string>
+    <string name="menu_destinations">Разделы</string>
 
     <!-- Экран резервных копий: заголовок, два вида копий, действия с архивом
          и вопросы диалогов. Экран объясняет, что в архиве и что делает

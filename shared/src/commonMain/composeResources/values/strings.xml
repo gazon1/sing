@@ -387,6 +387,7 @@
     <string name="menu_quick_search">Quick search</string>
     <string name="menu_account">Account</string>
     <string name="menu_search_section">Search</string>
+    <string name="menu_destinations">Destinations</string>
 
     <!-- The backup screen: the title, the two kinds of backup it holds, the
          actions on an archive, and the questions the dialogs ask. The screen
