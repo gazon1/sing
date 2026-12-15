@@ -23,6 +23,20 @@ because what is under test is WHICH files they were handed.
 configuration package over the network the first time. A machine without the
 pinned toolchain has no way to run this test, so it skips and says so — a
 skip is never reported as a pass.
+
+The fixture is a WHOLE checkout, not just a directory with `hk.pkl` in it:
+the root `mise.toml` travels with it. In CI `hk` is reached through the mise
+SHIM, and the shim resolves the version of `hk` (and of the `pkl` that reads
+`hk.pkl`) from the configuration of the directory it is called in. A fixture
+without `mise.toml` has no version to resolve, and the shim answers
+`mise ERROR No version is set for shim: hk` — the tests would then pass
+without ever handing a file to a linter. The copied file keeps the REAL pins,
+so the fixture runs the same `hk` and the same `pkl` as the repository does.
+
+The fixture lives in a temporary directory, and mise refuses to read a
+configuration it does not trust; `MISE_TRUSTED_CONFIG_PATHS` trusts the
+fixture for the run of the test, without touching the trust store of the
+machine.
 """
 
 from __future__ import annotations
@@ -36,6 +50,9 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 HK_PKL = REPO_ROOT / 'hk.pkl'
+#: The toolchain file of the repository. The fixture copies it, so that the mise
+#: shim resolves the same `hk` and `pkl` versions inside the fixture.
+MISE_TOML = REPO_ROOT / 'mise.toml'
 
 #: The stand-in for `heavy`: the queue in front of the linter. It forwards the
 #: command it is given, so the test sees what the linter would have seen.
@@ -65,10 +82,28 @@ ODD_PATH = 'shared/src/main/kotlin/dir with space/Ünïcode Name.kt'
 
 
 def _hk_available() -> bool:
-    return shutil.which('hk') is not None and shutil.which('pkl') is not None
+    """The pinned `hk` and `pkl` are on this machine, and they START.
+
+    A mise SHIM on the PATH is not a toolchain: without a configuration that
+    pins the tool, the shim answers `mise ERROR No version is set for shim:
+    hk` and exits non-zero. Such a machine cannot run the test, so it skips
+    and says so — a skip is never reported as a pass.
+    """
+    if shutil.which('hk') is None or shutil.which('pkl') is None:
+        return False
+    for tool in ('hk', 'pkl'):
+        try:
+            result = subprocess.run(
+                [tool, '--version'], capture_output=True, text=True, timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if result.returncode != 0:
+            return False
+    return True
 
 
-@unittest.skipUnless(_hk_available(), 'the pinned hk and pkl are not installed here')
+@unittest.skipUnless(_hk_available(), 'the pinned hk and pkl do not run here')
 class PreCommitSelectionTest(unittest.TestCase):
     """What the linters are handed, when the real hk resolves the files."""
 
@@ -83,6 +118,9 @@ class PreCommitSelectionTest(unittest.TestCase):
         self._git('config', 'commit.gpgsign', 'false')
         # The real declaration, in the real place: hk reads ./hk.pkl.
         (self.repo / 'hk.pkl').write_text(HK_PKL.read_text(encoding='utf-8'), encoding='utf-8')
+        # The real toolchain file, in the real place: the mise shim resolves
+        # `hk` and `pkl` from the configuration of the directory it runs in.
+        (self.repo / 'mise.toml').write_text(MISE_TOML.read_text(encoding='utf-8'), encoding='utf-8')
         self._write('scripts/ktlint-lint.py', FAKE_KTLINT, executable=True)
         self._write('README.md', 'seed\n')
         self._git('add', '-A')
@@ -115,6 +153,11 @@ class PreCommitSelectionTest(unittest.TestCase):
         env = dict(os.environ)
         env['PATH'] = f'{self.bin}{os.pathsep}{env["PATH"]}'
         env['RUMDL_ARGS'] = str(self.tmp / 'rumdl-args.txt')
+        # The fixture is a temporary directory, so mise does not trust its
+        # configuration by default; trusting it for this run keeps the real
+        # `hk` running instead of failing on the trust check.
+        trusted = [path for path in (env.get('MISE_TRUSTED_CONFIG_PATHS'), str(self.repo)) if path]
+        env['MISE_TRUSTED_CONFIG_PATHS'] = os.pathsep.join(trusted)
         return subprocess.run(
             ['hk', 'run', 'pre-commit'],
             cwd=self.repo,
@@ -166,9 +209,16 @@ class PreCommitSelectionTest(unittest.TestCase):
     def test_a_path_with_a_space_and_a_non_ascii_character_arrives_as_one_argument(self):
         self._stage_the_change()
 
-        self._run_hk()
+        result = self._run_hk()
 
-        self.assertIn(ODD_PATH, self._ktlint_args(), 'the odd path was split or dropped')
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        args = self._ktlint_args()
+        self.assertIn(ODD_PATH, args, 'the odd path was dropped or arrived in pieces')
+        # The halves of the path, each on its own: a path that arrives in two
+        # pieces is a path that names nothing, and a lint over nothing is not a
+        # lint.
+        self.assertNotIn('shared/src/main/kotlin/dir with space', args, 'the odd path was split')
+        self.assertNotIn('Ünïcode Name.kt', args, 'the odd path was split')
 
 
     def test_an_unstaged_and_an_untracked_kotlin_file_are_not_linted(self):
