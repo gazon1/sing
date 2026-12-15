@@ -2,16 +2,20 @@
 
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
+import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderType
+import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.test.fakes.FakeReminderRepository
+import com.singularity.todo.test.fakes.FakeTaskRepository
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
@@ -201,6 +205,119 @@ class TaskLifecycleSlotSeriesReminderCleanupTest {
                     ?.archivedAt,
             )
         }
+
+    /**
+     * A reminder cannot be created between the cleanup and the archive of the series.
+     *
+     * The members are read, their reminders are cleaned and the series is archived under
+     * one lock. A reminder written for a member that is still active — by the reminder
+     * sheet, by a calendar sync — would otherwise land in the gap between the cleanup and
+     * the archive and outlive the series.
+     *
+     * The test holds the archive open and asks another owner to create a reminder for a
+     * member in that window; the write has to wait for the archive to finish.
+     */
+    @Test
+    fun `a reminder cannot be created between the cleanup and the archive of the series`() =
+        runTest {
+            val archiveStarted = CompletableDeferred<Unit>()
+            val releaseArchive = CompletableDeferred<Unit>()
+            val fakes =
+                SlotFakes(
+                    taskRepository = { user -> SlowArchiveSeriesRepository(user, archiveStarted, releaseArchive) },
+                )
+            val source = TaskSource(task("t1", seriesId = series).copy(dueDate = DUE))
+            fakes.taskRepo.seed(task("t1", seriesId = series), task("t2", seriesId = series))
+            val slot = slot(fakes, backgroundScope)
+            val reminders = reminderSlot(fakes, source, backgroundScope)
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.DeleteSeries)
+            runCurrent()
+            assertTrue(archiveStarted.isCompleted, "the series is inside the archive")
+
+            reminders.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isEmpty(),
+                "the reminder must not be written while the archive holds the lock",
+            )
+            assertTrue(
+                fakes.scheduler.scheduled.isEmpty(),
+                "no alarm may be armed for a member of a series that is leaving the active lists",
+            )
+
+            releaseArchive.complete(Unit)
+            runCurrent()
+
+            listOf("t1", "t2").forEach { id ->
+                assertNotNull(
+                    fakes.taskRepo.tasks.value[id]
+                        ?.archivedAt,
+                    "the member itself is archived",
+                )
+            }
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isEmpty(),
+                "no reminder is left behind for the archived series",
+            )
+            assertTrue(fakes.scheduler.scheduled.isEmpty())
+        }
+
+    /**
+     * The undo puts the members back; their reminders stay gone.
+     *
+     * The reminders were removed on purpose, and re-arming them silently would deliver
+     * notifications for occurrences the user has already been reminded about.
+     */
+    @Test
+    fun `the undo restores the series but not its reminders`() =
+        runTest {
+            val fakes = SlotFakes()
+            fakes.taskRepo.seed(task("t1", seriesId = series), task("t2", seriesId = series))
+            fakes.reminderRepo.seed(reminder("t1"), reminder("t2"))
+            val slot = slot(fakes, backgroundScope)
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.DeleteSeries)
+            runCurrent()
+            slot.onIntent(TaskDetailIntent.Domain.RestoreSeries(listOf(TaskId("t1"), TaskId("t2"))))
+            runCurrent()
+
+            listOf("t1", "t2").forEach { id ->
+                assertNull(
+                    fakes.taskRepo.tasks.value[id]
+                        ?.archivedAt,
+                    "the member is back in the active lists",
+                )
+            }
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isEmpty(),
+                "the removed reminders do not come back with the series",
+            )
+        }
+}
+
+/**
+ * A task repository whose series archive can be held open, and whose read does not see a
+ * task that has left the active lists.
+ */
+private class SlowArchiveSeriesRepository(
+    explicitCurrentUser: ProfileAwareCurrentUser,
+    private val archiveStarted: CompletableDeferred<Unit>,
+    private val releaseArchive: CompletableDeferred<Unit>,
+) : FakeTaskRepository(explicitCurrentUser = explicitCurrentUser) {
+    override suspend fun get(id: TaskId): Task? = super.get(id)?.takeIf { it.archivedAt == null }
+
+    override suspend fun archiveSeries(seriesId: TaskSeriesId): Result<List<TaskId>> {
+        archiveStarted.complete(Unit)
+        releaseArchive.await()
+        return super.archiveSeries(seriesId)
+    }
 }
 
 /** A reminder store that refuses to delete the rows of one task and works for the others. */

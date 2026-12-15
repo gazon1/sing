@@ -67,20 +67,27 @@ class TaskLifecycleSlot(
         scope.launch {
             val task = taskFlow.value ?: return@launch
             _state.update { it.copy(recentlyDeleted = task) }
-            val removed = removeReminders(task)
-            if (removed.isFailure) {
-                // The task stays: a task that is gone while its reminder row is still there
-                // is a reminder the user cannot see and cannot remove, and an armed alarm
-                // that can still deliver it. Failing the deletion instead leaves the task
-                // in place, where the user can try again.
-                _state.update { it.copy(recentlyDeleted = null) }
-                onError("Delete failed")
-                return@launch
-            }
-            core.taskRepo
-                .softDelete(task.id)
+            // One critical section: the reminders go, and the task leaves the active
+            // lists, without another owner able to slip a reminder in between. The lock
+            // is released before the callbacks below, so nothing that reports to the UI
+            // runs while it is held.
+            val result =
+                scheduling.reminderMutationCoordinator.mutate {
+                    val removed = removeRemindersUnderLock(listOf(task))
+                    val cleanupError = removed.exceptionOrNull()
+                    if (cleanupError != null) {
+                        Result.failure(cleanupError)
+                    } else {
+                        core.taskRepo.softDelete(task.id)
+                    }
+                }
+            result
                 .onSuccess { onUndoDelete(task) }
                 .onFailure {
+                    // The task stays: a task that is gone while its reminder row is still
+                    // there is a reminder the user cannot see and cannot remove, and an
+                    // armed alarm that can still deliver it. Failing the deletion instead
+                    // leaves the task in place, where the user can try again.
                     _state.update { it.copy(recentlyDeleted = null) }
                     onError("Delete failed")
                 }
@@ -90,14 +97,17 @@ class TaskLifecycleSlot(
         scope.launch {
             val task = taskFlow.value ?: return@launch
             _state.update { it.copy(recentlyDeleted = task) }
-            val removed = removeReminders(task)
-            if (removed.isFailure) {
-                _state.update { it.copy(recentlyDeleted = null) }
-                onError("Archive failed")
-                return@launch
-            }
-            core.taskRepo
-                .softDelete(task.id)
+            val result =
+                scheduling.reminderMutationCoordinator.mutate {
+                    val removed = removeRemindersUnderLock(listOf(task))
+                    val cleanupError = removed.exceptionOrNull()
+                    if (cleanupError != null) {
+                        Result.failure(cleanupError)
+                    } else {
+                        core.taskRepo.softDelete(task.id)
+                    }
+                }
+            result
                 .onSuccess { onUndoArchive(task) }
                 .onFailure {
                     _state.update { it.copy(recentlyDeleted = null) }
@@ -153,14 +163,23 @@ class TaskLifecycleSlot(
             // A failed cleanup stops the archive: a series that went away while its
             // reminders stayed behind is a set of reminders the user can neither see
             // nor remove.
-            val members = core.taskRepo.seriesMembers(seriesId)
-            val removed = removeReminders(members)
-            if (removed.isFailure) {
-                onError("Failed to delete the series")
-                return@launch
-            }
-            core.taskRepo
-                .archiveSeries(seriesId)
+            //
+            // The members are read, the reminders are cleaned and the archive is written
+            // under one lock, without a gap between them: a reminder created for a member
+            // that is still active — by the reminder sheet, by a calendar sync — would
+            // otherwise land between the cleanup and the archive and outlive the series.
+            val result =
+                scheduling.reminderMutationCoordinator.mutate {
+                    val members = core.taskRepo.seriesMembers(seriesId)
+                    val removed = removeRemindersUnderLock(members)
+                    val cleanupError = removed.exceptionOrNull()
+                    if (cleanupError != null) {
+                        Result.failure(cleanupError)
+                    } else {
+                        core.taskRepo.archiveSeries(seriesId)
+                    }
+                }
+            result
                 .onSuccess { ids ->
                     onUndoDeleteSeries(ids)
                 }.onFailure { onError("Failed to delete the series") }
@@ -236,36 +255,43 @@ class TaskLifecycleSlot(
      * for a task that is being deleted: the two would interleave, and the alarm the sync
      * armed would outlive the task.
      *
+     * The critical section does not end with the cleanup: it ends with the task leaving
+     * the active lists. A cleanup that released the lock before the soft delete would
+     * leave a window in which another owner — the reminder sheet on the same screen, a
+     * calendar sync — could write a reminder for a task that is on its way out, and that
+     * reminder would outlive the task. The lock is therefore taken by the caller and held
+     * across the cleanup *and* the write; see [removeRemindersUnderLock].
+     *
      * Deleting and archiving are the same path, and they are the same path on purpose:
      * both are the task leaving the active lists, and an alarm that outlives either of
      * them fires for a task the user can no longer see there. Two implementations of one
      * destructive lifecycle step are two contracts, and they drift.
-     */
-    private suspend fun removeReminders(task: Task): Result<Unit> = removeReminders(listOf(task))
-
-    /**
-     * Removes the reminders of several tasks in one critical section.
      *
-     * One [ReminderMutationCoordinator] block for the whole batch, and not one per task:
-     * the lock is not reentrant, so a nested `mutate` would wait for itself forever. The
-     * batch is also the right unit of work — a series is archived in one transaction, and
-     * its reminders are cleaned in one step with it.
+     * The helper takes the reminders of several tasks in one go, under one
+     * [ReminderMutationCoordinator] block and not one per task: the lock is not
+     * reentrant, so a nested `mutate` would wait for itself forever. The batch is also the
+     * right unit of work — a series is archived in one transaction, and its reminders are
+     * cleaned in one step with it.
+     *
+     * **The caller holds the lock.** The helper does not take it: the coordinator is not
+     * reentrant, so a `mutate` inside a `mutate` would wait for itself forever. The
+     * caller takes the lock once and keeps it across the cleanup *and* the write that
+     * follows it — that is the whole point of the arrangement, and it is why the helper
+     * cannot take the lock itself.
      *
      * Every member is attempted even when one of them fails: the cleanup that can be done
      * is done, and the first failure is what is reported. The series is not archived in
      * that case — see [deleteSeries].
      */
-    private suspend fun removeReminders(tasks: List<Task>): Result<Unit> {
+    private suspend fun removeRemindersUnderLock(tasks: List<Task>): Result<Unit> {
         if (tasks.isEmpty()) return Result.success(Unit)
         val userId = core.taskRepo.currentUserId()
-        return scheduling.reminderMutationCoordinator.mutate {
-            var failure: Result<Unit> = Result.success(Unit)
-            tasks.forEach { task ->
-                scheduling.reminderScheduler.cancelByTask(task.id, userId)
-                val deleted = scheduling.reminderRepo.deleteByTask(task.id)
-                if (deleted.isFailure) failure = deleted
-            }
-            failure
+        var failure: Result<Unit> = Result.success(Unit)
+        tasks.forEach { task ->
+            scheduling.reminderScheduler.cancelByTask(task.id, userId)
+            val deleted = scheduling.reminderRepo.deleteByTask(task.id)
+            if (deleted.isFailure) failure = deleted
         }
+        return failure
     }
 }

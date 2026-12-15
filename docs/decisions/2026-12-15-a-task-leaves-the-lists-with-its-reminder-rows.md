@@ -62,6 +62,13 @@ while its reminder row is still there is a reminder the user can neither see nor
 **The soft delete happens only after the reminders are gone.** The order is: stop the
 alarms, delete the rows, soft-delete the task.
 
+**The cleanup and the soft delete are one critical section.** The reminder lock is taken
+once and held across the cleanup *and* the write that follows it. A cleanup that released
+the lock before the write would leave a window in which another owner — the reminder
+sheet, the calendar sync — could write a reminder for a task that is on its way out, and
+that reminder would outlive the task. The lock is not reentrant, so the helper that
+removes the reminders does not take it: the caller takes it once and keeps it.
+
 **A series is the same step, once more.** The members are read from the repository, and
 their reminders are removed under the same reminder lock — one critical section for the
 whole batch, because the lock is not reentrant and the series is archived in one
@@ -105,6 +112,9 @@ implementations of one destructive lifecycle step are two contracts, and they dr
   stopped before the archive.
 - A failed cleanup of a series keeps the series, exactly as a failed cleanup keeps a
   single task.
+- The cleanup and the write that follows it are one critical section, so no reminder can
+  be created for a task between the moment its reminders are removed and the moment it
+  leaves the active lists.
 
 ## Links
 
