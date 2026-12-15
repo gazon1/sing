@@ -168,6 +168,36 @@ class JvmNotifierTest {
     }
 
     /**
+     * A timed-out or interrupted `notify-send` is the `-1` sentinel the bounded host runner
+     * returns after destroying the child. It is a delivery failure, never a success: post()
+     * must throw so ReminderDelivery keeps the one-shot row instead of retiring it. The
+     * runner returns the sentinel directly — no hung process, sleep or real notification.
+     */
+    @Test
+    fun `a timed-out notify-send sentinel is reported as delivery failure`() {
+        val runner = RecordingRunner()
+        val notifier =
+            JvmNotifier(
+                runCommand = {
+                    runner.run(it)
+                    -1
+                },
+                ioContext = Dispatchers.Unconfined,
+                hostCanDisplay = { true },
+            )
+
+        val error =
+            assertFailsWith<IllegalStateException> {
+                notifier.post(tag = "t", title = "x", body = "y", viewId = null)
+            }
+        assertTrue(
+            error.message?.contains("notify-send exited -1") == true,
+            "a timeout/interrupt code must be reported as non-delivery, got: ${error.message}",
+        )
+        assertEquals(1, runner.calls.size)
+    }
+
+    /**
      * The real probe must not wobble between calls.
      *
      * Built with no injection at all. Repeated, because the defect it guards against — a

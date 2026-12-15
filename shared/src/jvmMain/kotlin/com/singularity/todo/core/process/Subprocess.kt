@@ -167,6 +167,15 @@ class DuplexProcess internal constructor(
  */
 object Subprocess {
     /**
+     * Upper bound for a host command the app waits on synchronously (notification delivery,
+     * capability/version probes, notify-send/systemd child processes). A hung child — a
+     * notification daemon or user manager that never answers — must not block a delivery or a
+     * capability read forever; the wait is bounded and the child is destroyed, returning `-1`
+     * on timeout. The systemd runner applies the same 10s policy.
+     */
+    internal const val HOST_COMMAND_TIMEOUT_MS: Long = 10_000L
+
+    /**
      * Run [argv] and return its exit code, or `-1` if it could not be started.
      *
      * `-1` rather than a throw: every caller is asking "did this work?", and a missing

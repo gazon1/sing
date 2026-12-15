@@ -28,7 +28,9 @@ import kotlin.coroutines.CoroutineContext
  * itself can.
  */
 class JvmNotifier(
-    private val runCommand: suspend (List<String>) -> Int = { argv -> Subprocess.runQuietly(argv) },
+    private val runCommand: suspend (List<String>) -> Int = { argv ->
+        Subprocess.runQuietly(argv, Subprocess.HOST_COMMAND_TIMEOUT_MS)
+    },
     /** Where the blocking subprocess runs. Injected so a test can run it inline. */
     private val ioContext: CoroutineContext = Dispatchers.IO,
     /**
@@ -98,6 +100,10 @@ class JvmNotifier(
          * chains off a `Unit`-returning call and does not compile as a fluent expression,
          * which is how the first version of this file went wrong.
          */
-        fun probeNotifySend(): Boolean = Subprocess.runQuietly(listOf(NOTIFY_SEND, "--version")) == 0
+        fun probeNotifySend(): Boolean =
+            Subprocess.runQuietly(
+                listOf(NOTIFY_SEND, "--version"),
+                Subprocess.HOST_COMMAND_TIMEOUT_MS,
+            ) == 0
     }
 }
