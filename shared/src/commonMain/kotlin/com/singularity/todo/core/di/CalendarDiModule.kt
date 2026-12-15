@@ -2,7 +2,6 @@ package com.singularity.todo.core.di
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.platform.TimeZoneProvider
-import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.feature.calendar.domain.model.CalendarViewMode
 import com.singularity.todo.feature.calendar.presentation.viewmodel.CalendarDeps
 import com.singularity.todo.feature.calendar.presentation.viewmodel.CalendarViewModel
@@ -20,17 +19,12 @@ import kotlin.time.Clock
  *
  * Navigation entries live in platform-specific sources (androidMain/jvmMain).
  *
- * The `today` the ViewModel runs on is computed here, at graph-construction time,
- * and used to be read from the system clock directly on line 32. That was the
- * defect behind #91: a desktop flow test could not pin a date, because the value
- * was fixed before the test could reach it, and the attempt was reverted.
+ * The clock and the zone the ViewModel reads "now" from are resolved from the
+ * graph — `Clock` and `TimeZoneProvider` are registered in `CoreDiModule` — so a
+ * test that overrides either one in its Koin module changes both the date and
+ * the hour the calendar hangs on. The module reads no clock of its own: it wires
+ * one, which is what modules are for.
  *
- * Both time sources are now resolved from the graph — `Clock` and
- * `TimeZoneProvider` are registered in `CoreDiModule` — so a test that overrides
- * either one in its Koin module changes the date the calendar hangs on. The
- * module no longer reads a clock, which is also why the `@file:Suppress` that
- * used to sit on line 1 could be deleted rather than justified: this is a module
- * that *wires* a default, and wiring a default is what modules are for.
  */
 fun calendarModule(): Module =
     module {
@@ -41,7 +35,8 @@ fun calendarModule(): Module =
                         taskRepo = get<TaskRepository>(),
                         reminderRepo = get<ReminderRepository>(),
                         logger = Logger.withTag("Calendar"),
-                        today = todayAt(get<Clock>(), get<TimeZoneProvider>().current()),
+                        clock = get<Clock>(),
+                        timeZone = get<TimeZoneProvider>().current(),
                         draftStore = get(),
                     ),
                 initialDate = LocalDate(year, month, 1),

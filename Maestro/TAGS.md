@@ -454,7 +454,15 @@ non-alphanumeric characters with `_`.
 | `CALENDAR_ALL_DAY_MARKER` | `calendar_all_day_marker` | |
 | `CALENDAR_CONTROLS` | `calendar_controls` | |
 | `CALENDAR_DAY_CELL` | `calendar_day_cell` | |
+| `CALENDAR_HOUR_GRID` | `calendar_hour_grid` | |
+| `CALENDAR_MINI_CLOSE` | `calendar_mini_close` | |
+| `CALENDAR_MINI_PANEL` | `calendar_mini_panel` | |
+| `CALENDAR_MINI_SCRIM` | `calendar_mini_scrim` | |
+| `CALENDAR_MINI_SCROLL` | `calendar_mini_scroll` | |
+| `CALENDAR_MINI_TOGGLE` | `calendar_mini_toggle` | |
+| `CALENDAR_MONTH_GRID` | `calendar_month_grid` | |
 | `CALENDAR_MONTH_TITLE` | `calendar_month_title` | |
+| `CALENDAR_NOW_LINE` | `calendar_now_line` | |
 | `CALENDAR_TODAY` | `calendar_today` | |
 | `CALENDAR_VIEW_MODE_TRIGGER` | `calendar_view_mode_trigger` | |
 | `CALENDAR_WEEKDAY_MON` | `calendar_weekday_mon` | |

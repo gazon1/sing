@@ -20,6 +20,7 @@ import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,7 +65,7 @@ class CalendarTopBarShellPublishTest {
             viewMode = CalendarViewMode.MONTH,
             visibleDates = persistentListOf(today),
             tasksByDate = persistentMapOf(),
-            today = today,
+            now = LocalDateTime(today.year, today.month, today.day, 10, 0),
             selectedDate = today,
             headerLabel = headerLabel,
         )

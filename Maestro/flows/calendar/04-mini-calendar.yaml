@@ -1,0 +1,64 @@
+# Calendar: the mini calendar opens over the calendar, and every date in it
+# can be reached.
+#
+# The panel is a layer over the calendar on a narrow window, so the flow
+# checks the two things that layer has to get right: the dates at the edges of
+# the panel are on the screen (a panel that did not fit its window used to
+# hide them), and a tap outside the panel closes it.
+#
+# The dates are carried by tags: the cell's tag holds its date, and the tag
+# does not change when the panel is drawn somewhere else. Asserting the day
+# numbers as text would assert the app's date format instead of the date.
+appId: com.singularity.todo
+name: calendar-mini-calendar
+tags:
+  - regression
+  - calendar
+---
+- runFlow: ../../helpers/launch-clean.yaml
+- runScript: ../../helpers/scripts/date.js
+# The Calendar is a tab: the hand reaches it in the bar, not in the menu.
+- tapOn:
+    id: nav_tab_calendar
+# The mini calendar opens from the bar.
+- tapOn:
+    id: calendar_mini_toggle
+# The panel is over the calendar: the scrim is the layer that says so.
+- assertVisible:
+    id: calendar_mini_scrim
+# The close control is a target of its own, not a 20 dp glyph.
+- assertVisible:
+    id: calendar_mini_close
+# The first and the last cell of the panel's grid are on the screen: the edge
+# cells are the ones a panel that was too wide for the window used to cut off.
+- runFlow:
+    file: ../../helpers/calendar-mini-day-cell.yaml
+    env:
+      DAY_CELL: ${output.MINI_FIRST_CELL}
+- runFlow:
+    file: ../../helpers/calendar-mini-day-cell.yaml
+    env:
+      DAY_CELL: ${output.MINI_LAST_CELL}
+# A tap outside the panel closes it. The point is a percentage, not a pixel:
+# the panel is anchored to the bottom of the calendar, so the space above it
+# is the scrim on every display.
+- tapOn:
+    point: "50%, 25%"
+- extendedWaitUntil:
+    notVisible:
+      id: calendar_mini_close
+    timeout: 8000
+# The panel opens again, and picking a date opens that day and closes the
+# panel: the same dismissal the Desktop component test asserts.
+- tapOn:
+    id: calendar_mini_toggle
+- runFlow:
+    file: ../../helpers/calendar-tap-mini-day-cell.yaml
+    env:
+      DAY_CELL: ${output.MINI_LAST_CELL}
+- extendedWaitUntil:
+    notVisible:
+      id: calendar_mini_close
+    timeout: 8000
+- assertVisible:
+    id: calendar_day_cell

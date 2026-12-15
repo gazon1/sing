@@ -28,6 +28,7 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.plus
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -71,6 +72,8 @@ class TimeGridNarrowTest {
                     }.toImmutableList()
             }.toImmutableMap()
 
+    private val mondayAtTen = LocalDateTime(monday.year, monday.month, monday.day, 10, 0)
+
     private fun weekDayWidth(bounds: androidx.compose.ui.unit.DpRect) = bounds.right - bounds.left
 
     @Test
@@ -82,7 +85,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -110,7 +113,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -139,7 +142,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = fourDays.toImmutableList(),
                             tasksByDate = tasksFor(fourDays),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -173,7 +176,7 @@ class TimeGridNarrowTest {
                                             ),
                                         ),
                                 ),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -197,7 +200,7 @@ class TimeGridNarrowTest {
             setContent {
                 ProvideCalendarPalette {
                     MaterialTheme {
-                        TimeGridView(dates = week, tasksByDate = tasksFor(), today = monday)
+                        TimeGridView(dates = week, tasksByDate = tasksFor(), now = mondayAtTen)
                     }
                 }
             }
@@ -216,7 +219,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -235,7 +238,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -254,7 +257,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -305,7 +308,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = { opened = it },
                         )
                     }
@@ -328,7 +331,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onTaskClick = { tapped = it },
                             onDayClick = { opened = it },
                         )
@@ -353,7 +356,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onTaskClick = { tapped = it },
                             onDayClick = { opened = it },
                         )
@@ -377,7 +380,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = { opened = it },
                         )
                     }
@@ -399,7 +402,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = week,
                             tasksByDate = tasksFor(),
-                            today = monday,
+                            now = mondayAtTen,
                             onDayClick = {},
                         )
                     }
@@ -424,7 +427,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = persistentListOf(monday),
                             tasksByDate = tasksFor(listOf(monday), perDay = 30),
-                            today = monday,
+                            now = mondayAtTen,
                         )
                     }
                 }
@@ -447,7 +450,7 @@ class TimeGridNarrowTest {
                         TimeGridView(
                             dates = persistentListOf(monday),
                             tasksByDate = tasksFor(listOf(monday)),
-                            today = monday,
+                            now = mondayAtTen,
                         )
                     }
                 }
