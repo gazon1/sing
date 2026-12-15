@@ -278,13 +278,6 @@ internal fun toolbarButtonFor(action: EditorAction): ToolbarButton =
 private val primaryButtons: List<ToolbarButton> = EditorAction.primary.map(::toolbarButtonFor)
 
 /**
- * The menu, from [EditorAction.overflowGroups]: one list of buttons per family,
- * in the order the families are drawn.
- */
-private val overflowGroups: List<List<ToolbarButton>> =
-    EditorAction.overflowGroups.map { group -> group.map(::toolbarButtonFor) }
-
-/**
  * The picture at the start of an overflow row: the level word for a heading, the
  * icon for everything else.
  */
@@ -395,15 +388,6 @@ fun EditorToolbar(
 ) {
     var overflowExpanded by remember { mutableStateOf(false) }
 
-    // Whether an action is offered at all: the link actions belong to the
-    // caller, and a link can only be removed while the selection is on one.
-    fun isVisible(button: ToolbarButton): Boolean =
-        button.action.isOffered(
-            hasExternalLink = onLinkClick != null,
-            hasInternalLink = onInternalLinkClick != null,
-            isLink = session.isLink,
-        )
-
     Row(
         modifier =
             modifier
@@ -499,9 +483,11 @@ fun EditorToolbar(
             // A family whose actions are all hidden is dropped whole — a divider
             // with nothing between it and the next one reads as an accident.
             val visibleGroups =
-                overflowGroups
-                    .map { group -> group.filter { isVisible(it) } }
-                    .filter { it.isNotEmpty() }
+                visibleOverflowGroups(
+                    hasExternalLink = onLinkClick != null,
+                    hasInternalLink = onInternalLinkClick != null,
+                    isLink = session.isLink,
+                ).map { group -> group.map(::toolbarButtonFor) }
 
             visibleGroups.forEachIndexed { index, buttons ->
                 if (index > 0) {

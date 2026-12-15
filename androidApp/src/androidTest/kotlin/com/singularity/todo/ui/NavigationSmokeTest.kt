@@ -90,6 +90,7 @@ class NavigationSmokeTest : InstrumentedTestBase() {
         )
 
         // The bottom-bar tabs, in display order from DestinationKind.tabs.
+        // The tag key is the stable one, not the localized title.
         val tabs = DestinationKind.tabs.map { TestTags.navTab(it.navTabKey()) }
 
         tabs.forEach { tabId ->

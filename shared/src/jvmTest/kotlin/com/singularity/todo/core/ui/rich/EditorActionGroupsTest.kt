@@ -21,13 +21,16 @@ import kotlin.test.assertTrue
  * - the families are the ones the menu is drawn as, in the order it draws them;
  * - the flat list is the families, flattened, so the order inside the menu is the
  *   order the declaration says.
+ *
+ * The visible menu is produced by [visibleOverflowGroups] — the same function the
+ * toolbar uses — so the tests exercise the real filtering path, not a copy.
  */
 @Tag("fast")
 class EditorActionGroupsTest {
     @Test
     fun `every action of the vocabulary is offered somewhere`() {
         val declared = declaredActionNames()
-        val offered = (EditorAction.primary + EditorAction.overflow).map { it.toString() }.toSet()
+        val offered = (EditorAction.primary + EditorAction.overflow).map { it.javaClass.simpleName }.toSet()
 
         assertEquals(
             emptySet<String>(),
@@ -38,61 +41,90 @@ class EditorActionGroupsTest {
 
     @Test
     fun `the families are the ones the menu is drawn as`() {
-        assertEquals(
+        val expected =
             listOf(
-                listOf("H1", "H2", "H3"),
-                listOf("Strike", "Code"),
-                listOf("Bullet", "Ordered"),
-                listOf("AlignLeft", "AlignCenter", "AlignRight"),
-                listOf("ExternalLink", "InternalLink", "RemoveLink"),
-            ),
-            EditorAction.overflowGroups.map { group -> group.map { it.toString() } },
-        )
+                listOf(EditorAction.H1, EditorAction.H2, EditorAction.H3),
+                listOf(EditorAction.Strike, EditorAction.Code),
+                listOf(EditorAction.Bullet, EditorAction.Ordered),
+                listOf(EditorAction.AlignLeft, EditorAction.AlignCenter, EditorAction.AlignRight),
+                listOf(EditorAction.ExternalLink, EditorAction.InternalLink, EditorAction.RemoveLink),
+            )
+
+        assertEquals(expected, EditorAction.overflowGroups)
     }
 
     @Test
     fun `visible groups keep order and drop hidden families without empty dividers`() {
         assertEquals(
             listOf(
-                listOf("H1", "H2", "H3"),
-                listOf("Strike", "Code"),
-                listOf("Bullet", "Ordered"),
-                listOf("AlignLeft", "AlignCenter", "AlignRight"),
-                listOf("ExternalLink", "InternalLink"),
+                listOf(EditorAction.H1, EditorAction.H2, EditorAction.H3),
+                listOf(EditorAction.Strike, EditorAction.Code),
+                listOf(EditorAction.Bullet, EditorAction.Ordered),
+                listOf(EditorAction.AlignLeft, EditorAction.AlignCenter, EditorAction.AlignRight),
+                listOf(EditorAction.ExternalLink, EditorAction.InternalLink),
             ),
-            visibleOverflowGroups(hasExternalLink = true, hasInternalLink = true, isLink = false).names(),
+            visibleOverflowGroups(hasExternalLink = true, hasInternalLink = true, isLink = false),
         )
 
         assertEquals(
             listOf(
-                listOf("H1", "H2", "H3"),
-                listOf("Strike", "Code"),
-                listOf("Bullet", "Ordered"),
-                listOf("AlignLeft", "AlignCenter", "AlignRight"),
+                listOf(EditorAction.H1, EditorAction.H2, EditorAction.H3),
+                listOf(EditorAction.Strike, EditorAction.Code),
+                listOf(EditorAction.Bullet, EditorAction.Ordered),
+                listOf(EditorAction.AlignLeft, EditorAction.AlignCenter, EditorAction.AlignRight),
             ),
-            visibleOverflowGroups(hasExternalLink = false, hasInternalLink = false, isLink = false).names(),
+            visibleOverflowGroups(hasExternalLink = false, hasInternalLink = false, isLink = false),
         )
 
         assertEquals(
             listOf(
-                listOf("H1", "H2", "H3"),
-                listOf("Strike", "Code"),
-                listOf("Bullet", "Ordered"),
-                listOf("AlignLeft", "AlignCenter", "AlignRight"),
-                listOf("InternalLink", "RemoveLink"),
+                listOf(EditorAction.H1, EditorAction.H2, EditorAction.H3),
+                listOf(EditorAction.Strike, EditorAction.Code),
+                listOf(EditorAction.Bullet, EditorAction.Ordered),
+                listOf(EditorAction.AlignLeft, EditorAction.AlignCenter, EditorAction.AlignRight),
+                listOf(EditorAction.InternalLink, EditorAction.RemoveLink),
             ),
-            visibleOverflowGroups(hasExternalLink = false, hasInternalLink = true, isLink = true).names(),
+            visibleOverflowGroups(hasExternalLink = false, hasInternalLink = true, isLink = true),
         )
     }
 
-    private fun List<List<EditorAction>>.names(): List<List<String>> = map { group -> group.map { it.toString() } }
+    @Test
+    fun `external and internal link actions are hidden without callbacks and remove link only on a link`() {
+        val visible = visibleOverflowGroups(hasExternalLink = false, hasInternalLink = true, isLink = false)
+
+        assertTrue(EditorAction.ExternalLink !in visible.flatten(), "external link needs a callback")
+        assertTrue(EditorAction.InternalLink in visible.flatten(), "internal link callback is available")
+        assertTrue(EditorAction.RemoveLink !in visible.flatten(), "remove link is offered only on a link")
+
+        val onLink = visibleOverflowGroups(hasExternalLink = true, hasInternalLink = false, isLink = true).flatten()
+        assertTrue(EditorAction.ExternalLink in onLink, "external link callback is available")
+        assertTrue(EditorAction.InternalLink !in onLink, "internal link needs a callback")
+        assertTrue(EditorAction.RemoveLink in onLink, "remove link is offered on a link")
+    }
+
+    @Test
+    fun `visible groups preserve non-link actions when link actions are unavailable`() {
+        val flattened = visibleOverflowGroups(hasExternalLink = false, hasInternalLink = false, isLink = false).flatten()
+
+        val expectedNonLinkActions =
+            listOf(
+                EditorAction.H1,
+                EditorAction.H2,
+                EditorAction.H3,
+                EditorAction.Strike,
+                EditorAction.Code,
+                EditorAction.Bullet,
+                EditorAction.Ordered,
+                EditorAction.AlignLeft,
+                EditorAction.AlignCenter,
+                EditorAction.AlignRight,
+            )
+        assertEquals(expectedNonLinkActions, flattened)
+    }
 
     @Test
     fun `the flat list is the families, flattened`() {
-        assertEquals(
-            EditorAction.overflowGroups.flatten().map { it.toString() },
-            EditorAction.overflow.map { it.toString() },
-        )
+        assertEquals(EditorAction.overflowGroups.flatten(), EditorAction.overflow)
     }
 
     @Test

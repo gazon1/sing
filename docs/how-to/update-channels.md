@@ -8,6 +8,12 @@ Singularity Todo has two supported personal update paths:
 
 There is no in-app package manager and no custom updater.
 
+For the personal-use path — which artifact to install, how to update in place
+without losing data, and what to do before and after an update — see
+[`docs/how-to/backup-recovery-runbook.md`](backup-recovery-runbook.md). What an
+in-place upgrade was observed to do with the published artifacts is recorded in
+[`docs/how-to/in-place-upgrade-rehearsal.md`](in-place-upgrade-rehearsal.md).
+
 ## Android: GitHub Releases + Obtainium
 
 The release workflow publishes a GitHub Release only after the APK, Linux packages,

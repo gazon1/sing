@@ -18,6 +18,7 @@ import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.clickScreenBack
+import com.singularity.todo.test.helpers.englishDestinationName
 import com.singularity.todo.test.helpers.openAllProjects
 import com.singularity.todo.test.helpers.openDrawer
 import com.singularity.todo.test.helpers.runDesktopAppTest
@@ -132,7 +133,7 @@ class NavigationFlowTest {
     fun every_menu_destination_can_be_left_again_through_the_shell_back_arrow() =
         runDesktopAppTest(clock = CLOCK, checkA11y = true) {
             DestinationKind.menuEntries.forEach { destination ->
-                val label = desktopMenuLabel(destination)
+                val label = englishDestinationName(destination)
                 tapTab(label)
 
                 assertCurrentTab(label)
@@ -272,16 +273,3 @@ class NavigationFlowTest {
         val today: LocalDate = LocalDate(2026, 9, 16)
     }
 }
-
-private fun desktopMenuLabel(destination: com.singularity.todo.feature.nav.AppDestination): String =
-    when (destination) {
-        com.singularity.todo.feature.nav.AppDestination.Statistics -> "Statistics"
-        com.singularity.todo.feature.nav.AppDestination.Notes -> "Notes"
-        com.singularity.todo.feature.nav.AppDestination.AiChat -> "AI Chat"
-        com.singularity.todo.feature.nav.AppDestination.Search -> "Search"
-        com.singularity.todo.feature.nav.AppDestination.Archive -> "Archive"
-        com.singularity.todo.feature.nav.AppDestination.Calendar -> "Calendar"
-        com.singularity.todo.feature.nav.AppDestination.ProfileSwitcher -> "Profiles"
-        com.singularity.todo.feature.nav.AppDestination.Settings -> "Settings"
-        else -> error("Unexpected menu destination: $destination")
-    }
