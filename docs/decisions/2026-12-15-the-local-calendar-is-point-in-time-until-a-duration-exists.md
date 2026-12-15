@@ -23,8 +23,10 @@ What a task carries today (`Task.kt`):
 What the calendar renders today (`CalendarTaskUi`, `CalendarTaskMapper`,
 `TimeGridView`):
 
-- `CalendarTaskUi` holds `startTime` (= `task.dueTime`) and an `endTime` slot that
-  the mapper always sets to `null`; nothing reads it as an interval.
+- `CalendarTaskUi` holds `startTime` (= `task.dueTime`) and an `endTime` slot
+  that the mapper always sets to `null`. That field has a documented meaning:
+  «the deadline's time, from `Task.endTime`» — not an undefined event end.
+  Nothing reads it as an interval.
 - An all-day task (`dueTime == null`) goes to the all-day strip. A timed task is
   placed in the hour row matching `startTime.hour`. There is no end hour, no
   height proportional to duration, and no overlap geometry — timed tasks in the
@@ -134,6 +136,10 @@ closed as not planned once this decision is recorded.
 
 - Do not reinterpret `endDate` / `endTime` as event end.
 - Do not use `estimateMinutes` as event duration.
+- Do not use `CalendarTaskUi.endTime` as a duration or as the end of a calendar
+  event. Its documented meaning is the deadline's time (`Task.endTime`); giving
+  it a different meaning would require a change to the domain model and a
+  separate architecture decision, not a re-interpretation of this field.
 - Do not silently apply `DefaultEventWindow` to the local calendar.
 - Keep the mapper's existing placement fallback: a task without `dueDate` is
   placed on the current date (`dueDate ?: today`). It does not widen which
@@ -172,9 +178,12 @@ duration in scope. That decision must:
   reuse it for local rendering.
 - Overlap-column layout (XCalendar-style) is deferred with a clear gate: a real
   interval model first.
-- `CalendarTaskUi.endTime` remains an unused slot today (mapper sets null); a
-  future interval model should decide its meaning deliberately rather than
-  reusing it by accident.
+- `CalendarTaskUi.endTime` is documented as the deadline's time (from
+  `Task.endTime`), and the current `CalendarTaskMapper` passes `null` for it —
+  the field is therefore not a source of a local event end. Its meaning is not
+  up for re-interpretation: using it as a duration or as the end of a calendar
+  event would require a change to the domain model and a separate architecture
+  decision.
 
 ## Links
 
