@@ -17,7 +17,8 @@ twice:
 
 A new gate is one step in `ci.yml` plus one step in `hk.pkl`; a gate that
 lives on one surface and is missing from the other is a defect. `check.sh` is a
-thin wrapper over `hk`. Branch protection requires **one** check — `CI gate`.
+thin wrapper over `hk`. The intended single required check is `CI gate` from
+GitHub Actions; while no ruleset is active it does not block a merge.
 The composition of the workflows and the recipes are in the skill
 `singularity-todo-quality-tools`.
 
@@ -52,28 +53,28 @@ different question:
 
 | job | what it answers | when it runs |
 |---|---|---|
-| `static` | do the gates pass, and can they still fail? | a change to the gates, or on the trunk |
+| `static` | do the gates pass, and can they still fail? | a change to the gates, or on `dev` / a `main` push |
 | `detekt` | is the code clean? | wherever the suite runs |
-| `quick` | do the tests THIS change can break pass? | a pull request |
-| `tests` | is the suite green, and (where asked) is the coverage floor met? | wherever app code changed; the coverage steps only on the trunk, the schedule, a manual run or a pull request labelled `run-full-tests` |
+| `quick` | do the tests THIS change can break pass? | a `dev` pull request running the fast population |
+| `tests` | is the suite green, and (where asked) is the coverage floor met? | wherever app code changed; fast on `dev` PRs and `dev` pushes, full on `dev -> main`, the schedule, manual dispatch or a PR labelled `run-full-tests` |
 
 Three facts about them are not obvious from the file:
 
-- **The pull-request path runs no coverage measurement.** The Kover agent is
-  attached by `enableCoverage()` in `settings.gradle.kts`, and the
-  pull-request path passes `-Pcoverage.enabled=false`; the `tests` job's
-  coverage steps are gated on the job's own `COVERAGE_ENABLED` switch, the
-  report step passes `-Pcoverage.enabled=true`, and the verify step measures
-  because the property defaults to ON. The agent is a property of the
-  CONFIGURATION, so dropping a coverage task from an invocation does not drop
-  the cost.
+- **Fast pull requests run no coverage measurement; full ones do.** The Kover
+  agent is attached by `enableCoverage()` in `settings.gradle.kts`, and the
+  fast path passes `-Pcoverage.enabled=false`; the `tests` job's coverage steps
+  are gated on `COVERAGE_ENABLED`, which is on for a `dev -> main` PR, a push
+  to `dev`, the schedule, a manual run, or a PR labelled `run-full-tests`. The
+  agent is a property of the CONFIGURATION, so dropping a coverage task from
+  an invocation does not drop the cost.
 - **The gate suite's own tests are conditional.** They run when the gate
   corpus changed (`scripts/**`, `config/**`, `.github/**`) or on the schedule —
   the `changes` job computes that and the `meta` job reads the answer. A
   change to the app cannot make a gate stop working.
 
-The decision is ADR
-`2026-10-23-ci-fast-signal-and-coverage-off-the-pr-path.md`.
+The fast-signal decision is ADR
+`2026-10-23-ci-fast-signal-and-coverage-off-the-pr-path`; the two-branch
+routing is ADR `2026-12-15-two-branch-integration-and-ci-routing`.
 
 ## The gates are measurements, not booleans
 

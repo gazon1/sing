@@ -135,8 +135,9 @@ handoff; пустая выборка `test-impact-map.py` не зелёный в
 **Гейты объявлены в двух местах, вручную.** CI владеет оркестрацией:
 `.github/workflows/ci.yml` содержит по шагу на каждый гейт. Локальный выбор
 проверок живёт в `hk.pkl` — по `exclusive = true` шагу на гейт. Реестра и
-генератора нет. Новый гейт = шаг в `ci.yml` + шаг в `hk.pkl`. Branch protection
-требует **один** check — `CI gate`. Как зарегистрировать гейт —
+генератора нет. Новый гейт = шаг в `ci.yml` + шаг в `hk.pkl`. Намеченный
+обязательный check один — `CI gate` (GitHub Actions); GitHub Rulesets на `dev` и
+`main` пока не включены, поэтому сейчас он не блокирует мерж. Как зарегистрировать гейт —
 `docs/architecture/registering-a-gate.md`.
 
 ## CI/CD

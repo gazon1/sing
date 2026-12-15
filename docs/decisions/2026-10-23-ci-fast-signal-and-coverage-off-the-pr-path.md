@@ -10,6 +10,11 @@ tags: [ci, testing, coverage, detekt, performance]
 Later note: the workflow-shape meta-test named below was removed. The current
 CI workflow and actionlint are the source of truth; no test re-encodes its YAML.
 
+Later note (2026-12-15): the two-branch routing in
+`2026-12-15-two-branch-integration-and-ci-routing` narrows "no coverage on a
+pull request" to the fast path. A `dev -> main` PR runs the full population and
+measures the coverage floors.
+
 A pull request in this repository paid for three things at once, and only one
 of them was the verdict.
 

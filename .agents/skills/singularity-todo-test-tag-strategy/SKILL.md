@@ -135,17 +135,18 @@ do not rely on a tag to schedule it.
 ### CI Tag Handling
 
 CI runs **two populations**, and the decision is made in ONE place — the
-"Select test population" step of the `tests` job in `.github/workflows/ci.yml` —
-and every later Gradle invocation in that job reads the resulting
+"Select test population" step of the `changes` job in `.github/workflows/ci.yml`
+— and every later Gradle invocation in the suite job reads the resulting
 `$TEST_POPULATION`.
 
 | event | population | what runs |
 |---|---|---|
-| `pull_request` without the `run-full-tests` label | `fast` | the fast classes |
-| `pull_request` with the label | `full` | everything |
-| `push` | `fast` | the fast classes |
+| PR into `dev` without the `run-full-tests` label | `fast` | the fast classes |
+| PR into `dev` with the label | `full` | everything |
+| PR into `main` (`dev -> main` or an emergency head) | `full` | everything, regardless of labels |
+| `push` to `dev` or `main` | `fast` | the fast classes; the `tests` job is skipped on `push main` so a merged `dev -> main` PR does not repeat full CI |
 | `schedule` (nightly, 01:00 UTC) | `full` | everything |
-| `workflow_dispatch` | `full` | everything |
+| `workflow_dispatch` | requested | defaults to `full`; the name is validated against the populations file |
 
 A population is a NAME. The tags it selects live in
 `config/test-populations.properties` — one file, read by the build, by the

@@ -100,9 +100,9 @@ def _condition_of(name: str) -> str:
 class JobShapeTest(unittest.TestCase):
     """The job itself: when it runs and with what permissions."""
 
-    def test_the_job_publishes_on_a_push_on_the_default_branch(self):
+    def test_the_job_publishes_on_a_push_on_the_integration_branch(self):
         condition = str(_job().get("if") or "")
-        self.assertIn("github.ref == 'refs/heads/main'", condition)
+        self.assertIn("github.ref == 'refs/heads/dev'", condition)
         self.assertIn("github.event_name == 'push'", condition)
 
     def test_the_job_publishes_on_the_schedule_and_on_a_manual_run(self):
