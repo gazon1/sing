@@ -24,6 +24,9 @@ import com.singularity.todo.core.ui.components.sheet.MultiSelectItem
 import com.singularity.todo.core.ui.components.sheet.MultiSelectSheet
 import com.singularity.todo.feature.agenda.domain.selector.SelectorOption
 import com.singularity.todo.feature.agenda.domain.selector.SelectorTemplate
+import com.singularity.todo.feature.agenda.presentation.copy.selectorPriorityLabel
+import com.singularity.todo.feature.agenda.presentation.copy.selectorStatusLabel
+import com.singularity.todo.feature.agenda.presentation.copy.selectorTemplateLabel
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.tags.Tag
@@ -33,7 +36,12 @@ import com.singularity.todo.feature.tasks.domain.model.TaskStatus
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.flow.map
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.saved_agenda_add_section
+import singularity_todo.shared.generated.resources.saved_agenda_match_all_tags
+import singularity_todo.shared.generated.resources.saved_agenda_no_options_available
 
 /**
  * Second step of "add section": choose the values a [SelectorTemplate] needs.
@@ -58,6 +66,9 @@ internal fun SelectorParameterSheet(
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val options = remember(template, tags, projects) { selectorOptionsFor(template, tags, projects) }
+    // Tags and projects carry the user's own names; priorities and statuses are
+    // fixed words of the app, so they come from the bundle instead.
+    val localizedOptions = options.map { option -> option.copy(label = localizedOptionLabel(template, option)) }
     val selected = remember(template) { mutableStateListOf<String>() }
     // ByTags is the one template whose *semantics* — not just its values — are
     // the user's choice: any of the tags, or all of them. Engine-only before,
@@ -71,10 +82,10 @@ internal fun SelectorParameterSheet(
     }
 
     MultiSelectSheet(
-        title = template.label,
+        title = selectorTemplateLabel(template.kind),
         items =
-            remember(options) {
-                options
+            remember(localizedOptions) {
+                localizedOptions
                     .map { option ->
                         MultiSelectItem(
                             key = option.id,
@@ -90,11 +101,15 @@ internal fun SelectorParameterSheet(
         // Disabled until something is chosen: an empty selection resolves to no
         // section at all, and a button that silently does nothing is exactly
         // the failure this step exists to prevent.
-        onConfirm = { onConfirm(selected.toSet(), options, matchAll.value) },
+        onConfirm = { onConfirm(selected.toSet(), localizedOptions, matchAll.value) },
         onDismiss = onDismiss,
-        confirmLabel = "Add section",
+        confirmLabel = stringResource(Res.string.saved_agenda_add_section),
         confirmTestTag = TestTags.SAVED_AGENDA_ADD_SECTION_CONFIRM,
-        emptyMessage = "No ${template.label.lowercase()} available yet",
+        emptyMessage =
+            stringResource(
+                Res.string.saved_agenda_no_options_available,
+                selectorTemplateLabel(template.kind),
+            ),
         footer =
             if (template is SelectorTemplate.ByTags) {
                 {
@@ -109,7 +124,7 @@ internal fun SelectorParameterSheet(
                             modifier = Modifier.testTag(TestTags.AGENDA_TAG_MATCH_ALL),
                         )
                         Text(
-                            text = "Match all of these tags",
+                            text = stringResource(Res.string.saved_agenda_match_all_tags),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -119,6 +134,53 @@ internal fun SelectorParameterSheet(
             },
     )
 }
+
+/**
+ * The label of one picker option, in the language the app is in.
+ *
+ * Tags and projects are the user's own names and stay as they are; priorities
+ * and statuses are fixed words of the app and come from the bundle.
+ */
+@Composable
+private fun localizedOptionLabel(
+    template: SelectorTemplate,
+    option: SelectorOption,
+): String =
+    when (template) {
+        is SelectorTemplate.ByPriority -> {
+            TaskPriority.entries
+                .firstOrNull { it.name == option.id }
+                ?.let { selectorPriorityLabel(it) }
+                ?: option.label
+        }
+
+        is SelectorTemplate.ByStatus -> {
+            TaskStatus.entries
+                .firstOrNull { it.name == option.id }
+                ?.let { selectorStatusLabel(it) }
+                ?: option.label
+        }
+
+        is SelectorTemplate.Fixed -> {
+            option.label
+        }
+
+        is SelectorTemplate.ByTags -> {
+            option.label
+        }
+
+        is SelectorTemplate.ByProjects -> {
+            option.label
+        }
+
+        is SelectorTemplate.ByRegexp -> {
+            option.label
+        }
+
+        is SelectorTemplate.ByDateRange -> {
+            option.label
+        }
+    }
 
 /** The values available for [template], in the order the picker shows them. */
 internal fun selectorOptionsFor(

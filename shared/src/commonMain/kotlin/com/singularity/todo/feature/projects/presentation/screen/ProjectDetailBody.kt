@@ -69,10 +69,15 @@ import com.singularity.todo.feature.tasks.presentation.components.TaskCard
 import com.singularity.todo.feature.tasks.presentation.components.TaskCardActions
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import singularity_todo.shared.generated.resources.Res
 import singularity_todo.shared.generated.resources.empty_no_tasks
 import singularity_todo.shared.generated.resources.empty_no_tasks_match_filters
+import singularity_todo.shared.generated.resources.project_add_existing_task
+import singularity_todo.shared.generated.resources.project_add_task_placeholder
+import singularity_todo.shared.generated.resources.project_search_tasks_placeholder
+import singularity_todo.shared.generated.resources.project_see_all_tasks
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -105,14 +110,8 @@ fun ProjectBodySection(
                 actions = actions,
             )
             if (ui.tasks.isEmpty()) {
-                EmptyState(
-                    title =
-                        if (ui.totalCount == 0) {
-                            stringResource(Res.string.empty_no_tasks)
-                        } else {
-                            stringResource(Res.string.empty_no_tasks_match_filters)
-                        },
-                    testTag = TestTags.PROJECT_DETAIL_EMPTY,
+                ProjectTasksEmptyState(
+                    totalCount = ui.totalCount,
                     modifier = Modifier.padding(32.dp),
                 )
             } else {
@@ -146,7 +145,13 @@ fun ProjectBodySection(
                     onClick = { nav.openTasks(ui.project.id) },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 ) {
-                    Text("See all ${ui.totalCount} tasks")
+                    Text(
+                        pluralStringResource(
+                            Res.plurals.project_see_all_tasks,
+                            ui.totalCount,
+                            ui.totalCount,
+                        ),
+                    )
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
                 }
             }
@@ -279,6 +284,42 @@ fun ProjectBottomActionBar(
     }
 }
 
+/**
+ * The empty state of a project that shows no tasks.
+ *
+ * The project has no tasks of its own, so it says so — and it says only that.
+ * The built-in preset for an empty task list adds a subtitle that tells the
+ * reader to tap the plus sign to create one, and here the plus sign does
+ * something else: it opens the picker of the tasks that already exist. A
+ * subtitle that promises the wrong action is worse than no subtitle, so this
+ * state carries the title alone.
+ *
+ * A project whose tasks are all hidden by the filters is a different case: the
+ * tasks are there, the screen cannot show them, and it says so.
+ *
+ * @param totalCount How many tasks the project has, filters included.
+ * @param modifier Compose modifier.
+ */
+@Composable
+fun ProjectTasksEmptyState(
+    totalCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    if (totalCount == 0) {
+        EmptyState(
+            title = stringResource(Res.string.empty_no_tasks),
+            testTag = TestTags.PROJECT_DETAIL_EMPTY,
+            modifier = modifier,
+        )
+    } else {
+        EmptyState(
+            title = stringResource(Res.string.empty_no_tasks_match_filters),
+            testTag = TestTags.PROJECT_DETAIL_EMPTY,
+            modifier = modifier,
+        )
+    }
+}
+
 // ─── Quick Add (private — only used by ProjectBodySection) ─────────────────────
 
 sealed class QuickAddSheet {
@@ -298,12 +339,16 @@ private fun ProjectDetailQuickAddInput(
     Box(modifier = modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = { popup.show(QuickAddSheet.Picker) }) {
-                Icon(Icons.Filled.Add, "Add existing task", tint = MaterialTheme.colorScheme.primary)
+                Icon(
+                    Icons.Filled.Add,
+                    stringResource(Res.string.project_add_existing_task),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
             Spacer(Modifier.width(4.dp))
             OutlinedTextField(
                 state = textState,
-                placeholder = { Text("Add a task...") },
+                placeholder = { Text(stringResource(Res.string.project_add_task_placeholder)) },
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -379,11 +424,14 @@ private fun AddExistingTaskPopup(
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 32.dp),
         ) {
-            Text("Add existing task", style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(Res.string.project_add_existing_task),
+                style = MaterialTheme.typography.titleMedium,
+            )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 state = queryState,
-                placeholder = { Text("Search tasks...") },
+                placeholder = { Text(stringResource(Res.string.project_search_tasks_placeholder)) },
                 modifier = Modifier.fillMaxWidth(),
                 lineLimits = TextFieldLineLimits.SingleLine,
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },

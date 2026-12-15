@@ -41,6 +41,7 @@ import com.singularity.todo.feature.agenda.domain.selector.ConfigurableSelector
 import com.singularity.todo.feature.agenda.domain.selector.SelectorOption
 import com.singularity.todo.feature.agenda.domain.selector.SelectorTemplate
 import com.singularity.todo.feature.agenda.domain.selector.typeDescription
+import com.singularity.todo.feature.agenda.presentation.copy.selectorTemplateLabel
 import com.singularity.todo.feature.agenda.presentation.nav.AgendaNavigator
 import com.singularity.todo.feature.agenda.presentation.nav.LocalAgendaNavigator
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaEvent
@@ -49,8 +50,24 @@ import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaScr
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaViewModel
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaViewState
 import kotlinx.datetime.LocalDate
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_cannot_be_undone
+import singularity_todo.shared.generated.resources.action_delete
+import singularity_todo.shared.generated.resources.back
+import singularity_todo.shared.generated.resources.saved_agenda_add_section
+import singularity_todo.shared.generated.resources.saved_agenda_by_date_range
+import singularity_todo.shared.generated.resources.saved_agenda_by_text_pattern
+import singularity_todo.shared.generated.resources.saved_agenda_delete_view
+import singularity_todo.shared.generated.resources.saved_agenda_from
+import singularity_todo.shared.generated.resources.saved_agenda_pattern
+import singularity_todo.shared.generated.resources.saved_agenda_pattern_help
+import singularity_todo.shared.generated.resources.saved_agenda_pattern_placeholder
+import singularity_todo.shared.generated.resources.saved_agenda_to
+import singularity_todo.shared.generated.resources.saved_agenda_to_before_from
 
 /**
  * Root composable for the saved agenda view display/edit/create screen.
@@ -222,9 +239,9 @@ private fun ConfirmDeleteDialog(
 ) {
     if (isVisible) {
         ConfirmActionDialog(
-            title = "Delete view?",
-            text = "This action cannot be undone.",
-            confirmButtonText = "Delete",
+            title = stringResource(Res.string.saved_agenda_delete_view),
+            text = stringResource(Res.string.action_cannot_be_undone),
+            confirmButtonText = stringResource(Res.string.action_delete),
             onConfirm = onConfirm,
             onDismiss = onDismiss,
         )
@@ -255,8 +272,12 @@ private fun AddSectionSheet(
     onDismiss: () -> Unit,
 ) {
     if (isVisible) {
+        // The picker's DSL scope is not composable, so the localized names are
+        // resolved here, once, and handed to the scope as plain strings.
+        val labelledTemplates =
+            SelectorTemplate.catalogue.map { template -> template to selectorTemplateLabel(template.kind) }
         ListPickerSheet<SelectorTemplate>(
-            title = "Add section",
+            title = stringResource(Res.string.saved_agenda_add_section),
             onItemSelected = { template ->
                 onDismiss()
                 if (template.requiresParameters) {
@@ -267,11 +288,11 @@ private fun AddSectionSheet(
             },
             onDismiss = onDismiss,
         ) {
-            SelectorTemplate.catalogue.forEach { template ->
+            labelledTemplates.forEach { (template, label) ->
                 item(
-                    label = template.label,
+                    label = label,
                     key = template,
-                    testTag = TestTags.agendaSectionTemplate(template.label),
+                    testTag = TestTags.agendaSectionTemplate(template.kind.name),
                 )
             }
         }
@@ -341,18 +362,18 @@ private fun RegexpInputSheet(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.mapTestTagsAsResourceIds(),
-        title = { Text("By text pattern") },
+        title = { Text(stringResource(Res.string.saved_agenda_by_text_pattern)) },
         text = {
             Column {
                 SelectableText(
-                    text = "Tasks whose title matches this regular expression (case-insensitive).",
+                    text = stringResource(Res.string.saved_agenda_pattern_help),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     state = patternState,
-                    label = { Text("Pattern") },
-                    placeholder = { Text("e.g. meeting|review") },
+                    label = { Text(stringResource(Res.string.saved_agenda_pattern)) },
+                    placeholder = { Text(stringResource(Res.string.saved_agenda_pattern_placeholder)) },
                     lineLimits = TextFieldLineLimits.SingleLine,
                     // AlertDialog is its own Android window — the app-root
                     // testTagsAsResourceId never reaches it. Without this the tag
@@ -370,12 +391,12 @@ private fun RegexpInputSheet(
                 onClick = { onConfirm(patternState.text.toString()) },
                 enabled = patternState.text.isNotBlank(),
             ) {
-                Text("Add section")
+                Text(stringResource(Res.string.saved_agenda_add_section))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(Res.string.action_cancel))
             }
         },
     )
@@ -446,15 +467,15 @@ private fun DateRangeConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onBack,
-        title = { Text("By date range") },
+        title = { Text(stringResource(Res.string.saved_agenda_by_date_range)) },
         text = {
             Column {
-                Text("From: $from")
-                Text("To: $to")
+                Text(stringResource(Res.string.saved_agenda_from, from))
+                Text(stringResource(Res.string.saved_agenda_to, to))
                 if (to < from) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "\"To\" must be on or after \"From\".",
+                        stringResource(Res.string.saved_agenda_to_before_from),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -465,12 +486,12 @@ private fun DateRangeConfirmDialog(
                 onClick = onConfirm,
                 enabled = to >= from,
             ) {
-                Text("Add section")
+                Text(stringResource(Res.string.saved_agenda_add_section))
             }
         },
         dismissButton = {
             TextButton(onClick = onBack) {
-                Text("Back")
+                Text(stringResource(Res.string.back))
             }
         },
     )
