@@ -20,12 +20,11 @@ worse. So the answer is computed from the module graph the build files declare:
   names the lane that runs them and not a script of its own (#3351).
 
 Two questions live in this graph, and they are not the same question. The REACH of
-a change — what it can break — is `DOWNSTREAM`, and the local verdict and the
-pre-push detekt read it. The modules a change TOUCHES — what the change is
-made of — is `COMPILE_TASKS`, and the commit gate reads it. The commit gate
-compiles the modules the change touches, not the ones it can break: the reach is
-judged by CI, which is the compiler's verdict, and by the pre-push verdict, which
-runs detekt without type resolution and is therefore not the compiler at all.
+a change — what it can break — is `DOWNSTREAM`, and the detekt lanes read it. The
+modules a change TOUCHES — what the change is made of — is `COMPILE_TASKS`, and
+the commit gate reads it. The commit gate compiles the modules the change
+touches, not the ones it can break: the reach is judged by CI, which is the
+compiler's verdict.
 
 The module list is read, not written
 ------------------------------------
@@ -58,9 +57,9 @@ verdict is its test suite and not a detekt run.
 `TASKS` is therefore a mapping with two views, and the difference is
 deliberate: `keys()` and `items()` see every judged module, while iterating it
 yields the modules that HAVE a detekt verdict — the list
-`scripts/pre-push-verdict.py` turns into detekt tasks (`f":{module}:detekt"`).
+the detekt lane turns into detekt tasks (`f":{module}:detekt"`).
 A module without a detekt task would make that synthesis name a task the build
-does not have, and the hook would fail on every wide push.
+does not have, and the lane would fail on every wide change.
 
 Usage:
     python3 scripts/changed-modules.py                 # the tasks to run, one per line
@@ -81,7 +80,7 @@ from typing import Iterator, NamedTuple
 ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent
 
 # The settings reader uses the same Kotlin lexical boundary as the other
-# source scanners. This file is also loaded by path by the pre-push hook, so
+# source scanners. This file is also loaded by path by the detekt lanes, so
 # the checkout package is made importable explicitly.
 _SCRIPTS_SRC = str(ROOT / 'scripts' / 'src')
 if _SCRIPTS_SRC not in sys.path:
@@ -117,10 +116,10 @@ SETTINGS: pathlib.Path = ROOT / 'settings.gradle.kts'
 class Module(NamedTuple):
     """One module the build declares.
 
-    A named tuple and not a dataclass: `scripts/pre-push-verdict.py` loads this
+    A named tuple and not a dataclass: the detekt lanes load this
     file by path WITHOUT registering it in `sys.modules`, and a dataclass
     resolves its own annotations through `sys.modules` — which is not there.
-    The graph is loaded that way by the hook, so the graph has to load that way.
+    The graph is loaded that way by the lanes, so the graph has to load that way.
     """
 
     #: The module's name in the graph: `shared`, `tools:unwritten-properties`.
@@ -684,10 +683,10 @@ class ModuleChecks(dict):
     * `keys()` and `items()` see EVERY judged module, including one whose
       verdict is a test suite rather than a detekt run;
     * iteration yields only the modules that HAVE a detekt verdict, because
-      that is the list `scripts/pre-push-verdict.py` turns into detekt tasks
+      that is the list the detekt lane turns into detekt tasks
       (`f":{module}:detekt"`). A module without a detekt task in its build
       script would make that synthesis name a task the build does not have,
-      and the hook would fail on every wide push.
+      and the lane would fail on every wide change.
 
     The distinction is the reason the graph reads the build: `:tools:unwritten-properties`
     applies the plain `kotlin("jvm")` plugin, so it has no detekt task, and a
@@ -800,7 +799,7 @@ DETEKT_CONSUMERS: list[str] = [
 #: build would hand the developer a task that cannot resolve. The module is
 #: still KNOWN — a change under `pro/` is recognized as a change in a module
 #: and says so — and the CI judges that module in the configuration that has
-#: it (see `config/hooks/pre-push.json`).
+#: it (see the `pro` matrix leg in `.github/workflows/ci.yml`).
 #:
 #: `'include'` — the plan schedules the module's checks and the run needs the
 #: configuration that has them.
@@ -824,8 +823,8 @@ BUILD_AREAS = (
 #: compile for the commit to be a commit that compiles". A commit gate wants
 #: the second, and it wants it for the module the change TOUCHES — not for the
 #: modules that compile against it: the reach of a change is judged by CI,
-#: which is the compiler's verdict, and by the pre-push verdict, which runs
-#: detekt without type resolution and is therefore not the compiler.
+#: which is the compiler's verdict.
+#: The pre-push verdict that used to read the reach is gone (#3643).
 #:
 #: Every module in `PATH_MODULES` has an entry here, and every entry names
 #: either the tasks that compile it or nothing at all — an empty list means
@@ -837,7 +836,7 @@ BUILD_AREAS = (
 #: Only the JVM targets are here. The Android target of `:shared` is compiled
 #: by `:androidApp`, and `:androidApp` itself needs the Android SDK — the
 #: Android toolchain is CI's, and the local loop says so rather than
-#: pretending it checked. `scripts/compile-changed.py` holds that policy.
+#: pretending it checked. The caller holds that policy.
 COMPILE_TASKS: dict[str, list[str]] = {
     'shared': [':shared:compileKotlinJvm', ':shared:compileTestKotlinJvm'],
     'core-domain': [':core-domain:compileKotlinJvm', ':core-domain:compileTestKotlinJvm'],

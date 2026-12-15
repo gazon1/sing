@@ -39,7 +39,7 @@ short on purpose. The parts that trip up newcomers:
   Test Executor" is the runner, not your test.** Individual classes pass; the
   batch crashes when several test tasks share one checkout under parallel
   execution. Narrow the run (`-Ptest.population=fast`, or one class via `--tests`)
-  — the pre-push hook runs the same suite with `--no-parallel` for exactly
+  — CI runs the same suite with `--no-parallel` for exactly
   this reason (#471).
 - **Android + JVM only.** There is no iOS target, and adding one is a decision,
   not a module.

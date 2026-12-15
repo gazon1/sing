@@ -98,9 +98,8 @@ reports success forever, so every gate ships a test that plants the defect
 it exists to catch and asserts the gate refuses it. That test lives beside
 the gate, in `scripts/tests/test_check_<name>.py`, and the suite runs them
 all with standard discovery — `python3 -m unittest discover -s scripts/tests`,
-in CI and in `hk.pkl`. The pre-push hook runs the same suite through
-`scripts/run-gate-tests.py`, which narrows the run to the modules the push
-touches and writes the report the push's ratchet reads.
+in CI and in `hk.pkl`. There is no separate runner: the suite is discovered,
+not selected.
 
 Two invariants that used to be checked by a separate meta-gate now live in
 the gates themselves:

@@ -17,7 +17,7 @@ pointed at a port and an identity file that do not exist here — after which
 every fetch and every push in every worktree of this repository failed.
 
 The fixtures therefore run their git commands with those names removed — the
-same scrubbing `scripts/pre-push-verdict.py` does for the tree it judges — and
+same scrubbing the retired pre-push verdict did for the tree it judged — and
 with a ceiling that stops git from walking up past the fixture's own
 directory. The assertion below is the second half of the contract: the
 fixture's repository is its own repository, and the test says so when it is

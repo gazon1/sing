@@ -15,8 +15,8 @@ pre-push hook, inherited the names, and committed a 12124-file deletion into
 the working repository — the same tree reached the remote `main`. See
 `docs/decisions/2026-10-23-a-test-fixture-must-not-reach-the-developers-repository.md`.
 
-The scrubbing is what `scripts/pre-push-verdict.py` already did for the tree it
-judges; it lives here so that the gates and the tests have one answer.
+The scrubbing is what the retired pre-push verdict did for the tree it
+judged; it lives here so that the gates and the tests have one answer.
 
 ## Which variables are the repository's, and which are the person's
 
@@ -70,7 +70,7 @@ INHERITED_FROM_HOOK = (
 #: The variables that say where the objects of a repository live. They name a
 #: store, not a repository, and the caller that set them meant it — a push
 #: that keeps its objects in a scratch store, a server that keeps them in a
-#: quarantine. The pre-push hook judges the tree that is being pushed and has
+#: quarantine. A push that keeps its objects in a scratch store names them;
 #: to see them; a fixture that builds a repository of its own must not.
 INHERITED_OBJECT_STORE = (
     'GIT_OBJECT_DIRECTORY',
@@ -111,9 +111,7 @@ def scrub_environment(keep: tuple[str, ...] = ()) -> None:
 
     `keep` names the variables that survive, and nothing survives by default:
     a hook that judges the repository it was started in must not hand a child
-    git command somebody else's objects. The pre-push hook is the exception —
-    it judges the tree being pushed, and the objects of the commits being
-    pushed live in the store the caller named.
+    git command somebody else's objects. Nothing inherits them by default.
     """
     for name in INHERITED_FROM_HOOK:
         os.environ.pop(name, None)

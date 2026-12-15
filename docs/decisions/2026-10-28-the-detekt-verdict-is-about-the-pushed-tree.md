@@ -1,8 +1,11 @@
 ---
 date: 2026-10-28
-status: accepted
+status: superseded
+superseded-by: 2026-12-15-the-push-is-a-transport-operation
 deciders: [maintainer]
 ---
+
+> **Superseded (2026-12-15):** the local pre-push verdict is retired — CI judges the merge result and `main` requires it (ADR `2026-12-15-the-push-is-a-transport-operation`). The decision below is kept as the record of how the hook worked, and of what it was careful about.
 
 # The detekt verdict is about the tree that is being pushed
 
