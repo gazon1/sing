@@ -147,7 +147,6 @@ class JvmNotifierTest {
         assertEquals(
             listOf(
                 "notify-send",
-                "--replace=reminder:u1:r1",
                 "--app-name=Singularity",
                 "Reminder: '; rm -rf ~ ' \" \$(whoami)",
                 "a body with spaces & ; | and 'quotes'",
@@ -372,20 +371,36 @@ class JvmNotifierTest {
     }
 
     /**
-     * `--replace` is what stops a reminder firing twice from stacking two notifications.
+     * The argv carries no replacement option.
      *
-     * A catch-up after a reboot can land on top of a real fire; without the replace key
-     * the user sees the same reminder twice and has no way to tell which is current.
+     * `notify-send` replaces a notification by `--replace-id` (`-r`), and that argument is a
+     * **numeric id the notification daemon issued**. The tag this port hands over is a
+     * string like `reminder:u1:abc`, so it is not a valid id: passing it made `notify-send`
+     * exit non-zero, and every Desktop reminder was reported as undelivered. There is no
+     * `--replace` option to fall back on either.
+     *
+     * The notification is therefore a plain one. Two deliveries show two notifications,
+     * which is what two deliveries are.
      */
     @Test
-    fun `the tag is passed as a replace key`() {
+    fun `no replacement option is passed to notify-send`() {
         val runner = RecordingRunner()
 
         notifier(runner).post(tag = "reminder:u1:abc", title = "t", body = "b")
 
+        val argv = runner.calls.single()
+        assertEquals(
+            listOf("notify-send", "--app-name=Singularity", "t", "b"),
+            argv,
+            "the notification is a plain one; a tag is not a daemon-issued id",
+        )
         assertTrue(
-            runner.calls.single().any { it == "--replace=reminder:u1:abc" },
-            "the tag must drive --replace, got ${runner.calls}",
+            argv.none { it.startsWith("--replace") || it == "-r" },
+            "no replacement option may reach notify-send, got $argv",
+        )
+        assertTrue(
+            argv.none { it.contains("reminder:u1:abc") },
+            "the tag is not a notification id and must not be passed as one, got $argv",
         )
     }
 }

@@ -51,8 +51,13 @@ interface Notifier {
     /**
      * Show [title] and [body] to the user.
      *
-     * [tag] replaces any earlier notification with the same tag rather than stacking a
-     * second copy, so a reminder that fires twice does not appear twice.
+     * [tag] identifies the notification, so a platform that can address a notification
+     * replaces an earlier one with the same tag rather than stacking a second copy. That
+     * is a platform **capability**, not a promise of this port: Android derives a
+     * notification id from the tag and can replace it, while the Desktop frontend
+     * (`notify-send`) can only replace by a numeric id the notification daemon issued —
+     * an id it hands out, not one this app can make up. A platform that cannot express the
+     * tag shows a plain notification instead of failing the delivery.
      *
      * [viewId] is an opaque deep-link target the notification carries, or null. It is part
      * of the port rather than an Android extra because **both** production callers have it

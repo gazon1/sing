@@ -104,12 +104,22 @@ class JvmNotifier(
                         // `viewId` is ignored: `notify-send` has no tap-through action, so
                         // the deeplink the notification would carry cannot be delivered here.
                         // Recorded as the one field of the port this platform cannot honour.
+                        //
+                        // `tag` is not passed either, and that is deliberate. `notify-send`'s
+                        // replacement option is `--replace-id` (`-r`), and its argument is a
+                        // **numeric notification id the daemon issued** — not an arbitrary
+                        // string. A string tag is not a valid id, so passing it made the
+                        // command fail with a non-zero exit, and every Desktop reminder was
+                        // reported as undeliverable. Inventing a number from the tag would
+                        // not be the same id either: the daemon's ids are its own, and a
+                        // made-up one addresses some other notification (or none).
+                        //
+                        // So the notification is a plain one. A reminder that fires twice
+                        // (a reboot catch-up after a real fire) shows twice, which is the
+                        // honest outcome of two deliveries rather than a replacement the
+                        // daemon was never asked for.
                         listOf(
                             NOTIFY_SEND_BINARY,
-                            // `--replace` makes the tag a replacement key rather than an
-                            // always-stacked new notification. A reminder that fires twice
-                            // (a reboot catch-up after a real fire, say) then shows once.
-                            "--replace=$tag",
                             "--app-name=Singularity",
                             title,
                             body,
@@ -118,7 +128,7 @@ class JvmNotifier(
                 }
             }
         if (exit != 0) {
-            error("notify-send exited $exit; reminder notification was not delivered")
+            error("notify-send exited $exit; reminder notification $tag was not delivered")
         }
     }
 }
