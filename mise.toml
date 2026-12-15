@@ -16,6 +16,11 @@ typos = "1.29.0"
 betterleaks = "1.9.0"
 osv-scanner = "2.0.0"
 hk = "1.23.0"
+# The pin is a constraint, not a preference: at this version `hk install`
+# cannot install hooks into a linked worktree (there `.git` is a file, not a
+# directory), and Git 2.56 does not run config-based `hook.<name>.command`
+# hooks. The repository installs its hooks with `just setup-hooks` instead.
+# See docs/decisions/2026-12-15-the-hooks-are-installed-per-worktree.md.
 # The pkl CLI, which hk shells out to: `hk` reads hk.pkl through it and
 # refuses to start without it ("install pkl cli to use pkl config files").
 pkl = "0.28.2"

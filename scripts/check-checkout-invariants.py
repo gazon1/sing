@@ -10,8 +10,8 @@ session, and each corruption had a different symptom:
     operation must be run in a work tree"), so nothing could be committed;
   - `core.sshCommand` replaced by another value — the keepalive was gone, and
     a push died with 141 after the hook had already said the tree was clean;
-  - `core.hooksPath` lost — git silently ran NO hooks, so the pre-push
-    verdict never happened and nothing said so.
+  - `core.hooksPath` lost — git silently ran NO hooks, so nothing checked
+    the tree before a commit and nothing said so.
 
 Each time the cause had to be found from scratch, because the symptom names
 the failure, never the cause. The cause was found on 2026-10-23: the test
@@ -26,10 +26,10 @@ The checkout this gate runs in must be able to do its job:
   1. it is not a bare repository;
   2. `core.hooksPath` is relative (so it is right in every worktree) and, when
      the hooks are expected to be installed, points at a directory that HOLDS
-     an executable pre-push — git runs no hooks at all when the path does not
+     an executable pre-commit — git runs no hooks at all when the path does not
      exist, and that silence reads as a green push;
-  3. `core.sshCommand`, when set, carries the keepalive — the pre-push hook
-     takes minutes, and the connection is opened before the hook runs.
+  3. `core.sshCommand`, when set, carries the keepalive — a connection to the
+     remote can idle long enough for the other side to close it.
 
 The hooks and the remote are checked only outside CI: a CI checkout has no
 hooks installed and no local remote, and a gate that failed there would be a
@@ -92,6 +92,21 @@ def config(key: str) -> str | None:
     return value or None
 
 
+def shared_config(key: str) -> str | None:
+    """The value in the SHARED config file, or None when it is not set.
+
+    The shared value is what a worktree created later inherits, so an absolute
+    path there reaches into another checkout — or into a directory that no
+    longer exists — and every worktree inherits the reach.
+    """
+    proc = subprocess.run(
+        ['git', 'config', '--local', '--get', key], cwd=ROOT, capture_output=True, text=True,
+        env=clean_env(),
+    )
+    value = proc.stdout.strip()
+    return value or None
+
+
 def is_bare() -> bool:
     """Whether this checkout is a bare repository."""
     proc = subprocess.run(
@@ -137,12 +152,12 @@ def problems() -> list[str]:
     if hooks_path is None:
         if not in_ci():
             found.append(
-                'core.hooksPath is not set — git runs NO hooks, so the pre-push verdict '
-                "never happens. Install them with 'just setup-hooks'.",
+                'core.hooksPath is not set — git runs NO hooks, so nothing checks the '
+                "tree before a commit. Install them with 'just setup-hooks'.",
             )
-    elif not (ROOT / hooks_path / 'pre-push').is_file():
+    elif not (ROOT / hooks_path / 'pre-commit').is_file():
         found.append(
-            f'core.hooksPath points at {hooks_path}, which holds no pre-push — git runs '
+            f'core.hooksPath points at {hooks_path}, which holds no pre-commit — git runs '
             'no hooks at all, and that silence reads as a green push.',
         )
     elif hooks_path != expected_hooks:
@@ -154,8 +169,16 @@ def problems() -> list[str]:
     ssh_command = config('core.sshCommand')
     if ssh_command is not None and keepalive_marker not in ssh_command:
         found.append(
-            f'core.sshCommand has no keepalive ({ssh_command}) — the pre-push hook takes '
-            'minutes, and the connection to the remote is opened before it runs.',
+            f'core.sshCommand has no keepalive ({ssh_command}) — a connection that idles '
+            'long enough is closed by the remote, and the push dies with 141.',
+        )
+
+    shared_hooks = shared_config('core.hooksPath')
+    if shared_hooks is not None and os.path.isabs(shared_hooks):
+        found.append(
+            f'the shared config holds the absolute hooks path {shared_hooks} — every '
+            'worktree created later inherits it and runs the hooks of another checkout. '
+ "Run 'just setup-hooks' to replace it with the relative path.",
         )
 
     return found

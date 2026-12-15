@@ -11,13 +11,13 @@
 
 **`DIGEST.md` генерируется, а не лежит в репозитории.** Файла нет в свежом клоне: он
 собирается из `docs/decisions/` и лежит в `.gitignore`. Нет файла — запусти
-`python3 scripts/refresh-decisions-digest.py` (или `just setup-hooks`, чтобы хуки
-перегенерировали его сами при checkout/merge) и прочитай его тогда.
+`python3 scripts/refresh-decisions-digest.py` (или `just rd`) и прочитай его тогда.
+Хуки его не генерируют: checkout/merge не трогают документацию.
 
 **Pre-commit через hk.** Локальные проверки гонятся через `hk` (закреплён в `mise.toml`): `ktlint` по staged-`.kt` и advisory-`rumdl` по staged-`.md`.
 Файлы выбирает hk (`glob` + `{{files}}` в `hk.pkl`). Изоляция unstaged-изменений — `stash = "git"` (untracked-файлы хук не прячет).
 Компиляции в коммите нет: модули выбирает Gradle, а не git-diff — ADR `docs/decisions/2026-12-15-the-commit-runs-only-cheap-staged-checks.md`.
-Установка: `just setup` (либо `mise exec -- just setup`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.py`) и проверяется запуском `hk` в pre-commit. `just setup-hooks` остаётся источником установки хуков (`core.hooksPath`), без `hk install`.
+Установка: `just setup` (либо `mise exec -- just setup`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.py`) и проверяется запуском `hk` в pre-commit. `just setup-hooks` остаётся источником установки хуков (`scripts/hooks/install-hooks.sh`): `core.hooksPath = .githooks` — относительный путь, свой у каждого worktree; `hk install` в linked-worktree не работает и не используется.
 
 **`./check.sh` — тот же декларатор.** Шаги локального цикла — `check` hook в `hk.pkl`; полосы `full` / `affected` / `fast` — профили, обёртка только выбирает профиль, пишет стоимость цикла и гоняет шаги с устройством. CI умеет тот же набор: `hk check --all`. ADR — `docs/decisions/2026-11-05-check-sh-is-an-hk-pipeline.md`.
 

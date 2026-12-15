@@ -1,10 +1,20 @@
 ---
 created: 2026-10-19
 tags: [git, hooks, worktree, infrastructure]
-status: accepted
+status: superseded
+superseded-by: 2026-12-15-the-hooks-are-installed-per-worktree
 ---
 
 # ADR: `core.hooksPath` — absolute path only, machine-specific by design
+
+> **Superseded (2026-12-15):** the decision below — absolute path only — is
+> rejected. Git resolves a RELATIVE `core.hooksPath` against the top level of the
+> work tree the command runs in, so `.githooks` names the hooks of that worktree
+> and of no other, and it survives the repository being moved. The installation
+> writes that value into the worktree's own config and into the shared one, and
+> `hk install` is not used: it cannot install hooks into a linked worktree at the
+> pinned version. See
+> [2026-12-15-the-hooks-are-installed-per-worktree](./2026-12-15-the-hooks-are-installed-per-worktree.md).
 
 > **Superseded in part (2026-10-23):** the decision below is about the value in the
 > **shared** config, and it still holds there. It no longer holds for the **per-worktree**

@@ -280,11 +280,12 @@ one of:
 | `scripts/release/verify-rpm-repository.py` | Verify an HTTPS DNF repository with a real Fedora package manager. | — | scripts ×1; docs ×1 | yes | KEEP |
 | `scripts/release/verify-staging-gone.sh` | Prove a run-scoped staging repository is no longer publicly readable. | — | release.yml; scripts ×1 | yes | KEEP |
 
-### hooks (1)
+### hooks (2)
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
 | `scripts/hooks/post-checkout-tasks.sh` | post-checkout tasks: the worktree's private Gradle home | — | `.githooks/post-checkout`; docs ×1 | yes | KEEP |
+| `scripts/hooks/install-hooks.sh` | install the hooks into this worktree: a relative hooks path in the worktree's own config and the shared one | — | justfile; docs ×2 | yes | KEEP |
 
 ### local loop (40)
 

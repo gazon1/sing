@@ -93,6 +93,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `.githooks/pre-commit` | 26 | KEEP | local loop | Delegates to `hk`; the steps live in `hk.pkl`. |
 | `.githooks/post-checkout` | 26 | KEEP | local loop | Runs the worktree's Gradle-home provisioning and forwards git's arguments to it, because only a branch checkout needs it. |
 | `scripts/hooks/post-checkout-tasks.sh` | 36 | KEEP | local loop | One guarded call — the Gradle home — with a failure message. |
+| `scripts/hooks/install-hooks.sh` | 63 | KEEP | local loop | Points Git at the tracked hooks: a relative path, so every worktree resolves its own; written into the worktree's own config and the shared one, and the SSH keepalive is kept independent of it. |
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
