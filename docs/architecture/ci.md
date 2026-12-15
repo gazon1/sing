@@ -13,13 +13,14 @@
 `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`). Как добавить гейт —
 `docs/architecture/registering-a-gate.md`.
 Джоб `CI gate` в `ci.yml` — тот, что обязан быть зелёным; **branch protection на
-`main` не включена**, и включается она одной строкой, когда `main` станет надёжно
-зелёным:
+`main` включена**: обязательные контексты — `CI gate` и `easement`, strict и
+enforce_admins включены. Правило живёт на ветке, а не в файле:
 `gh api repos/{owner}/{repo}/branches/main/protection -X PUT
--F required_status_checks='{"contexts":["CI gate"]}'` (шапка `ci.yml` говорит то
-же самое). Пока защиты нет, «зелёный CI» — это соглашение, а не блокировка:
-мерж проходит и с красным прогоном. Состав workflow'ев, частей A–G мета-гейта и
-рецепты — скилл `singularity-todo-quality-tools`.
+-F required_status_checks='{"contexts":["CI gate","easement"]}'` (шапка `ci.yml`
+говорит то же самое). Кто владеет каким гейтом — таблица
+раздел «Who owns which check» в `docs/architecture/registering-a-gate.md`. Состав
+workflow'ев, частей A–G мета-гейта и рецепты — скилл
+`singularity-todo-quality-tools`.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок

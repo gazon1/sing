@@ -40,7 +40,7 @@ Owners name the surface that owns the file: *local loop*, *CI*, *tooling*, *rele
 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
-| `.githooks/pre-push` | 1561 lines of Bash | MIGRATE | tooling | `scripts/pre-push-hook.py`; the hook file is now a 43-line Python entrypoint. Unit-tested for argument handling, environment isolation, touched-file selection, gate-suite scope and error propagation. |
+| `.githooks/pre-push` | 1561 lines of Bash | DELETE | tooling | The hook is gone (#3643): CI judges the merge result, and `main` requires it (ADR `2026-12-15-the-push-is-a-transport-operation.md`). |
 | `scripts/check-detekt-registrations.sh` | 164 lines | MIGRATE | tooling | `scripts/check-detekt-registrations.py`. Six registry invariants, now unit-tested. |
 | `scripts/ci/preflight-gate-tools.sh` | 192 lines | DELETE | tooling | `mise install` and `uv sync --locked` are the setup. Missing commands fail at the command that needs them. |
 | `scripts/check-doc-links.sh` | 60 lines | DIRECT | docs | The lychee invocation is now the doc-links step in `hk.pkl` and the `static` job. |
@@ -58,7 +58,7 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | Entrypoint | Was | Disposition | Owner | Where it went |
 |---|---|---|---|---|
 | `scripts/session-start-check.sh` | 17 lines of Bash | MIGRATE | tooling | `scripts/session-start-check.py`: it fetches `origin`, counts the divergence and asks `sgate` what the checkout carries. It is a report, not a gate — a checkout that cannot answer reports "?" instead of failing. |
-| `.githooks/singularity-adr` | 62 lines of Bash | MIGRATE | tooling | The wrapper around the ADR CLI is a Python script now: it finds the build of *this* checkout, rebuilds it when the sources are newer than the binary, and runs it. The rebuild stays conditional — an unconditional one triples the cost of a command that takes 250 ms. |
+| `.githooks/singularity-adr` | 62 lines of Bash | DELETE | tooling | The wrapper is gone (#3646): it re-implemented Gradle's up-to-date check with a hand-maintained list of source paths and mtimes. `just adr` builds the distribution with Gradle and runs it, so Gradle is the only owner of freshness. |
 | `.githooks/pre-rebase` | 165 lines of Bash | MIGRATE | tooling | The hook is a Python script now: it reads the repository with git and decides — the unpushed-commits rule warns, the stale-base rule blocks. It still does not fetch; a hook that fetches changes the repository behind the user's back. |
 | `scripts/generate-hk-pkl.sh` | 40 lines of Bash | MIGRATE | tooling | `scripts/generate-hk-pkl.py`: it reads the pinned hk version out of `mise.toml` and rewrites the `amends` line of `hk.pkl` in place. The config is still maintained by hand — the generator only keeps the version in lockstep, and refuses a file that does not hold exactly one `amends` line. |
 | `scripts/ci/install-ktlint.sh` | 55 lines of Bash | DIRECT | tooling | The autofix job asks mise for the pinned formatter (`jdx/mise-action` with `install_args: ktlint`) and calls `scripts/ktlint-lint.py --format`; the download script is gone, and the pin still lives in `mise.toml` only. |
@@ -91,10 +91,9 @@ invocation of the tool it wrapped — a wrapper around a command is not worth a 
 | `gw` | 97 | KEEP | local loop | Sets the worktree-private `GRADLE_USER_HOME` and execs Gradle. Environment glue with no policy in it. |
 | `check.sh` | 96 | KEEP | local loop | The human entry point: it picks a profile and hands over to `hk`. Which steps run lives in `hk.pkl`, not here. |
 | `.githooks/pre-commit` | 26 | KEEP | local loop | Delegates to `hk`; the steps live in `hk.pkl`. |
-| `.githooks/post-checkout` | 13 | KEEP | local loop | Delegates to the hk lifecycle hook. |
-| `.githooks/post-merge` | 20 | KEEP | local loop | Delegates to the hk lifecycle hook. |
-| `scripts/hooks/post-checkout-tasks.sh` | 31 | KEEP | local loop | Two guarded calls — the digest rebuild and the Gradle home — with a failure message. |
-| `scripts/hooks/post-merge-tasks.sh` | 12 | KEEP | local loop | One guarded call — the digest rebuild. |
+| `.githooks/post-checkout` | 26 | KEEP | local loop | Runs the worktree's Gradle-home provisioning and forwards git's arguments to it, because only a branch checkout needs it. |
+| `scripts/hooks/post-checkout-tasks.sh` | 36 | KEEP | local loop | One guarded call — the Gradle home — with a failure message. |
+| `scripts/hooks/install-hooks.sh` | 63 | KEEP | local loop | Points Git at the tracked hooks: a relative path, so every worktree resolves its own; written into the worktree's own config and the shared one, and the SSH keepalive is kept independent of it. |
 | `scripts/push.sh` | 47 | KEEP | tooling | Exists because piping git output into `tail` kills it with SIGPIPE and the push leaves with exit code 141. The wrapper is the workaround; the reason is documented in `AGENTS.md`. |
 | `.agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh` | 48 | KEEP | skills | A template the agent copies into a scratch directory; it is not a repository gate. |
 | `.specify/scripts/bash/*.sh` (5 files) | 1831 | OUT OF SCOPE | vendored | Upstream spec-kit tooling, not repository-owned. |
@@ -124,6 +123,8 @@ inventory marks `OUT OF SCOPE` because the repository does not own them.
 - **No new orchestration framework.** The gate registry, the verdict writer and the
   ratchet were already Python (`scripts/src/sgate/`); the Bash layers duplicated
   their policy, and the duplication is gone rather than re-implemented.
-- **The selection contract of the pre-push hook did not change.** Which files a push
-  validates is unchanged; only the implementation moved. #3286 is the place where
-  the selection itself is discussed.
+- **The pre-push hook is gone.** A push validates nothing locally any more:
+  CI judges the merge result, and `main` requires it (ADR
+  `2026-12-15-the-push-is-a-transport-operation.md`). Which files a change
+  touches is still decided by the same graph — #3286 is the place where the
+  selection itself is discussed.

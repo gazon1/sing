@@ -151,7 +151,7 @@ class PlanTest(unittest.TestCase):
 
         A change to one of them changes how every module is built, so the plan
         has to be the whole tree. The area was missing, and the plan for such a
-        change was "nothing runs" — while the pre-push verdict, which knows
+        change was "nothing runs" — while the detekt lane, which knows
         the same fact, judged every module.
         """
         tasks, _reasons = changed.plan(['build-logic/src/main/kotlin/Convention.kt'])
@@ -636,7 +636,7 @@ class NestedModulePlanTest(unittest.TestCase):
         self.assertIn(':tools:unwritten-properties:test', tasks)
 
     def test_the_nested_module_has_no_detekt_task_to_invent(self):
-        """The pre-push verdict turns module names into detekt tasks.
+        """The detekt lane turns module names into detekt tasks.
 
         `:tools:unwritten-properties` applies the plain `kotlin("jvm")` plugin,
         so it has no detekt task — and a graph that invented one would hand the
@@ -670,10 +670,8 @@ class ConditionalModulePlanTest(unittest.TestCase):
 class FallbackTest(unittest.TestCase):
     """A tree without a build file still has to be judgeable.
 
-    The hook fixture in `scripts/tests/test_pre_push_hook.py` copies this
-    script into an empty repository, and the verdict reads the graph from
-    there. There is no `settings.gradle.kts` in that tree, and a graph that
-    gave up would judge nothing — which reads as a clean push.
+    A tree with no build file has no modules, and a graph that gave up
+    would judge nothing — which reads as a clean change.
     """
 
     def test_a_tree_without_a_build_file_knows_the_judged_modules(self):

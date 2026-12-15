@@ -2,7 +2,7 @@
 
 `check.sh` used to run the gate registry, the test suite and detekt, and to say
 nothing about formatting. Three other surfaces judged it — CI's `detekt` job, the
-pre-push hook, and `scripts/lint-changed.py` over the changed files only — and
+pre-commit hook, and `scripts/lint-changed.py` over the changed files only — and
 none of them was the loop a developer runs before merging. A formatting defect
 that arrived on `main` and was carried by a later branch was invisible to that
 loop; the CI job was the first surface to see it, minutes into a run.

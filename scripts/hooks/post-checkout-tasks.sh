@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
-# post-checkout tasks (called by hk)
+# post-checkout tasks: give this worktree its own Gradle user home
+#
+# Provisioning the Gradle home is the only thing a checkout has to do for this
+# repository: the tree is built in several linked worktrees at once, and one
+# shared home would make them fight over the daemon and the caches.
+#
+# What a checkout does NOT have to do is regenerate the decisions digest. The
+# digest is generated documentation, not a prerequisite for a checkout; running
+# its generator on every branch switch adds latency and lets a documentation
+# problem fail a checkout that was fine. `just rd` regenerates it, on purpose.
+
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
-# Only regenerate when checking out a branch (not individual files).
+# Only provision when checking out a branch (not an individual file).
 # $1 = previous HEAD, $2 = new HEAD, $3 = 1 if checking out branch, 0 if checking out file
 if [[ "${3:-0}" != "1" ]]; then
     exit 0
-fi
-
-# Run only when DIGEST.md exists locally (repo was cloned before it was gitignored)
-if [[ -f "docs/decisions/DIGEST.md" ]]; then
-    echo "=== Post-checkout: regenerating DIGEST.md ==="
-    python3 scripts/refresh-decisions-digest.py
 fi
 
 # Prepare this worktree's private Gradle user home.

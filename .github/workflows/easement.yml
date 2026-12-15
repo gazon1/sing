@@ -7,6 +7,10 @@ on:
 
 jobs:
   check:
+    # The name is the status context the branch protection requires. Without
+    # it the context would be the job id, "check", which says nothing about
+    # what the check is.
+    name: easement
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
