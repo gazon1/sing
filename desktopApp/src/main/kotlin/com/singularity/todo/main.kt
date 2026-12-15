@@ -113,7 +113,9 @@ fun main(args: Array<String>) {
         // A delivery that failed is reported to systemd as a failed unit. Exiting 0 here
         // would say "the reminder fired" for a notification nobody ever saw — the exact
         // lie the delivery outcome exists to prevent. The reminder row is kept either way,
-        // so the failure costs a retry, not the reminder.
+        // so the failure costs the reminder's *delivery*, not the reminder itself. There
+        // is no automatic retry on Desktop: the row stays, and it is the user (or a later
+        // re-arm) that decides what happens to it.
         if (fireOutcome == ReminderDelivery.Outcome.NoNotifier) {
             kotlin.system.exitProcess(1)
         }

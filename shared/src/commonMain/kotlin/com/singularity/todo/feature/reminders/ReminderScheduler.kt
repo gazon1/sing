@@ -26,9 +26,10 @@ interface ReminderScheduler {
      * A reminder is a two-part claim: the row in the database *and* the alarm in the
      * OS. Both have to happen for the reminder to mean anything, and a caller that
      * writes the row on a platform that cannot arm the alarm has produced a reminder
-     * that never fires while the UI says it was set. `JvmReminderScheduler` is a no-op
-     * on all three methods, so on desktop every reminder was accepted and silently
-     * discarded at fire time.
+     * that never fires while the UI says it was set. That is why the Desktop backend
+     * exists at all: `JvmReminderScheduler` arms one systemd user timer per reminder,
+     * and a host without a user manager — or without a way to deliver a notification —
+     * reports `false` rather than accepting rows it cannot honour.
      *
      * Reading the flag here means the *implementation* is the authority — the same
      * way `CalendarPermissionRequester.isSupported` answers per platform without

@@ -106,10 +106,11 @@ class TaskRemindersSlot(
          * Shown when the chosen offset places the reminder's fire moment at or before the
          * current time.
          *
-         * Both platform schedulers intentionally return without arming a timer for a
-         * past-due reminder, so persisting one would store a row that can never notify. The
-         * refusal happens before any write, and an edit of an existing reminder that lands
-         * in the past leaves the previous row and its armed timer untouched.
+         * Both platform schedulers refuse to arm a past-due reminder — they raise
+         * `ReminderNotArmedException` rather than return without arming — so persisting
+         * one would store a row that can never notify. The refusal happens before any
+         * write, and an edit of an existing reminder that lands in the past leaves the
+         * previous row and its armed timer untouched.
          *
          * Plain string read at the point of refusal, for the same dispatcher/test-clock
          * reason as the messages above.

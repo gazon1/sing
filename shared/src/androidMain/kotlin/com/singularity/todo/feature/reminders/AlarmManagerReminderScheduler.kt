@@ -16,8 +16,15 @@ import kotlin.time.Clock
  *
  * Uses `setAlarmClock` which is:
  * - exempt from Doze App Standby
- * - exempt from `SCHEDULE_EXACT_ALARM` permission checks (no `<uses-permission>` needed)
  * - guaranteed to fire even if the device is in deep sleep
+ *
+ * It is **not** exempt from the exact-alarm permission check: on API 31+ `setAlarmClock`
+ * throws `SecurityException` unless the app holds exact-alarm access. The manifest
+ * declares both `USE_EXACT_ALARM` (granted on install) and `SCHEDULE_EXACT_ALARM`
+ * (the user-revocable special access the user may withdraw), so the alarm is armed
+ * without a runtime prompt on a stock install — but the grant is still a grant, and
+ * `SCHEDULE_EXACT_ALARM` in the manifest is not the same as the user having granted it.
+ * See `docs/decisions/2026-09-29-pomodoro-exact-alarm-crash.md`.
  *
  * ## Alarm key format
  * All alarms are keyed by `"reminder:${userId.value}:${id.value}"` to ensure

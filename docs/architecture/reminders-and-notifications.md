@@ -142,8 +142,28 @@ it). The non-slot callers are safe: the boot/data-changed re-arm in `AlarmHandle
 already filters to future rows (`fireAt > now`) and narrow-catches a raced
 `ReminderNotArmedException` per item so one imminent reminder cannot abort the whole batch,
 while `ReminderCatchUpWorker` (retry) and `AlarmReceiver`'s `CoroutineExceptionHandler`
-(report) remain the outer net; the Google Tasks sync re-arm wraps `schedule()` in
-`runCatchingResult` and logs a failure without abandoning the import.
+(report) remain the outer net; the Google Tasks sync move wraps `schedule()` in
+`runCatchingResult`, logs a failure without abandoning the import, and refuses to write
+the new time when the arm was refused (see the move ordering below).
+
+## Calendar sync moves a reminder
+
+`GoogleTaskApplier.moveReminders()` moves a reminder when the task's due time changes. A
+move is three acts — cancel the old alarm, arm the replacement, write the row — and the
+**order** is the contract: the row is written last, once the alarm exists.
+
+- An **unconfirmed** cancellation (`ReminderCancelOutcome.Unconfirmed`) aborts the move.
+  The old alarm may still be armed, and the delivery reads the row by id without checking
+  its `fireAt` against the alarm that fired, so a row that already said the new time would
+  let the old alarm deliver the reminder *early*. The row keeps the time it had.
+- A **refused** replacement arm (a raced past-due refusal raises
+  `ReminderNotArmedException`) leaves the row untouched and puts the previous alarm back.
+- A **failed** row write drops the new alarm and puts the previous one back.
+
+Only a complete move — row *and* alarm — is counted in `remindersMoved`. A move that lands
+in the past is not a move: both schedulers refuse a past-due arm, so the reminder stays at
+its old time, and the next re-arm decides what happens to a moment that has passed. See
+`docs/decisions/2026-12-15-a-reminder-move-writes-the-row-last.md`.
 
 ## AlarmReceiver (Multi-action)
 
