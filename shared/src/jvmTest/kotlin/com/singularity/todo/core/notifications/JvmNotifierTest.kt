@@ -4,6 +4,8 @@ import com.singularity.todo.test.helpers.binaryIsOnPath
 import com.singularity.todo.test.helpers.commandSucceeds
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Tag
+import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -38,6 +40,28 @@ class JvmNotifierTest {
         const val PROBE_RUNS = 12
     }
 
+    /**
+     * Whether this host advertises a session bus, computed independently of the
+     * production probe.
+     *
+     * The second implementation of the same rule, on purpose: the defect this guards
+     * against lives in the production probe, and an oracle written with the production
+     * helper would agree with its own bug.
+     */
+    private fun hostHasSessionBus(): Boolean {
+        val address = System.getenv("DBUS_SESSION_BUS_ADDRESS")
+        if (!address.isNullOrBlank()) {
+            val path =
+                address
+                    .split(':')
+                    .firstOrNull { it.startsWith("path=") }
+                    ?.removePrefix("path=")
+            return path?.let { File(it).exists() } ?: true
+        }
+        val dir = System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() } ?: return false
+        return File(dir, "bus").exists()
+    }
+
     /** Records the argv it was handed, so the assertion is on the arguments, not the effect. */
     private class RecordingRunner {
         val calls = mutableListOf<List<String>>()
@@ -55,7 +79,7 @@ class JvmNotifierTest {
         runCommand = { argv -> runner.run(argv) },
         // Unconfined so the command body runs inline in tests that do not need real threads.
         ioContext = Dispatchers.Unconfined,
-        hostCanDisplay = { hostCanDisplay },
+        hostCanAttemptDelivery = { hostCanDisplay },
     )
 
     @Test
@@ -85,7 +109,7 @@ class JvmNotifierTest {
                 // blocking command on that worker. An IO pool dispatcher is the production
                 // default, but hardcoding it here is the un-injected dispatcher detekt flags.
                 ioContext = Dispatchers.Unconfined,
-                hostCanDisplay = { true },
+                hostCanAttemptDelivery = { true },
             )
 
         val worker =
@@ -134,7 +158,7 @@ class JvmNotifierTest {
     }
 
     @Test
-    fun `nothing is posted when the host cannot display anything`() {
+    fun `nothing is posted when the host cannot attempt a delivery`() {
         val runner = RecordingRunner()
 
         notifier(runner, hostCanDisplay = false)
@@ -156,7 +180,7 @@ class JvmNotifierTest {
                     1
                 },
                 ioContext = Dispatchers.Unconfined,
-                hostCanDisplay = { true },
+                hostCanAttemptDelivery = { true },
             )
 
         val error =
@@ -183,7 +207,7 @@ class JvmNotifierTest {
                     -1
                 },
                 ioContext = Dispatchers.Unconfined,
-                hostCanDisplay = { true },
+                hostCanAttemptDelivery = { true },
             )
 
         val error =
@@ -248,17 +272,86 @@ class JvmNotifierTest {
      * working one) hold everywhere.
      */
     @Test
-    fun `the real probe agrees with the host's notify-send`() {
+    fun `the real probe agrees with the host's notify-send and session bus`() {
         val expected = binaryIsOnPath("notify-send") && commandSucceeds("notify-send", "--version")
         val probed = JvmNotifier().isSupported
+        val expectedWithBus = expected && hostHasSessionBus()
 
         assertEquals(
-            expected,
+            expectedWithBus,
             probed,
-            "the probe answered $probed and the host answered $expected. The lookup asks " +
+            "the probe answered $probed and the host answered $expectedWithBus " +
+                "(binary=$expected, sessionBus=${hostHasSessionBus()}). The lookup asks " +
                 "whether notify-send is on this host's PATH; this test also asks whether " +
-                "an independent `notify-send --version` exits 0. A disagreement means the " +
-                "probe claims a host the host itself does not provide.",
+                "an independent `notify-send --version` exits 0 and whether the session " +
+                "bus socket is there. A disagreement means the probe claims a host the host " +
+                "itself does not provide.",
+        )
+    }
+
+    /**
+     * The bus is the half the binary alone cannot prove.
+     *
+     * A host with `notify-send` and no session bus is a host where the command runs and
+     * delivers nothing — the exact case that made a reminder fire invisibly while every
+     * exit code said it worked. The probe must not call that host capable, and it must
+     * not go the other way either: a bus whose transport cannot be inspected is
+     * unverifiable, not absent.
+     */
+    @Test
+    fun `the capability needs the binary and the bus together`() {
+        assertFalse(
+            probeNotifySend(binaryCheck = { true }, busCheck = { false }),
+            "a binary without a session bus cannot deliver anything",
+        )
+        assertFalse(
+            probeNotifySend(binaryCheck = { false }, busCheck = { true }),
+            "a bus without notify-send cannot deliver anything",
+        )
+        assertTrue(
+            probeNotifySend(binaryCheck = { true }, busCheck = { true }),
+            "both halves present means a delivery can be attempted",
+        )
+    }
+
+    /**
+     * The bus probe answers three different questions, and conflating them is the defect.
+     *
+     * A host that advertises no bus at all is not capable. A host whose socket is there
+     * is. A host whose address names a transport this probe cannot inspect (an abstract
+     * socket) is *unverifiable*, which is not the same as absent: failing closed there
+     * would disable reminders on a host whose bus works.
+     */
+    @Test
+    fun `the session bus probe distinguishes absent, present and unverifiable`() {
+        val runtimeDir = Files.createTempDirectory("singularity-bus-probe").toFile()
+        val socket = File(runtimeDir, "bus")
+
+        assertFalse(
+            sessionBusAvailable(busAddress = null, runtimeDir = null),
+            "a host that advertises no session bus cannot deliver a notification",
+        )
+        assertFalse(
+            sessionBusAvailable(busAddress = null, runtimeDir = runtimeDir.path),
+            "a runtime directory without a bus socket has no session bus",
+        )
+        assertFalse(
+            sessionBusAvailable(busAddress = "unix:path=${socket.path}", runtimeDir = null),
+            "an address whose socket is not there is an absent bus",
+        )
+
+        socket.createNewFile()
+        assertTrue(
+            sessionBusAvailable(busAddress = "unix:path=${socket.path}", runtimeDir = null),
+            "an address whose socket is there is a bus this app can reach",
+        )
+        assertTrue(
+            sessionBusAvailable(busAddress = null, runtimeDir = runtimeDir.path),
+            "the bus socket in the runtime directory is the same bus",
+        )
+        assertTrue(
+            sessionBusAvailable(busAddress = "unix:abstract=/tmp/dbus-singularity-test", runtimeDir = null),
+            "an address whose transport cannot be inspected is unverifiable, not absent",
         )
     }
 

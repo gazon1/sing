@@ -32,6 +32,7 @@ import com.singularity.todo.feature.profile.ProfileBootstrapper
 import com.singularity.todo.feature.reminders.JvmReminderFireCommand
 import com.singularity.todo.feature.reminders.JvmReminderFireRunner
 import com.singularity.todo.feature.reminders.JvmReminderRearm
+import com.singularity.todo.feature.reminders.ReminderDelivery
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.usecase.RepairRecurringSeriesUseCase
@@ -108,7 +109,14 @@ fun main(args: Array<String>) {
             )
             kotlin.system.exitProcess(2)
         }
-        fireReminder(fireRequest)
+        val fireOutcome = fireReminder(fireRequest)
+        // A delivery that failed is reported to systemd as a failed unit. Exiting 0 here
+        // would say "the reminder fired" for a notification nobody ever saw — the exact
+        // lie the delivery outcome exists to prevent. The reminder row is kept either way,
+        // so the failure costs a retry, not the reminder.
+        if (fireOutcome == ReminderDelivery.Outcome.NoNotifier) {
+            kotlin.system.exitProcess(1)
+        }
         return
     }
 
@@ -327,7 +335,7 @@ private suspend fun rearmReminders(koin: Koin) {
  * reports `NotFound` for a reminder that exists.
  */
 @Suppress("NoRunBlocking") // see KDoc: this process exists only to run the block below
-private fun fireReminder(request: JvmReminderFireCommand.Request) =
+private fun fireReminder(request: JvmReminderFireCommand.Request): ReminderDelivery.Outcome =
     runBlocking {
         prepareDataDirectory()
         initLogging(
@@ -346,9 +354,10 @@ private fun fireReminder(request: JvmReminderFireCommand.Request) =
         val scope = createBackgroundScope(loggingBackgroundFailureHandler())
         // The ordering inside the runner — resolve the profile, then fire — is load-bearing
         // and lives where it can be tested, not in a file no test executes.
-        JvmReminderFireRunner.run(koin, request)
+        val outcome = JvmReminderFireRunner.run(koin, request)
         scope.cancel()
         stopKoin()
+        outcome
     }
 
 /** Created before anything opens the database; both entry paths need the same three. */

@@ -28,10 +28,23 @@ package com.singularity.todo.core.notifications
  */
 interface Notifier {
     /**
-     * Whether this platform can show a notification to the user.
+     * Whether this platform can *attempt* to show a notification to the user.
      *
      * A runtime probe rather than a constant, because the answer depends on the host:
      * a machine with no `notify-send`, or one with no session bus, cannot show one.
+     *
+     * ## What the flag promises, and what it does not
+     *
+     * The flag answers "can a notification be attempted here at all", not "will a
+     * notification appear". No platform can promise the second before the attempt: the
+     * daemon may be absent, the channel may be muted, the user may have dismissed it.
+     * A platform that could promise it would have to send a notification to find out, and
+     * that notification would be a side effect on the user's screen.
+     *
+     * So the contract is **best effort and observable**: a caller reads this flag before
+     * it persists anything, and the attempt itself reports the outcome. A failed delivery
+     * is a failure — not a silent success — and the caller keeps the row it wrote, so a
+     * reminder that could not be shown is not silently forgotten.
      */
     val isSupported: Boolean
 
