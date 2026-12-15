@@ -104,7 +104,12 @@ class EditorActionGroupsTest {
 
     @Test
     fun `visible groups preserve non-link actions when link actions are unavailable`() {
-        val flattened = visibleOverflowGroups(hasExternalLink = false, hasInternalLink = false, isLink = false).flatten()
+        val flattened =
+            visibleOverflowGroups(
+                hasExternalLink = false,
+                hasInternalLink = false,
+                isLink = false,
+            ).flatten()
 
         val expectedNonLinkActions =
             listOf(
