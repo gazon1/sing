@@ -42,8 +42,27 @@ import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.preview.PreviewSamples
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_delete
+import singularity_todo.shared.generated.resources.action_edit
+import singularity_todo.shared.generated.resources.action_save
+import singularity_todo.shared.generated.resources.annotation_edit_title
+import singularity_todo.shared.generated.resources.annotation_end
+import singularity_todo.shared.generated.resources.annotation_new
+import singularity_todo.shared.generated.resources.annotation_no_note
+import singularity_todo.shared.generated.resources.annotation_note
+import singularity_todo.shared.generated.resources.annotation_selected_text
+import singularity_todo.shared.generated.resources.annotation_start
+import singularity_todo.shared.generated.resources.annotation_text_changed
+import singularity_todo.shared.generated.resources.annotations_count
+import singularity_todo.shared.generated.resources.annotations_empty
+import singularity_todo.shared.generated.resources.annotations_label
+import singularity_todo.shared.generated.resources.annotations_title
 
 /**
  * The annotation entry point for a text attachment: a button that opens the list, and the
@@ -112,7 +131,10 @@ private fun AnnotationSheetContent(
     onIntent: IntentActions<AttachmentAnnotationIntent>,
 ) {
     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-        Text("Annotations (${state.annotations.size})", style = MaterialTheme.typography.titleMedium)
+        Text(
+            pluralStringResource(Res.plurals.annotations_title, state.annotations.size, state.annotations.size),
+            style = MaterialTheme.typography.titleMedium,
+        )
 
         val draft = state.draft
         if (draft != null) {
@@ -138,12 +160,12 @@ private fun AnnotationSheetContent(
             },
             modifier = Modifier.padding(vertical = 8.dp),
         ) {
-            Text("New annotation")
+            Text(stringResource(Res.string.annotation_new))
         }
 
         if (state.annotations.isEmpty()) {
             Text(
-                "No annotations yet.",
+                stringResource(Res.string.annotations_empty),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -184,26 +206,26 @@ private fun AnnotationRow(
                 // already deletable. A chip that swallowed the tap would look actionable
                 // and do nothing.
                 Text(
-                    text = "text changed",
+                    text = stringResource(Res.string.annotation_text_changed),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         SelectableText(
-            text = annotation.annotation.note.ifBlank { "(no note)" },
+            text = annotation.annotation.note.ifBlank { stringResource(Res.string.annotation_no_note) },
             style = MaterialTheme.typography.bodyLarge,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
                 onClick = { onIntent(AttachmentAnnotationIntent.EditAnnotation(annotation.annotation.id)) },
             ) {
-                Text("Edit")
+                Text(stringResource(Res.string.action_edit))
             }
             TextButton(
                 onClick = { onIntent(AttachmentAnnotationIntent.Delete(annotation.annotation.id)) },
             ) {
-                Text("Delete")
+                Text(stringResource(Res.string.action_delete))
             }
         }
     }
@@ -257,21 +279,19 @@ private fun AnnotationEditorForm(
             flush = noteFlush,
         )
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = if (isEditing) "Edit annotation" else "New annotation",
-            style = MaterialTheme.typography.titleMedium,
-        )
+        val title = if (isEditing) Res.string.annotation_edit_title else Res.string.annotation_new
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 state = startState,
-                label = { Text("Start") },
+                label = { Text(stringResource(Res.string.annotation_start)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
                 modifier = Modifier.weight(1f).testTag(TestTags.Annotation.START_INPUT),
             )
             OutlinedTextField(
                 state = endState,
-                label = { Text("End") },
+                label = { Text(stringResource(Res.string.annotation_end)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
                 modifier = Modifier.weight(1f).testTag(TestTags.Annotation.END_INPUT),
@@ -280,13 +300,13 @@ private fun AnnotationEditorForm(
         if (!isEditing) {
             OutlinedTextField(
                 state = quoteState,
-                label = { Text("Selected text") },
+                label = { Text(stringResource(Res.string.annotation_selected_text)) },
                 modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.QUOTE_INPUT),
             )
         }
         OutlinedTextField(
             state = noteState,
-            label = { Text("Note") },
+            label = { Text(stringResource(Res.string.annotation_note)) },
             modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.NOTE_INPUT),
         )
         AnnotationEditorActions(
@@ -320,10 +340,10 @@ private fun AnnotationEditorActions(
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onSave) {
-            Text("Save")
+            Text(stringResource(Res.string.action_save))
         }
         TextButton(onClick = onCancel) {
-            Text("Cancel")
+            Text(stringResource(Res.string.action_cancel))
         }
     }
 }
@@ -332,9 +352,14 @@ private fun AnnotationEditorActions(
  * The button label doubles as the list's summary, so the count is visible before the sheet
  * opens — a button that says "Notes" tells a user with three notes nothing.
  */
+@Composable
 private fun annotationCountLabel(state: AttachmentAnnotationUiState): String {
     val count = (state as? AttachmentAnnotationUiState.Content)?.annotations?.size ?: return "…"
-    return if (count == 0) "Notes" else "Notes ($count)"
+    return if (count == 0) {
+        stringResource(Res.string.annotations_label)
+    } else {
+        pluralStringResource(Res.plurals.annotations_count, count, count)
+    }
 }
 
 // ===== Preview =====

@@ -432,7 +432,7 @@ private fun SignOutSection(
 fun signOutExplanation(session: Session): SignOutExplanation =
     when (session) {
         is Session.SignedIn -> SignOutExplanation.SignedIn
-        else -> SignOutExplanation.Anonymous
+        Session.Loading, Session.SignedOut, is Session.Anonymous -> SignOutExplanation.Anonymous
     }
 
 /**
