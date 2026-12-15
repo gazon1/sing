@@ -153,9 +153,9 @@ move is three acts — cancel the old alarm, arm the replacement, write the row 
 **order** is the contract: the row is written last, once the alarm exists.
 
 - An **unconfirmed** cancellation (`ReminderCancelOutcome.Unconfirmed`) aborts the move.
-  The old alarm may still be armed, and the delivery reads the row by id without checking
-  its `fireAt` against the alarm that fired, so a row that already said the new time would
-  let the old alarm deliver the reminder *early*. The row keeps the time it had.
+  The platform did not confirm that the old alarm is gone, so arming a replacement would
+  leave two alarms for one reminder — and the old one could fire for a row that says the
+  new time. The row keeps the time it had.
 - A **refused** replacement arm (a raced past-due refusal raises
   `ReminderNotArmedException`) leaves the row untouched and puts the previous alarm back.
 - A **failed** row write drops the new alarm and puts the previous one back.
@@ -190,12 +190,64 @@ Moving such a row by the same delta would land it a delta too far. The lock is h
 one task's change and not for the whole import — the rest of the pass does not touch
 reminders.
 
-The delivery retires a one-shot row under the same lock, and only if the row still says
-what the fired reminder said (the same fire moment and the same offset). A row that
-changed in between belongs to whoever changed it — the user picked a new time in the task
-detail — and deleting it would retire a reminder they have not seen yet.
-
 See `docs/decisions/2026-12-15-one-lock-for-every-reminder-mutation.md`.
+
+## The delivery is one critical section, and it knows which moment it was armed for
+
+The delivery reads the row, shows it and retires a one-shot row — all under the reminder
+lock, so nobody can move the reminder between the check and the post.
+
+The check is against **the fire moment the alarm was armed for**, not against whatever the
+row says now. The alarm is the only thing that knows which moment it was armed for (the
+row is mutable and the id is not), so the moment travels with the alarm: in the
+`PendingIntent` on Android (`EXTRA_REMINDER_FIRE_AT`), in the unit's argv on Desktop
+(`fire-reminder <id> <user> <fireAt>`), and in the enumerated snapshot in the catch-up.
+
+The row is read **owner-scoped** — by the id *and* the profile the alarm was armed for —
+because the alarm key is `(profile, reminder)`: a fire is charged to the profile it was armed
+for, not to whatever profile happens to be active when it arrives.
+
+- The row is gone, or its `fireAt` is not the moment the alarm was armed for → nothing is
+  shown and nothing is deleted. The outcome is `Outcome.Superseded`: the alarm was for a
+  moment the reminder no longer names, so no notification was owed and there is nothing to
+  retry.
+- The row still names that moment → the notification is shown, and a one-shot row is
+  retired — but only if it still says what the fired reminder said (the same fire moment
+  and the same offset). The row is the only thing the Desktop `fire-reminder` process and
+  this one can agree on, because the lock does not cross a process boundary.
+- A failed post does not delete the row: the reminder was not shown, and the row is the
+  only record that it is still owed.
+- A fire with no expectation (an alarm armed by an older build) is delivered as the row
+  is; a malformed Desktop moment is refused rather than guessed at.
+
+See `docs/decisions/2026-12-15-a-delivery-checks-the-moment-its-alarm-was-armed-for.md`.
+
+## The task is read inside the lock, and from the repository
+
+The reminder slot counts back from the task's due moment, and it reads the task **inside
+the reminder lock, from the repository**. The screen's task flow is a snapshot of a load
+that happened when the screen opened; a calendar sync can move the task while the slot
+waits for the lock, and a reminder counted back from the stale snapshot would be a
+reminder the user never chose. The lock serializes the owners — it does not refresh a
+value read before it was taken. A task that is gone gets no reminder at all.
+
+See `docs/decisions/2026-12-15-the-reminder-is-computed-from-the-task-under-the-lock.md`.
+
+## A task leaves the lists with its reminder rows
+
+`TaskRepository.softDelete` writes `archivedAt` on the **task** row and touches nothing in
+the reminder store, so deleting a task does not delete its reminders by itself. The
+deletion path — and the archiving path, which is the same step for the same reason —
+therefore removes the reminders explicitly, under the reminder lock: stop the alarms,
+delete the rows, and only then soft-delete the task.
+
+- An **unconfirmed** cancellation does not keep the rows: the row is what makes a leftover
+  alarm harmless — an alarm that fires afterwards finds no row and shows nothing.
+- A **failed** row deletion keeps the task: the task stays where the user can see it and
+  try again, and the error is reported. A task that is gone while its reminder row is
+  still there is a reminder the user can neither see nor remove.
+
+See `docs/decisions/2026-12-15-a-task-leaves-the-lists-with-its-reminder-rows.md`.
 
 ## A cancelled move is repaired before the cancellation propagates
 
