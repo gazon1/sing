@@ -820,6 +820,195 @@ class ProfileResetReachesTheWholeProfileTest {
             )
         }
 
+    /**
+     * The drafts wait for the commit of the transaction that owns the reset.
+     *
+     * ## Why the drafts wait, like the files
+     *
+     * A draft is not a row either. It lives in the `DataStore` the app's settings
+     * share a file with, and no Room transaction reaches it — so a rollback cannot
+     * bring a draft back, exactly as it cannot bring a file back.
+     *
+     * The difference is what the user is left with. A file that went before the
+     * commit leaves an attachment row pointing at bytes that are not there; a draft
+     * that went before the commit leaves a profile that is still there, still whole,
+     * and without the text the user had typed into it. The delete that was rolled
+     * back did not happen, and the work that belonged to it did.
+     *
+     * So the clear of the drafts waits for the commit of the transaction that owns
+     * the reset — the same wait the files wait for.
+     */
+    @Test
+    fun `the drafts wait for the commit of the transaction that owns the reset`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                resetter(draftStore = store).resetContent(registerAfterCommit)
+
+                assertNotNull(
+                    store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                    "the draft is still there while the transaction that owns the reset is open",
+                )
+            }
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the draft goes when the transaction that owns the reset commits",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A rollback of the transaction that owns the reset leaves the drafts.
+     *
+     * The rows come back on a rollback. The drafts do not — they are not in the
+     * database, and nothing can put them back. So a clear that happened before the
+     * rollback took the user's work away over a delete that did not happen.
+     */
+    @Test
+    fun `a rollback of the transaction that owns the reset leaves the drafts`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<IllegalStateException> {
+                RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                    resetter(draftStore = store).resetContent(registerAfterCommit)
+                    error("the transaction fails after the reset")
+                }
+            }
+
+            assertNotNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the draft is outside the database: a rollback brings the rows back and " +
+                    "cannot bring the draft back, so the draft must not have gone before " +
+                    "the commit",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A reset that owns its own transaction clears the drafts when it commits.
+     *
+     * The wait is for the commit of the transaction that owns the reset — and a
+     * reset nobody else owns opens one of its own, so the drafts still go. A reset
+     * that only cleared them inside the transaction would have been right about the
+     * rollback and wrong about the reset itself.
+     */
+    @Test
+    fun `the drafts are cleared when the reset owns the transaction`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            resetter(draftStore = store).resetContent()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the reset owns the transaction, so the drafts go when it commits",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A failed attachment deletion does not stop the draft cleanup.
+     *
+     * The work that waits for the commit is a set of obligations, and one of them
+     * failing must not leave the others undone: the drafts still have to go when the
+     * attachment files could not. The failure of the files is still reported — and
+     * the journal still keeps the paths, so a later run can finish the cleanup.
+     */
+    @Test
+    fun `a failed attachment deletion does not stop the draft cleanup`(
+        @TempDir dir: File,
+    ) = runTest {
+        val expected = AttachmentDeleteUnavailable()
+        val failingStorage =
+            object : AttachmentStorage(
+                fs = JvmFileSystem(),
+                dir = fixture.directory().absolutePath,
+            ) {
+                override suspend fun deleteFile(path: String): Result<Boolean> = Result.failure(expected)
+            }
+        val path = seedAttachmentFile(failingStorage)
+
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            val thrown =
+                assertFailsWith<AfterCommitFailure> {
+                    resetter(
+                        draftStore = store,
+                        attachmentStorage = failingStorage,
+                    ).resetContent()
+                }
+
+            assertSame(
+                expected,
+                thrown.cause,
+                "the failure of the filesystem must reach the caller, not be swallowed",
+            )
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the draft cleanup ran even though the file cleanup failed — a failure " +
+                    "of one obligation must not leave the others undone",
+            )
+            assertTrue(
+                failingStorage.fileExists(path),
+                "a failed delete must leave the file alone",
+            )
+            assertEquals(
+                1,
+                db.attachmentCleanupDao().listAll().size,
+                "the journal keeps the path, so a later run can finish the cleanup",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A failed attachment deletion leaves the file and journal row in place.
+     *
+     * The failure reaches the caller as an [AfterCommitFailure]: the transaction
+     * committed — the rows are gone — and the work that waits for the commit is
+     * still owed. The journal keeps the path, so a later run finishes the cleanup.
+     */
     @Test
     fun `a failed attachment deletion leaves the file and journal row in place`() =
         runTest {

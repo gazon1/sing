@@ -59,6 +59,31 @@ runs after the transaction commits.**
 - A file deletion that fails keeps its journal row, so a later run can finish
   the work. The journal is the durable half of the guarantee; the registrar is
   the timely half.
+- The **editor drafts** wait for the same commit. A draft is not a row either: it
+  lives in the `DataStore` the settings share a file with, and no Room
+  transaction reaches it, so a rollback cannot bring it back. The reset used to
+  clear the drafts inside the transaction, which meant that a rollback brought the
+  profile back and left the user's unsaved text gone - the work of a delete that
+  never happened. The clear of the drafts is registered with the registrar, next
+  to the file deletion, and runs when the transaction that owns the wipe commits.
+- The work that waits for the commit is a **set of obligations**, and one of them
+  failing does not leave the others undone: the drafts still have to go when the
+  attachment files could not. Every registered action runs; the first failure is
+  the cause and the others hang under it as suppressed, so nothing is swallowed
+  and nothing is lost.
+- The obligations run in the order they were registered, and the **first** one the
+  profile delete registers is the switch of the active profile to the default. The
+  profile is gone from the moment the transaction commits, and the work that
+  follows it - the drafts, the files - may fail or be interrupted. The switch
+  cannot be the thing that a later failure takes away, so it is registered before
+  the wipe and it runs first. It also runs outside the cancellation of the
+  caller: a caller that stops listening must not leave the process working as a
+  profile the database has already forgotten.
+- A failure of that work reaches the caller as `AfterCommitFailure`, which says
+  what it is: **the transaction committed, and the work after it is still owed**.
+  It is not a rollback - the rows are gone, not back - and a caller that reads it
+  as one either retries a destructive operation that already happened or leaves
+  the process working as an identity the database has already forgotten.
 
 ## Rationale
 
@@ -88,6 +113,17 @@ which registrar is the one that waits for the commit.
   there cannot roll the transaction back, and it is reported to the caller of
   the transaction instead. That is why the journal exists: the work that failed
   is still owed, and the journal says what.
+- The fake unit of work mirrors the failure contract of the real one, because a
+  double that threw the raw failure would let production code that reads the
+  contract pass its tests and fail in the application.
+- The sequence the profile delete now runs is: **transaction -> commit ->
+  post-commit operations -> cleanup retry**. The retry is the journal: a later
+  run of the reset finishes the paths the failed cleanup left behind, and a
+  cleanup of a file that is already gone is safe.
+- A cancellation of the caller after the commit does not un-delete the profile.
+  The switch of the active profile has already run, the profile is gone from the
+  database, and a repeated delete finds no profile and runs no destructive path
+  over content that is not there.
 
 ## Links
 

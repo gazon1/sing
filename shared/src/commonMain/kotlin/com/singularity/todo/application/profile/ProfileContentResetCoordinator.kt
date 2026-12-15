@@ -152,29 +152,6 @@ class ProfileContentResetCoordinator(
             wipeContent(uid, afterCommit)
         }
 
-        // The drafts are not in the database, so no database wipe reaches them.
-        //
-        // The keys are the app's own list, not "everything the store holds": the store
-        // shares its `DataStore` with the app's settings, and a clear of the whole
-        // namespace would take the settings with it. Clearing the drafts the editor
-        // reads is the reset's business; the settings are not the profile's content.
-        // The list also names the reach: the same prefixes go whichever store the
-        // graph resolved, so the clear cannot wander into the settings' keys. What
-        // the resolved store still decides is *whose* drafts those are — the
-        // user-scoped one prefixes them with the current identity, so the clear
-        // reaches the active profile's drafts and nobody else's. The graph test
-        // pins that wrapper; the empty prefix is what this change stopped relying
-        // on.
-        // The clears are separate `DataStore` edits and therefore not atomic:
-        // a failure midway leaves the prefixes cleared so far cleared and the
-        // reset fails loudly. That is deliberate — the drafts live outside the
-        // database, so no Room transaction could cover them anyway, and a
-        // half-cleared draft set is recoverable (the editor just finds no
-        // draft) while a half-wiped database would not be.
-        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix ->
-            draftStore.clearPrefixForUser(uid, prefix)
-        }
-
         return ContentResetResult(
             wipedTables =
                 ProfileWipePlan.WIPED.keys.toList() +
@@ -229,9 +206,46 @@ class ProfileContentResetCoordinator(
         deps.projectsRepository.deleteAllForUser(uid).getOrThrow()
         deps.savedAgendaViewsRepository.deleteAllForUser(uid).getOrThrow()
 
-        // The cleanup work is registered inside the transaction, so it runs
-        // when the transaction that owns the wipe commits.
+        // The work that lives outside the database is registered inside the
+        // transaction, so it runs when the transaction that owns the wipe commits.
+        registerAfterCommit { clearDrafts(uid) }
         registerAfterCommit { processAttachmentCleanup() }
+    }
+
+    /**
+     * Clears the editor drafts of the profile that was wiped.
+     *
+     * The drafts are not in the database, so no database wipe reaches them — and
+     * that is exactly why they cannot be cleared *inside* the transaction: a
+     * rollback brings the rows back and cannot bring a draft back. A draft that
+     * was cleared before the commit and a profile that was rolled back are the
+     * user's work, gone for good, over a delete that never happened.
+     *
+     * So the clear waits for the commit of the transaction that owns the wipe.
+     *
+     * The keys are the app's own list, not "everything the store holds": the store
+     * shares its `DataStore` with the app's settings, and a clear of the whole
+     * namespace would take the settings with it. Clearing the drafts the editor
+     * reads is the reset's business; the settings are not the profile's content.
+     * The list also names the reach: the same prefixes go whichever store the
+     * graph resolved, so the clear cannot wander into the settings' keys. What
+     * the resolved store still decides is *whose* drafts those are — the
+     * user-scoped one prefixes them with the current identity, so the clear
+     * reaches the active profile's drafts and nobody else's. The graph test
+     * pins that wrapper; the empty prefix is what this change stopped relying
+     * on.
+     *
+     * The clears are separate `DataStore` edits and therefore not atomic:
+     * a failure midway leaves the prefixes cleared so far cleared and the
+     * reset fails loudly. That is deliberate — the drafts live outside the
+     * database, so no Room transaction could cover them anyway, and a
+     * half-cleared draft set is recoverable (the editor just finds no
+     * draft) while a half-wiped database would not be.
+     */
+    private suspend fun clearDrafts(uid: UserId) {
+        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.forEach { prefix ->
+            draftStore.clearPrefixForUser(uid, prefix)
+        }
     }
 
     private suspend fun processAttachmentCleanup() {
