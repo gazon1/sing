@@ -1,6 +1,8 @@
 package com.singularity.todo.test.fakes
 
+import com.singularity.todo.core.database.AfterCommitFailure
 import com.singularity.todo.core.database.UnitOfWork
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * [UnitOfWork] that runs the block and nothing else.
@@ -50,7 +52,32 @@ class FakeUnitOfWork : UnitOfWork {
         val pending = mutableListOf<suspend () -> Unit>()
         val registrar: (suspend () -> Unit) -> Unit = { action -> pending += action }
         val result = block(registrar)
-        pending.forEach { action -> action() }
+        // The failure contract is the one of the real unit of work: a failure of the
+        // work that waits for the commit reaches the caller as an
+        // [AfterCommitFailure], because that is what tells a caller that the
+        // transaction committed and the cleanup is still owed. A double that threw
+        // the raw failure would let production code that reads the contract pass its
+        // tests and fail in the application.
+        var firstFailure: Throwable? = null
+        pending.forEach { action ->
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                if (firstFailure == null) {
+                    firstFailure = failure
+                } else if (failure !== firstFailure) {
+                    firstFailure.addSuppressed(failure)
+                }
+            }
+        }
+        firstFailure?.let { failure ->
+            throw AfterCommitFailure(
+                message = "The transaction committed, but the work that waits for the commit failed",
+                cause = failure,
+            )
+        }
         return result
     }
 }

@@ -9,6 +9,7 @@ import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEntity
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.config.RemoteConfigCacheEntity
+import com.singularity.todo.core.database.AfterCommitFailure
 import com.singularity.todo.core.database.AgendaViewEntity
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.ChecklistItemEntity
@@ -88,6 +89,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -832,11 +834,15 @@ class ProfileResetReachesTheWholeProfileTest {
             val path = seedAttachmentFile(failingStorage)
 
             val thrown =
-                assertFailsWith<AttachmentDeleteUnavailable> {
+                assertFailsWith<AfterCommitFailure> {
                     resetter(attachmentStorage = failingStorage).resetContent()
                 }
 
-            assertSame(expected, thrown, "the reset must surface the filesystem failure it met")
+            assertSame(
+                expected,
+                thrown.cause,
+                "the reset must surface the filesystem failure it met",
+            )
 
             assertTrue(
                 failingStorage.fileExists(path),
@@ -953,9 +959,15 @@ class ProfileResetReachesTheWholeProfileTest {
                 }
             val path = seedAttachmentFile(storage)
 
-            assertFailsWith<AttachmentDeleteUnavailable> {
-                resetter(attachmentStorage = storage).resetContent()
-            }
+            val thrown =
+                assertFailsWith<AfterCommitFailure> {
+                    resetter(attachmentStorage = storage).resetContent()
+                }
+
+            assertIs<AttachmentDeleteUnavailable>(
+                thrown.cause,
+                "the failure of the file store is the cause of the owed work",
+            )
 
             assertFalse(storage.fileExists(path), "the first attempt must really remove the file")
             assertEquals(
@@ -1001,11 +1013,11 @@ class ProfileResetReachesTheWholeProfileTest {
                 }
 
             val thrown =
-                assertFailsWith<AttachmentDeleteUnavailable> {
+                assertFailsWith<AfterCommitFailure> {
                     resetter(attachmentStorage = storage).resetContent()
                 }
 
-            assertSame(expected, thrown, "the first ordinary failure must reach the caller")
+            assertSame(expected, thrown.cause, "the first ordinary failure must reach the caller")
             assertTrue(storage.fileExists(firstPath), "the failed job must remain pending")
             assertFalse(storage.fileExists(secondPath), "the later job must still run")
             assertEquals(

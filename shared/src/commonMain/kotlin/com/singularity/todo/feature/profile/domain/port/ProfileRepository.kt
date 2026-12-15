@@ -18,6 +18,27 @@ sealed interface ProfileDeleteOutcome {
     data object Deleted : ProfileDeleteOutcome
 
     /**
+     * The profile is gone — the delete **committed** — but the work that waits for
+     * the commit failed and is still owed.
+     *
+     * ## Why this is not a failure of the delete
+     *
+     * The delete is one transaction and it committed: the profile's rows are gone
+     * and the profile itself is gone. What failed is the work that lives *outside*
+     * the transaction — the attachment files, the editor drafts — because a file is
+     * not a row and cannot be rolled back with one. That work is owed, and the
+     * journal keeps it, so a later run can finish it.
+     *
+     * Reporting this as a failed delete would be two lies at once: the user would be
+     * told the profile is still there, and the next attempt would try to delete it
+     * again — over content that is already gone.
+     *
+     * @property failure what the post-commit work failed with. The cause is kept, so
+     *   the failure is not swallowed.
+     */
+    data class DeletedWithPendingCleanup(val failure: Throwable) : ProfileDeleteOutcome
+
+    /**
      * The profile is still there, because its queue holds a different number of
      * changes than the caller expected.
      *

@@ -54,6 +54,18 @@ user was shown is reported instead of acted upon.
   they are writes to the same database, so a change committed before the
   transaction reads the queue is counted by it, and a change that is committed
   after it belongs to a profile that is already gone.
+- The delete answers with **three** outcomes, because two failures that look alike
+  mean opposite things: `Deleted` (the transaction committed and everything that
+  waits for it went through), `UnsentChangesChanged(count)` (the queue moved, the
+  profile stays), and `DeletedWithPendingCleanup(failure)` - the transaction
+  **committed**, the profile is gone, and the work that waits for the commit is
+  still owed. The last one is not a failed delete: reporting it as one would tell
+  the user their profile is still there and invite a second destructive run over
+  content that is already gone.
+- A profile that is **already gone** answers `Deleted` without running the
+  destructive path again. A repeated request has nothing to delete and nothing to
+  wipe, and a second wipe over content that is not there is how a delete turns
+  into damage.
 
 ## Rationale
 
@@ -90,7 +102,18 @@ window open for every caller that is not the ViewModel.
   `2026-12-14-a-writer-may-not-save-into-a-profile-that-is-gone`.
 - The active profile is switched to the default **after** the transaction, not
   inside it: the switch is a DataStore write, and a store write inside a
-  database transaction cannot be rolled back with it.
+  database transaction cannot be rolled back with it. It is the **first** work
+  that waits for the commit, so the work that follows it cannot take it away.
+- The switch also happens when the work **after** the commit failed, and when it
+  was interrupted. A cleanup that could not delete a file does not un-delete the
+  profile, and a process that keeps working as a profile the database has already
+  forgotten writes into a namespace nobody holds any more. The failure is
+  reported, and the profile is still switched away from.
+- The full sequence is: **transaction -> commit -> post-commit operations ->
+  cleanup retry**. The DraftStore and the attachment files are cleared after the
+  commit; a failed file operation stays in the cleanup journal, and a later run
+  finishes it. See ADR
+  `2026-12-14-the-files-wait-for-the-commit-that-made-them-necessary`.
 - The desktop harness binds the real `RoomUnitOfWork` instead of the
   pass-through fake, because a carrier that cannot roll back cannot say whether
   the guard holds.

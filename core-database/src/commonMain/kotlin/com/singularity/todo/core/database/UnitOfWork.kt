@@ -1,6 +1,7 @@
 package com.singularity.todo.core.database
 
 import androidx.room3.withWriteTransaction
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * A write that either lands whole or not at all.
@@ -111,13 +112,64 @@ private class PostCommitWork {
     /**
      * Runs the registered work, in order.
      *
-     * A failure stops the run and reaches the caller of the transaction: the work
-     * that failed is still owed, and the journal says what — so the failure is not
-     * swallowed and not turned into a successful transaction.
+     * A failure does not stop the run: the work that waits for the commit is a set of
+     * obligations, and one of them failing must not leave the others undone — the
+     * drafts still have to go when the attachment files could not. Every action runs,
+     * and the failures are collected: the first one is the cause, the others hang
+     * under it as suppressed, so nothing is lost and nothing is swallowed.
+     *
+     * The failure reaches the caller as an [AfterCommitFailure] — a failure that says
+     * "the transaction committed, and the work after it is still owed", which is not
+     * the same thing as a rollback, and must not be read as one.
      */
+    @Suppress("TooGenericExceptionCaught")
     suspend fun run() {
+        var firstFailure: Throwable? = null
         for (action in work) {
-            action()
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                // A cancellation is not a failure of the work: it is the caller
+                // stopping, and it travels on as it is.
+                throw cancelled
+            } catch (failure: Throwable) {
+                if (firstFailure == null) {
+                    firstFailure = failure
+                } else if (failure !== firstFailure) {
+                    // The first failure keeps the others: the cause says what went
+                    // wrong, and the suppressed ones say what else did.
+                    firstFailure.addSuppressed(failure)
+                }
+            }
+        }
+        firstFailure?.let { failure ->
+            throw AfterCommitFailure(
+                message = "The transaction committed, but the work that waits for the commit failed",
+                cause = failure,
+            )
         }
     }
 }
+
+/**
+ * The transaction committed, and the work that waits for the commit failed.
+ *
+ * ## Why this is not a rollback
+ *
+ * The two failures look alike from the outside — an exception comes out of the same
+ * call — and they mean opposite things:
+ *
+ * - a **rollback** means the database is as it was: the rows are back, and the caller
+ *   may try the whole operation again;
+ * - an **after-commit failure** means the database is as the operation wanted it: the
+ *   rows are gone, and what is left is work that lives outside the transaction — a
+ *   file, a draft — and is still owed.
+ *
+ * A caller that reads the second as the first retries a destructive operation that
+ * already happened, or leaves the app working with an identity the database has
+ * already forgotten. So the failure says which of the two it is.
+ *
+ * @property cause the first failure of the post-commit work; the others are suppressed
+ *   under it.
+ */
+class AfterCommitFailure(message: String, cause: Throwable) : IllegalStateException(message, cause)

@@ -2,6 +2,7 @@ package com.singularity.todo.feature.profile
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import com.singularity.todo.core.database.AfterCommitFailure
 import com.singularity.todo.core.database.ProfileDao
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.UnitOfWork
@@ -11,11 +12,14 @@ import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -156,6 +160,15 @@ class ProfileRepositoryImpl(
                         Result.success(Unit)
                     }
 
+                    is ProfileDeleteOutcome.DeletedWithPendingCleanup -> {
+                        // The delete committed — the profile is gone. The work that waits
+                        // for the commit is still owed and the journal keeps it, but the
+                        // answer to "is the profile deleted" is yes, and saying otherwise
+                        // would invite a second destructive run over content that is
+                        // already gone.
+                        Result.success(Unit)
+                    }
+
                     is ProfileDeleteOutcome.UnsentChangesChanged -> {
                         Result.failure(
                             IllegalStateException(
@@ -213,25 +226,69 @@ class ProfileRepositoryImpl(
                         "No current user is available to count the unsent changes of ${profileId.value}",
                     )
             val outcome =
-                unitOfWork.writeWithAfterCommit { registerAfterCommit ->
-                    if (profileDao.count() <= 1) {
-                        error("Cannot delete the last remaining profile")
+                try {
+                    unitOfWork.writeWithAfterCommit { registerAfterCommit ->
+                        if (profileDao.getById(profileId.value) == null) {
+                            // The profile is already gone: there is nothing to delete and
+                            // nothing to wipe. A repeated request must not turn into a
+                            // second destructive run over content that is not there. The
+                            // process still has to stop working as a profile that is not
+                            // there, so the switch waits for the commit here too.
+                            registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
+                            ProfileDeleteOutcome.Deleted
+                        } else if (profileDao.count() <= 1) {
+                            error("Cannot delete the last remaining profile")
+                        } else {
+                            val unsent = outbox.countForScope(owner, profileId.value)
+                            if (unsent != expectedUnsentChanges) {
+                                // The queue moved since the caller counted it: the profile stays,
+                                // and the caller is told what the queue holds now.
+                                ProfileDeleteOutcome.UnsentChangesChanged(unsent)
+                            } else {
+                                // The switch is registered **before** the wipe, so it is the
+                                // first thing that waits for the commit: the profile is gone
+                                // from the moment the transaction commits, and the work that
+                                // follows it — the files, the drafts — may fail or be
+                                // cancelled. The process must not go on working as a profile
+                                // the database has already forgotten, so the switch cannot be
+                                // the thing that a later failure takes away.
+                                registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
+                                wipeProfile(profileId, registerAfterCommit)
+                                ProfileDeleteOutcome.Deleted
+                            }
+                        }
                     }
-                    val unsent = outbox.countForScope(owner, profileId.value)
-                    if (unsent != expectedUnsentChanges) {
-                        // The queue moved since the caller counted it: the profile stays,
-                        // and the caller is told what the queue holds now.
-                        ProfileDeleteOutcome.UnsentChangesChanged(unsent)
-                    } else {
-                        wipeProfile(profileId, registerAfterCommit)
-                        ProfileDeleteOutcome.Deleted
-                    }
+                } catch (cancelled: CancellationException) {
+                    // The cancellation is the caller's, and it travels on as it is: a
+                    // cancellation is not a failure of the delete, and swallowing it
+                    // would keep the coroutine running past the boundary that was
+                    // supposed to stop it.
+                    throw cancelled
+                } catch (committed: AfterCommitFailure) {
+                    // The transaction committed: the profile is gone. What failed is the
+                    // work that waits for the commit — the files, the drafts — and it is
+                    // still owed; the journal keeps it. This is not a rollback, and it
+                    // must not be reported as one: the profile is gone, the process has
+                    // to stop working as it, and the caller has to be told the truth.
+                    ProfileDeleteOutcome.DeletedWithPendingCleanup(committed)
                 }
-            if (outcome is ProfileDeleteOutcome.Deleted) {
-                switchActiveProfileIfItWasDeleted(profileId)
-            }
             outcome
         }
+
+    /**
+     * Points the process at the default profile, waiting for the commit first.
+     *
+     * The switch is not allowed to be lost to the cancellation of the caller: the
+     * profile is gone from the moment the transaction commits, and a caller that
+     * stops listening must not leave the process working as a profile the database
+     * has forgotten. So the switch runs outside the cancellation of the caller — the
+     * one thing that has to happen after the commit whatever else does not.
+     */
+    private suspend fun switchToTheDefaultProfileAfterCommit(id: ProfileId) {
+        withContext(NonCancellable) {
+            switchActiveProfileIfItWasDeleted(id)
+        }
+    }
 
     /**
      * The delete itself: the profile's content first, then the profile's row.

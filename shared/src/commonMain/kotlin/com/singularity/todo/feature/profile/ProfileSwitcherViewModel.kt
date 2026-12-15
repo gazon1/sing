@@ -496,9 +496,10 @@ class ProfileSwitcherViewModel(
                 } catch (
                     @Suppress("TooGenericExceptionCaught") failure: Exception,
                 ) {
-                    log.w { "Could not delete the profile ${id.value}: ${failure.message}" }
-                    _errorMessage.value = "Could not delete the profile"
-                    return request
+                    // The failure is an answer like any other: it is reported by the
+                    // same hand that reports a failed delete, so there is one place
+                    // that says "the profile is still there".
+                    Result.failure(failure)
                 }
             outcome.onFailure { failure ->
                 log.w { "Failed to delete the profile ${id.value}: ${failure.message}" }
@@ -507,6 +508,22 @@ class ProfileSwitcherViewModel(
             if (outcome.isFailure) return request
             when (val result = outcome.getOrThrow()) {
                 is ProfileDeleteOutcome.Deleted -> {
+                    return request
+                }
+
+                is ProfileDeleteOutcome.DeletedWithPendingCleanup -> {
+                    // The delete committed — the profile is gone, and the flow ends
+                    // here. What failed is the work that waits for the commit: the
+                    // attachment files and the editor drafts. That work is owed and the
+                    // journal keeps it, so the user is told that the profile is gone
+                    // and that something is still to be cleaned up — not that the
+                    // delete failed, because it did not.
+                    log.w {
+                        "The profile ${id.value} was deleted, but the cleanup that waits " +
+                            "for the commit failed: ${result.failure.message}"
+                    }
+                    _errorMessage.value =
+                        "The profile was deleted, but the cleanup that waits for it could not be finished yet"
                     return request
                 }
 
