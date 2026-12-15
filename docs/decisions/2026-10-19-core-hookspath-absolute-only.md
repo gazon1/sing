@@ -15,7 +15,7 @@ superseded-by: 2026-12-15-the-hooks-are-installed-per-worktree
 > `hk install` is not used: it cannot install hooks into a linked worktree at the
 > pinned version. See
 > [2026-12-15-the-hooks-are-installed-per-worktree](./2026-12-15-the-hooks-are-installed-per-worktree.md).
-
+>
 > **Superseded in part (2026-10-23):** the decision below is about the value in the
 > **shared** config, and it still holds there. It no longer holds for the **per-worktree**
 > config, which is where the value lives now: `extensions.worktreeConfig` splits the two,
