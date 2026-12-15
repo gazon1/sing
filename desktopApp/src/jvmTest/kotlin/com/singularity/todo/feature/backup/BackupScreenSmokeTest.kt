@@ -25,7 +25,7 @@ class BackupScreenSmokeTest {
                     onBack = {},
                     onCreateBackup = {},
                     onSelectRestoreFile = {},
-                    onRestore = {},
+                    onRestore = { _, _ -> },
                     onDelete = {},
                     onPush = { _, _ -> },
                     onSaveToFile = {},
@@ -34,7 +34,7 @@ class BackupScreenSmokeTest {
                     onShareSettingsJson = {},
                     onImportSettings = {},
                     onLoadRemoteBackups = {},
-                    onRestoreFromCloud = { _, _ -> },
+                    onRestoreFromCloud = { _, _, _ -> },
                     onAuthorizeScheduledBackup = {},
                 )
             }

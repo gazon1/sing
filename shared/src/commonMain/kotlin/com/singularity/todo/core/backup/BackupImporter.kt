@@ -2,22 +2,36 @@ package com.singularity.todo.core.backup
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.attachments.AttachmentDao
+import com.singularity.todo.core.attachments.AttachmentEntity
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationDao
+import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEntity
 import com.singularity.todo.core.database.AgendaViewDao
+import com.singularity.todo.core.database.AgendaViewEntity
 import com.singularity.todo.core.database.ChecklistDao
 import com.singularity.todo.core.database.ChecklistItemEntity
 import com.singularity.todo.core.database.NoteDao
+import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.ProfileDao
+import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.ProjectDao
+import com.singularity.todo.core.database.ProjectEntity
+import com.singularity.todo.core.database.ProjectInheritedTagGroupCrossRef
 import com.singularity.todo.core.database.ProjectInheritedTagGroupDao
 import com.singularity.todo.core.database.ProjectReminderDao
+import com.singularity.todo.core.database.ProjectReminderEntity
 import com.singularity.todo.core.database.ReminderDao
 import com.singularity.todo.core.database.SavedSearchDao
 import com.singularity.todo.core.database.SavedSearchEntity
 import com.singularity.todo.core.database.TagDao
+import com.singularity.todo.core.database.TagEntity
 import com.singularity.todo.core.database.TagGroupDao
+import com.singularity.todo.core.database.TagGroupEntity
 import com.singularity.todo.core.database.TaskDao
+import com.singularity.todo.core.database.TaskDependencyCrossRef
+import com.singularity.todo.core.database.TaskEntity
+import com.singularity.todo.core.database.TaskReminderEntity
+import com.singularity.todo.core.database.TaskTagCrossRef
 import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSourceFactory
@@ -25,10 +39,12 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.tasks.TasksSettingsRepository
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
+import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
 import com.singularity.todo.feature.ai.chat.data.ChatOwnerRow
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
+import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
@@ -168,6 +184,9 @@ class BackupImporter(
             // kept. Read once, before anything is written: "already there" is the
             // state the restore found, not the archive's own earlier entry — the
             // base and the changes behind it stay one story, in their own order.
+            // The snapshot is read before the files are planned, so the plan of
+            // the files and the filter of the rows are made against the same
+            // answer.
             val kept = BackupKeptRows()
             // The files this restore is about to write, and the copies of the
             // ones the account already has. SQLite's rollback does not reach
@@ -191,21 +210,18 @@ class BackupImporter(
                     try {
                         val applied =
                             unitOfWork.write {
-                                val plan =
-                                    planRestoreFiles(
-                                        attachmentStorage,
-                                        migrated,
-                                        read.attachments,
-                                        log,
-                                        lockPaths = false,
-                                    )
-                                attachmentPlan = plan
                                 applyChain(
                                     options = options,
                                     migrated = migrated,
                                     decodedChanges = decodedChanges,
                                     attachments = read.attachments,
                                     kept = kept,
+                                    // The plan of the files is handed over the
+                                    // moment it is made: the copies it takes
+                                    // belong to the account, and the account
+                                    // gets them back when the restore does not
+                                    // land.
+                                    onFilesPlanned = { plan -> attachmentPlan = plan },
                                 )
                             }
                         landed = true
@@ -241,7 +257,15 @@ class BackupImporter(
      * The base goes in first and every change goes in after it, through the
      * same path: a change carries whole rows, and whole rows are what the base
      * carries too. What the account already holds, when the caller asked for it
-     * to be kept, is read once, before anything is written.
+     * to be kept, is read once, before anything is written - and before the
+     * files of the restore are planned, because the plan needs the same
+     * answer: the files that are written are the files of the rows the
+     * account does not hold.
+     *
+     * The plan of the files is made here, before the first row of the chain
+     * is written, and it is handed over through [onFilesPlanned]: the copies
+     * it takes belong to the account, and the account gets them back when the
+     * restore does not land.
      */
     private suspend fun applyChain(
         options: ImportOptions,
@@ -249,6 +273,7 @@ class BackupImporter(
         decodedChanges: List<BackupPayload>,
         attachments: Map<String, ByteArray>,
         kept: BackupKeptRows,
+        onFilesPlanned: (RestoreAttachmentPlan) -> Unit,
     ): Pair<AttachmentOutcome, BackupPayload> {
         val ownerId = options.ownerId ?: options.ownerUserId
         val targetUser = options.targetUserId
@@ -265,6 +290,10 @@ class BackupImporter(
             payloads = listOf(migrated) + decodedChanges,
             targetUserId = targetUser,
         )
+        // The snapshot of the rows the account holds. It is read before the
+        // files are planned, because the plan needs it: the files the restore
+        // writes are the files of the rows that are NOT held. See the ADR of
+        // 2026-12-16.
         val existing =
             if (options.keepExistingRows) {
                 // The chat messages are read once: the ids the filter matches
@@ -280,14 +309,28 @@ class BackupImporter(
             } else {
                 null
             }
+        val plan =
+            planRestoreFiles(
+                attachmentStorage,
+                migrated,
+                attachments,
+                log,
+                lockPaths = false,
+                // The attachments the account holds keep their files, so they
+                // are not reserved: a copy of a file the restore is not going
+                // to write can only fail the restore over nothing.
+                keptAttachmentIds = existing?.ids?.get(BackupEntityKind.ATTACHMENTS).orEmpty(),
+            )
+        onFilesPlanned(plan)
         planChainExclusions(migrated, decodedChanges, existing, kept)
-        // The tasks that are still there when the chain has run.
-        // The rules that decide that set are with the helper.
-        val survivingIds =
-            survivingIdsOf(
-                taskDao = taskDao,
-                userId = targetUser,
+        // The rows that are still there when the chain has run.
+        // Every reference the restore writes is resolved against this set —
+        // the rule and the decision for each kind of reference are with
+        // [BackupWriteTargets].
+        val targets =
+            writeTargets(
                 payloads = listOf(migrated) + decodedChanges,
+                userId = targetUser,
                 existing = existing,
                 kept = kept,
             )
@@ -297,7 +340,7 @@ class BackupImporter(
                 targetUser,
                 ownerId,
                 attachments,
-                survivingIds,
+                targets,
                 existing,
                 kept,
             )
@@ -308,7 +351,7 @@ class BackupImporter(
                 targetUser,
                 ownerId,
                 emptyMap(),
-                survivingIds,
+                targets,
                 existing,
                 kept,
             )
@@ -354,7 +397,7 @@ class BackupImporter(
         targetUserId: UserId,
         ownerId: UserId?,
         attachmentBytes: Map<String, ByteArray>,
-        survivingIds: Set<String>,
+        targets: BackupWriteTargets,
         existing: BackupExistingRows?,
         kept: BackupKeptRows,
     ): AttachmentOutcome {
@@ -372,14 +415,14 @@ class BackupImporter(
         // one path, and what it writes is exactly what the account did not have.
         val applied = if (existing == null) payload else withoutExistingRows(payload, existing, kept)
 
-        applyRows(applied, targetUserId, survivingIds)
-        applyLinks(applied)
+        applyRows(applied, targetUserId, targets)
+        applyLinks(applied, targets)
         applyViews(applied, targetUserId)
-        applyGroups(applied, targetUserId)
-        applySavedSearches(applied.savedSearches, targetUserId)
-        applyReminders(applied, targetUserId)
-        applyChecklistItems(applied.checklistItems)
-        applyTimeEntries(applied.timeEntries, targetUserId)
+        applyGroups(applied, targetUserId, targets)
+        savedSearchDao.applySavedSearches(applied.savedSearches, targetUserId)
+        applyReminders(applied, targetUserId, targets)
+        applyChecklistItems(applied.checklistItems, targets)
+        applyTimeEntries(applied.timeEntries, targetUserId, targets)
         applyChat(applied, targetUserId)
         val attachments = applyAttachments(applied.attachments, targetUserId, attachmentBytes)
 
@@ -394,9 +437,48 @@ class BackupImporter(
         // The removals come from `applied`, not from the payload as it arrived: a
         // restore that keeps existing rows has already dropped them, and reading
         // the original here would delete exactly the rows the person asked to keep.
-        applyRemovals(applied.removals, targetUserId, ownerId, survivingIds)
+        applyRemovals(applied.removals, targetUserId, ownerId, targets.tasks)
 
         return attachments
+    }
+
+    /**
+     * The rows that are there when the chain has run, by kind.
+     *
+     * Every reference the restore writes is resolved against this set — a link
+     * to a row that is not among them is a link to nothing. The set is the
+     * state of the whole chain, not the state of one payload: a removal in a
+     * later payload takes a row out of the base as well, and the base's
+     * children are written before that removal is seen.
+     *
+     * The rows the account holds are in it: a restore is additive everywhere
+     * but the removals, so a row the account has is there afterwards, and a
+     * row the archive brings with it may name it.
+     */
+    private suspend fun writeTargets(
+        payloads: List<BackupPayload>,
+        userId: UserId,
+        existing: BackupExistingRows?,
+        kept: BackupKeptRows,
+    ): BackupWriteTargets {
+        val removalsApply = existing == null
+        // The account's ids are read once: the keep-existing filter needs them
+        // too, and a snapshot read twice is two snapshots.
+        val account =
+            existing?.ids
+                ?: targetAccountIds(taskDao, noteDao, projectDao, tagDao, tagGroupDao, userId)
+        return BackupWriteTargets(
+            tasks =
+                survivingTaskIds(
+                    payloads = payloads,
+                    removalsApply = removalsApply,
+                    accountTaskIds = account[BackupEntityKind.TASKS].orEmpty(),
+                ) - kept.excludedTasks(),
+            notes = survivingIds(payloads, BackupEntityKind.NOTES, removalsApply, account),
+            projects = survivingIds(payloads, BackupEntityKind.PROJECTS, removalsApply, account),
+            tags = survivingIds(payloads, BackupEntityKind.TAGS, removalsApply, account),
+            tagGroups = survivingIds(payloads, BackupEntityKind.TAG_GROUPS, removalsApply, account),
+        )
     }
 
     /**
@@ -541,63 +623,104 @@ class BackupImporter(
         }
     }
 
-    // Keep in sync with BackupEntityKind.entries / withoutExistingRows / BackupKeptRows.counts / removeRow.
+    /**
+     * The keys the account already holds, by kind.
+     *
+     * The kinds are read one by one out of an exhaustive `when`: a kind added
+     * afterwards has no branch here, and the importer does not compile until it
+     * has one. Before this was a `mapOf` of the kinds it knew about, and a kind
+     * added afterwards was not in the map at all — so the keep-existing filter
+     * saw no rows of that kind in the account, and the restore wrote the
+     * archive's row over the account's row instead of keeping it.
+     *
+     * The key of a row is the rule of its kind — the id of the row, or the pair
+     * of ids a join row joins — and it is the same rule the filter reads out of
+     * [rowKeyOf], so the two agree on what "the row the account holds" means.
+     */
     private suspend fun existingRowKeys(
         userId: UserId,
         ownerId: UserId?,
         chatMessages: List<ChatMessageEntity>,
     ): Map<BackupEntityKind, Set<String>> =
-        mapOf(
-            BackupEntityKind.TASKS to taskDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.NOTES to noteDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.PROJECTS to projectDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.TAGS to tagDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.TAG_GROUPS to tagGroupDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.PROJECT_TAG_GROUPS to
-                projectTagGroupDao
-                    .listAllForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.projectId.link(it.tagGroupId) },
-            BackupEntityKind.ATTACHMENTS to attachmentDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.ATTACHMENT_ANNOTATIONS to
-                annotationDao
-                    .listAllForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.TASK_TAGS to
-                taskDao
-                    .listAllTagsForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.taskId.link(it.tagId) },
-            BackupEntityKind.TASK_DEPENDENCIES to
-                taskDao
-                    .listAllDependenciesForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.taskId.link(it.dependsOnTaskId) },
-            BackupEntityKind.AGENDA_VIEWS to agendaViewDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.TASK_REMINDERS to
-                reminderDao
-                    .listAllForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.PROJECT_REMINDERS to
-                projectReminderDao
-                    .listAllForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.CHECKLIST_ITEMS to
-                checklistDao
-                    .listAllForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.SAVED_SEARCHES to
-                savedSearchDao
-                    .listAllForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.TIME_ENTRIES to timeEntryDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.PROFILES to
-                (if (ownerId != null) profileDao.listOwnedBy(ownerId.value) else profileDao.listAll())
-                    .mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.CHAT_CONVERSATIONS to
-                chatConversationDao
-                    .listAllForUser(userId.value)
-                    .mapTo(mutableSetOf()) { it.id },
-            BackupEntityKind.CHAT_MESSAGES to
-                chatMessages.mapTo(mutableSetOf()) { it.id },
-        )
+        BackupEntityKind.entries.associateWith { kind ->
+            when (kind) {
+                BackupEntityKind.TASKS -> {
+                    taskDao.listAllForUser(userId.value).mapTo(mutableSetOf(), TaskEntity::id)
+                }
+
+                BackupEntityKind.NOTES -> {
+                    noteDao.listAllForUser(userId.value).mapTo(mutableSetOf(), NoteEntity::id)
+                }
+
+                BackupEntityKind.PROJECTS -> {
+                    projectDao.listAllForUser(userId.value).mapTo(mutableSetOf(), ProjectEntity::id)
+                }
+
+                BackupEntityKind.TAGS -> {
+                    tagDao.listAllForUser(userId.value).mapTo(mutableSetOf(), TagEntity::id)
+                }
+
+                BackupEntityKind.TAG_GROUPS -> {
+                    tagGroupDao.listAllForUser(userId.value).mapTo(mutableSetOf(), TagGroupEntity::id)
+                }
+
+                BackupEntityKind.PROJECT_TAG_GROUPS -> {
+                    projectTagGroupDao.listAllForUser(userId.value).mapTo(mutableSetOf(), ::projectTagGroupKey)
+                }
+
+                BackupEntityKind.ATTACHMENTS -> {
+                    attachmentDao.listAllForUser(userId.value).mapTo(mutableSetOf(), AttachmentEntity::id)
+                }
+
+                BackupEntityKind.ATTACHMENT_ANNOTATIONS -> {
+                    annotationDao.listAllForUser(userId.value).mapTo(mutableSetOf(), AttachmentAnnotationEntity::id)
+                }
+
+                BackupEntityKind.TASK_TAGS -> {
+                    taskDao.listAllTagsForUser(userId.value).mapTo(mutableSetOf(), ::taskTagKey)
+                }
+
+                BackupEntityKind.TASK_DEPENDENCIES -> {
+                    taskDao.listAllDependenciesForUser(userId.value).mapTo(mutableSetOf(), ::taskDependencyKey)
+                }
+
+                BackupEntityKind.AGENDA_VIEWS -> {
+                    agendaViewDao.listAllForUser(userId.value).mapTo(mutableSetOf(), AgendaViewEntity::id)
+                }
+
+                BackupEntityKind.TASK_REMINDERS -> {
+                    reminderDao.listAllForUser(userId.value).mapTo(mutableSetOf(), TaskReminderEntity::id)
+                }
+
+                BackupEntityKind.PROJECT_REMINDERS -> {
+                    projectReminderDao.listAllForUser(userId.value).mapTo(mutableSetOf(), ProjectReminderEntity::id)
+                }
+
+                BackupEntityKind.CHECKLIST_ITEMS -> {
+                    checklistDao.listAllForUser(userId.value).mapTo(mutableSetOf(), ChecklistItemEntity::id)
+                }
+
+                BackupEntityKind.SAVED_SEARCHES -> {
+                    savedSearchDao.listAllForUser(userId.value).mapTo(mutableSetOf(), SavedSearchEntity::id)
+                }
+
+                BackupEntityKind.TIME_ENTRIES -> {
+                    timeEntryDao.listAllForUser(userId.value).mapTo(mutableSetOf(), TimeEntryEntity::id)
+                }
+
+                BackupEntityKind.PROFILES -> {
+                    profilesOf(profileDao, ownerId).mapTo(mutableSetOf(), ProfileEntity::id)
+                }
+
+                BackupEntityKind.CHAT_CONVERSATIONS -> {
+                    chatConversationDao.listAllForUser(userId.value).mapTo(mutableSetOf(), ChatConversationEntity::id)
+                }
+
+                BackupEntityKind.CHAT_MESSAGES -> {
+                    chatMessages.mapTo(mutableSetOf(), ChatMessageEntity::id)
+                }
+            }
+        }
 
     /**
      * The rows that carry the account itself: tasks, projects, notes and tags.
@@ -605,25 +728,29 @@ class BackupImporter(
      * The projects land before the notes because `notes.project_id` is a foreign key:
      * a note that belongs to a project the archive brings with it fails to insert
      * otherwise ("FOREIGN KEY constraint failed"). Tasks go first for the same reason.
+     *
+     * Every reference a row carries is resolved against the rows the restore
+     * will write — the rule and the decision for each kind of reference are
+     * with [BackupWriteTargets].
      */
     private suspend fun applyRows(
         payload: BackupPayload,
         userId: UserId,
-        survivingIds: Set<String>,
+        targets: BackupWriteTargets,
     ) {
         for (task in payload.tasks) {
             taskDao.upsert(
-                task.withResolvedParent(survivingIds).toEntity(userId.value),
+                task.withResolvedReferences(targets).toEntity(userId.value),
             )
         }
         for (project in payload.projects) {
             projectDao.upsert(
-                project.toEntity(userId.value),
+                project.withResolvedReferences(targets).toEntity(userId.value),
             )
         }
         for (note in payload.notes) {
             noteDao.upsert(
-                note.toEntity(userId.value),
+                note.withResolvedReferences(targets).toEntity(userId.value),
             )
         }
         // The tags, with names made unique the way the account's index demands.
@@ -638,7 +765,7 @@ class BackupImporter(
                 .associateTo(HashMap()) { it.nameNormalized to it.id }
         for (tag in payload.tags) {
             var entity =
-                tag.toEntity(userId.value)
+                tag.withResolvedReferences(targets).toEntity(userId.value)
             val owner = owners[entity.nameNormalized]
             if (owner != null && owner != entity.id) {
                 val base = entity.name.trim()
@@ -655,11 +782,18 @@ class BackupImporter(
     }
 
     /** The link tables: the pairs that join one row to another. */
-    private suspend fun applyLinks(payload: BackupPayload) {
+    private suspend fun applyLinks(
+        payload: BackupPayload,
+        targets: BackupWriteTargets,
+    ) {
         for (taskTag in payload.taskTags) {
+            // A link whose end is not there is a link to nothing: the link
+            // tables carry no foreign key, so nothing would ever take it back.
+            if (!taskTag.isWritable(targets)) continue
             taskDao.upsertTagCrossRef(taskTag.toEntity())
         }
         for (dep in payload.taskDependencies) {
+            if (!dep.isWritable(targets)) continue
             taskDao.upsertDependency(dep.toEntity())
         }
     }
@@ -697,6 +831,7 @@ class BackupImporter(
     private suspend fun applyGroups(
         payload: BackupPayload,
         userId: UserId,
+        targets: BackupWriteTargets,
     ) {
         for (profile in payload.profiles) {
             profileDao.upsert(profile.toEntity())
@@ -707,72 +842,68 @@ class BackupImporter(
             )
         }
         for (ptg in payload.projectTagGroups) {
+            if (!ptg.isWritable(targets)) continue
             projectTagGroupDao.insert(ptg.toEntity())
         }
     }
 
-    /** Saved searches are standalone, with no cross-entity references. */
-    private suspend fun applySavedSearches(
-        searches: List<SavedSearchDto>,
-        userId: UserId,
-    ) {
-        for (search in searches) {
-            savedSearchDao.upsert(
-                SavedSearchEntity(
-                    id = search.id,
-                    userId = userId.value,
-                    name = search.name,
-                    queryString = search.queryString,
-                    createdAt = search.createdAt,
-                    updatedAt = search.updatedAt,
-                ),
-            )
-        }
-    }
-
-    /** Task reminders and project reminders have no cross-entity foreign keys. */
+    /**
+     * Task reminders and project reminders have no cross-entity foreign keys.
+     *
+     * They still hang off a row: a reminder of a task that will not exist is a
+     * reminder of nothing, and the column that names the task cannot be
+     * cleared — so the reminder is not written.
+     */
     private suspend fun applyReminders(
         payload: BackupPayload,
         userId: UserId,
+        targets: BackupWriteTargets,
     ) {
         for (reminder in payload.taskReminders) {
+            if (!reminder.isWritable(targets)) continue
             reminderDao.upsert(
                 reminder.toEntity(userId.value),
             )
         }
         for (reminder in payload.projectReminders) {
+            if (!reminder.isWritable(targets)) continue
             projectReminderDao.upsert(
                 reminder.toEntity(userId.value),
             )
         }
     }
 
-    /** Checklist items reference the restoring user's tasks, so upsert is safe. */
-    private suspend fun applyChecklistItems(items: List<ChecklistItemDto>) {
+    /**
+     * Checklist items reference the restoring user's tasks, so upsert is safe.
+     *
+     * The item of a task that will not exist has nowhere to hang: the column
+     * that names the task cannot be cleared, so the item is not written.
+     */
+    private suspend fun applyChecklistItems(
+        items: List<ChecklistItemDto>,
+        targets: BackupWriteTargets,
+    ) {
         for (item in items) {
+            if (!item.isWritable(targets)) continue
             checklistDao.upsert(
-                ChecklistItemEntity(
-                    id = item.id,
-                    taskId = item.taskId,
-                    title = item.title,
-                    isCompleted = item.isCompleted,
-                    sortOrder = item.sortOrder,
-                    createdAt = item.createdAt,
-                    updatedAt = item.updatedAt,
-                    checkedBy = item.checkedBy,
-                    checkedAt = item.checkedAt,
-                    rowVersion = item.rowVersion,
-                ),
+                item.toEntity(),
             )
         }
     }
 
-    /** Time entries reference the restoring user's tasks. */
+    /**
+     * Time entries reference the restoring user's tasks.
+     *
+     * The entry of a task that will not exist has nowhere to hang, so it is
+     * not written.
+     */
     private suspend fun applyTimeEntries(
         entries: List<TimeEntryDto>,
         userId: UserId,
+        targets: BackupWriteTargets,
     ) {
         for (entry in entries) {
+            if (!entry.isWritable(targets)) continue
             timeEntryDao.upsert(
                 entry.toEntity(userId.value),
             )
@@ -879,6 +1010,43 @@ class BackupImporter(
     private class AttachmentOutcome(val restored: Int, val missing: List<String>)
 }
 
+/** Saved searches are standalone, with no cross-entity references. */
+private suspend fun SavedSearchDao.applySavedSearches(
+    searches: List<SavedSearchDto>,
+    userId: UserId,
+) {
+    for (search in searches) {
+        upsert(
+            SavedSearchEntity(
+                id = search.id,
+                userId = userId.value,
+                name = search.name,
+                queryString = search.queryString,
+                createdAt = search.createdAt,
+                updatedAt = search.updatedAt,
+            ),
+        )
+    }
+}
+
+/**
+ * The key of a join row: the pair of ids it joins.
+ *
+ * The rule is the one the archive side uses ([rowKeyOf]), so the account and
+ * the archive agree on what "the row the account holds" means.
+ */
+private fun projectTagGroupKey(row: ProjectInheritedTagGroupCrossRef): String = row.projectId.link(row.tagGroupId)
+
+private fun taskTagKey(row: TaskTagCrossRef): String = row.taskId.link(row.tagId)
+
+private fun taskDependencyKey(row: TaskDependencyCrossRef): String = row.taskId.link(row.dependsOnTaskId)
+
+/** The profiles of the account: the ones it owns, or every profile there is. */
+private suspend fun profilesOf(
+    dao: ProfileDao,
+    ownerId: UserId?,
+): List<ProfileEntity> = if (ownerId != null) dao.listOwnedBy(ownerId.value) else dao.listAll()
+
 /**
  * The rows the account already holds, with the series of its task rows.
  *
@@ -908,64 +1076,27 @@ private suspend fun existingRows(
     )
 
 /**
- * The tasks that are there when the chain has run.
+ * The ids the account holds, for the kinds a reference is resolved against.
  *
- * A parent link is resolved against the tasks the restore leaves behind, not
- * against the tasks the chain carries: a task the chain takes out is not there
- * any more, and a child that keeps a link to it points at a task that is not
- * there. The tasks table carries no foreign key and no cascade, so nothing
- * takes such a link back.
- *
- * The set is the state of the whole chain, not the state of one payload: a
- * removal in a later payload takes a task out of the base as well, and the
- * base's children are written before that removal is seen.
- *
- * A task the plan leaves out is not written either, so it is not in the set:
- * a child that keeps a link to it points at a task that is not there. A
- * dangling parent id hides the child from every list that asks for top-level
- * tasks.
- *
- * A restore that keeps the rows the account holds drops the removals whole —
- * it was asked to leave what is there alone — so nothing is taken out of the
- * set there.
- *
- * The set starts from the task rows the account already holds: a restore that
- * does not take a row out leaves it alone, so a task the account holds is
- * there at the end and is a parent a child can point at. The child of a
- * parent that is right there in the account must not be pushed to the top
- * level because the archive did not repeat the parent.
+ * The ids are read once, before anything is written: the set of rows that are
+ * there when the restore has run is asked for by every reference of every row
+ * the archive carries.
  */
-private suspend fun survivingIdsOf(
+private suspend fun targetAccountIds(
     taskDao: TaskDao,
+    noteDao: NoteDao,
+    projectDao: ProjectDao,
+    tagDao: TagDao,
+    tagGroupDao: TagGroupDao,
     userId: UserId,
-    payloads: List<BackupPayload>,
-    existing: BackupExistingRows?,
-    kept: BackupKeptRows,
-): Set<String> =
-    survivingTaskIds(
-        payloads = payloads,
-        removalsApply = existing == null,
-        accountTaskIds = accountTaskIds(taskDao, userId, existing),
-    ) - kept.excludedTasks()
-
-/**
- * The task rows the account holds before the restore writes anything.
- *
- * These rows are there when the restore has run: a restore is additive
- * everywhere but the removals, so a task the account holds is a parent a
- * child can point at — the archive does not have to repeat it.
- *
- * The snapshot the restore already took is reused when it took one: a restore
- * that keeps the rows the account holds has read the ids already, and reading
- * them again would say the same thing twice.
- */
-private suspend fun accountTaskIds(
-    taskDao: TaskDao,
-    userId: UserId,
-    existing: BackupExistingRows?,
-): Set<String> =
-    existing?.ids?.get(BackupEntityKind.TASKS)?.toSet()
-        ?: taskDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id }
+): Map<BackupEntityKind, Set<String>> =
+    mapOf(
+        BackupEntityKind.TASKS to taskDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
+        BackupEntityKind.NOTES to noteDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
+        BackupEntityKind.PROJECTS to projectDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
+        BackupEntityKind.TAGS to tagDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
+        BackupEntityKind.TAG_GROUPS to tagGroupDao.listAllForUser(userId.value).mapTo(mutableSetOf()) { it.id },
+    )
 
 /**
  * The task rows the whole chain leaves out, planned before the first write.
