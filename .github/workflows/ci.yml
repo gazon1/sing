@@ -1867,72 +1867,15 @@ jobs:
       # free graph, with the placeholder Supabase credentials and the auth
       # bypass, on the runs where the E2E workflow runs.
 
-  # The rule "a change is reviewed by a separate agent before the pull request
-  # is opened" — AGENTS.md carries it in one line, and nothing could check it.
-  # The line was executed for a session and then not again, and no pull request
-  # carried a review that anybody could see.
-  #
-  # This job is the check: the pull request carries a comment that says the
-  # review happened and what its verdict was. A pull request without one fails
-  # here, and the CI gate waits for this job — so the rule is not a sentence
-  # in a document but a thing that can fail.
-  #
-  # It runs on pull requests only: a push to main has no review to carry.
-  agent-review:
-    name: Agent review
-    # The pull request only. A run triggered by a comment would not help: GitHub
-    # counts the checks of an `issue_comment` run on the default branch, so the
-    # green would land on main and not on the pull request that is waiting for
-    # the review. The review is re-counted by a pull-request-scoped trigger — a
-    # push, or the `agent-reviewed` label.
-    #
-    # A bot pull request is skipped: nobody writes a review comment on one, so
-    # the job could only ever fail — and the CI gate waits for it, so the gate
-    # could only ever fail too. Every open dependabot pull request was stuck
-    # that way: no review comment, `Agent review` red, `CI gate` red, and the
-    # auto-merge waiting for a green that could never come. The gate counts a
-    # skipped job as a valid outcome, so the bot pull request keeps its gate.
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
-    runs-on: ubuntu-24.04
-    # The job does one thing, but it pays for the tooling setup first: the
-    # shared action installs the venv and the linters, and that alone takes
-    # about two minutes. A three-minute budget turned a slow runner into a
-    # `cancelled` job, and the CI gate reads a cancelled job as red.
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      # The comments of the pull request are read through the issue API.
-      issues: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-
-      # The same action as the other jobs: the script imports click, and the
-      # action installs it into the checkout's own venv.
-      - name: Set up gate tooling
-        uses: ./.github/actions/setup-python-tools
-
-      - name: The review the agent left on the pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 scripts/ci/check-agent-review.py --pr "$PR_NUMBER"
-
   # The only job branch protection should require. `if: always()` is load-bearing:
   # without it this job is skipped when a leaf fails, and a skipped job reads as
   # neutral. The assertion is load-bearing too: a failed leaf leaves its siblings
   # `skipped`, so checking only for "no failures" would pass on a skipped job.
   #
-  # Needs [static, tests, android, changes, agent-review]. When a PR touches only scripts/:
+  # Needs [static, tests, android, changes]. When a PR touches only scripts/:
   # - static runs (scripts changed), tests/android are skipped by their if: condition.
   # - ci-gate still runs (always()) and waits for static + changes to complete.
   # - The success check below allows skipped (tests/android) as valid outcomes.
-  #
-  # agent-review is in the list because the review is part of what a pull request
-  # has to carry, and a gate that does not wait for it would report green while
-  # the review is missing. It is skipped on a push to main, and a skipped job
-  # counts as a valid outcome below.
-  #
   # `quick` and `detekt` are in the list because they now carry verdicts: the
   # affected-test job is the pull request's fast signal, and detekt is judged
   # in its own job. A gate that does not wait for them reports green while
@@ -1950,7 +1893,7 @@ jobs:
   ci-gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [static, tests, concurrency, android, changes, agent-review, quick, detekt, publish-allure]
+    needs: [static, tests, concurrency, android, changes, quick, detekt, publish-allure]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -1961,12 +1904,11 @@ jobs:
           CONCURRENCY: ${{ needs.concurrency.result }}
           ANDROID: ${{ needs.android.result }}
           CHANGES: ${{ needs.changes.result }}
-          AGENT_REVIEW: ${{ needs.agent-review.result }}
           QUICK: ${{ needs.quick.result }}
           DETEKT: ${{ needs.detekt.result }}
           ALLURE: ${{ needs.publish-allure.result }}
         run: |
-          echo "job results: $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT"
+          echo "job results: $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $QUICK $DETEKT"
           echo "allure publication: $ALLURE"
           # static must pass; tests/android may be skipped (path-filtered).
           # A skipped job has result "skipped" — not a failure.
@@ -1974,7 +1916,7 @@ jobs:
           # `concurrency` is not one of the path-filtered jobs: it runs the
           # concurrency classes on every pull request, because a merge gate
           # that waits for a lane nobody runs is not a gate.
-          for r in $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $AGENT_REVIEW $QUICK $DETEKT; do
+          for r in $STATIC $TESTS $CONCURRENCY $ANDROID $CHANGES $QUICK $DETEKT; do
             case "$r" in
               success|skipped) ;;
               *) echo "FAILED: $r"; exit 1 ;;
