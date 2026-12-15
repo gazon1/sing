@@ -1,18 +1,28 @@
 package com.singularity.todo.feature.reminders
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -46,6 +56,33 @@ class JvmCrossProcessReminderLockTest {
     private fun lockFile() = File(tempDir, "reminder.lock")
 
     /**
+     * Whether the operating system's lock on the file is free.
+     *
+     * The answer is asked of the kernel rather than inferred from a wait: a lock that is
+     * "held" only in a test scheduler proves nothing about a lock the kernel holds.
+     * `tryLock` answers `null` when another **process** holds the lock and throws when
+     * the same **JVM** holds it — the second case is the one this test runs into, because
+     * the owner of the lock is a coroutine of this JVM. Both mean the same thing here:
+     * the lock is not free.
+     */
+    private fun lockIsFree(file: File): Boolean =
+        FileChannel
+            .open(file.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+            .use { channel ->
+                try {
+                    val lock = channel.tryLock()
+                    if (lock == null) {
+                        false
+                    } else {
+                        lock.release()
+                        true
+                    }
+                } catch (_: OverlappingFileLockException) {
+                    false
+                }
+            }
+
+    /**
      * Two owners of the same file are serialized, whichever order they arrive in.
      *
      * The second one waits — that is the whole contract of a lock, and it is the reason
@@ -62,12 +99,14 @@ class JvmCrossProcessReminderLockTest {
         val firstDone = CountDownLatch(1)
         val secondDone = CountDownLatch(1)
         val order = mutableListOf<String>()
+        val lockWasHeld = AtomicReference<Boolean>()
         val scope = CoroutineScope(SupervisorJob())
 
         scope.launch {
             first.withLock {
                 synchronized(order) { order += "first in" }
                 holding.countDown()
+                lockWasHeld.set(!lockIsFree(file))
                 release.await()
                 synchronized(order) { order += "first out" }
             }
@@ -96,6 +135,171 @@ class JvmCrossProcessReminderLockTest {
         assertTrue(secondDone.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the second owner is done")
 
         assertEquals(listOf("first in", "first out", "second in"), order)
+        assertEquals(true, lockWasHeld.get(), "the operating system's lock is held for the whole of the block")
+        assertTrue(lockIsFree(file), "the operating system's lock is released when the block is done")
+        scope.cancel()
+    }
+
+    /**
+     * A block that resumes on another thread still releases the lock.
+     *
+     * The block suspends — the notification is published, the database is written — and a
+     * suspended coroutine resumes on whatever thread the dispatcher hands it. A lock that
+     * is owned by a *thread* cannot survive that: releasing it from the thread the
+     * coroutine resumed on throws, and the thread that took it stays the owner forever,
+     * which blocks every later reminder on the host.
+     *
+     * The dispatcher below runs every continuation on a thread of its own, so the hop is
+     * certain rather than likely — no sleep, no retry, no timing.
+     */
+    @Test
+    fun `a block that resumes on another thread still releases the lock`() {
+        val file = lockFile()
+        val lock = JvmCrossProcessReminderLock(file, ioContext = FreshThreadDispatcher())
+        val scope = CoroutineScope(SupervisorJob())
+        val failure = AtomicReference<Throwable?>()
+        val tookOn = AtomicReference<Int>()
+        val resumedOn = AtomicReference<Int>()
+        val tookName = AtomicReference<String>()
+        val resumedName = AtomicReference<String>()
+        val done = CountDownLatch(1)
+
+        scope.launch {
+            try {
+                lock.withLock {
+                    tookOn.set(System.identityHashCode(Thread.currentThread()))
+                    tookName.set(Thread.currentThread().name)
+                    hopToAnotherThread()
+                    resumedOn.set(System.identityHashCode(Thread.currentThread()))
+                    resumedName.set(Thread.currentThread().name)
+                }
+            } catch (t: Throwable) {
+                failure.set(t)
+            } finally {
+                done.countDown()
+            }
+        }
+
+        assertTrue(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the first owner is done")
+        val thrown = failure.get()
+        assertNull(thrown, "the lock is released by the thread the coroutine resumed on: $thrown")
+        assertNotEquals(
+            tookOn.get(),
+            resumedOn.get(),
+            "the test must really change threads, or it proves nothing: " +
+                "took=${tookName.get()} resumed=${resumedName.get()}",
+        )
+        assertTrue(lockIsFree(file), "the operating system's lock is released too")
+
+        val second = CountDownLatch(1)
+        scope.launch {
+            lock.withLock { second.countDown() }
+        }
+        assertTrue(
+            second.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+            "the next owner gets the lock: the first one did not leave it behind",
+        )
+        scope.cancel()
+    }
+
+    /** A block that fails leaves the lock free for the next owner. */
+    @Test
+    fun `the lock is released after a failure`() {
+        val file = lockFile()
+        val lock = JvmCrossProcessReminderLock(file)
+        val scope = CoroutineScope(SupervisorJob())
+        val failure = AtomicReference<Throwable?>()
+        val done = CountDownLatch(1)
+
+        scope.launch {
+            failure.set(
+                runCatching { lock.withLock { throw IllegalStateException("the block failed") } }.exceptionOrNull(),
+            )
+            done.countDown()
+        }
+
+        assertTrue(done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the first owner is done")
+        assertTrue(
+            failure.get() is IllegalStateException,
+            "the failure of the block is the failure of the lock: ${failure.get()}",
+        )
+        assertTrue(lockIsFree(file), "the operating system's lock is released")
+
+        val second = CountDownLatch(1)
+        scope.launch {
+            lock.withLock { second.countDown() }
+        }
+        assertTrue(second.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the next owner gets the lock")
+        scope.cancel()
+    }
+
+    /** A cancelled owner leaves the lock free for the next one. */
+    @Test
+    fun `the lock is released after a cancellation`() {
+        val file = lockFile()
+        val lock = JvmCrossProcessReminderLock(file)
+        val scope = CoroutineScope(SupervisorJob())
+        val started = CountDownLatch(1)
+        val job =
+            scope.launch {
+                lock.withLock {
+                    started.countDown()
+                    awaitCancellation()
+                }
+            }
+
+        assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the owner takes the lock")
+        val finished = CountDownLatch(1)
+        job.invokeOnCompletion { finished.countDown() }
+        job.cancel()
+        assertTrue(finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the cancelled owner is done")
+
+        assertTrue(lockIsFree(file), "the operating system's lock is released")
+        val second = CountDownLatch(1)
+        scope.launch {
+            lock.withLock { second.countDown() }
+        }
+        assertTrue(second.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the next owner gets the lock")
+        scope.cancel()
+    }
+
+    /**
+     * An owner cancelled while it waits for the lock never runs the block.
+     *
+     * The waiting owner is cancelled before the lock is free. The delivery it wanted to
+     * make must not happen: nobody is waiting for that notification any more.
+     */
+    @Test
+    fun `an owner cancelled while it waits for the lock never runs the block`() {
+        val file = lockFile()
+        val lock = JvmCrossProcessReminderLock(file)
+        val scope = CoroutineScope(SupervisorJob())
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val entered = AtomicReference(false)
+
+        scope.launch {
+            lock.withLock {
+                holding.countDown()
+                release.await()
+            }
+        }
+        assertTrue(holding.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "the first owner takes the lock")
+
+        val waiter =
+            scope.launch {
+                lock.withLock { entered.set(true) }
+            }
+        val waiterFinished = CountDownLatch(1)
+        waiter.invokeOnCompletion { waiterFinished.countDown() }
+        waiter.cancel()
+        assertTrue(
+            waiterFinished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+            "the cancelled waiter is done before the lock is free",
+        )
+
+        release.countDown()
+        assertFalse(entered.get(), "the cancelled waiter must not run the block")
         scope.cancel()
     }
 
@@ -116,6 +320,10 @@ class JvmCrossProcessReminderLockTest {
         val scope = CoroutineScope(SupervisorJob())
         try {
             assertEquals("locked", holder.firstLine(TIMEOUT_SECONDS), "the holder must take the lock first")
+            assertFalse(
+                lockIsFree(file),
+                "the other process holds the operating system's lock",
+            )
 
             val lock = JvmCrossProcessReminderLock(file)
             val acquired = CountDownLatch(1)
@@ -136,6 +344,11 @@ class JvmCrossProcessReminderLockTest {
             )
 
             assertTrue(
+                lockIsFree(file),
+                "the operating system's lock is released once the holder is dead",
+            )
+
+            assertTrue(
                 acquired.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
                 "the lock is free once the holder is dead",
             )
@@ -144,6 +357,32 @@ class JvmCrossProcessReminderLockTest {
             scope.cancel()
             holder.kill()
         }
+    }
+
+    /**
+     * A dispatcher that runs every continuation on a thread of its own.
+     *
+     * It is how the test makes the thread hop certain: the lock is taken on one thread and
+     * released on another, without a sleep and without a race to lose.
+     */
+    private class FreshThreadDispatcher : CoroutineDispatcher() {
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            Thread(block, "reminder-lock-test").apply { isDaemon = true }.start()
+        }
+    }
+
+    /**
+     * Suspends and lets the dispatcher hand the continuation to a thread of its own.
+     *
+     * The dispatcher of the lock is [FreshThreadDispatcher]: every continuation it takes
+     * runs on a thread of its own, so the hop after the yield is certain rather than
+     * likely — no sleep, no retry, no race to lose.
+     */
+    private suspend fun hopToAnotherThread() {
+        yield()
     }
 
     /**

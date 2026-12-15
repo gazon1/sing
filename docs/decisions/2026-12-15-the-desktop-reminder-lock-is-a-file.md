@@ -67,6 +67,16 @@ open file description, so a process that is killed — `SIGKILL`, a crash, a pow
 it exactly as a process that returns normally does. There is no stale lock to break,
 because the lock is not a fact recorded in the file: the file only names it.
 
+**The in-JVM serialization is a coroutine mutex, not a thread lock.** The kernel's lock
+belongs to the open file description, so a second attempt to lock the same file from the
+same JVM fails with an overlapping-lock error rather than waiting; the coroutines of one
+JVM are therefore serialized first, per lock-file path. That serialization must not be
+owned by a thread: the critical section suspends — the notification is published, the
+database is written — and a suspended coroutine resumes on whatever thread the dispatcher
+hands it. A thread-owned lock released from that thread throws, and the thread that took
+it stays the owner forever, which would block every later reminder on the host. The
+coroutine mutex has no thread affinity.
+
 **The database stays as it is.** No schema change, no migration, no claim column and no
 recovery path for a claimed row.
 

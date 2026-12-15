@@ -2,12 +2,13 @@ package com.singularity.todo.feature.reminders
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.locks.ReentrantLock
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
@@ -57,6 +58,14 @@ import kotlin.coroutines.coroutineContext
  * coroutines of one JVM, but two coordinators in one JVM — a test, or a second graph —
  * would hit that error. The registry below serializes them first, so the second one waits
  * for the first, exactly as a second process would.
+ *
+ * That registry holds a **coroutine** mutex, and it has to: the block it guards suspends,
+ * and a suspended coroutine resumes on whatever thread the dispatcher hands it. A
+ * `ReentrantLock` is owned by the thread that took it, so releasing it from the thread
+ * the coroutine resumed on throws `IllegalMonitorStateException` — and the original
+ * thread stays the owner forever, which blocks every later reminder on the host. A
+ * coroutine mutex has no thread affinity: it is released by the coroutine that took it,
+ * wherever that coroutine happens to run.
  */
 class JvmCrossProcessReminderLock(
     private val lockFile: File,
@@ -73,12 +82,11 @@ class JvmCrossProcessReminderLock(
     override suspend fun <T> withLock(block: suspend () -> T): T =
         withContext(ioContext) {
             lockFile.parentFile?.mkdirs()
-            FileChannel
-                .open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
-                .use { channel ->
-                    val jvmLock = jvmLocks.computeIfAbsent(lockFile.absolutePath) { ReentrantLock() }
-                    jvmLock.lock()
-                    try {
+            val jvmMutex = jvmMutexes.computeIfAbsent(lockFile.absolutePath) { Mutex() }
+            jvmMutex.withLock {
+                FileChannel
+                    .open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+                    .use { channel ->
                         channel.lock().use {
                             // A coroutine that was cancelled while it waited for the lock
                             // must not deliver a notification nobody is waiting for any
@@ -88,14 +96,12 @@ class JvmCrossProcessReminderLock(
                             coroutineContext.ensureActive()
                             block()
                         }
-                    } finally {
-                        jvmLock.unlock()
                     }
-                }
+            }
         }
 
     private companion object {
         /** One lock per file path per JVM; see the class KDoc. */
-        val jvmLocks = ConcurrentHashMap<String, ReentrantLock>()
+        val jvmMutexes = ConcurrentHashMap<String, Mutex>()
     }
 }
