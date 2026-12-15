@@ -46,9 +46,16 @@ class AlarmHandlerTest {
     /** Records what was armed; the catch-up is the only thing that schedules. */
     private class RecordingScheduler : ReminderScheduler {
         val scheduled = mutableListOf<ReminderId>()
+
+        /** Ids whose arm should throw the raced-past-due refusal, simulating the scheduler. */
+        var notArmedIds: Set<ReminderId> = emptySet()
+
         override val isSupported: Boolean = true
 
         override suspend fun schedule(reminder: Reminder) {
+            if (reminder.id in notArmedIds) {
+                throw ReminderNotArmedException("raced past due: ${reminder.id.value}")
+            }
             scheduled += reminder.id
         }
 
@@ -319,6 +326,48 @@ class AlarmHandlerTest {
                 listOf("active-profile", "other-profile"),
                 scheduler.scheduled.map { it.value }.sorted(),
                 "arming at boot is a device-wide operation and must not stop at the active profile",
+            )
+        }
+
+    /**
+     * A raced past-due refusal during the future-only re-arm must not abort the whole batch.
+     *
+     * The re-arm loop filters `fireAt > now`, but wall-clock time advances between that filter
+     * and each arm, so an imminent reminder can reach the scheduler already past due and be
+     * refused with [ReminderNotArmedException]. `AlarmHandler.catchUp` narrow-catches just that
+     * refusal for the one raced item and continues arming the rest; other arm failures still
+     * propagate to the receiver/worker. This pins the boot/data-changed caller safety for the
+     * new throw contract without modifying the Android receiver or its alarm guarantees.
+     */
+    @Test
+    fun `a raced past-due refusal during re-arm skips that item and continues the batch`() =
+        runTest {
+            val now = clock.now().toEpochMilliseconds()
+            val raced = reminder(0, fireAt = now + 60_000)
+            val later = reminder(1, fireAt = now + 120_000)
+            reminderRepo.seed(raced, later)
+            val scheduler =
+                RecordingScheduler().apply {
+                    notArmedIds = setOf(raced.id)
+                }
+
+            // Must not throw: the raced item is skipped and the remaining future reminder arms.
+            handler(scheduler).catchUp()
+
+            assertEquals(
+                listOf(later.id.value),
+                scheduler.scheduled.map { it.value },
+                "a raced past-due refusal must skip only that item and still arm the rest",
+            )
+            // Both rows were future relative to the captured `now`, so the past-due fire loop did
+            // not retire them; the narrow re-arm catch skips the arm but deletes nothing.
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(raced.id.value),
+                "the skipped raced row is not deleted by the re-arm catch",
+            )
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(later.id.value),
+                "the armed reminder's row remains",
             )
         }
 }

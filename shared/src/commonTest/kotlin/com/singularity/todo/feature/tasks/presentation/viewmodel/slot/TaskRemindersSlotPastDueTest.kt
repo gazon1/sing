@@ -3,6 +3,7 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
 import com.singularity.todo.core.reminders.ReminderOffset
+import com.singularity.todo.feature.reminders.ReminderNotArmedException
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
@@ -15,12 +16,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The past-due refusal gate.
+ * The past-due refusal gates.
  *
- * A stored row with no future alarm is a lie the UI renders as a live reminder. Both platform
- * schedulers return without arming when `fireAt` is already past, so the slot refuses before
- * the row is written or the scheduler is touched. The fake clock is fixed at
- * `2026-01-15T12:00:00Z` (`SLOT_NOW` in the fixtures) and `TEST_TZ` is UTC.
+ * A stored row with no future alarm is a lie the UI renders as a live reminder. There are two
+ * layers. Early validation refuses a time already past before any write, using the fixed fake
+ * clock (`2026-01-15T12:00:00Z`, `SLOT_NOW` in the fixtures; `TEST_TZ` is UTC). That early check
+ * is only fast user validation: time can pass between it and the arm, so a raced past-due
+ * schedule is refused by the platform scheduler with [ReminderNotArmedException] *after* the
+ * row was upserted, and the slot compensates (delete a new row, or restore and re-arm the
+ * previous one). The race tests below drive that late refusal with the fake scheduler throwing
+ * the same typed exception the real JVM/Android schedulers throw.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Tag("fast")
@@ -127,5 +132,101 @@ class TaskRemindersSlotPastDueTest {
             runCurrent()
 
             assertEquals(1, fakes.scheduler.scheduled.size, "a strictly future fireAt must be armed")
+        }
+
+    /**
+     * The raced arm, new-reminder case.
+     *
+     * The early pre-write check sees a future fire time (the task is due far ahead of the fixed
+     * clock), so the row is upserted and the scheduler is called. The scheduler then refuses as
+     * past-due — the same [ReminderNotArmedException] the real JVM/Android schedulers throw when
+     * time passes between the check and the arm. The slot must run its existing new-reminder
+     * compensation: delete the row, cancel the arm, and report the failure. No real sleep or
+     * clock jump is needed; the fake injects the exact refusal the race produces.
+     */
+    @Test
+    fun `a raced past-due arm of a new reminder deletes the row and reports failure`() =
+        runTest {
+            val fakes = SlotFakes()
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            fakes.scheduler.scheduleError = ReminderNotArmedException("raced past due")
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+
+            assertTrue(
+                fakes.reminderRepo.reminders.value
+                    .isEmpty(),
+                "a raced past-due refusal must roll back the upserted row, not leave a false-active reminder",
+            )
+            assertEquals(1, fakes.scheduler.scheduled.size, "the arm was attempted once before refusing")
+            assertEquals(
+                fakes.scheduler.scheduled
+                    .single()
+                    .id,
+                fakes.scheduler.cancelledIds.singleOrNull(),
+                "compensation must cancel the same reminder id that failed to arm",
+            )
+            assertEquals(listOf("Failed to set reminder"), errors)
+        }
+
+    /**
+     * The raced arm, update/reschedule case.
+     *
+     * An existing future reminder A is armed first. The user changes the offset; the replacement
+     * arm B is refused as raced past-due. The slot must restore the previous row (same id,
+     * offset, fire time, user, view and fire metadata) and re-arm A, then report the failure —
+     * no false success and no clobbering of the prior reminder. The explicit `null` second
+     * schedule result is the successful compensation re-arm of A.
+     */
+    @Test
+    fun `a raced past-due reschedule restores the previous row and re-arms it`() =
+        runTest {
+            val fakes = SlotFakes()
+            val source = TaskSource(task("t1").copy(dueDate = DUE))
+            val errors = mutableListOf<String>()
+            val slot = reminderSlotCapturingErrors(fakes, source, backgroundScope) { errors += it }
+            runCurrent()
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
+            runCurrent()
+            val original =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+            assertEquals(-15, original.offsetMinutes)
+
+            fakes.scheduler.scheduleErrors =
+                mutableListOf(ReminderNotArmedException("raced past due"), null)
+
+            slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.ONE_HOUR))
+            runCurrent()
+
+            val restored =
+                fakes.reminderRepo.reminders.value.values
+                    .single()
+            assertEquals(original.id, restored.id, "the reminder id must remain stable across the rollback")
+            assertEquals(original.userId, restored.userId)
+            assertEquals(original.offsetMinutes, restored.offsetMinutes)
+            assertEquals(original.fireAt, restored.fireAt)
+            assertEquals(original.viewId, restored.viewId, "the saved view id must be restored untouched")
+            assertEquals(original.lastFiredAt, restored.lastFiredAt, "fire metadata must be restored untouched")
+
+            assertEquals(listOf("Failed to set reminder"), errors)
+            assertEquals(
+                listOf(-15, -60, -15),
+                fakes.scheduler.scheduled.map { it.offsetMinutes },
+                "initial arm, refused replacement, then compensation re-arm of the previous reminder",
+            )
+            assertEquals(
+                original.fireAt,
+                fakes.scheduler.scheduled
+                    .last()
+                    .fireAt,
+                "the re-armed alarm must carry the restored previous fire time",
+            )
         }
 }

@@ -87,3 +87,31 @@ interface ReminderScheduler {
         userId: UserId,
     )
 }
+
+/**
+ * Thrown when [ReminderScheduler.schedule] deliberately does **not** arm a reminder even
+ * though the host is supported and the call was reached.
+ *
+ * The one case today is a reminder whose fire moment has already passed by the time the
+ * scheduler arms it. The slot's own pre-write past-due check is only fast user validation:
+ * time can pass between that check and the arm (a slow database write, a clock jump, a
+ * reschedule raced against the clock), so the scheduler re-checks at arm time. Returning
+ * normally there would be a silent success — the caller would believe a live alarm exists
+ * for a row that can never notify, leaving a false-active reminder. Throwing turns that
+ * raced arm into an explicit failure the slot rolls back: a new reminder's row is deleted
+ * and its alarm cancelled; an edit restores the previous row and re-arms its timer.
+ *
+ * ## Why a distinct type
+ *
+ * It is an [IllegalStateException], so the existing broad schedule boundaries
+ * (`catch (e: Exception)` in the slot, `runCatchingResult` in sync) keep catching it and the
+ * interface signature does not change. The dedicated type additionally lets a caller that
+ * *expects* a raced past-due refusal — the boot/data-changed re-arm loop, which already
+ * filtered future rows and only loses the race to elapsed time — narrow-catch just this
+ * refusal and skip that one item without swallowing manager/IO failures.
+ *
+ * It is distinct from [RemindersUnsupportedException]: the platform can arm alarms; this
+ * specific reminder was not armed because its time is already past, not because the host
+ * lacks a scheduler.
+ */
+class ReminderNotArmedException(message: String) : IllegalStateException(message)

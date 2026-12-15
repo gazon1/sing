@@ -1,5 +1,8 @@
 package com.singularity.todo.core.process
 
+import co.touchlab.kermit.LogWriter
+import co.touchlab.kermit.Logger
+import co.touchlab.kermit.Severity
 import org.junit.jupiter.api.Tag
 import java.io.InputStream
 import java.io.OutputStream
@@ -142,4 +145,66 @@ class SubprocessInterruptionTest {
             "initial bounded wait, SIGTERM grace reap, then SIGKILL grace reap",
         )
     }
+
+    /**
+     * Even SIGKILL can fail to confirm a reap (an uninterruptible sleep in D state, a stuck
+     * manager). The cleanup must stay bounded and keep the `-1` contract, must not claim the
+     * child is gone, and must log the unconfirmed reap with the argv. The three programmed
+     * `false` results are: bounded timeout, SIGTERM grace timeout, SIGKILL grace timeout.
+     */
+    @Test
+    fun `a child that ignores SIGTERM and SIGKILL is bounded and reported unconfirmed`() {
+        val process =
+            FakeProcess(
+                initialTimedResults = listOf(false, false, false),
+            )
+        val writer = CapturingLogWriter()
+        val previousWriters = Logger.config.logWriterList
+        Logger.setLogWriters(writer)
+        try {
+            val result =
+                Subprocess.awaitExitCode(
+                    process,
+                    timeoutMillis = 10_000L,
+                    argv = listOf("systemctl", "--user", "show-environment"),
+                )
+
+            assertEquals(-1, result, "an unconfirmed reap keeps the existing -1 timeout/failure contract")
+            assertEquals(1, process.destroyCount, "SIGTERM destroy is attempted first")
+            assertEquals(1, process.destroyForciblyCount, "SIGKILL destroyForcibly follows an ignored SIGTERM")
+            assertEquals(
+                listOf(10_000L, 1_000L, 1_000L),
+                process.timedWaitCalls,
+                "initial bounded wait, SIGTERM grace reap, then SIGKILL grace reap — all bounded, no infinite wait",
+            )
+
+            val subprocessLogs = writer.entries.filter { it.tag == "subprocess" }
+            assertTrue(
+                subprocessLogs.any {
+                    it.severity == Severity.Warn &&
+                        it.message.contains("could not be confirmed reaped") &&
+                        it.message.contains("systemctl")
+                },
+                "an unconfirmed SIGKILL reap must be logged as a warning with the argv; " +
+                    "entries=${writer.entries.map { "${it.tag}:${it.message}" }}",
+            )
+        } finally {
+            Logger.setLogWriters(previousWriters)
+        }
+    }
+
+    private class CapturingLogWriter : LogWriter() {
+        val entries = mutableListOf<LogEntry>()
+
+        override fun log(
+            severity: Severity,
+            message: String,
+            tag: String,
+            throwable: Throwable?,
+        ) {
+            entries += LogEntry(severity, tag, message)
+        }
+    }
+
+    private data class LogEntry(val severity: Severity, val tag: String, val message: String)
 }

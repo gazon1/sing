@@ -212,7 +212,7 @@ object Subprocess {
                 // the caller forever. SIGTERM, then SIGKILL if it ignores it, and reap the child.
                 // Coroutine cancellation alone is not used: it does not stop a JVM Process.
                 subprocessLog.w { "subprocess timed out after ${timeoutMillis}ms, destroying child: $argv" }
-                destroyAndReap(process)
+                destroyAndReap(process, argv)
                 TIMED_OUT_EXIT_CODE
             }
         } catch (e: InterruptedException) {
@@ -221,17 +221,33 @@ object Subprocess {
             // threw, so without this catch the child would be leaked and the interrupt status
             // would stay swallowed. This is a specific interrupt boundary, not a generic catch.
             subprocessLog.w(e) { "subprocess wait interrupted, destroying child: $argv" }
-            destroyAndReap(process)
+            destroyAndReap(process, argv)
             Thread.currentThread().interrupt()
             TIMED_OUT_EXIT_CODE
         }
 
-    /** SIGTERM the child, give it the grace bound to reap, then SIGKILL and reap it. */
-    private fun destroyAndReap(process: Process) {
+    /**
+     * SIGTERM the child, give it the grace bound to reap, then SIGKILL and reap it.
+     *
+     * The waits stay bounded: each grace wait is at most [DESTROY_GRACE_MILLIS], so a child that
+     * ignores both signals cannot hang cleanup forever. If even the post-SIGKILL wait returns
+     * `false`, the process is not confirmed dead. We do not claim it was terminated: the caller
+     * still reports the existing `-1` timeout/interrupt contract, and the unconfirmed reap is
+     * logged with the argv so a possibly-leaked child is diagnosable.
+     */
+    private fun destroyAndReap(
+        process: Process,
+        argv: List<String>,
+    ) {
         process.destroy()
         if (!process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
             process.destroyForcibly()
-            process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                subprocessLog.w {
+                    "subprocess child could not be confirmed reaped even after SIGKILL; " +
+                        "it may still be alive: $argv"
+                }
+            }
         }
     }
 

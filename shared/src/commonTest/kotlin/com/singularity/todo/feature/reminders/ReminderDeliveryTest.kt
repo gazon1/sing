@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.reminders
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeNotifier
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
@@ -12,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -348,6 +350,102 @@ class ReminderDeliveryTest {
             assertTrue(
                 reminderRepo.reminders.value.containsKey(reminder.id.value),
                 "catch-up/known fire must not delete a one-shot row when notification delivery failed",
+            )
+        }
+
+    /**
+     * A notifier that throws `CancellationException` must not have that CE mapped to
+     * [ReminderDelivery.Outcome.NoNotifier] or swallowed. `runCatchingCancellable` rethrows CE so
+     * coroutine cancellation propagates; the one-shot delete after a successful post is therefore
+     * not reached and the row survives. Covers the [ReminderDelivery.fire] entry point.
+     */
+    @Test
+    fun `notifier cancellation propagates from fire instead of becoming NoNotifier`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val reminder = reminder(recurring = null)
+            reminderRepo.seed(reminder)
+            val cancelling =
+                object : com.singularity.todo.core.notifications.Notifier {
+                    override val isSupported: Boolean = true
+
+                    override fun post(
+                        tag: String,
+                        title: String,
+                        body: String,
+                        viewId: String?,
+                    ): Unit = throw kotlinx.coroutines.CancellationException("delivery cancelled")
+                }
+
+            assertFailsWith<kotlinx.coroutines.CancellationException> {
+                delivery(reminderRepo, notifier = cancelling).fire(reminder.id, reminder.userId)
+            }
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(reminder.id.value),
+                "a cancelled delivery must not delete the one-shot row",
+            )
+        }
+
+    /**
+     * The same CE propagation for the boot/catch-up entry point [ReminderDelivery.fireKnown],
+     * which shares the post path but enumerates rows rather than looking one up.
+     */
+    @Test
+    fun `notifier cancellation propagates from fireKnown instead of becoming NoNotifier`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val reminder = reminder(recurring = null)
+            reminderRepo.seed(reminder)
+            val cancelling =
+                object : com.singularity.todo.core.notifications.Notifier {
+                    override val isSupported: Boolean = true
+
+                    override fun post(
+                        tag: String,
+                        title: String,
+                        body: String,
+                        viewId: String?,
+                    ): Unit = throw kotlinx.coroutines.CancellationException("delivery cancelled")
+                }
+
+            assertFailsWith<kotlinx.coroutines.CancellationException> {
+                delivery(reminderRepo, notifier = cancelling).fireKnown(reminder)
+            }
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(reminder.id.value),
+                "a cancelled catch-up delivery must not delete the one-shot row",
+            )
+        }
+
+    /**
+     * A failure reading the task title is an infrastructure error, not a delivery outcome.
+     *
+     * The title read happens outside the notifier `runCatchingCancellable` boundary, so it
+     * propagates instead of being reported as a posted notification or a [ReminderDelivery.Outcome.NoNotifier].
+     * Nothing is posted and the one-shot row is not deleted: a failed read must never look like a
+     * successfully delivered reminder.
+     */
+    @Test
+    fun `a task read failure does not post delete or report a false delivery`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val reminder = reminder()
+            reminderRepo.seed(reminder)
+            val taskRepo =
+                object : FakeTaskRepository() {
+                    override suspend fun get(id: TaskId): Task? = error("task db read failed")
+                }
+            val notifier = FakeNotifier()
+
+            val failure =
+                assertFailsWith<IllegalStateException> {
+                    delivery(reminderRepo, taskRepo, notifier).fire(reminder.id, reminder.userId)
+                }
+            assertTrue(failure.message?.contains("task db read failed") == true)
+            assertTrue(notifier.posts.isEmpty(), "the title read fails before the notifier is called")
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(reminder.id.value),
+                "the row must survive when delivery did not succeed",
             )
         }
 }

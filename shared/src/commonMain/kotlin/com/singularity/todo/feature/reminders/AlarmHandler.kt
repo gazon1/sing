@@ -1,11 +1,15 @@
 package com.singularity.todo.feature.reminders
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.notifications.Notifier
 import com.singularity.todo.feature.pomodoro.PomodoroPhase
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
+
+private val alarmHandlerLog = Logger.withTag("AlarmHandler")
 
 /**
  * What to do when an alarm arrives.
@@ -104,11 +108,33 @@ class AlarmHandler(
         // reminder belonging to a profile that is not active would otherwise never be armed
         // until its owner switched to it and relaunched. A reminder that just fired has
         // already been retired by the loop above, so it cannot reappear here.
+        //
+        // The future filter uses the single `now` captured above; wall-clock time advances
+        // between it and each arm, so an imminent reminder can reach the scheduler already
+        // past due and be refused with ReminderNotArmedException. Skip only that raced item
+        // instead of letting one refusal abort the whole batch: it is due now, and the
+        // past-due fire loop above (or the next boot/data-changed catch-up) handles it. Any
+        // other arm failure still propagates to the receiver's CoroutineExceptionHandler or
+        // the catch-up worker, which respectively report and retry — this catch is narrow on
+        // purpose and does not swallow manager/IO failures or CancellationException.
         reminderRepo
             .observeAllProfiles()
             .first()
             .filter { it.fireAt > now }
-            .forEach { reminderScheduler.schedule(it) }
+            .forEach { reminder ->
+                try {
+                    reminderScheduler.schedule(reminder)
+                } catch (ce: CancellationException) {
+                    // Genuine coroutine cancellation must propagate before the narrow past-due
+                    // refusal catch below; the custom NoSwallowedCancellation rule requires the
+                    // explicit rethrow even though ReminderNotArmedException is not a CE subtype.
+                    throw ce
+                } catch (e: ReminderNotArmedException) {
+                    alarmHandlerLog.w(e) {
+                        "Skipping re-arm of reminder ${reminder.id.value}: its time passed during catch-up"
+                    }
+                }
+            }
     }
 
     private companion object {

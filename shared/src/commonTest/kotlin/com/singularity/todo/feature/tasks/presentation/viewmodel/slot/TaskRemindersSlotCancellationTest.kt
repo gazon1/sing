@@ -160,23 +160,36 @@ class TaskRemindersSlotCancellationTest {
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
             runCurrent()
 
-            // A rethrown CancellationException is normal child-job cancellation: it is not delivered
-            // to the handler and is not turned into a user-facing error. The compensation CE carries
-            // the original schedule failure as a suppressed exception; production adds it to the
-            // very CE instance injected above and rethrows that same instance.
+            // Rule B: the ORIGINAL failure was an ordinary IllegalStateException, so this
+            // coroutine is not genuinely being cancelled. The CancellationException thrown by
+            // the compensation delete is a compensation-internal failure; it must NOT be
+            // promoted over the original error or masquerade as job cancellation. The original
+            // failure stays primary, the compensation CE is suppressed onto it, and the normal
+            // compensation-failure message is surfaced through onError.
             assertTrue(
                 uncaught.isEmpty(),
-                "compensation cancellation must cancel the child job, not be delivered as an uncaught Error: $uncaught",
+                "a compensation-internal CE after an ordinary schedule failure must not be delivered " +
+                    "as an uncaught Error or cancel the job: $uncaught",
             )
-            assertTrue(errors.isEmpty(), "cancellation must not be reported as a normal reminder error")
+            assertEquals(
+                listOf("Failed to set reminder and failed to roll back saved reminder"),
+                errors,
+                "the normal compensation-failure path must surface the rollback error instead of " +
+                    "swallowing the user-facing message as cancellation",
+            )
             assertTrue(
-                compensationCancellation.suppressedExceptions.any {
-                    it is IllegalStateException && it.message == "systemd-run failed"
-                },
-                "original schedule failure must not be lost when compensation is cancelled; " +
-                    "suppressed=${compensationCancellation.suppressedExceptions}",
+                scheduleFailure.suppressedExceptions.any { it === compensationCancellation },
+                "the compensation CE must be suppressed onto the original schedule failure, which " +
+                    "stays primary; suppressed=${scheduleFailure.suppressedExceptions}",
             )
-            // The cancelled rollback interrupted the delete, so the row it was deleting remains.
+            assertTrue(
+                compensationCancellation.suppressedExceptions.none { it === scheduleFailure },
+                "the compensation CE must not carry the original error as its own suppressed primary " +
+                    "(that would promote the CE over the original failure); " +
+                    "compensation suppressed=${compensationCancellation.suppressedExceptions}",
+            )
+            // The cancelled rollback interrupted the delete before it removed the row, so the
+            // upserted reminder remains rather than being silently deleted.
             assertTrue(
                 fakes.reminderRepo.reminders.value
                     .isNotEmpty(),

@@ -45,7 +45,19 @@ class AlarmManagerReminderScheduler(
     override val isSupported: Boolean = true
 
     override suspend fun schedule(reminder: Reminder) {
-        if (reminder.fireAt <= clock.now().toEpochMilliseconds()) return
+        // A past-due reminder has no future alarm to set, and AlarmManager would not fire it
+        // immediately anyway. Refuse explicitly instead of returning normally: a silent return
+        // makes the caller believe the alarm was armed and leaves a false-active row. The slot
+        // catches this and rolls the row back; boot/data-changed re-arm filters future rows and
+        // narrow-catches a raced refusal. Future times keep the exact setAlarmClock path below,
+        // so Doze/boot/PendingIntent guarantees are unchanged.
+        if (reminder.fireAt <= clock.now().toEpochMilliseconds()) {
+            throw ReminderNotArmedException(
+                "Reminder ${reminder.id.value} was NOT scheduled on Android: its fire time " +
+                    "${reminder.fireAt} is at or before now; no past or present alarm is fired. " +
+                    "The caller rolls back the saved row or skips this raced re-arm.",
+            )
+        }
         alarmManager.setAlarmClock(
             AlarmManager.AlarmClockInfo(reminder.fireAt, null),
             buildPending(reminder),

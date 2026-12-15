@@ -94,8 +94,12 @@ interface ReminderScheduler {
 
 `isSupported` is the capability gate: callers check it before persisting a reminder row.
 `schedule()` must throw `RemindersUnsupportedException` on an unsupported platform (never
-silently no-op); `cancel()`/`cancelByTask()` stay no-ops because "not armed" is already
-true.
+silently no-op), and it throws `ReminderNotArmedException` when a specific supported arm is
+refused — today, when the reminder's fire time is already past at arm time (a raced arm the
+slot's early pre-write check could not catch). A past-due arm is never a silent success: the
+slot catches the refusal and rolls the row back, deleting a new reminder or restoring and
+re-arming the previous one. `cancel()`/`cancelByTask()` stay no-ops because "not armed" is
+already true.
 
 ## AlarmManagerReminderScheduler
 
@@ -111,13 +115,26 @@ Key format: `"reminder:${userId.value}:${id.value}"` (cross-profile isolation).
 **Stale-text fix:** title/body are NOT passed via PendingIntent extras.
 `AlarmReceiver.handleReminderFire()` reads the fresh task title from Room DB at fire time.
 
+**Past-due arm is an explicit refusal, not a silent return.** If `fireAt <= now` when
+`schedule()` runs, the scheduler throws `ReminderNotArmedException` instead of returning
+normally. This changes only error signaling: Android still never fires a past or present
+alarm immediately, and every future reminder goes through the same `setAlarmClock` call with
+the same PendingIntent, key, Doze and boot behavior. The slot's `catch (Exception)` runs the
+existing compensation (delete a new row and cancel, or restore the previous row and re-arm
+it). The non-slot callers are safe: the boot/data-changed re-arm in `AlarmHandler.catchUp`
+already filters to future rows (`fireAt > now`) and narrow-catches a raced
+`ReminderNotArmedException` per item so one imminent reminder cannot abort the whole batch,
+while `ReminderCatchUpWorker` (retry) and `AlarmReceiver`'s `CoroutineExceptionHandler`
+(report) remain the outer net; the Google Tasks sync re-arm wraps `schedule()` in
+`runCatchingResult` and logs a failure without abandoning the import.
+
 ## AlarmReceiver (Multi-action)
 
 ```kotlin
 class AlarmReceiver : BroadcastReceiver(), KoinComponent {
     // goAsync() + CoroutineScope for clean lifecycle
     // Handles 4 actions
-    // catch-up on BOOT_COMPLETED: watchDueBefore(now), takeLast(20)
+    // catch-up on BOOT_COMPLETED: watchRecentDueBefore(now, 20), fire missed then re-arm future
 }
 ```
 
@@ -128,7 +145,7 @@ class AlarmReceiver : BroadcastReceiver(), KoinComponent {
 - `isSupported = userSystemdAvailable() && notifier.isSupported` (real capability probe).
 - `userSystemdAvailable()` requires both `systemd-run --user --version` (binary present) and a successful `systemctl --user show-environment` (reachable user manager). An installed binary without a usable user manager is reported as unsupported.
 - `JvmNotifier.isSupported` probes `notify-send --version` (binary present). It is **not** a guarantee that a notification daemon/D-Bus session can display notifications; delivery errors are detected at fire time.
-- `schedule()` stops any existing unit with the same name before arming a future reminder. If the reminder time is already past due, it stops any existing same-name unit and returns without creating a new timer (no immediate notification fallback).
+- `schedule()` stops any existing unit with the same name before arming a future reminder. If the reminder time is already past due, it still stops any existing same-name unit (so a past-due reschedule cannot leave the old timer armed), creates no new timer, and then **throws `ReminderNotArmedException`** rather than returning normally. The slot catches this and rolls back: a new reminder's row is deleted and its alarm cancelled; an edit restores the previous row and re-arms its timer. There is no immediate or past notification fallback.
 - Future scheduling runs `systemd-run --user --unit=... --on-calendar=@<epoch-seconds> ... <launcher> fire-reminder <reminderId> <userId>`.
 - `cancel()`/`cancelByTask()` stop named units only (no host-wide enumeration).
 - `JvmReminderFireCommand.parse()` parses the fire command from argv; `JvmReminderFireRunner`
@@ -143,7 +160,8 @@ Limitations (current, by implementation):
 - JVM Desktop has no Android `BOOT_COMPLETED`-style catch-up for missed reminders.
 - Starting the app again does not replay missed notifications; it only re-arms future ones.
 - If a one-shot Desktop reminder fires but `notify-send` fails, `ReminderDelivery` does not delete the row (so it is not silently lost), but there is no automatic retry path for that missed fire on Desktop; the row may remain until user action or a future product decision adds explicit retry semantics.
-- Reschedule is not atomic: the old unit is stopped before the replacement is created. If replacement `systemd-run` fails, the scheduler throws; the UI compensates by deleting/restoring the reminder row, but the old timer may already have been removed.
+- Reschedule is not atomic: the old unit is stopped before the replacement is created. If the replacement arm fails (including a raced past-due refusal), the scheduler throws and the slot compensates under its mutation mutex: for a new reminder it deletes the row and cancels the alarm; for an edit it restores the previous row and re-arms the previous reminder's timer. The stopped old unit is re-created by that re-arm; the stop-to-re-arm window remains non-atomic.
+- Subprocess cleanup is bounded, not a guarantee of termination. A timed-out or interrupted `systemctl`/`systemd-run`/`notify-send` child is sent SIGTERM, given a bounded grace wait, then SIGKILL and a second bounded reap wait. If even the post-SIGKILL wait does not confirm the child exited, the runner logs that the reap could not be confirmed (including the argv) and still returns the existing `-1` timeout/interrupt code; it does not wait indefinitely or claim the process is gone.
 
 Supported desktop target is Linux with a systemd user session and `notify-send`/notification daemon.
 

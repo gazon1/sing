@@ -430,12 +430,15 @@ class JvmReminderSchedulerCapabilityTest {
         }
 
     /**
-     * A reminder whose time has passed is not armed, and that is not a failure.
+     * A reminder whose time has passed is refused with [ReminderNotArmedException], after any
+     * stale same-name unit is stopped.
      *
-     * Same rule and same silence as `AlarmManagerReminderScheduler`: there is no future
-     * moment to arm a timer for. The caller is not being told an alarm exists, so this is
-     * not the "silently lies" case the throw guards. A stale unit with the same name is
-     * still stopped so a past-due reschedule cannot leave an old timer behind.
+     * The slot's early pre-write check is only fast user validation: time can pass between it
+     * and the arm, so the scheduler re-checks. A normal return here would be a silent success
+     * that leaves a false-active row with no timer — the exact "silently lies" case the throw
+     * guards. No new timer is created, and the stale unit is still stopped so a past-due
+     * reschedule cannot leave an old timer behind. This is the same error-signaling contract
+     * Android uses; neither platform fires a past reminder immediately.
      */
     @Test
     fun `a reminder already due is not armed`() =
@@ -444,7 +447,14 @@ class JvmReminderSchedulerCapabilityTest {
             val scheduler = scheduler(runner = runner)
             val pastDue = reminder(fireAt = clock.now().toEpochMilliseconds() - 1)
 
-            scheduler.schedule(pastDue)
+            val thrown =
+                assertFailsWith<ReminderNotArmedException> {
+                    scheduler.schedule(pastDue)
+                }
+            assertTrue(
+                thrown.message?.contains("NOT scheduled") == true,
+                "the refusal must say the reminder was not armed, got: ${thrown.message}",
+            )
 
             val unit = unitName(pastDue.userId, pastDue.id)
             assertEquals(
@@ -454,6 +464,10 @@ class JvmReminderSchedulerCapabilityTest {
                 ),
                 runner.calls,
                 "past-due scheduling must only remove any stale unit, never create a timer",
+            )
+            assertTrue(
+                runner.calls.none { it.firstOrNull() == "systemd-run" },
+                "a past-due arm must not create a replacement timer",
             )
         }
 
@@ -465,7 +479,18 @@ class JvmReminderSchedulerCapabilityTest {
             val reminder = reminder(fireAt = 1_800_000_000_000L)
 
             scheduler.schedule(reminder)
-            scheduler.schedule(reminder.copy(fireAt = clock.now().toEpochMilliseconds() - 1))
+
+            // The raced/past-due reschedule is an explicit refusal, not a silent success: the
+            // old unit is still stopped, no replacement timer is created, and the exception
+            // lets the slot roll the saved row back to the previous future reminder.
+            val thrown =
+                assertFailsWith<ReminderNotArmedException> {
+                    scheduler.schedule(reminder.copy(fireAt = clock.now().toEpochMilliseconds() - 1))
+                }
+            assertTrue(
+                thrown.message?.contains("NOT scheduled") == true,
+                "the refusal must name the past-due arm, got: ${thrown.message}",
+            )
 
             val unit = unitName(reminder.userId, reminder.id)
             val startIndices = runner.calls.indices.filter { runner.calls[it].firstOrNull() == "systemd-run" }

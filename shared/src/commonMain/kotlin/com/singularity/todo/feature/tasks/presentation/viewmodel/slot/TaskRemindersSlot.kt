@@ -317,10 +317,15 @@ class TaskRemindersSlot(
         failureMessage: String,
     ): CompensationResult {
         if (compensationError == null) return CompensationResult.Restored
-        if (compensationError is CancellationException) {
-            compensationError.addSuppressedDistinct(original)
-            throw compensationError
-        }
+        // The original schedule failure was an ordinary error, so this coroutine is not being
+        // genuinely cancelled. A CancellationException captured during compensation is a
+        // compensation-internal failure (an injected/spurious CE). Promoting it to the thrown
+        // outcome would masquerade as job cancellation, skip the user-facing error below and
+        // demote the original failure to a suppressed extra. Instead keep the original error
+        // primary, attach the compensation error (CE included) as suppressed, and report the
+        // normal compensation failure. Genuine cancellation of the original schedule call
+        // takes the `catch (ce: CancellationException)` path and rethrows that original CE via
+        // compensateScheduleCancellation; it never reaches this normal-failure helper.
         original.addSuppressedDistinct(compensationError)
         return CompensationResult.CompensationFailed(failureMessage)
     }

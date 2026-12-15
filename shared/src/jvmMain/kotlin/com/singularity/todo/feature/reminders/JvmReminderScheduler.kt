@@ -90,15 +90,7 @@ class JvmReminderScheduler(
 
         val unit = unitName(reminder.userId, reminder.id)
         val now = clock.now().toEpochMilliseconds()
-        if (reminder.fireAt <= now) {
-            // Replacing an armed future reminder with a past-due time must still remove the
-            // previously scheduled unit. Leaving it behind would fire a reminder the user no
-            // longer asked for. This is not a silent "successfully armed" case: no future
-            // alarm exists and no new timer is created.
-            stopUnitOrThrow(unit)
-            logger.d { "Reminder ${reminder.id.value} is already due; removed stale unit and did not arm" }
-            return
-        }
+        if (reminder.fireAt <= now) refusePastDueArm(unit, reminder, now)
 
         // Replacing an existing timer must drop the old unit first: systemd-run refuses
         // to create a transient unit whose name is already taken. The same reminder id is
@@ -139,6 +131,33 @@ class JvmReminderScheduler(
             )
         }
         logger.d { "Armed systemd unit $unit for reminder ${reminder.id.value}" }
+    }
+
+    /**
+     * Stop any stale same-name unit for a past-due arm, create no timer, and refuse explicitly.
+     *
+     * Returns [Nothing] because it always throws: a raced/rescheduled reminder whose time has
+     * already passed must not be a silent success. Extracted from [schedule] so the arming
+     * function's throw count stays focused on the unsupported and `systemd-run` failure paths
+     * while this cleanup-plus-refusal owns the past-due branch.
+     */
+    private suspend fun refusePastDueArm(
+        unit: String,
+        reminder: Reminder,
+        now: Long,
+    ): Nothing {
+        // Replacing an armed future reminder with a past-due time must still remove the previously
+        // scheduled unit; leaving it behind would fire a reminder the user no longer asked for.
+        // No new timer is created, and the throw lets the slot roll the saved row back (delete a
+        // new reminder, or restore/re-arm the previous future one) instead of leaving a
+        // false-active row with no alarm.
+        stopUnitOrThrow(unit)
+        logger.d { "Reminder ${reminder.id.value} is already due; removed stale unit and refusing to arm a past time" }
+        throw ReminderNotArmedException(
+            "Reminder ${reminder.id.value} was NOT scheduled: its fire time " +
+                "${reminder.fireAt} is at or before the current time $now. The stale unit was " +
+                "stopped and no new timer was created; the saved reminder row must be rolled back.",
+        )
     }
 
     /**
