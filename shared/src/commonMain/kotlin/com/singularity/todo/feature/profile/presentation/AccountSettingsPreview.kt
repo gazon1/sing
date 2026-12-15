@@ -2,7 +2,7 @@ package com.singularity.todo.feature.profile.presentation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.profile.preview.ProfilePreviewSamples
 
 /**
  * The account section as it renders without a Koin graph.
@@ -15,7 +15,7 @@ import com.singularity.todo.preview.PreviewSamples
 @Composable
 fun AccountSettingsPreview(modifier: Modifier = Modifier) {
     AccountSettingsScreenPreviewContent(
-        activeProfile = PreviewSamples.previewProfile,
+        activeProfile = ProfilePreviewSamples.previewProfile,
         onNavigateToProfileSwitcher = {},
         onChangePassword = {},
         onSignOut = {},

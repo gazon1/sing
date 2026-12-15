@@ -158,4 +158,38 @@ class BackupFailureTest {
         assertEquals(FOREIGN_ARCHIVE, failure.code)
         assertEquals("That file is not a Singularity backup", failure.message)
     }
+
+    /**
+     * A snapshot that does not hold together is a failure of its own.
+     *
+     * The export refuses an archive whose links or attachment bytes do not
+     * agree, and that refusal is a normal outcome — not a crash. It gets its
+     * own code, so that a report groups it apart from every other failure,
+     * and a sentence that says what happened without naming the rows and the
+     * checks that failed.
+     */
+    @Test
+    fun `a snapshot that does not hold together says so in its own words`() {
+        val failure =
+            backupFailure(
+                BackupPayloadError.InconsistentSnapshot(
+                    listOf("the task of taskTags.taskId att-1 is not in the archive"),
+                ),
+                fallback,
+            )
+
+        assertEquals(INCONSISTENT_SNAPSHOT, failure.code)
+        assertFalse(
+            failure.code == fallback.code,
+            "the refusal must not fall back to the generic code",
+        )
+        assertTrue(
+            failure.message.contains("does not hold together"),
+            "the sentence must say what happened: ${failure.message}",
+        )
+        assertFalse(
+            failure.message.contains("att-1"),
+            "the sentence must not carry the internal identifiers: ${failure.message}",
+        )
+    }
 }

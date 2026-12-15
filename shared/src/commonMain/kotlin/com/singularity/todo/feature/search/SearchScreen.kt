@@ -105,7 +105,15 @@ import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_clear_filters
+import singularity_todo.shared.generated.resources.action_clear_query
+import singularity_todo.shared.generated.resources.empty_no_results_filters
+import singularity_todo.shared.generated.resources.empty_no_results_found
+import singularity_todo.shared.generated.resources.empty_no_results_query
+import singularity_todo.shared.generated.resources.empty_search_prompt
 import kotlin.time.Clock
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -528,7 +536,7 @@ private fun SearchOutcome(
     when (content) {
         SearchContent.IdlePrompt -> {
             EmptyState(
-                title = "Enter a search query",
+                title = stringResource(Res.string.empty_search_prompt),
                 testTag = TestTags.SEARCH_EMPTY_PLACEHOLDER,
             )
         }
@@ -551,12 +559,12 @@ private fun SearchOutcome(
             // matched nothing because of its constraints has.
             val hasStructuredFilters = activeFilter?.hasStructuredConstraints == true
             EmptyState(
-                title = "No results found",
+                title = stringResource(Res.string.empty_no_results_found),
                 subtitle =
                     if (hasStructuredFilters) {
-                        "Nothing matched with these filters."
+                        stringResource(Res.string.empty_no_results_filters)
                     } else {
-                        "Nothing matched this search."
+                        stringResource(Res.string.empty_no_results_query)
                     },
                 testTag = TestTags.SEARCH_EMPTY_RESULTS,
                 actions = {
@@ -565,14 +573,14 @@ private fun SearchOutcome(
                             onClick = onClearFilters,
                             modifier = Modifier.testTag(TestTags.SEARCH_CLEAR_FILTERS_BUTTON),
                         ) {
-                            Text("Clear filters")
+                            Text(stringResource(Res.string.action_clear_filters))
                         }
                     }
                     TextButton(
                         onClick = onClearQuery,
                         modifier = Modifier.testTag(TestTags.SEARCH_CLEAR_QUERY_BUTTON),
                     ) {
-                        Text("Clear query")
+                        Text(stringResource(Res.string.action_clear_query))
                     }
                 },
             )

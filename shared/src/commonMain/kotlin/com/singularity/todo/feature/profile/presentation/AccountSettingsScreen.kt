@@ -37,9 +37,29 @@ import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.auth.AuthIntent
 import com.singularity.todo.feature.auth.AuthViewModel
 import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.preview.ProfilePreviewSamples
 import com.singularity.todo.feature.settings.presentation.nav.LocalSettingsNavigator
-import com.singularity.todo.preview.PreviewSamples
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.account_active_profile
+import singularity_todo.shared.generated.resources.account_attach
+import singularity_todo.shared.generated.resources.account_attach_explanation
+import singularity_todo.shared.generated.resources.account_change_password
+import singularity_todo.shared.generated.resources.account_checking_session
+import singularity_todo.shared.generated.resources.account_not_signed_in
+import singularity_todo.shared.generated.resources.account_profiles
+import singularity_todo.shared.generated.resources.account_security
+import singularity_todo.shared.generated.resources.account_sign_out
+import singularity_todo.shared.generated.resources.account_sign_out_anonymous
+import singularity_todo.shared.generated.resources.account_sign_out_signed_in
+import singularity_todo.shared.generated.resources.account_signed_in
+import singularity_todo.shared.generated.resources.account_signed_in_as
+import singularity_todo.shared.generated.resources.account_standalone_explanation
+import singularity_todo.shared.generated.resources.account_switch_profile
+import singularity_todo.shared.generated.resources.account_switch_profile_explanation
+import singularity_todo.shared.generated.resources.account_title
 
 @Composable
 fun AccountSettingsScreen(
@@ -94,9 +114,9 @@ fun AccountSettingsScreen(
 
     if (showSignOutConfirm) {
         ConfirmActionDialog(
-            title = "Sign out",
-            text = signOutExplanation(session),
-            confirmButtonText = "Sign out",
+            title = stringResource(Res.string.account_sign_out),
+            text = stringResource(signOutExplanation(session).res),
+            confirmButtonText = stringResource(Res.string.account_sign_out),
             onConfirm = {
                 showSignOutConfirm = false
                 authVm.onIntent(AuthIntent.SignOut)
@@ -113,7 +133,7 @@ fun AccountSettingsScreen(
 private fun AccountSettingsScreenLightPreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
         AccountSettingsScreenPreviewContent(
-            activeProfile = PreviewSamples.previewProfile,
+            activeProfile = ProfilePreviewSamples.previewProfile,
             onNavigateToProfileSwitcher = {},
             onChangePassword = {},
             onSignOut = {},
@@ -125,7 +145,7 @@ private fun AccountSettingsScreenLightPreview() =
 private fun AccountSettingsScreenDarkPreview() =
     PreviewThemed(darkTheme = true, useSurface = false) {
         AccountSettingsScreenPreviewContent(
-            activeProfile = PreviewSamples.previewProfile,
+            activeProfile = ProfilePreviewSamples.previewProfile,
             onNavigateToProfileSwitcher = {},
             onChangePassword = {},
             onSignOut = {},
@@ -200,7 +220,7 @@ fun AccountSettingsScreenPreviewContent(
 
 @Composable
 private fun ActiveProfileSection(profile: Profile) {
-    SettingsSection(title = "Active profile") {
+    SettingsSection(title = stringResource(Res.string.account_active_profile)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -251,9 +271,9 @@ private fun ProfileAvatar(profile: Profile) {
 private fun AccountStatusSection(session: Session) {
     when (session) {
         is Session.SignedIn -> {
-            SettingsSection(title = "Signed in") {
+            SettingsSection(title = stringResource(Res.string.account_signed_in)) {
                 Text(
-                    text = "Signed in as",
+                    text = stringResource(Res.string.account_signed_in_as),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -266,13 +286,11 @@ private fun AccountStatusSection(session: Session) {
         }
 
         is Session.Anonymous -> {
-            SettingsSection(title = "Not signed in") {
+            SettingsSection(title = stringResource(Res.string.account_not_signed_in)) {
                 // The title already says it; a second line saying it again
                 // said nothing and made the card read as a stutter.
                 SelectableText(
-                    text =
-                        "This device works on its own. Attach an account to keep your data " +
-                            "across devices.",
+                    text = stringResource(Res.string.account_standalone_explanation),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
@@ -285,9 +303,9 @@ private fun AccountStatusSection(session: Session) {
         // says that it is looking. The action cards below it (security, attach
         // account, sign out) belong to a known state and still arrive with it.
         Session.Loading -> {
-            SettingsSection(title = "Account") {
+            SettingsSection(title = stringResource(Res.string.account_title)) {
                 Text(
-                    text = "Checking the session…",
+                    text = stringResource(Res.string.account_checking_session),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -305,15 +323,15 @@ private fun AccountStatusSection(session: Session) {
 /** Change password — only shown for signed-in accounts. */
 @Composable
 private fun ChangePasswordSection(onChangePassword: () -> Unit) {
-    SettingsSection(title = "Security") {
+    SettingsSection(title = stringResource(Res.string.account_security)) {
         FilledTonalButton(
             onClick = onChangePassword,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(Icons.Default.Person, contentDescription = null)
             Text(
-                text = "  Change password",
-                modifier = Modifier.padding(end = 8.dp),
+                text = stringResource(Res.string.account_change_password),
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp),
             )
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
         }
@@ -322,22 +340,20 @@ private fun ChangePasswordSection(onChangePassword: () -> Unit) {
 
 @Composable
 private fun ProfileSwitcherSection(onSwitchProfile: () -> Unit) {
-    SettingsSection(title = "Profiles") {
+    SettingsSection(title = stringResource(Res.string.account_profiles)) {
         FilledTonalButton(
             onClick = onSwitchProfile,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Icon(Icons.Default.Person, contentDescription = null)
             Text(
-                text = "  Switch profile",
-                modifier = Modifier.padding(end = 8.dp),
+                text = stringResource(Res.string.account_switch_profile),
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp),
             )
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
         }
         SelectableText(
-            text =
-                "Switch to a different profile (Personal, AI Agent, etc.). Each profile has " +
-                    "its own tasks, projects, and tags.",
+            text = stringResource(Res.string.account_switch_profile_explanation),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
@@ -348,20 +364,20 @@ private fun ProfileSwitcherSection(onSwitchProfile: () -> Unit) {
 /** Attach account — only shown for anonymous sessions. */
 @Composable
 private fun AttachAccountSection(onAttachAccount: () -> Unit) {
-    SettingsSection(title = "Attach account") {
+    SettingsSection(title = stringResource(Res.string.account_attach)) {
         FilledTonalButton(
             onClick = onAttachAccount,
             modifier = Modifier.fillMaxWidth().testTag(TestTags.AUTH_ATTACH_ACCOUNT_BUTTON),
         ) {
             Icon(Icons.Default.Add, contentDescription = null)
             Text(
-                text = "  Attach account",
-                modifier = Modifier.padding(end = 8.dp),
+                text = stringResource(Res.string.account_attach),
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp),
             )
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
         }
         SelectableText(
-            text = "Create an account using your current anonymous session's data.",
+            text = stringResource(Res.string.account_attach_explanation),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
@@ -374,19 +390,19 @@ private fun SignOutSection(
     session: Session,
     onSignOut: () -> Unit,
 ) {
-    SettingsSection(title = "Sign out") {
+    SettingsSection(title = stringResource(Res.string.account_sign_out)) {
         FilledTonalButton(
             onClick = onSignOut,
             modifier = Modifier.fillMaxWidth().testTag(TestTags.AUTH_SIGN_OUT_BUTTON),
         ) {
             Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
             Text(
-                text = "  Sign out",
-                modifier = Modifier.padding(end = 8.dp),
+                text = stringResource(Res.string.account_sign_out),
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp),
             )
         }
         SelectableText(
-            text = signOutExplanation(session),
+            text = stringResource(signOutExplanation(session).res),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
@@ -408,16 +424,25 @@ private fun SignOutSection(
  * distinction on this screen: `SignOutExplanationTest` (desktopApp) asserts
  * that the signed-in sentence and the anonymous one differ, and a private
  * function could only be checked by reading it.
+ *
+ * The two sentences are resources, so the choice is a choice of *which*
+ * resource — and the choice itself is what the test can see, without a
+ * composition context to read a string out of.
  */
-fun signOutExplanation(session: Session): String =
+fun signOutExplanation(session: Session): SignOutExplanation =
     when (session) {
-        is Session.SignedIn -> {
-            "You will be signed out of this account on this device. " +
-                "Your tasks stay on this device."
-        }
-
-        else -> {
-            "You are not signed in. Signing out returns you to the sign-in screen. " +
-                "Your tasks stay on this device."
-        }
+        is Session.SignedIn -> SignOutExplanation.SignedIn
+        Session.Loading, Session.SignedOut, is Session.Anonymous -> SignOutExplanation.Anonymous
     }
+
+/**
+ * What signing out will say — one of two sentences, whichever fits the
+ * session the sign-out is about to act on.
+ *
+ * The sentences themselves live in the resource bundle, so they are said in
+ * the language the screen is drawn in.
+ */
+enum class SignOutExplanation(val res: StringResource) {
+    SignedIn(Res.string.account_sign_out_signed_in),
+    Anonymous(Res.string.account_sign_out_anonymous),
+}

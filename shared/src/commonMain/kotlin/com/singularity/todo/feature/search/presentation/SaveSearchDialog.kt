@@ -15,6 +15,14 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_save
+import singularity_todo.shared.generated.resources.search_name_label
+import singularity_todo.shared.generated.resources.search_rename_action
+import singularity_todo.shared.generated.resources.search_rename_title
+import singularity_todo.shared.generated.resources.search_save_title
 
 /**
  * Dialog for naming and saving the current search.
@@ -37,12 +45,12 @@ fun SaveSearchDialog(
         // testTagsAsResourceId never reaches it. Without this the tag on
         // the confirm button is invisible to Maestro.
         modifier = Modifier.mapTestTagsAsResourceIds(),
-        title = { Text("Save Search") },
+        title = { Text(stringResource(Res.string.search_save_title)) },
         text = {
             Column {
                 OutlinedTextField(
                     state = nameState,
-                    label = { Text("Search name") },
+                    label = { Text(stringResource(Res.string.search_name_label)) },
                     lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth().testTag(TestTags.SavedSearches.SAVE_DIALOG_NAME),
                 )
@@ -61,12 +69,12 @@ fun SaveSearchDialog(
                         .testTag(TestTags.SavedSearches.SAVE_DIALOG_CONFIRM)
                         .mapTestTagsAsResourceIds(),
             ) {
-                Text("Save")
+                Text(stringResource(Res.string.action_save))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(Res.string.action_cancel))
             }
         },
     )
@@ -86,11 +94,11 @@ fun RenameSearchDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.mapTestTagsAsResourceIds(),
-        title = { Text("Rename Search") },
+        title = { Text(stringResource(Res.string.search_rename_title)) },
         text = {
             OutlinedTextField(
                 state = nameState,
-                label = { Text("Search name") },
+                label = { Text(stringResource(Res.string.search_name_label)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 modifier = Modifier.fillMaxWidth().testTag(TestTags.SavedSearches.RENAME_DIALOG_NAME),
             )
@@ -105,12 +113,12 @@ fun RenameSearchDialog(
                         .isNotBlank(),
                 modifier = Modifier.testTag(TestTags.SavedSearches.RENAME_DIALOG_CONFIRM),
             ) {
-                Text("Rename")
+                Text(stringResource(Res.string.search_rename_action))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(Res.string.action_cancel))
             }
         },
     )

@@ -48,6 +48,15 @@
     <string name="menu_restore">Восстановить</string>
     <string name="menu_archive">Архивировать</string>
     <string name="menu_delete">Удалить</string>
+    <!-- Раздел меню с проектами: заголовок, путь к полному списку и два
+         состояния дерева — свёрнуто и развёрнуто. Подпись и значок говорят
+         одно и то же, поэтому говорят это одними словами (#2821). -->
+    <string name="menu_projects">Проекты</string>
+    <string name="menu_all_projects">Все проекты</string>
+    <string name="menu_projects_collapse">Свернуть проекты</string>
+    <string name="menu_projects_expand">Развернуть проекты</string>
+    <string name="menu_project_collapse">Свернуть %1$s</string>
+    <string name="menu_project_expand">Развернуть %1$s</string>
     <!-- The agenda top bar; the same rows as in values/strings.xml. -->
     <string name="agenda_saved_views">Сохранённые подборки</string>
     <string name="agenda_save_current">Сохранить текущую подборку</string>
@@ -230,6 +239,31 @@
     <string name="recurrence_option_yearly_on_date">Ежегодно в дату</string>
     <string name="task_no_start_date">Без даты начала</string>
 
+    <!-- Что говорит редактор задачи, когда отменяет правило. Задача на несколько
+         дат не является серией, и об этом сообщают на языке экрана (#2330). -->
+    <string name="task_recurrence_dropped">Повтор отменён: выбрано несколько дат</string>
+
+    <!-- Экран аккаунта: карточки, действия и то, что они говорят о сеансе.
+         Заголовки и кнопки называют одно и то же, поэтому называют это
+         одинаково (#2821). -->
+    <string name="account_active_profile">Активный профиль</string>
+    <string name="account_signed_in">Вы вошли в аккаунт</string>
+    <string name="account_signed_in_as">Вы вошли как</string>
+    <string name="account_not_signed_in">Аккаунт не подключён</string>
+    <string name="account_standalone_explanation">Это устройство работает само по себе. Подключите аккаунт, чтобы данные не зависели от одного устройства.</string>
+    <string name="account_title">Аккаунт</string>
+    <string name="account_checking_session">Проверяем сеанс…</string>
+    <string name="account_security">Безопасность</string>
+    <string name="account_change_password">Сменить пароль</string>
+    <string name="account_profiles">Профили</string>
+    <string name="account_switch_profile">Сменить профиль</string>
+    <string name="account_switch_profile_explanation">Переключитесь на другой профиль («Личный», «ИИ-агент» и т. п.). У каждого профиля свои задачи, проекты и метки.</string>
+    <string name="account_attach">Подключить аккаунт</string>
+    <string name="account_attach_explanation">Создайте аккаунт на основе данных текущего анонимного сеанса.</string>
+    <string name="account_sign_out">Выйти</string>
+    <string name="account_sign_out_signed_in">Вы выйдете из этого аккаунта на этом устройстве. Ваши задачи останутся на этом устройстве.</string>
+    <string name="account_sign_out_anonymous">Вы не вошли в аккаунт. Выход вернёт вас на экран входа. Ваши задачи останутся на этом устройстве.</string>
+
     <!-- The undo offers. The toast that offers to reverse a deletion says what
          was deleted and offers the way back — in the language the screen is
          drawn in, because the toast is part of the screen. -->
@@ -240,6 +274,291 @@
     <string name="item_deleted">Элемент удалён</string>
     <string name="subtask_deleted">Подзадача «%1$s» удалена</string>
     <string name="series_deleted">Серия удалена</string>
+
+    <!-- Панель форматирования текста. -->
+    <string name="editor_bold">Полужирный</string>
+    <string name="editor_italic">Курсив</string>
+    <string name="editor_underline">Подчёркнутый</string>
+    <string name="editor_strikethrough">Зачёркнутый</string>
+    <string name="editor_heading_1">Заголовок 1</string>
+    <string name="editor_heading_2">Заголовок 2</string>
+    <string name="editor_heading_3">Заголовок 3</string>
+    <string name="editor_bullet_list">Маркированный список</string>
+    <string name="editor_numbered_list">Нумерованный список</string>
+    <string name="editor_inline_code">Код</string>
+    <string name="editor_align_left">По левому краю</string>
+    <string name="editor_align_center">По центру</string>
+    <string name="editor_align_right">По правому краю</string>
+    <string name="editor_external_link">Внешняя ссылка</string>
+    <string name="editor_internal_link">Внутренняя ссылка</string>
+    <string name="editor_remove_link">Убрать ссылку</string>
+    <string name="editor_redo">Повторить</string>
+    <string name="editor_more_options">Другие параметры форматирования</string>
+
+    <!-- Ссылки редактора: диалог внешнего адреса и выбор внутренней цели. -->
+    <string name="link_dialog_title">Вставить ссылку</string>
+    <string name="link_dialog_url">URL</string>
+    <string name="action_insert">Вставить</string>
+    <string name="link_picker_placeholder">Поиск заметок и задач...</string>
+    <string name="link_picker_hint">Введите запрос для поиска заметок и задач</string>
+    <string name="link_picker_no_results">Ничего не найдено</string>
+    <string name="link_kind_note">Заметка</string>
+    <string name="link_kind_task">Задача</string>
+
+    <!-- Пустые состояния. -->
+    <string name="empty_no_notes">Пока нет заметок</string>
+    <string name="empty_no_notes_subtitle">Заметки хранят идеи, списки и планы в одном месте</string>
+    <string name="action_create_note">Создать заметку</string>
+    <string name="empty_no_tasks">Пока нет задач</string>
+    <string name="empty_no_tasks_subtitle">Нажмите +, чтобы создать задачу</string>
+    <string name="empty_no_tasks_match_filters">Ни одна задача не подходит под фильтры</string>
+    <string name="empty_no_results">Нет результатов</string>
+    <string name="empty_no_results_found">Ничего не найдено</string>
+    <string name="empty_no_results_filters">Ничего не подошло под эти фильтры.</string>
+    <string name="empty_no_results_query">Ничего не подошло под этот запрос.</string>
+    <string name="empty_try_different_search">Попробуйте другой запрос</string>
+    <string name="empty_search_prompt">Введите поисковый запрос</string>
+    <string name="action_clear_filters">Сбросить фильтры</string>
+    <string name="action_clear_query">Очистить запрос</string>
+    <string name="empty_nothing_here">Здесь пока пусто</string>
+    <string name="action_create_task">Создать задачу</string>
+    <string name="empty_something_went_wrong">Что-то пошло не так</string>
+    <string name="action_retry">Повторить</string>
+
+    <!-- Discard-changes dialog (shared). -->
+    <string name="discard_changes_title">Отменить изменения?</string>
+    <string name="discard_changes_message">У вас есть несохранённые изменения. Если вы уйдёте сейчас, они будут потеряны.</string>
+    <string name="discard_changes_discard">Отменить</string>
+    <string name="discard_changes_keep_editing">Продолжить редактирование</string>
+
+    <!-- Save indicator. -->
+    <string name="saved">Сохранено</string>
+
+    <!-- Destination names (shell). -->
+    <string name="destination_pomodoro">Помодоро</string>
+    <string name="destination_statistics">Статистика</string>
+    <string name="destination_calendar">Календарь</string>
+    <string name="destination_notes">Заметки</string>
+    <string name="destination_ai_chat">ИИ-чат</string>
+    <string name="destination_search">Поиск</string>
+    <string name="destination_external_agent">Внешний агент</string>
+    <string name="destination_proposals">Предложения</string>
+    <string name="destination_archive">Архив</string>
+    <string name="destination_settings">Настройки</string>
+    <string name="destination_ai_usage">Использование ИИ</string>
+    <string name="destination_profiles">Профили</string>
+    <string name="destination_attach_account">Привязать аккаунт</string>
+    <string name="destination_change_password">Сменить пароль</string>
+    <string name="destination_verify_email">Подтвердить почту</string>
+    <string name="destination_tasks">Задачи</string>
+    <string name="destination_project_tasks">Задачи проекта</string>
+    <string name="destination_new_project">Новый проект</string>
+    <string name="destination_project">Проект</string>
+    <string name="destination_attachment">Вложение</string>
+    <string name="destination_projects">Проекты</string>
+    <string name="destination_inbox">Входящие</string>
+    <string name="destination_today">Сегодня</string>
+    <string name="destination_upcoming">Предстоящие</string>
+    <string name="destination_saved_views">Сохранённые виды</string>
+    <string name="destination_saved_view">Сохранённый вид</string>
+    <string name="destination_edit_view">Изменить вид</string>
+    <string name="destination_new_view">Новый вид</string>
+    <string name="destination_blocked">Заблокированные</string>
+    <string name="destination_stagnant">Застоявшиеся</string>
+    <string name="destination_overdue">Просроченные</string>
+    <string name="destination_tags">Теги</string>
+    <string name="destination_tag">Тег</string>
+    <string name="menu_profile_sync">Профиль и синхронизация</string>
+    <string name="menu_quick_search">Быстрый поиск</string>
+    <string name="menu_account">Аккаунт</string>
+    <string name="menu_search_section">Поиск</string>
+    <string name="menu_destinations">Разделы</string>
+
+    <!-- Экран резервных копий: заголовок, два вида копий, действия с архивом
+         и вопросы диалогов. Экран объясняет, что в архиве и что делает
+         пароль, поэтому объясняет это на языке экрана (#3459). -->
+    <string name="backup_title">Резервная копия и восстановление</string>
+    <string name="backup_back">Назад</string>
+    <string name="backup_create">Создать копию</string>
+    <string name="backup_restore">Восстановить…</string>
+    <string name="backup_restore_action">Восстановить</string>
+    <string name="backup_archive_contents">Архив хранит содержимое вашего аккаунта — задачи, заметки, проекты, метки, напоминания, сохранённые подборки, вложения и историю чатов, среди прочего. Ожидающие предложения ИИ и отложенные импорты календаря в архив не попадают, а настройки выгружаются отдельно.</string>
+    <string name="backup_export_settings">Экспорт настроек</string>
+    <string name="backup_import_settings">Импорт настроек</string>
+    <string name="backup_working">Выполняется…</string>
+    <string name="backup_last_backup">Последняя копия создана</string>
+    <string name="backup_items_count">%1$d элементов</string>
+    <string name="backup_local_backups">Локальные копии</string>
+    <string name="backup_none_yet">Копий пока нет</string>
+    <string name="backup_cloud_backups">Облачные копии</string>
+    <string name="backup_device_backs_up">Это устройство само создаёт облачные копии</string>
+    <string name="backup_let_device_back_up">Разрешить устройству создавать копии самостоятельно</string>
+    <string name="backup_load_cloud">Загрузить облачные копии</string>
+    <string name="backup_no_archives_in_cloud">В облаке нет архивов</string>
+    <string name="backup_settings_ready">Снимок настроек готов</string>
+    <string name="backup_share">Поделиться</string>
+    <string name="backup_push_to_cloud">Загрузить в облако</string>
+    <string name="backup_push_text">Архив шифруется этим паролем до того, как покинет устройство. Сервер его не видит, и без пароля архив никто не откроет.</string>
+    <string name="backup_push">Загрузить</string>
+    <string name="backup_restore_from_cloud">Восстановить из облака</string>
+    <string name="backup_restore_from_cloud_text">Восстановление заменит текущие данные архивом %1$s. Архив зашифрован — введите пароль, которым он был загружен.</string>
+    <string name="backup_authorize_title">Копии без участия человека</string>
+    <string name="backup_authorize_text">Это устройство будет хранить копию ваших данных в облаке каждый день, без того чтобы кто-то вводил пароль. Введите пароль резервной копии один раз: он оборачивает ключ, который остаётся на этом устройстве, и тот же пароль понадобится для восстановления архива. Архивы, которые уже лежат в облаке, хранят пароль, которым были созданы.</string>
+    <string name="backup_authorize">Разрешить</string>
+    <string name="backup_save_to_file">Сохранить в файл</string>
+    <string name="backup_delete">Удалить</string>
+    <string name="backup_restore_dialog_title">Восстановить копию</string>
+    <string name="backup_restore_dialog_text">Восстановление перезапишет текущие данные. Продолжить?</string>
+    <string name="backup_delete_dialog_title">Удалить копию</string>
+    <string name="backup_delete_dialog_text">Эта копия будет удалена безвозвратно. Отменить это действие нельзя.</string>
+    <string name="backup_password">Пароль</string>
+
+    <!-- Карточка предложений ИИ: что это, два ответа и поля, которые она
+         спрашивает. Три значка в строке — самая доступная часть карточки,
+         поэтому у каждого есть своё произносимое имя (#3460). -->
+    <string name="proposal_suggestions_title">Предложения ИИ</string>
+    <string name="proposal_accept_all">Принять все</string>
+    <string name="proposal_dismiss">Отклонить</string>
+    <string name="proposal_send">Отправить</string>
+    <string name="proposal_reason_placeholder">Причина (необязательно)</string>
+    <string name="proposal_value_label">Значение, которое нужно</string>
+    <string name="proposal_cannot_be_applied">Это изменение нельзя применить: %1$s</string>
+    <string name="proposal_outcome_with_reason">%1$s — %2$s</string>
+    <string name="proposal_accept_label">Принять</string>
+    <string name="proposal_turn_down_label">Отклонить</string>
+    <string name="proposal_edit_label">Изменить значение</string>
+
+    <!-- Группы тегов: список групп и удаление одной из них. Собственное имя
+         группы — это данные пользователя, они не переводятся. -->
+    <string name="tag_groups_empty">Пока нет групп тегов</string>
+    <string name="tag_group_delete_description">Удалить группу тегов</string>
+    <string name="tag_group_delete_title">Удалить группу тегов?</string>
+    <string name="tag_group_delete_message">Теги этой группы будут разгруппированы. Сами теги сохранятся.</string>
+
+    <!-- Выбор иконки проекта: оформление окна и поиск по каталогу эмодзи.
+         Сами эмодзи — это значения, а не текст интерфейса. -->
+    <string name="project_icon_close">Закрыть</string>
+    <string name="project_icon_title">Иконка</string>
+    <string name="project_icon_none">Нет</string>
+    <string name="project_icon_recent">Недавние</string>
+    <string name="project_icon_emoji">Эмодзи</string>
+    <string name="project_icon_custom">Своё эмодзи</string>
+    <string name="project_icon_add">Добавить</string>
+    <string name="project_icon_search">Поиск эмодзи</string>
+    <string name="project_icon_clear_search">Очистить поиск</string>
+    <string name="project_icon_no_match">Нет эмодзи по запросу &quot;%1$s&quot;</string>
+
+    <!-- Выбор цвета проекта. -->
+    <string name="project_color_title">Цвет</string>
+
+    <!-- Разрушающее действие в диалоге, где нет меню, которое его называет. -->
+    <string name="action_delete">Удалить</string>
+    <string name="action_edit">Изменить</string>
+
+    <!-- Диалоги сохранённых поисков: имя поиска и его переименование. Само
+         имя — то, что ввёл человек, поэтому в каталог оно не попадает. -->
+    <string name="search_save_title">Сохранить поиск</string>
+    <string name="search_rename_title">Переименовать поиск</string>
+    <string name="search_name_label">Название поиска</string>
+    <string name="search_rename_action">Переименовать</string>
+
+    <!-- Переключатель, который говорит, какой вопрос задаёт поиск, и чего
+         стоит более медленный из двух ответов. -->
+    <string name="search_mode_word">Слово</string>
+    <string name="search_mode_contains">Содержит</string>
+    <string name="search_mode_contains_note">Режим «Содержит» читает каждую запись — это медленнее поиска по слову.</string>
+
+    <!-- Просмотр вложения: что устройство может и не может сделать с файлом,
+         и два выхода с экрана, который не открылся. -->
+    <string name="attachment_share">Поделиться</string>
+    <string name="attachment_open_again">Открыть снова</string>
+    <string name="attachment_no_handler">Ни одно установленное приложение не открывает %1$s.</string>
+    <string name="attachment_pass_to_another_app">Его можно передать другому приложению.</string>
+    <string name="attachment_opening_in_another_app">Открываем %1$s в другом приложении.</string>
+
+    <!-- Панель аннотаций: заметки, которые человек сделал поверх текста
+         вложения. Сам текст и сама заметка — данные пользователя. -->
+    <plurals name="annotations_title">
+        <item quantity="one">Аннотация (%1$d)</item>
+        <item quantity="few">Аннотации (%1$d)</item>
+        <item quantity="many">Аннотаций (%1$d)</item>
+        <item quantity="other">Аннотации (%1$d)</item>
+    </plurals>
+    <string name="annotations_empty">Аннотаций пока нет.</string>
+    <string name="annotations_label">Заметки</string>
+    <plurals name="annotations_count">
+        <item quantity="one">Заметки (%1$d)</item>
+        <item quantity="few">Заметки (%1$d)</item>
+        <item quantity="many">Заметки (%1$d)</item>
+        <item quantity="other">Заметки (%1$d)</item>
+    </plurals>
+    <string name="annotation_new">Новая аннотация</string>
+    <string name="annotation_edit_title">Изменить аннотацию</string>
+    <string name="annotation_text_changed">текст изменился</string>
+    <string name="annotation_no_note">(без заметки)</string>
+    <string name="annotation_start">Начало</string>
+    <string name="annotation_end">Конец</string>
+    <string name="annotation_selected_text">Выделенный текст</string>
+    <string name="annotation_note">Заметка</string>
+
+    <!-- Экран статистики: вкладки, счётчики и состояния, в которых может
+         быть каждый запрос. Имена задач, проектов и сохранённых видов —
+         данные пользователя, в каталог они не попадают. -->
+    <string name="statistics_title">Статистика</string>
+    <string name="statistics_tab_tasks">Задачи</string>
+    <string name="statistics_tab_time">Время</string>
+    <string name="statistics_tab_health">Здоровье</string>
+    <string name="statistics_loading">Загрузка…</string>
+    <string name="statistics_completed">Выполнено</string>
+    <string name="statistics_avg_per_day">В среднем/день</string>
+    <string name="statistics_nothing_recorded">Пока ничего не записано</string>
+    <string name="statistics_by_project">По проектам</string>
+    <string name="statistics_more_projects">ещё %1$d</string>
+    <string name="statistics_no_time_entries">Нет записей времени за последние %1$d дней</string>
+    <string name="statistics_task_health_unavailable">Здоровье задач недоступно</string>
+    <string name="statistics_open_tasks">Открытые задачи</string>
+    <string name="statistics_bucket_blocked">Заблокированные</string>
+    <string name="statistics_bucket_stagnant">Давно не трогали</string>
+    <string name="statistics_bucket_fine">В порядке</string>
+    <string name="statistics_bucket_overdue_hint">Срок прошёл, а задача не закрыта</string>
+    <string name="statistics_bucket_blocked_hint">Ждёт незавершённого дела</string>
+    <string name="statistics_bucket_stagnant_hint">Без даты и без изменений дольше вашего порога</string>
+    <string name="statistics_bucket_fine_hint">Нет просроченных, заблокированных и застойных задач</string>
+    <string name="statistics_median_untouched">Медиана простоя: %1$s</string>
+    <string name="statistics_under_a_day">меньше дня</string>
+    <string name="statistics_completion_rate">Доля выполнения: %1$s</string>
+    <string name="statistics_completion_rate_empty">Доля выполнения: пока ничего не создано</string>
+    <string name="statistics_attention_unavailable">Список требующего внимания недоступен</string>
+    <string name="statistics_nothing_needs_attention">Сейчас ничего не требует внимания</string>
+    <string name="statistics_needs_attention">Требует внимания</string>
+    <string name="statistics_set_aside">Отложить на потом</string>
+    <string name="statistics_and_more">и ещё %1$d</string>
+    <!-- Счётчики на экране — это счётчики дней и элементов, а русский читатель
+         считает их тремя формами, а не двумя. -->
+    <plurals name="statistics_last_days">
+        <item quantity="one">Последний %1$d день</item>
+        <item quantity="few">Последние %1$d дня</item>
+        <item quantity="many">Последние %1$d дней</item>
+        <item quantity="other">Последние %1$d дней</item>
+    </plurals>
+    <plurals name="statistics_range_days">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дня</item>
+        <item quantity="many">%1$d дней</item>
+        <item quantity="other">%1$d дней</item>
+    </plurals>
+    <plurals name="statistics_days_count">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дня</item>
+        <item quantity="many">%1$d дней</item>
+        <item quantity="other">%1$d дней</item>
+    </plurals>
+    <plurals name="statistics_items_not_shown">
+        <item quantity="one">%1$d элемент сейчас не показан</item>
+        <item quantity="few">%1$d элемента сейчас не показаны</item>
+        <item quantity="many">%1$d элементов сейчас не показаны</item>
+        <item quantity="other">%1$d элемента сейчас не показаны</item>
+    </plurals>
 
 </resources>
 

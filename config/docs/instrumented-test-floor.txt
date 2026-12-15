@@ -170,8 +170,24 @@
 # holds twenty-six of them — the tag overlay's recreation and the phone's own
 # words are different lanes, and neither replaces the other.
 #
+# The upgrade class grew once more: the released schema (v54, the one the last
+# stable release wrote) is now a fixture the tier reads, so the class can say
+# what an in-place upgrade does to a database that already holds a profile —
+# and what it does to one the migration chain cannot carry, which is to refuse
+# it and not to replace it. Two more tests, and the floor moved with them:
+# twenty-six classes and seventy-five tests became twenty-six classes and
+# seventy-seven tests. The fixture moved with the floor, for the same reason it
+# moved the last time.
+#
+# The upgrade class grew once more: the upgrade is only half of what an update
+# touches, and the other half is the settings the user chose — the theme they
+# picked lives in a file of its own, which no migration chain ever sees. One more
+# test, and the floor moved with it: twenty-six classes and seventy-seven tests
+# became twenty-six classes and seventy-eight tests. The fixture moved with the
+# floor, for the same reason it moved the last time.
+#
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
 classes 26
-tests 75
+tests 78
 skipped 0
 # GENERATED:END

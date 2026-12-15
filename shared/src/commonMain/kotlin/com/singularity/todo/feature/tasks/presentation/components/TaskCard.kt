@@ -56,7 +56,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.presentation.components.list.ProjectBadge
 import com.singularity.todo.feature.tasks.presentation.components.list.TaskMarkingsRow
 import com.singularity.todo.feature.tasks.presentation.components.list.visibleMarkings
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentListOf
@@ -395,7 +395,7 @@ private fun SubtaskChip(modifier: Modifier = Modifier) {
 private fun TaskCardLightPreview() =
     PreviewThemed(darkTheme = false) {
         TaskCard(
-            task = PreviewSamples.task(),
+            task = TaskPreviewSamples.task(),
             onClick = {},
         )
     }
@@ -405,7 +405,7 @@ private fun TaskCardLightPreview() =
 private fun TaskCardCompletedDarkPreview() =
     PreviewThemed(darkTheme = true) {
         TaskCard(
-            task = PreviewSamples.task(completed = true),
+            task = TaskPreviewSamples.task(completed = true),
             onClick = {},
         )
     }
@@ -418,7 +418,7 @@ private fun TaskCardPinnedPurpleDarkPreview() =
         accent = com.singularity.todo.core.ui.theme.SingularityAccents.Purple,
     ) {
         TaskCard(
-            task = PreviewSamples.task(pinned = true, priority = TaskPriority.High),
+            task = TaskPreviewSamples.task(pinned = true, priority = TaskPriority.High),
             onClick = {},
         )
     }

@@ -43,14 +43,16 @@ object AiStatusColors {
 /**
  * What a swipe on a note row is about to do.
  *
- * These name the *consequence*, which is why they are fixed. Archive, un-archive
- * and delete are three different verdicts; a user reading a colour while their
+ * These name the *consequence*, which is why they are fixed. Pin, un-archive and
+ * delete are three different verdicts; a user reading a colour while their
  * thumb is moving is reading the verdict, not the brand.
  */
 object NoteSwipeColors {
-    val Archive = Color(0xFFFFB300)
     val UnArchive = Color(0xFF43A047)
     val Delete = Color(0xFFE53935)
+
+    /** The colour of a swipe that pins a note. */
+    val Pin = Color(0xFF1E88E5)
 }
 
 /**

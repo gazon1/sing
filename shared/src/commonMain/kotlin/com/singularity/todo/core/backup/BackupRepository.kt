@@ -41,11 +41,14 @@ interface BackupRepository {
      * from the system save dialog — is used as it is.
      *
      * A `content://` URI is a document rather than a file: there is no sibling
-     * to write next to it and no rename to make, so the archive is written
-     * straight into it. An absolute path is a file, and gets what every file
-     * gets — written under a temporary sibling and moved into place once the
-     * archive is whole, so a failed export leaves no half-written archive
-     * behind.
+     * to write next to it and no rename to make. The archive is staged in the
+     * app's own storage, checked there, and copied into the document — a
+     * document that is new: one that already holds bytes is somebody's file,
+     * and the export refuses it rather than overwriting it. The copy into a
+     * provider's document is not atomic, and is not claimed to be. An absolute
+     * path is a file, and gets what every file gets — written under a
+     * temporary sibling and moved into place once the archive is whole, so a
+     * failed export leaves no half-written archive behind.
      *
      * What an export outside the backup directory does not get is the chain:
      * the change that follows the snapshot is written only for a destination

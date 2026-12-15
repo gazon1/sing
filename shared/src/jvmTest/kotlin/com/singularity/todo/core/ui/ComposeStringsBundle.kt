@@ -22,6 +22,11 @@ import kotlin.test.assertTrue
  * @param trim whether surrounding whitespace is dropped. A separator such as the
  *   recurrence weekday joiner is a value whose trailing space is the point, so a
  *   test that owns that value asks for it untrimmed.
+ *
+ * The XML entities are decoded, because the value a device reads is the decoded
+ * one: `&quot;` is a quote, not five characters. The order matters — `&amp;` is
+ * decoded last, or it would decode the ampersands the other entities are
+ * written with.
  */
 fun bundleString(
     language: String,
@@ -36,8 +41,18 @@ fun bundleString(
             ?.groupValues
             ?.get(1)
             .orEmpty()
-    return if (trim) value.trim() else value
+    val decoded = decodeEntities(value)
+    return if (trim) decoded.trim() else decoded
 }
+
+/** The five XML entities, decoded the way a parser decodes them. */
+private fun decodeEntities(value: String): String =
+    value
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 
 /**
  * The text a Compose resource bundle gives a plural key, in one language.

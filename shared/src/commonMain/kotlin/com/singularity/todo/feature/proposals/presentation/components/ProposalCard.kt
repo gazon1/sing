@@ -22,6 +22,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
@@ -31,6 +33,21 @@ import com.singularity.todo.feature.proposals.domain.model.ProposalItem
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentMapOf
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_cancel
+import singularity_todo.shared.generated.resources.action_save
+import singularity_todo.shared.generated.resources.proposal_accept_all
+import singularity_todo.shared.generated.resources.proposal_accept_label
+import singularity_todo.shared.generated.resources.proposal_cannot_be_applied
+import singularity_todo.shared.generated.resources.proposal_dismiss
+import singularity_todo.shared.generated.resources.proposal_edit_label
+import singularity_todo.shared.generated.resources.proposal_outcome_with_reason
+import singularity_todo.shared.generated.resources.proposal_reason_placeholder
+import singularity_todo.shared.generated.resources.proposal_send
+import singularity_todo.shared.generated.resources.proposal_suggestions_title
+import singularity_todo.shared.generated.resources.proposal_turn_down_label
+import singularity_todo.shared.generated.resources.proposal_value_label
 
 /**
  * The changes waiting for a decision, as a stack of cards.
@@ -135,16 +152,16 @@ fun ProposalCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "AI Suggestions",
+                    text = stringResource(Res.string.proposal_suggestions_title),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
                 Row {
                     TextButton(onClick = onConfirmAll, enabled = enabled) {
-                        Text("Accept all")
+                        Text(stringResource(Res.string.proposal_accept_all))
                     }
                     TextButton(onClick = onDismiss, enabled = enabled) {
-                        Text("Dismiss")
+                        Text(stringResource(Res.string.proposal_dismiss))
                     }
                 }
             }
@@ -219,6 +236,11 @@ private fun ProposalItemRow(
     onCancelEdit: () -> Unit,
 ) {
     val editable = item.kind.editableProposal()
+    // The three marks on the row are affordances — a person reads them, a
+    // screen reader cannot. So each mark carries a spoken name of its own.
+    val acceptLabel = stringResource(Res.string.proposal_accept_label)
+    val turnDownLabel = stringResource(Res.string.proposal_turn_down_label)
+    val editLabel = stringResource(Res.string.proposal_edit_label)
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -237,16 +259,25 @@ private fun ProposalItemRow(
                 modifier = Modifier.weight(1f),
             )
             if (isRejecting) {
-                TextButton(onClick = onSendReject, enabled = enabled) { Text("Send") }
-                TextButton(onClick = onCancelReject, enabled = enabled) { Text("Cancel") }
+                TextButton(onClick = onSendReject, enabled = enabled) { Text(stringResource(Res.string.proposal_send)) }
+                TextButton(
+                    onClick = onCancelReject,
+                    enabled = enabled,
+                ) { Text(stringResource(Res.string.action_cancel)) }
             } else if (isEditing) {
-                TextButton(onClick = onSendEdit, enabled = enabled) { Text("Save") }
-                TextButton(onClick = onCancelEdit, enabled = enabled) { Text("Cancel") }
+                TextButton(onClick = onSendEdit, enabled = enabled) { Text(stringResource(Res.string.action_save)) }
+                TextButton(onClick = onCancelEdit, enabled = enabled) { Text(stringResource(Res.string.action_cancel)) }
             } else {
-                TextButton(onClick = onConfirm, enabled = enabled) { Text("✓") }
-                TextButton(onClick = onStartReject, enabled = enabled) { Text("✗") }
+                TextButton(onClick = onConfirm, enabled = enabled) {
+                    Text("✓", modifier = Modifier.semantics { contentDescription = acceptLabel })
+                }
+                TextButton(onClick = onStartReject, enabled = enabled) {
+                    Text("✗", modifier = Modifier.semantics { contentDescription = turnDownLabel })
+                }
                 if (editable != null && canEdit) {
-                    TextButton(onClick = onStartEdit, enabled = enabled) { Text("✎") }
+                    TextButton(onClick = onStartEdit, enabled = enabled) {
+                        Text("✎", modifier = Modifier.semantics { contentDescription = editLabel })
+                    }
                 }
             }
         }
@@ -254,7 +285,7 @@ private fun ProposalItemRow(
             OutlinedTextField(
                 state = rejectionState,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Reason (optional)") },
+                placeholder = { Text(stringResource(Res.string.proposal_reason_placeholder)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
             )
         }
@@ -262,7 +293,7 @@ private fun ProposalItemRow(
             OutlinedTextField(
                 state = editState,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("The value you want") },
+                label = { Text(stringResource(Res.string.proposal_value_label)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
             )
         }
@@ -279,7 +310,7 @@ private fun ProposalItemRow(
         val readFailure = item.readFailure
         if (readFailure != null) {
             LinkifiedText(
-                text = "This change cannot be applied: $readFailure",
+                text = stringResource(Res.string.proposal_cannot_be_applied, readFailure),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -307,7 +338,12 @@ private fun DecidedProposalItemRow(item: ProposalItem) {
         val reason = item.rejectionReason?.takeIf { it.isNotBlank() }
         val outcome = item.outcomeLabel
         LinkifiedText(
-            text = if (reason == null) outcome else "$outcome — $reason",
+            text =
+                if (reason == null) {
+                    outcome
+                } else {
+                    stringResource(Res.string.proposal_outcome_with_reason, outcome, reason)
+                },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

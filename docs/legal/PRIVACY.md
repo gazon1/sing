@@ -105,7 +105,8 @@ SDK отсутствуют.
 Отдельно от резервных копий приложения работает **Auto Backup** — механизм самой
 системы Android. Он включён (`android:allowBackup="true"`), и в него попадают:
 
-- вложения (`file/attachments/`) и настройки (`file/datastore/`);
+- вложения (`file/attachments/`) и файлы настроек
+  (`file/user_settings.preferences_pb`, `file/calendar_sync.preferences_pb`);
 - обычные `shared_prefs`;
 - при переносе на другое устройство (`device-transfer`) — то же самое.
 

@@ -7,6 +7,69 @@ It is deliberately a *procedure*, not a reference. The reference — what the ar
 holds, table by table — is
 [`docs/architecture/backup.md`](../architecture/backup.md).
 
+## Which build to install
+
+The recommendation is the last **stable** release. A prerelease is newer, not
+better: it is a rehearsal, and the runbook below is the thing that makes a
+rehearsal survivable.
+
+| | Android | Fedora Desktop |
+|---|---|---|
+| Artifact | `singularity-<version>-android.apk` from the GitHub Release | the signed RPM from the project's DNF repository (`singularity-todo`) |
+| Application id / package | `com.singularity.todo` | `singularity-todo` |
+| Supported runtime | Android 8.0 (API 26) and newer | Fedora, x86_64 — the package carries its own Java runtime, so no JDK has to be installed |
+| Data directory | the app's private storage (`/data/data/com.singularity.todo/`) | `~/.singularity-todo/` |
+
+The current stable release is **v0.2.2**. Its artifacts and their SHA-256:
+
+| File | SHA-256 |
+|---|---|
+| `singularity-0.2.2-android.apk` | `c92052e97f6a7acd27f7619836836f6647108d8faaaafc1d7f4037f472f5388c` |
+| `singularity-0.2.2-linux-x64.rpm` | `a7505009d81e10fe4f136224d4237728d7c771413b143f2ea399190b4324f0e8` |
+
+Every release publishes its own `SHA256SUMS.txt` next to the assets, and the
+release page shows the digest of every file. If you downloaded a file by hand,
+compare its checksum with that one before installing it.
+
+`v0.2.3-rc.7` is also published — it is the newest artifact, and it is a
+prerelease. It is **not** the recommendation, and it is not the stable channel:
+Obtainium ignores prereleases by default, and a prerelease is a rehearsal of the
+next release rather than a release. Install the stable one, unless you are
+deliberately testing what comes next.
+
+## Installing the app
+
+### Android
+
+The supported install path is [Obtainium](https://github.com/ImranR98/Obtainium),
+which installs the APK from the project's GitHub Releases and keeps it updated:
+
+1. Install Obtainium from its verified release.
+2. Add the source `https://github.com/gazon1/sing`.
+3. Select the `singularity-<version>-android.apk` asset.
+4. Let Android show its package-install confirmation.
+
+If you would rather install the APK by hand, open the downloaded `.apk` file in
+the phone's file manager and confirm the installation — Android asks for
+permission to install from unknown sources the first time. The result is the
+same application id, and the next release replaces it in place.
+
+### Fedora Desktop
+
+The supported install path is the project's signed DNF repository:
+
+```bash
+sudo curl --fail --silent --show-error \
+  --proto '=https' --proto-redir '=https' --location --max-redirs 0 \
+  --output /etc/yum.repos.d/singularity-todo.repo \
+  https://raw.githubusercontent.com/gazon1/sing/gh-pages/rpm/singularity-todo.repo
+sudo dnf install singularity-todo
+```
+
+DNF verifies the package's signature and the repository metadata's signature
+before it installs anything. The `.deb` on the release page is there for other
+distributions; Fedora gets the RPM from the repository.
+
 ## What the archive is
 
 One **ZIP file**. Inside it:
@@ -25,11 +88,13 @@ Two version numbers travel in that file, and they mean different things:
   fields a task record carries, how an enum is spelled, whether the payload can say
   a row was removed.
 
-Neither of them is the **Room schema version** (currently 56). The Room version
-describes the app's own tables on disk; the payload version describes the archive
-file. They move independently: an app can add a table without changing the archive
-format, and a new field in an archive can be added without a database migration.
-Do not compare them, and do not read one as the other.
+Neither of them is the **Room schema version**. The Room version describes the
+app's own tables on disk — 58 in the current source tree, and on disk right now:
+the published v0.2.2 wrote 54 and v0.2.3-rc.7 writes 56. The payload version
+describes the archive file. They move independently: an app can add a table
+without changing the archive format, and a new field in an archive can be added
+without a database migration. Do not compare them, and do not read one as the
+other.
 
 The archive carries **your account's content** — tasks, notes, projects, tags,
 reminders, saved views, attachments and chat history, among others. It does **not**
@@ -76,6 +141,30 @@ monthly is a reasonable floor for an account you care about — and keep the las
 archives, not just the last one. A monthly drill costs ten minutes; a recovery costs
 the account.
 
+## Which profile am I using, and what is local-only
+
+The app holds several **profiles** — one set of tasks, notes, projects and tags
+each. The profile switcher (*Profiles*, in the app's menu and in Settings on both
+platforms) shows which one is active, and everything you see belongs to the
+profile that is selected at that moment. A restore into a disposable profile
+therefore cannot touch your real one: pick a profile that is not yours, and the data lands
+somewhere else.
+
+Not everything is synced, and the difference matters:
+
+- **Local-only data** is everything the app creates while it runs **without a
+  server account**. It lives in this installation's own database, on this
+  device, and nothing sends it anywhere. If the device is lost, that data is
+  lost with it unless you made an archive.
+- **Synced data** is what the app replicates to the server you connect it to.
+  Sync moves the account between devices you control; it is a second copy, not
+  an archive, and it is only as good as the server and the account behind it.
+
+Which one you have is visible on the login screen: an install that has not been
+given a server asks "Connect your server" on every start, and the path that
+keeps it local is *Continue without an account*. If you are unsure which profile
+holds your real tasks, look before you restore anything.
+
 ## Sync is not a backup
 
 Sync replicates your account to the project's Supabase backend, and it only carries
@@ -88,14 +177,35 @@ archives anyway.
 Android's Auto Backup and device-to-device transfer are configured in
 `androidApp/src/main/res/xml/backup_rules.xml` and `data_extraction_rules.xml`. They
 include shared preferences (minus the encrypted session store), the attachment files
-and the settings datastore. They **do not include the Room database** — the `database`
+and the two settings stores (`user_settings.preferences_pb` and
+`calendar_sync.preferences_pb` — the DataStore files sit at the root of the app's
+private files directory). They **do not include the Room database** — the `database`
 domain is not in the rules at all.
+
+The rules list what is included, and a listed include turns the platform's
+"back up everything" default off. Two stores are left out on purpose: the
+settings-format marker (`state.preferences_pb`), which the app re-derives on the
+restored device, and the active-profile id (`profile_state.preferences_pb`), which
+names a profile that lives in the database that is *not* restored.
 
 So the OS-level backup moves your attachments and your settings, and it leaves your
 tasks, notes and projects behind. The app's own export is the only thing that carries
 the data. This is why the app's archive is the thing to copy off the device.
 
-## Updating the app
+## Updating the app in place
+
+The sequence below is the one to follow. Every step of it is a thing you can do
+from the app and the package manager — no shell, no database, no developer
+tools.
+
+1. **Make an archive and copy it off the device** (the drill above). Do this
+   *before* the update, not after: after the update, the data may already be in
+   a new shape.
+2. **Update the app in place.** Never uninstall it — see below.
+3. **Launch the app and look at it.** The profile you were using should still be
+   there, with its tasks, projects, notes and attachments.
+4. **Keep the previous artifact** until step 3 has passed for you. An installer
+   that is kept around costs one file; a lost account costs the account.
 
 ### Android
 
@@ -109,6 +219,13 @@ the data. This is why the app's archive is the thing to copy off the device.
   storage — including the Room database and the attachments — and Android's backup
   rules do not carry the database, so the data is simply gone. Uninstall is not an
   update strategy; it is a data-loss strategy.
+- Do **not** clear the app's storage, and do not use *Restore defaults* in the
+  system settings. Both remove the database the app updates in place.
+
+The manual steps: download the newer APK, open it on the phone, and confirm the
+install. Android replaces the app and keeps its data, because the application
+id and the signing identity are the same. With Obtainium, the update is the
+download and the confirmation — the same thing, without the manual step.
 
 ### Desktop
 
@@ -119,6 +236,44 @@ the data. This is why the app's archive is the thing to copy off the device.
   touch that directory, and it must not.
 - Before a desktop upgrade that carries a database migration, take an archive and do
   the restore drill. If the migration goes wrong, the archive is the way back.
+
+The manual step is one command:
+
+```bash
+sudo dnf upgrade singularity-todo
+```
+
+It replaces the program files and leaves `~/.singularity-todo/` alone. Close the
+app first — an update over a running app is not an update, it is a race.
+
+## Known limitations
+
+Honest list of what is *not* covered, so that nothing here is read as a promise:
+
+- **The stable recommendation is v0.2.2.** The newer published artifact is a
+  prerelease, and prereleases are not the supported channel: Obtainium ignores
+  them by default and the DNF repository serves them as ordinary versions with
+  a `~` in the version number.
+- **There is no in-app updater.** The update is a download and a confirmation
+  on Android, and a `dnf upgrade` on Fedora. Nothing in the app checks for a new
+  version and nothing in the app installs one; the blocked-version screen links
+  to the release page instead.
+- **A sync account is not verified end to end for personal use.** The
+  cross-device path depends on a Supabase project you run yourself; the
+  in-place upgrade rehearsal was done without a server account, so every row in
+  it was local-only.
+- **Android's own backup does not carry the database** — see the section above.
+  The app's own archive is the only thing that carries tasks, notes and
+  projects.
+- **A restore is only as good as the archive it came from.** The importer
+  refuses a broken archive rather than restoring half of it, and an export that
+  cannot be read end to end fails instead of publishing a file that looks fine.
+- **Windows was not rehearsed.** The desktop packages ship an `.msi` as well;
+  the `.rpm` is the rehearsed path.
+- **A failed migration on a well-formed database is not covered by the
+  rehearsal.** The refusal case was an incomplete database on purpose. If an
+  update does break a well-formed database, the archive from step 1 is the way
+  back.
 
 ## Before a bulk migration
 
@@ -140,3 +295,6 @@ Bulk migrations are the case where a backup earns its keep. Before starting one:
 | How the archive format versions | `shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupFormat.kt` |
 | Android backup rules | `androidApp/src/main/res/xml/backup_rules.xml`, `data_extraction_rules.xml` |
 | Update channels | [`docs/how-to/update-channels.md`](update-channels.md) |
+| What an in-place upgrade was observed to do | [`docs/how-to/in-place-upgrade-rehearsal.md`](in-place-upgrade-rehearsal.md) |
+| What sync does and does not carry | [`docs/architecture/sync.md`](../architecture/sync.md) |
+| How a release is packaged and signed | [`docs/how-to/rustore-release.md`](rustore-release.md) |

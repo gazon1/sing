@@ -109,7 +109,10 @@ internal fun formatSavedRelative(now: Instant, savedAt: Instant): String {
  primary row                          overflow  AI
 ```
 
-**Overflow menu items:** H2, H3, Quote, Link, ~~Strikethrough~~ (Strike goes to primary?).
+**Overflow menu items:** families with a divider between them — headings (H1, H2,
+H3), inline formatting (Strike, Code), lists (Bullet, Ordered), alignment, links
+(External, Internal, Remove). There is no Quote item: the rich-text library has no
+blockquote toggle, so the row was removed rather than kept as a no-op.
 
 ## 3. Hero Block with Meta Chips (Phase 1)
 

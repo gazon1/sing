@@ -71,7 +71,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskPriority
 import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.datetime.LocalDate
@@ -980,7 +980,7 @@ private fun TaskEditorContentEmptyPreview() =
 @Composable
 private fun TaskEditorContentFilledPreview() =
     PreviewThemed(darkTheme = false, useSurface = false) {
-        val today = PreviewSamples.today
+        val today = PreviewFixtures.today
         TaskEditorContent(
             taskId = "",
             titleState = TextFieldState("Buy groceries"),
@@ -1016,8 +1016,7 @@ private fun TaskEditorContentFilledPreview() =
 @Composable
 private fun TaskEditorContentDarkPreview() =
     PreviewThemed(darkTheme = true, useSurface = false) {
-        val today = PreviewSamples.today
-        val sampleTask = PreviewSamples.task(id = "t2", title = "Review PR")
+        val today = PreviewFixtures.today
         TaskEditorContent(
             taskId = "",
             titleState = TextFieldState("Review PR"),

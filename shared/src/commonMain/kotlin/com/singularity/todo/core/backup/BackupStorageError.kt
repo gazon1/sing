@@ -18,6 +18,16 @@ sealed class BackupStorageError(message: String, cause: Throwable? = null) : Bac
     class FileNotFound(val path: String) : BackupStorageError("file not found: $path")
 
     /**
+     * The destination already holds bytes, and it is not this export's to write into.
+     *
+     * A document in a provider is written once: a document that already holds
+     * an archive is somebody's file, and the export publishes into a new
+     * document rather than over one that is there.
+     */
+    class DestinationNotEmpty(val path: String) :
+        BackupStorageError("the destination already holds bytes: $path")
+
+    /**
      * The device may not do this on its own.
      *
      * A scheduled run that was never authorized has no key to seal with, and

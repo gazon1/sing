@@ -18,6 +18,7 @@ import com.singularity.todo.feature.tasks.domain.state.DraftAttachment
 import com.singularity.todo.feature.tasks.domain.state.DraftChecklistItem
 import com.singularity.todo.feature.tasks.domain.state.DueDateOption
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateDiscardState
+import com.singularity.todo.feature.tasks.domain.state.TaskCreateError
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskCreateUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
@@ -108,6 +109,18 @@ class TaskCreateViewModel(
     /** The state of the discard cleanup — read-only, for the screen. */
     val discardState: StateFlow<TaskCreateDiscardState> = discardStateFlow.asStateFlow()
 
+    /**
+     * What the screen has to say about the draft, as a value it can localize.
+     *
+     * A channel of its own, beside the MVI state: the base class's error slot carries
+     * the sentences the persistence layer produces, and the editor's own failures are
+     * not sentences — they are facts, and the screen turns a fact into words (#2330).
+     */
+    private val createErrorFlow = MutableStateFlow<TaskCreateError?>(null)
+
+    /** What the screen has to say about the draft — read-only, for the screen. */
+    val createError: StateFlow<TaskCreateError?> = createErrorFlow.asStateFlow()
+
     override fun validate(draft: TaskDraft): String? = TaskTitleValidation.error(draft.title.text)
 
     override suspend fun persist(draft: TaskDraft): Either<AppError, Unit> =
@@ -143,6 +156,10 @@ class TaskCreateViewModel(
         // offered only after a cleanup that failed.
         if (isDiscarded && intent !is TaskCreateIntent.RetryDiscard) return
 
+        // Whether this intent dropped the recurrence rule. The screen is told once,
+        // at the end of the intent, so the newest fact is the one it shows.
+        var recurrenceDropped = false
+
         when (intent) {
             is TaskCreateIntent.TitleChanged -> {
                 updateDraft { it.copy(title = it.title.echoed(intent.title)) }
@@ -169,7 +186,7 @@ class TaskCreateViewModel(
             }
 
             is TaskCreateIntent.SetDueDates -> {
-                setDueDates(intent.dates)
+                recurrenceDropped = setDueDates(intent.dates)
             }
 
             is TaskCreateIntent.SetDueTime -> {
@@ -285,6 +302,9 @@ class TaskCreateViewModel(
 
             TaskCreateIntent.DismissError -> {
                 dismissError()
+                // The error the screen was told about is dismissed with it.
+                createErrorFlow.value = null
+                return
             }
 
             TaskCreateIntent.Discard -> {
@@ -300,6 +320,8 @@ class TaskCreateViewModel(
                 }
             }
         }
+
+        publishCreateError(recurrenceDropped)
     }
 
     /**
@@ -382,10 +404,16 @@ class TaskCreateViewModel(
         return failures
     }
 
-    private fun setDueDates(dates: Set<LocalDate>) {
+    /**
+     * Sets the draft's dates, and says whether the recurrence rule was dropped.
+     *
+     * A task with several dates is not a series: the rule goes, and the screen is told
+     * that it went.
+     */
+    private fun setDueDates(dates: Set<LocalDate>): Boolean {
         if (dates.isEmpty()) {
             updateDraft { it.copy(dueDate = DueDateOption.None, extraDueDates = emptyList()) }
-            return
+            return false
         }
         val sorted = dates.sorted()
         val primary = sorted.first()
@@ -398,13 +426,26 @@ class TaskCreateViewModel(
                 recurrence = if (extras.isNotEmpty()) null else it.recurrence,
             )
         }
-        if (dropsRecurrence) {
-            updateState { it.copy(error = RECURRENCE_DROPPED_MESSAGE) }
-        }
+        return dropsRecurrence
+    }
+
+    /**
+     * Publishes what the screen has to say about the draft.
+     *
+     * The title is the editor's own rule, and the screen shows it under the field; the
+     * dropped recurrence is a fact about the draft, and the screen shows it in a
+     * snackbar. One value at a time: the drop is the newer fact, and it wins.
+     */
+    private fun publishCreateError(recurrenceDropped: Boolean) {
+        createErrorFlow.value =
+            when {
+                recurrenceDropped -> TaskCreateError.RecurrenceDropped
+                TaskTitleValidation.isInvalid(draft.title.text) -> TaskCreateError.TitleRequired
+                else -> null
+            }
     }
 
     private companion object {
-        const val RECURRENCE_DROPPED_MESSAGE = "Повтор отменён: выбрано несколько дат"
         const val DISCARD_FAILED_MESSAGE = "Could not delete the draft"
     }
 }
