@@ -1,9 +1,16 @@
 ---
 title: "The commit runs hk steps over the staged tree, and the hook keeps no logic of its own"
 date: 2026-11-05
-status: accepted
+status: superseded
+superseded-by: 2026-12-15-the-commit-runs-only-cheap-staged-checks
 tags: ["tooling", "hooks", "git"]
 ---
+
+> **Superseded (2026-12-15):** the staged tree is still what the commit checks, and
+> the hook still carries no logic of its own — but the steps are now only the cheap
+> ones: the `compile-changed` step this record declared is gone, because Gradle owns
+> the module set. See
+> [2026-12-15-the-commit-runs-only-cheap-staged-checks](./2026-12-15-the-commit-runs-only-cheap-staged-checks.md).
 
 # The commit runs hk steps over the staged tree, and the hook keeps no logic of its own
 

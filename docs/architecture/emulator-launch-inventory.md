@@ -119,8 +119,7 @@ slot 3: free
 **Two consequences for issue #3243** (a host-wide slot for the full emulator lifetime):
 
 1. **The emulator is not under a slot today.** `heavy` wraps `./gw` (`gw:84-87`), the hk
-   ktlint and compile steps (`hk.pkl:13,25`), `scripts/lint-changed.py:194-196` and
-   `scripts/compile-changed.py:258-268`. The emulator is started by the Maestro path
+   ktlint step (`hk.pkl:13`) and `scripts/lint-changed.py:194-196`. The emulator is started by the Maestro path
    (`scripts/maestro-flows.py`, `.just/tests/mod.just`), which never mentions `heavy`. The
    emulator outlives every slot that is currently held.
 2. **The slot directory follows `TMPDIR`, and the agent harness sets `TMPDIR` per

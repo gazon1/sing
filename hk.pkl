@@ -14,15 +14,15 @@ hooks {
       }
 
       ["rumdl (markdown, staged)"] {
-        // Check-only (advisory by policy): scoped to staged *.md via {{files}}.
-        // Does not auto-fix; skip when rumdl is not installed.
+        // Check-only and ADVISORY: the markdown policy is "opt-in/advisory"
+        // (docs/architecture/verification.md), so findings are reported and the
+        // commit goes on. A blocking markdown lint is a CI gate, not a commit
+        // hook. Scoped to staged *.md via {{files}}; does not auto-fix.
+        //
+        // A missing rumdl is a skip, and it says so — it is never reported as
+        // a pass over the files.
         glob = List("**/*.md")
-        check = "if command -v rumdl >/dev/null 2>&1; then rumdl check {{files}}; else echo 'rumdl not installed — skipping markdown check (mise install)'; fi"
-      }
-
-      ["compile-changed"] {
-        depends = "ktlint"
-        check = "if command -v heavy >/dev/null 2>&1; then heavy --timeout 300 --on-timeout run -- python3 scripts/compile-changed.py; else python3 scripts/compile-changed.py; fi"
+        check = "if command -v rumdl >/dev/null 2>&1; then rumdl check {{files}} || echo 'markdown lint findings (advisory) — see above'; else echo 'rumdl not installed — markdown check skipped (advisory)'; fi"
       }
     }
   }

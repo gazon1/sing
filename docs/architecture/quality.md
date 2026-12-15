@@ -209,7 +209,7 @@ that the code review kept missing. The ones that bite most often:
 
 | When | What runs | Scope |
 |---|---|---|
-| On commit | `.githooks/pre-commit` | `just lint-changed` over the changed files (seconds) + the compile of the modules the change touches — in a worktree too, since 2026-10-23 (ADR `2026-10-23-the-commit-hook-compiles-in-a-worktree`), and scoped to the change since 2026-10-23 (ADR `2026-10-23-the-commit-compiles-what-the-change-reaches`). |
+| On commit | `.githooks/pre-commit` | ktlint over the staged Kotlin files and an advisory markdown check over the staged Markdown files — seconds, and no Gradle. The compile of the modules a change touches is Gradle's job, not the commit's (ADR `2026-12-15-the-commit-runs-only-cheap-staged-checks`). |
 | On push | `.githooks/pre-push` | The structural gates + `detekt --auto-correct` on the pushable tree. |
 | Locally, on demand | `./gw :shared:detekt` | The whole module. |
 | Everywhere | `hk check --all` | Every gate of the local loop — one line per step. |

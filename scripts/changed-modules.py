@@ -837,7 +837,7 @@ BUILD_AREAS = (
 #: Only the JVM targets are here. The Android target of `:shared` is compiled
 #: by `:androidApp`, and `:androidApp` itself needs the Android SDK — the
 #: Android toolchain is CI's, and the local loop says so rather than
-#: pretending it checked. `scripts/compile-changed.py` holds that policy.
+#: pretending it checked. The caller holds that policy.
 COMPILE_TASKS: dict[str, list[str]] = {
     'shared': [':shared:compileKotlinJvm', ':shared:compileTestKotlinJvm'],
     'core-domain': [':core-domain:compileKotlinJvm', ':core-domain:compileTestKotlinJvm'],
