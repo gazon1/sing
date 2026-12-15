@@ -65,17 +65,21 @@ static/`CI gate` path so release still finds a successful exact-SHA `ci.yml`
 run, but it does not repeat the full suite already run by the `dev -> main` PR.
 The schedule and manual dispatch paths keep full validation available.
 
-**One base.** `SGATE_BASE_REF` is named once for the workflow: the PR target
-branch on `pull_request`, the replaced commit on `push`, and the checked-out
-ref's remote-tracking ref on schedule/manual runs. `quick` passes that base to
+**One base, scoped to its consumers.** The same expression names
+`SGATE_BASE_REF` on exactly two steps: `static` / `detekt baseline ratchet`
+and `quick` / `Select the affected tests`. It is deliberately not a
+workflow-level variable, because that would leak into the gate tooling's
+isolated temporary-repository tests. The expression is the PR target branch on
+`pull_request`, the replaced commit on `push`, and the checked-out ref's
+remote-tracking ref on schedule/manual runs. `quick` passes that base to
 `test-impact-map.py`; the baseline ratchet already reads it.
 
 **Required and separate workflows.** `ci.yml` owns the product verdict behind
 the stable `CI gate` check. `android-device-tests.yml` and `e2e.yml` stay
 separate and visible in Actions; neither is implied by a green `CI gate`.
 Android production and test-source compilation remain in `ci.yml`. The
-instrumentation tier's move to a local physical-device policy remains owned by
-#2834; this decision does not claim that the hosted workflow was removed.
+instrumentation tier's move to a local physical-device policy remains owned
+by #2834; this decision does not claim that the hosted workflow was removed.
 
 **GitHub settings.** Rulesets on `dev` and `main` are applied only after the
 branch-aware workflow exists on `dev`. The intended policy is: require PRs,
@@ -125,5 +129,3 @@ in `docs/architecture/ci.md` and the tracking issue.
   `2026-10-23-a-population-is-a-name.md`,
   `2026-10-23-ci-fast-signal-and-coverage-off-the-pr-path.md`,
   `2026-11-19-the-allure-publication-does-not-block-a-merge-or-a-release.md`
-- Tests: `scripts/tests/test_ci_branch_policy.py`
-

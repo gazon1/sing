@@ -38,12 +38,15 @@ default branch, `main` как production/release. Обычные изменен�
 | push в `dev` | `fast` | быстрый прогон интеграционной ветки и публикация Allure |
 | push в `main` | `fast` | только дешёвый static/CI gate для точного SHA релиза; тяжёлый набор не дублируется |
 | nightly schedule | `full` | полный набор и публикация Allure |
-| `workflow_dispatch` | явно выбранный | default `full`; имя проверяется по `config/test-populations.properties` |
+| `workflow_dispatch` | явно выбранный | default `full`; синтаксис имени и точное наличие ключа проверяются по `config/test-populations.properties` |
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
 он по-прежнему запускает `fast`-подмножество и сравнивает изменение с базовой
 веткой PR (`SGATE_BASE_REF`), а не подменяет обязательный прогон.
+`SGATE_BASE_REF` передаётся только шагам `detekt baseline ratchet` и
+`Select the affected tests`: глобальная переменная workflow протекла бы в
+изолированные Git-тесты gate tooling.
 
 **Релизная бухгалтерия — не инвариант приложения.** `scripts/check-release-tags.py`
 проверяет не исходники, а запись о релизах: снимок

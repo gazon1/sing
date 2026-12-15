@@ -37,14 +37,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # Every gate that measures a change compares it with this one base:
-  #   pull_request  -> the branch the PR targets (origin/dev or origin/main)
-  #   push          -> the commit the push replaced
-  #   schedule / manual -> the remote-tracking ref of the checked-out ref
-  SGATE_BASE_REF: ${{ (github.event_name == 'pull_request' && format('origin/{0}', github.base_ref)) || (github.event_name == 'push' && github.event.before) || format('origin/{0}', github.ref_name) }}
-
-
 jobs:
   # Path-filter detection — always runs so ci-gate can wait for it; downstream jobs
   # use its outputs to decide whether to run.
@@ -212,6 +204,12 @@ jobs:
                 echo "::error::workflow_dispatch requires an explicit test population" >&2
                 exit 1
               fi
+              case "$MANUAL_POPULATION" in
+                *[!A-Za-z0-9_-]*|[!A-Za-z0-9]*)
+                  echo "::error::invalid test population name — expected [A-Za-z0-9][A-Za-z0-9_-]*" >&2
+                  exit 1
+                  ;;
+              esac
               echo "TEST_POPULATION=$MANUAL_POPULATION" >> "$GITHUB_OUTPUT"
               ;;
             push)
@@ -270,9 +268,17 @@ jobs:
         env:
           TEST_POPULATION: ${{ steps.population.outputs.TEST_POPULATION }}
         run: |
-          if ! grep -q "^${TEST_POPULATION}=" config/test-populations.properties; then
+          set -euo pipefail
+          if [ -z "${TEST_POPULATION:-}" ]; then
+            echo "::error::TEST_POPULATION is empty" >&2
+            exit 1
+          fi
+          if ! awk -F= -v population="$TEST_POPULATION" '
+            $1 == population { found = 1 }
+            END { exit(found ? 0 : 1) }
+          ' config/test-populations.properties; then
             echo "unknown TEST_POPULATION='$TEST_POPULATION' — the known ones are:"
-            grep -o '^[a-z]*=' config/test-populations.properties | tr -d '='
+            awk -F= '/^[A-Za-z0-9][A-Za-z0-9_-]*=/ { print $1 }' config/test-populations.properties
             exit 1
           fi
 
@@ -441,6 +447,10 @@ jobs:
       - name: detekt rule registry
         run: python3 scripts/check-detekt-registrations.py
       - name: detekt baseline ratchet
+        env:
+          # Step-scoped: a workflow-level value would leak into the gate
+          # tooling's isolated temporary-repository tests.
+          SGATE_BASE_REF: ${{ (github.event_name == 'pull_request' && format('origin/{0}', github.base_ref)) || (github.event_name == 'push' && github.event.before) || format('origin/{0}', github.ref_name) }}
         run: python3 scripts/check-baseline-ratchet.py
       - name: lint rules are declared decisions
         run: python3 scripts/check-rule-intent.py
@@ -874,6 +884,8 @@ jobs:
       # the suite; it is not a copy of it, and it does not claim to be.
       - name: Select the affected tests
         id: selection
+        env:
+          SGATE_BASE_REF: ${{ (github.event_name == 'pull_request' && format('origin/{0}', github.base_ref)) || (github.event_name == 'push' && github.event.before) || format('origin/{0}', github.ref_name) }}
         run: |
           set -o pipefail
           if ! python3 scripts/test-impact-map.py --command --population fast --base "$SGATE_BASE_REF" > selection.txt; then
