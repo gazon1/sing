@@ -18,7 +18,6 @@ import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.clickScreenBack
-import com.singularity.todo.test.helpers.englishDestinationName
 import com.singularity.todo.test.helpers.openAllProjects
 import com.singularity.todo.test.helpers.openDrawer
 import com.singularity.todo.test.helpers.runDesktopAppTest
@@ -133,7 +132,7 @@ class NavigationFlowTest {
     fun every_menu_destination_can_be_left_again_through_the_shell_back_arrow() =
         runDesktopAppTest(clock = CLOCK, checkA11y = true) {
             DestinationKind.menuEntries.forEach { destination ->
-                val label = englishDestinationName(destination)
+                val label = destination.title
                 tapTab(label)
 
                 assertCurrentTab(label)

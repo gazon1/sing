@@ -62,22 +62,18 @@ import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.DestinationKind
 import com.singularity.todo.feature.nav.LocalAgendaRouteHolder
 import com.singularity.todo.feature.nav.LocalNav3State
-import com.singularity.todo.feature.nav.MENU_BUTTON_TITLE_RES
+import com.singularity.todo.feature.nav.MENU_BUTTON_TITLE
 import com.singularity.todo.feature.nav.Nav3State
 import com.singularity.todo.feature.nav.NavCallbacks
 import com.singularity.todo.feature.nav.Navigator
 import com.singularity.todo.feature.nav.Settings
 import com.singularity.todo.feature.nav.createJvmEntryProvider
 import com.singularity.todo.feature.nav.icon
-import com.singularity.todo.feature.nav.navTabKey
-import com.singularity.todo.feature.nav.title
-import com.singularity.todo.feature.nav.titleRes
 import com.singularity.todo.feature.nav.topMostRoute
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeIntent
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeViewModel
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import java.net.URI
@@ -177,17 +173,19 @@ fun DesktopShellNav3Root(
     var showAbout by remember { mutableStateOf(false) }
 
     // Window menu bar entries
-    val viewItems =
-        DestinationKind.tabs.map { dest ->
-            val label = stringResource(dest.titleRes())
-            MenuNode.Action(
-                id = "view_${dest.navTabKey()}",
-                label = label,
-                onClick = { navigator.open(dest) },
-            )
-        }
     val menuEntries =
-        remember(navigator, viewItems) {
+        remember(navigator) {
+            val viewItems =
+                DestinationKind.tabs.map { dest ->
+                    MenuNode.Action(
+                        id = "view_${
+                            dest.title.replace(" ", "_")
+                                .lowercase()
+                        }",
+                        label = dest.title,
+                        onClick = { navigator.open(dest) },
+                    )
+                }
             buildMenuNodes {
                 subMenu(
                     "file",
@@ -280,9 +278,8 @@ fun DesktopShellNav3Root(
 
                     DestinationKind.tabs.forEach { destination ->
                         val selected = current == destination
-                        val title = destination.title()
                         NavigationDrawerItem(
-                            label = { Text(title) },
+                            label = { Text(destination.title) },
                             selected = selected,
                             onClick = {
                                 scope.launch { drawerState.close() }
@@ -291,7 +288,7 @@ fun DesktopShellNav3Root(
                             icon = {
                                 Icon(
                                     destination.icon,
-                                    contentDescription = title,
+                                    contentDescription = destination.title,
                                 )
                             },
                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -304,9 +301,8 @@ fun DesktopShellNav3Root(
                     // two drawings.
                     AppMenu.destinations.forEach { entry ->
                         val selected = current == entry.destination
-                        val label = stringResource(entry.labelRes)
                         NavigationDrawerItem(
-                            label = { Text(label) },
+                            label = { Text(entry.label) },
                             selected = selected,
                             onClick = {
                                 scope.launch { drawerState.close() }
@@ -315,7 +311,7 @@ fun DesktopShellNav3Root(
                             icon = {
                                 Icon(
                                     entry.icon ?: Icons.Default.Menu,
-                                    contentDescription = label,
+                                    contentDescription = entry.label,
                                 )
                             },
                             modifier =
@@ -327,9 +323,8 @@ fun DesktopShellNav3Root(
 
                     if (showAttachAccount) {
                         val entry = AppMenu.attachAccount
-                        val label = stringResource(entry.labelRes)
                         NavigationDrawerItem(
-                            label = { Text(label) },
+                            label = { Text(entry.label) },
                             selected = current == entry.destination,
                             onClick = {
                                 scope.launch { drawerState.close() }
@@ -338,7 +333,7 @@ fun DesktopShellNav3Root(
                             icon = {
                                 Icon(
                                     entry.icon ?: Icons.Default.Menu,
-                                    contentDescription = label,
+                                    contentDescription = entry.label,
                                 )
                             },
                             modifier =
@@ -422,7 +417,7 @@ fun DesktopShellNav3Root(
                             onClick = { scope.launch { drawerState.open() } },
                             modifier = Modifier.testTag(TestTags.NAV_MENU_BUTTON),
                         ) {
-                            Icon(Icons.Default.Menu, contentDescription = stringResource(MENU_BUTTON_TITLE_RES))
+                            Icon(Icons.Default.Menu, contentDescription = MENU_BUTTON_TITLE)
                         }
                         // The shell's one back control. Its meaning follows the
                         // navigation state:

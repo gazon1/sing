@@ -286,55 +286,6 @@
     <string name="subtask_deleted">Subtask "%1$s" deleted</string>
     <string name="series_deleted">Series deleted</string>
 
-    <!-- Discard-changes dialog (shared). -->
-    <string name="discard_changes_title">Discard changes?</string>
-    <string name="discard_changes_message">You have unsaved changes. If you leave now, your changes will be lost.</string>
-    <string name="discard_changes_discard">Discard</string>
-    <string name="discard_changes_keep_editing">Keep editing</string>
-
-    <!-- Save indicator. -->
-    <string name="saved">Saved</string>
-
-    <!-- Destination names (shell). -->
-    <string name="destination_pomodoro">Pomodoro</string>
-    <string name="destination_statistics">Statistics</string>
-    <string name="destination_calendar">Calendar</string>
-    <string name="destination_notes">Notes</string>
-    <string name="destination_ai_chat">AI Chat</string>
-    <string name="destination_search">Search</string>
-    <string name="destination_external_agent">External Agent</string>
-    <string name="destination_proposals">Proposals</string>
-    <string name="destination_archive">Archive</string>
-    <string name="destination_settings">Settings</string>
-    <string name="destination_ai_usage">AI Usage</string>
-    <string name="destination_profiles">Profiles</string>
-    <string name="destination_attach_account">Attach Account</string>
-    <string name="destination_change_password">Change Password</string>
-    <string name="destination_verify_email">Verify Email</string>
-    <string name="destination_tasks">Tasks</string>
-    <string name="destination_project_tasks">Project Tasks</string>
-    <string name="destination_new_project">New Project</string>
-    <string name="destination_project">Project</string>
-    <string name="destination_attachment">Attachment</string>
-    <string name="destination_projects">Projects</string>
-    <string name="destination_inbox">Inbox</string>
-    <string name="destination_today">Today</string>
-    <string name="destination_upcoming">Upcoming</string>
-    <string name="destination_saved_views">Saved views</string>
-    <string name="destination_saved_view">Saved view</string>
-    <string name="destination_edit_view">Edit view</string>
-    <string name="destination_new_view">New view</string>
-    <string name="destination_blocked">Blocked</string>
-    <string name="destination_stagnant">Stagnant</string>
-    <string name="destination_overdue">Overdue</string>
-    <string name="destination_tags">Tags</string>
-    <string name="destination_tag">Tag</string>
-    <string name="menu_profile_sync">Profile &amp; sync</string>
-    <string name="menu_quick_search">Quick search</string>
-    <string name="menu_account">Account</string>
-    <string name="menu_search_section">Search</string>
-    <string name="menu_destinations">Destinations</string>
-
     <!-- The backup screen: the title, the two kinds of backup it holds, the
          actions on an archive, and the questions the dialogs ask. The screen
          says what the archive is and what the password does, so it says it in
@@ -344,7 +295,7 @@
     <string name="backup_create">Create backup</string>
     <string name="backup_restore">Restore…</string>
     <string name="backup_restore_action">Restore</string>
-    <string name="backup_archive_contents">An archive carries your account's content — tasks, notes, projects, tags, reminders, saved views, attachments and chat history, among others. Pending AI suggestions and staged calendar imports are not carried, and settings are exported separately.</string>
+    <string name="backup_archive_contents">An archive carries your account\'s content — tasks, notes, projects, tags, reminders, saved views, attachments and chat history, among others. Pending AI suggestions and staged calendar imports are not carried, and settings are exported separately.</string>
     <string name="backup_export_settings">Export settings</string>
     <string name="backup_import_settings">Import settings</string>
     <string name="backup_working">Working…</string>

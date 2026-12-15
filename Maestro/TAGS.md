@@ -43,6 +43,7 @@ non-alphanumeric characters with `_`.
 | `AUTH_CONFIRMATION_HEADLINE` | `auth_confirmation_headline` | |
 | `AUTH_CONTINUE_OFFLINE_BUTTON` | `auth_continue_offline_button` | |
 | `AUTH_EMAIL_INPUT` | `auth_email_input` | |
+| `AUTH_ERROR_TEXT` | `auth_error_text` | |
 | `AUTH_LOADING` | `auth_loading` | |
 | `AUTH_MAGIC_RESEND_BUTTON` | `auth_magic_resend_button` | |
 | `AUTH_PASSWORD_INPUT` | `auth_password_input` | |

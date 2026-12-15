@@ -49,14 +49,12 @@ import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.DestinationKind
 import com.singularity.todo.feature.nav.LocalAgendaRouteHolder
 import com.singularity.todo.feature.nav.LocalNav3State
-import com.singularity.todo.feature.nav.MENU_BUTTON_TITLE_RES
+import com.singularity.todo.feature.nav.MENU_BUTTON_TITLE
 import com.singularity.todo.feature.nav.Nav3State
 import com.singularity.todo.feature.nav.NavCallbacks
 import com.singularity.todo.feature.nav.Navigator
 import com.singularity.todo.feature.nav.createAppEntryProvider
 import com.singularity.todo.feature.nav.icon
-import com.singularity.todo.feature.nav.navTabKey
-import com.singularity.todo.feature.nav.title
 import com.singularity.todo.feature.nav.topMostRoute
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeIntent
@@ -66,7 +64,6 @@ import com.singularity.todo.shell.ShellSearchButton
 import com.singularity.todo.shell.fabActionForNav3
 import com.singularity.todo.shell.isPrimaryTabRoot
 import com.singularity.todo.shell.shellFabTarget
-import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -155,11 +152,11 @@ fun androidShellNav3Root(
                     icon = {
                         Icon(
                             destination.icon,
-                            contentDescription = destination.title(),
+                            contentDescription = destination.title,
                         )
                     },
-                    label = { Text(destination.title()) },
-                    modifier = Modifier.testTag(TestTags.navTab(destination.navTabKey())),
+                    label = { Text(destination.title) },
+                    modifier = Modifier.testTag(TestTags.navTab(destination.title)),
                 )
             }
             item(
@@ -168,10 +165,10 @@ fun androidShellNav3Root(
                 icon = {
                     Icon(
                         Icons.Default.Menu,
-                        contentDescription = stringResource(MENU_BUTTON_TITLE_RES),
+                        contentDescription = MENU_BUTTON_TITLE,
                     )
                 },
-                label = { Text(stringResource(MENU_BUTTON_TITLE_RES)) },
+                label = { Text(MENU_BUTTON_TITLE) },
                 modifier = Modifier.testTag(TestTags.NAV_MENU_BUTTON),
             )
         },
@@ -184,7 +181,7 @@ fun androidShellNav3Root(
                     // the shell's own name for the screen on screen. A nested graph
                     // keeps its own stack, which the outer state cannot see — that is
                     // what the screens inside it publish their title for.
-                    destinationTitle = (topMostRoute as? AppDestination)?.title() ?: current.title(),
+                    destinationTitle = (topMostRoute as? AppDestination)?.title ?: current.title,
                     isSearch = current == AppDestination.Search,
                     atPrimaryTabRoot = atPrimaryTabRoot,
                     navigator = navigator,
@@ -368,7 +365,7 @@ private fun ShellNavigationIcon(
                 ) {
                     Icon(
                         Icons.Default.Menu,
-                        contentDescription = stringResource(MENU_BUTTON_TITLE_RES),
+                        contentDescription = MENU_BUTTON_TITLE,
                     )
                 }
             }

@@ -49,7 +49,9 @@ auth_attach_email_input field
 auth_confirmation_headline network
 auth_continue_offline_button boot
 auth_email_input field
+auth_error_text network
 auth_loading network
+auth_message_text network
 auth_save_server_button boot
 auth_sign_out_button button
 backup_authorize_scheduled_button button
