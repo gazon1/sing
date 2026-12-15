@@ -79,7 +79,7 @@ smoke-набора — когда изменился корпус Maestro (ил�
 
 **Что требуется для merge, а что — отдельные workflow.** `CI gate` объединяет
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
-detekt, Android production/test compilation и review. Android instrumentation
+detekt, Android production/test compilation. Android instrumentation
 (`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
 результаты видны в Actions, но они не входят в `CI gate` и не блокируют merge
 правилом branch protection. Политику instrumented-тира (перевод на локальный

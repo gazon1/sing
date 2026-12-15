@@ -72,7 +72,7 @@ Missing external tools fail in the command that needs them. The fix is always
 
 | Workflow | Jobs | Notes |
 |---|---|---|
-| `.github/workflows/ci.yml` | `static`, `tests`, `quick`, `concurrency`, `android` (free/pro), `detekt`, `agent-review`, `ci-gate` | `CI gate` (GitHub Actions) is the intended single required check once rulesets are active. Its job graph carries the product verdicts; Android production and test compilation stay here |
+| `.github/workflows/ci.yml` | `static`, `tests`, `quick`, `concurrency`, `android` (free/pro), `detekt`, `ci-gate` | `CI gate` (GitHub Actions) is the intended single required check once rulesets are active. Its job graph carries the product verdicts; Android production and test compilation stay here |
 | `.github/workflows/android-device-tests.yml` | `plan`, `instrumented` | Separate hosted Android instrumentation workflow, not part of `CI gate`. `#2834` owns the local physical-device policy |
 | `.github/workflows/e2e.yml` | `plan`, `build-apk`, `e2e[shard]`, `nightly-alert` | Separate Maestro workflow, not part of `CI gate`. The APK is built once and shared; failures remain visible in Actions |
 | `.github/workflows/release.yml` | `meta`, `android`, `desktop`, `publish` | Tag-triggered; `workflow_dispatch` is a dry run |

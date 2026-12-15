@@ -59,7 +59,7 @@ closed instead of producing an empty population.
 **Work per event.** A `dev` PR runs `quick` (the affected-test fast signal)
 beside the fast suite. A `dev -> main` PR runs the full suite, slow-test
 integrity, coverage floors, static gates, detekt, Android compile/test-compile
-and review, with `quick` skipped because it would duplicate a subset. A push to
+with `quick` skipped because it would duplicate a subset. A push to
 `dev` runs the fast integration-trunk path. A push to `main` runs only the cheap
 static/`CI gate` path so release still finds a successful exact-SHA `ci.yml`
 run, but it does not repeat the full suite already run by the `dev -> main` PR.

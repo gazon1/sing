@@ -359,7 +359,6 @@ class GateScriptTest(unittest.TestCase):
         "TESTS": "skipped",
         "ANDROID": "skipped",
         "CHANGES": "success",
-        "AGENT_REVIEW": "success",
         "QUICK": "success",
         "DETEKT": "success",
     }
