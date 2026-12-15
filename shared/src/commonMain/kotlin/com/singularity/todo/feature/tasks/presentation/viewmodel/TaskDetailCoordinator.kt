@@ -233,7 +233,6 @@ class TaskDetailCoordinator(
             scheduling = deps.scheduling,
             context = deps.context,
             scope = vmScope,
-            taskFlow = taskFlow,
             onError = ::reportError,
         )
 

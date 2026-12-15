@@ -7,7 +7,6 @@ import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.reminders.Reminder
 import com.singularity.todo.feature.reminders.ReminderId
 import com.singularity.todo.feature.reminders.ReminderType
-import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskContextDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskCoreDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -36,6 +35,18 @@ import kotlinx.coroutines.withContext
  *
  * [ReminderOffset.AT_DUE] is the "no reminder" selection rather than a fire time — it maps
  * to clearing, which is why it is handled as a distinct branch.
+ *
+ * ## The task is read inside the lock, and from the repository
+ *
+ * A reminder is computed from the task's due moment, so the task is read when the
+ * reminder is written — not before. The screen's task flow is a snapshot of a load that
+ * happened when the screen opened, and it can be older than the task: a calendar sync can
+ * move the task while this coroutine waits for the reminder lock, and a reminder computed
+ * from the stale snapshot would count back from a due moment the task no longer has. The
+ * lock serializes the owners; it does not refresh a value that was read before it was
+ * taken. So the row is read from the repository inside the lock, and everything the
+ * reminder is derived from — the due date, the previous reminder, the write, the alarm —
+ * is read and written against that one snapshot.
  */
 class TaskRemindersSlot(
     private val taskId: TaskId,
@@ -51,7 +62,6 @@ class TaskRemindersSlot(
     private val scheduling: TaskSchedulingDeps,
     private val context: TaskContextDeps,
     private val scope: CoroutineScope,
-    taskFlow: StateFlow<Task?>,
     private val onError: (String) -> Unit,
 ) : FeatureSlot<TaskRemindersState, TaskRemindersIntent> {
     private companion object {
@@ -119,8 +129,6 @@ class TaskRemindersSlot(
     private val _state = MutableStateFlow(TaskRemindersState())
     override val state: StateFlow<TaskRemindersState> = _state.asStateFlow()
 
-    private val parentTask: StateFlow<Task?> = taskFlow
-
     init {
         scope.launch {
             scheduling.reminderRepo.watchByTask(taskId).collect { reminders ->
@@ -138,12 +146,23 @@ class TaskRemindersSlot(
 
     private fun setReminder(offset: ReminderOffset) =
         scope.launch {
-            val task = parentTask.value ?: return@launch
             scheduling.reminderMutationCoordinator.mutate {
+                // The task is read **inside** the lock, and from the repository rather
+                // than from the screen's state flow.
+                //
+                // A snapshot taken before the lock describes a moment that may be gone:
+                // the calendar sync can move the task while this coroutine waits for the
+                // lock, and a reminder computed from the stale snapshot would count back
+                // from a due moment the task no longer has. The lock makes the *owners*
+                // serial; it does not refresh a value that was read before it was taken.
+                val task = core.taskRepo.get(taskId)
                 if (offset == ReminderOffset.AT_DUE) {
-                    clearReminders(task)
+                    clearReminders(taskId)
                     return@mutate
                 }
+                // The task is gone: there is nothing to remind about, and a reminder
+                // without a task is a row nobody can explain.
+                if (task == null) return@mutate
                 // Checked before the write, not after: the row is the half the user can see, and a
                 // stored row renders as a live reminder forever while the alarm stays unarmed.
                 if (!scheduling.reminderScheduler.isSupported) {
@@ -372,9 +391,8 @@ class TaskRemindersSlot(
 
     private fun clearReminder() =
         scope.launch {
-            val task = parentTask.value ?: return@launch
             scheduling.reminderMutationCoordinator.mutate {
-                clearReminders(task)
+                clearReminders(taskId)
             }
         }
 
@@ -388,11 +406,11 @@ class TaskRemindersSlot(
      * scheduler logs the unconfirmed cancellation; the user sees a removed reminder, which
      * is the truth about the reminder itself.
      */
-    private suspend fun clearReminders(task: Task) {
+    private suspend fun clearReminders(taskId: TaskId) {
         val userId = core.taskRepo.currentUserId()
-        scheduling.reminderScheduler.cancelByTask(task.id, userId)
+        scheduling.reminderScheduler.cancelByTask(taskId, userId)
         scheduling.reminderRepo
-            .deleteByTask(task.id)
+            .deleteByTask(taskId)
             .onFailure { onError("Failed to remove reminder") }
     }
 }

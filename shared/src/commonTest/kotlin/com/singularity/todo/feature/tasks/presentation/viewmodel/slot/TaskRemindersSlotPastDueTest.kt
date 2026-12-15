@@ -126,7 +126,10 @@ class TaskRemindersSlotPastDueTest {
             assertEquals(listOf(PAST_DUE_ERROR), errors)
 
             // One minute later the same offset lands strictly in the future: allowed.
-            source.emit(task("t1").copy(dueDate = NEAR_DUE_DATE, dueTime = TWELVE_SIXTEEN))
+            // The screen and the repository move together: the slot reads the task from
+            // the repository, inside the reminder lock, because a snapshot taken before
+            // the wait can describe a due moment that is already gone.
+            fakes.showTask(source, task("t1").copy(dueDate = NEAR_DUE_DATE, dueTime = TWELVE_SIXTEEN))
             runCurrent()
             slot.onIntent(TaskDetailIntent.Domain.SetReminder(ReminderOffset.FIFTEEN_MIN))
             runCurrent()

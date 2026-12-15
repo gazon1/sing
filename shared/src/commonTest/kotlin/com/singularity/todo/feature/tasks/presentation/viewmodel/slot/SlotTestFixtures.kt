@@ -93,6 +93,15 @@ internal fun reminderSlot(
     source: TaskSource,
     scope: CoroutineScope,
     sourceViewId: SavedAgendaViewId? = null,
+) = reminderSlotCapturingErrors(fakes, source, scope, sourceViewId) {}
+
+/** The reminders slot with the user-facing error callback wired to a recorder. */
+internal fun reminderSlotCapturingErrors(
+    fakes: SlotFakes,
+    source: TaskSource,
+    scope: CoroutineScope,
+    sourceViewId: SavedAgendaViewId? = null,
+    onError: (String) -> Unit,
 ) = TaskRemindersSlot(
     taskId = TaskId("t1"),
     sourceViewId = sourceViewId,
@@ -100,25 +109,15 @@ internal fun reminderSlot(
     scheduling = fakes.scheduling(),
     context = fakes.context(),
     scope = testSlotScope(scope),
-    taskFlow = source.state,
-    onError = {},
-)
-
-/** The reminders slot with the user-facing error callback wired to a recorder. */
-internal fun reminderSlotCapturingErrors(
-    fakes: SlotFakes,
-    source: TaskSource,
-    scope: CoroutineScope,
-    onError: (String) -> Unit,
-) = TaskRemindersSlot(
-    taskId = TaskId("t1"),
-    core = fakes.core(),
-    scheduling = fakes.scheduling(),
-    context = fakes.context(),
-    scope = testSlotScope(scope),
-    taskFlow = source.state,
     onError = onError,
-)
+).also {
+    // The slot reads the task from the repository, inside the reminder lock: a
+    // snapshot taken before the wait can describe a due moment that is already gone
+    // (a calendar sync moves the task while the slot waits for the lock). So the
+    // repository is seeded with the task the screen shows — the fixture puts the two
+    // in the same state a live screen keeps them in.
+    source.state.value?.let { task -> fakes.taskRepo.seed(task) }
+}
 
 /**
  * Records reminder scheduling so a test can assert that an alarm was (or was not) set.
@@ -301,6 +300,22 @@ internal class SlotFakes(
     fun ai() = TaskAiDeps()
 
     fun context() = TaskContextDeps(clock = FakeClock(SLOT_NOW), debounceMs = 300L)
+
+    /**
+     * The screen shows [task]: the flow and the repository move together.
+     *
+     * The reminders slot reads the task from the repository, inside the reminder lock, so
+     * a test that changes what the screen shows has to change what the repository holds.
+     * A flow that moves alone is a state the production app never has: the repository is
+     * where the task comes from, and the flow is only what the screen last loaded.
+     */
+    fun showTask(
+        source: TaskSource,
+        task: Task?,
+    ) {
+        source.emit(task)
+        task?.let { taskRepo.seed(it) }
+    }
 
     /**
      * The recurring completion the slot asked for — the call, not the write.
