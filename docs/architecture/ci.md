@@ -30,15 +30,24 @@ default branch, `main` как production/release. Обычные изменен�
 
 **Маршрутизация CI по событиям.**
 
+`changes`, `concurrency` и `ci-gate` запускаются на каждом событии. Jobs
+`static`, `tests`, `detekt` и `android` на PR в `dev` зависят от path filters;
+на `push` и на PR в `main` `static`, `tests` и `android` запускаются
+независимо от фильтров, а `detekt` запускается так же, кроме push в `main`.
+`quick` существует только для `dev` PR с population `fast`, а `publish-allure`
+— только для push в `dev`, schedule и manual dispatch. `adr-gate` остаётся
+отдельным листом вне `CI gate`: он идёт по фильтру `adr`, на push в `dev`,
+schedule и manual dispatch.
+
 | событие | population | что запускается |
 |---|---|---|
-| PR в `dev`, обычная ветка | `fast` | static по фильтру, быстрые JVM-тесты, `quick`, concurrency, detekt, Android compile/test-compile, review |
-| PR в `dev` с меткой `run-full-tests` | `full` | то же плюс slow-тесты и coverage floors |
-| PR `dev -> main` (и любой PR в `main`) | `full` | полный набор независимо от меток; метка не может понизить его до `fast` |
-| push в `dev` | `fast` | быстрый прогон интеграционной ветки и публикация Allure |
-| push в `main` | `fast` | минимальный exact-SHA post-merge gate: fast JVM-набор без coverage/slow, static, Android compile/test-compile и concurrency; `CI gate` строго требует success этих пяти листьев |
-| nightly schedule | `full` | полный набор и публикация Allure |
-| `workflow_dispatch` | явно выбранный | default `full`; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
+| PR в `dev`, обычная ветка | `fast` | path-filtered `static`/`tests`/`detekt`/`android`, `quick`, безусловные `changes`/`concurrency`/`ci-gate`; без coverage и Allure |
+| PR в `dev` с меткой `run-full-tests` | `full` | те же path-filtered jobs, `quick` пропущен, включены slow-тесты и coverage floors; Allure не публикуется |
+| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests`, `detekt` и `android` безусловно, slow-тесты и coverage floors; `quick` и `publish-allure` пропущены; метка не может понизить population до `fast` |
+| push в `dev` | `fast` | безусловные `static`/`tests`/`detekt`/`android` + `changes`/`concurrency`/`ci-gate`; coverage включён, после `tests` доступна advisory-публикация Allure |
+| push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |
+| nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android` + `changes`/`concurrency`/`ci-gate`; slow-тесты, coverage и публикация Allure |
+| `workflow_dispatch` | явно выбранный | те же безусловные jobs и `publish-allure`; default `full`; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
 
 `TEST_POPULATION` выбирается один раз в джобе `changes`; каждый test-capable
 Gradle-вызов в `tests` читает его. `quick` — отдельный сигнал для PR в `dev`:
@@ -90,10 +99,11 @@ smoke-набора — когда изменился корпус Maestro (ил�
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
 detekt, Android production/test compilation. Android instrumentation
 (`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
-результаты видны в Actions, но они не входят в `CI gate` и не блокируют merge
-правилом branch protection. Политику instrumented-тира (перевод на локальный
-physical-device запуск) ведёт #2834; пока hosted workflow активен, его нельзя
-описывать как покрытый `CI gate`.
+результаты видны в Actions, но они не входят в `CI gate`; в целевой модели
+branch protection они не являются required check. Сейчас rulesets не включены
+(см. выше). Политику instrumented-тира (перевод на локальный physical-device
+запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
+покрытый `CI gate`.
 
 **Проверка слов на телефоне — блокирующая, а device-тир в целом — нет.** Пока
 hosted device-workflow активен, он на PR в `main` гоняет два класса:

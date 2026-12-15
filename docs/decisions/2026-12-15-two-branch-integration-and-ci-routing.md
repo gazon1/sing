@@ -13,6 +13,8 @@ whose population selector knew only "pull request with or without a label",
 a production release, and its `quick` comparison and baseline ratchet assumed
 `origin/main` as the base.
 
+At the time of this change the actual GitHub repository still has `main` as its
+default branch, `dev` exists as a branch, and no repository rulesets are active.
 The desired model is deliberately small: `dev` is the default integration
 branch, `main` is production, and ordinary changes reach `main` through a
 `dev -> main` pull request. There are no mandatory `release/*` or `hotfix/*`
@@ -33,13 +35,14 @@ validation.
 
 ## Decision
 
-**Branches.** `dev` is the integration branch and default branch; `main` is the
-production/release branch. Normal changes merge into `dev` and reach `main`
-through a `dev -> main` PR. An emergency change may enter `main` directly only
-as a narrow exception, followed by a mandatory back-merge into `dev`. Squash
-merge is the normal merge strategy. One maintainer does not require an
-independent approval rule; the repository review check remains the separate
-agent review.
+**Target branches (applied in GitHub by #2832).** `dev` is the integration
+branch and the intended default branch; `main` is the production/release
+branch. The current GitHub default remains `main` until #2832 applies that
+repository setting. Normal changes merge into `dev` and reach `main` through a
+`dev -> main` PR. An emergency change may enter `main` directly only as a
+narrow exception, followed by a mandatory back-merge into `dev`. Squash merge
+is the normal merge strategy. One maintainer does not require an independent
+approval rule.
 
 **Population selection.** The `changes` job owns one decision:
 
@@ -68,7 +71,9 @@ exact-SHA post-merge gate: it runs the fast JVM population without coverage or
 slow tests, static gates, Android compile/test-compile and concurrency, and
 `CI gate` requires those five leaves to succeed rather than be skipped. It does
 not repeat the full suite already run by the `dev -> main` PR. The schedule and
-manual dispatch paths keep full validation available.
+manual dispatch paths keep full validation available. `changes` and
+`concurrency` run on every event and must succeed; the other path-filtered jobs
+may be skipped only where their event condition allows it.
 
 **One base, scoped to its consumers.** The same expression names
 `SGATE_BASE_REF` on exactly two steps: `static` / `detekt baseline ratchet`
@@ -88,8 +93,9 @@ Android production and test-source compilation remain in `ci.yml`. The
 instrumentation tier's move to a local physical-device policy remains owned
 by #2834; this decision does not claim that the hosted workflow was removed.
 
-**GitHub settings.** Rulesets on `dev` and `main` are applied only after the
-branch-aware workflow exists on `dev`. The intended policy is: require PRs,
+**GitHub settings (target, owned by #2832).** Rulesets on `dev` and `main` are
+applied only after the branch-aware workflow exists on `dev`. They are not
+active in the verified current state. The intended policy is: require PRs,
 require the exact `CI gate` check from GitHub Actions (app id 15368), require
 up-to-date branches, block force-pushes and deletion, and record actual bypass
 actors and the emergency procedure. The repository's verified state is recorded
@@ -123,7 +129,8 @@ in `docs/architecture/ci.md` and the tracking issue.
 - `publish-allure` follows push to `dev` and schedule/manual runs, not push to
   `main`. Full PR evidence remains in artifacts.
 - GitHub rulesets are an external setting; the repository cannot make them
-  active by itself. Until they are applied, `CI gate` is advisory in fact.
+  active by itself, and the default branch remains `main` until #2832 changes
+  it. Until the rulesets are applied, `CI gate` is advisory in fact.
 
 ## Links
 

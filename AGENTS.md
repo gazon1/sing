@@ -136,8 +136,11 @@ handoff; пустая выборка `test-impact-map.py` не зелёный в
 `.github/workflows/ci.yml` содержит по шагу на каждый гейт. Локальный выбор
 проверок живёт в `hk.pkl` — по `exclusive = true` шагу на гейт. Реестра и
 генератора нет. Новый гейт = шаг в `ci.yml` + шаг в `hk.pkl`. Намеченный
-обязательный check один — `CI gate` (GitHub Actions); GitHub Rulesets на `dev` и
-`main` пока не включены, поэтому сейчас он не блокирует мерж. Как зарегистрировать гейт —
+обязательный check один — `CI gate` (GitHub Actions). Фактическое состояние
+GitHub: default branch — `main`, Rulesets на `dev` и `main` пока не включены,
+поэтому `CI gate` сейчас не блокирует merge. Целевая модель (`dev` как
+интеграционная/default, `main` как production) и внешние шаги — в #2832 и
+`docs/architecture/ci.md`. Как зарегистрировать гейт —
 `docs/architecture/registering-a-gate.md`.
 
 ## CI/CD

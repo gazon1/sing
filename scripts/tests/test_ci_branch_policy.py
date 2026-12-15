@@ -12,19 +12,223 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from typing import Any
 
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
+sys.path.insert(0, str(ROOT / "scripts" / "src"))
+
+import workflow_gradle as wg  # noqa: E402
+
 
 def _workflow() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8")) or {}
+
+
+class _Missing:
+    """A GitHub Actions expression property that is absent."""
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __getattr__(self, _name: str) -> _Missing:
+        return self
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+    def __ne__(self, other: object) -> bool:
+        return self is not other
+
+    def __iter__(self):
+        return iter(())
+
+    def __contains__(self, _item: object) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return "<missing>"
+
+
+_MISSING = _Missing()
+
+
+class _Namespace:
+    """Attribute access over the JSON-shaped GitHub Actions context."""
+
+    def __init__(self, values: dict[str, Any]):
+        self._values = values
+
+    def __getattr__(self, name: str) -> object:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return _wrap(self._values.get(name, _MISSING))
+
+
+def _wrap(value: object) -> object:
+    if isinstance(value, dict):
+        return _Namespace(value)
+    if isinstance(value, list):
+        return [_wrap(item) for item in value]
+    return value
+
+
+def _pluck(value: object, field: str) -> list[object]:
+    if isinstance(value, _Missing):
+        return []
+    items = value if isinstance(value, list) else [value]
+    found: list[object] = []
+    for item in items:
+        if isinstance(item, _Namespace):
+            candidate = getattr(item, field)
+        elif isinstance(item, dict):
+            candidate = _wrap(item.get(field, _MISSING))
+        else:
+            candidate = getattr(item, field, _MISSING)
+        if not isinstance(candidate, _Missing):
+            found.append(candidate)
+    return found
+
+
+def _contains(haystack: object, needle: object) -> bool:
+    if isinstance(haystack, _Missing) or haystack is None:
+        return False
+    if isinstance(haystack, list):
+        return any(item == needle for item in haystack)
+    return str(needle) in str(haystack)
+
+
+_STAR_FIELD = re.compile(r"([A-Za-z_][A-Za-z0-9_.]*)\.\*\.([A-Za-z_][A-Za-z0-9_]*)")
+_UNARY_NOT = re.compile(r"(?<![!])!(?!=)")
+
+
+def evaluate_expression(expression: object, context: dict[str, Any]) -> object:
+    """Evaluate the GitHub Actions expression subset used by ci.yml's job wiring."""
+
+    text = str(expression).strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    text = re.sub(r"\r?\n", " ", text)
+    code = _STAR_FIELD.sub(r"_pluck(\1, '\2')", text)
+    code = code.replace("&&", " and ").replace("||", " or ")
+    code = _UNARY_NOT.sub(" not ", code)
+    status = str(context.get("_status", "success"))
+    names = {
+        "github": _wrap(context.get("github") or {}),
+        "needs": _wrap(context.get("needs") or {}),
+        "inputs": _wrap(context.get("inputs") or {}),
+        "steps": _wrap(context.get("steps") or {}),
+        "env": _wrap(context.get("env") or {}),
+        "contains": _contains,
+        "_pluck": _pluck,
+        "always": lambda: True,
+        "success": lambda: status == "success",
+        "failure": lambda: status == "failure",
+        "cancelled": lambda: status == "cancelled",
+        "format": lambda template, *args: str(template).format(*args),
+    }
+    return eval(code, {"__builtins__": {}}, names)  # noqa: S307
+
+
+def _event_context(
+    event: str,
+    *,
+    ref: str,
+    base: str = "",
+    head: str = "",
+    label_name: str = "",
+    labels: tuple[str, ...] = (),
+    manual_population: str = "",
+    population: str = "",
+    path_outputs: dict[str, bool] | None = None,
+) -> dict[str, Any]:
+    outputs = {
+        name: "false"
+        for name in (
+            "scripts",
+            "gates",
+            "android",
+            "shared",
+            "desktop",
+            "adr",
+            "openspec",
+            "maestro",
+            "release",
+            "all",
+        )
+    }
+    for name, enabled in (path_outputs or {}).items():
+        outputs[name] = "true" if enabled else "false"
+    outputs["population"] = population
+    needs = {
+        job: {"result": "success", "outputs": outputs if job == "changes" else {}}
+        for job in (
+            "static",
+            "tests",
+            "concurrency",
+            "android",
+            "changes",
+            "quick",
+            "detekt",
+            "publish-allure",
+        )
+    }
+    return {
+        "github": {
+            "event_name": event,
+            "ref": ref,
+            "ref_name": ref.removeprefix("refs/heads/"),
+            "base_ref": base if event == "pull_request" else "",
+            "head_ref": head if event == "pull_request" else "",
+            "event": {
+                "label": {"name": label_name},
+                "pull_request": {
+                    "base": {"ref": base},
+                    "head": {"ref": head},
+                    "labels": [{"name": label} for label in labels],
+                },
+            },
+        },
+        "needs": needs,
+        "inputs": {"population": manual_population},
+        "_status": "success",
+    }
+
+
+def _job_enabled(name: str, context: dict[str, Any]) -> bool:
+    job = (_workflow().get("jobs") or {}).get(name) or {}
+    condition = job.get("if")
+    return True if condition is None else bool(evaluate_expression(condition, context))
+
+
+def _job_env(name: str, variable: str, context: dict[str, Any]) -> object:
+    job = (_workflow().get("jobs") or {}).get(name) or {}
+    value = (job.get("env") or {}).get(variable)
+    if value is None:
+        raise AssertionError(f"{name} has no environment variable {variable}")
+    return (
+        evaluate_expression(value, context)
+        if "${{" in str(value)
+        else value
+    )
+
+
+def _step_enabled(job_name: str, step_name: str, context: dict[str, Any]) -> bool:
+    job = (_workflow().get("jobs") or {}).get(job_name) or {}
+    for step in job.get("steps") or []:
+        if isinstance(step, dict) and step.get("name") == step_name:
+            condition = step.get("if")
+            return True if condition is None else bool(evaluate_expression(condition, context))
+    raise AssertionError(f"{job_name} has no step named {step_name!r}")
 
 
 def _step_script(step_id: str) -> str:
@@ -269,6 +473,165 @@ class PopulationFileValidationTest(unittest.TestCase):
         self._fails("fast", "fast=\n")
         self._fails("fast", "fast.includes-slow=false\nfast=fast\n")
         self._fails("fast", "fast=fast\ngone.includes-slow: false\n")
+
+
+class EventToJobContractTest(unittest.TestCase):
+    def _route(
+        self,
+        *,
+        event: str,
+        ref: str,
+        path_outputs: dict[str, bool] | None = None,
+        **case: object,
+    ) -> tuple[str, set[str], dict[str, Any]]:
+        code, selected, output = select_and_validate(event=event, **case)
+        self.assertEqual(0, code, output)
+        self.assertIsNotNone(selected, output)
+        assert selected is not None
+        context = _event_context(
+            event,
+            ref=ref,
+            base=str(case.get("base", "")),
+            head=str(case.get("head", "")),
+            label_name=str(case.get("label_name", "")),
+            labels=tuple(case.get("labels") or ()),
+            manual_population=str(case.get("manual_population", "")),
+            population=selected,
+            path_outputs=path_outputs,
+        )
+        enabled = {
+            name
+            for name in (_workflow().get("jobs") or {})
+            if _job_enabled(name, context)
+        }
+        return selected, enabled, context
+
+    def _assert_ci_core(self, enabled: set[str]) -> None:
+        self.assertIn("changes", enabled)
+        self.assertIn("concurrency", enabled)
+        self.assertIn("ci-gate", enabled)
+
+    def test_fast_dev_pr_runs_quick_and_the_fast_suite_without_coverage(self):
+        selected, enabled, context = self._route(
+            event="pull_request",
+            ref="refs/pull/1/merge",
+            base="dev",
+            head="feature/example",
+            labels=[],
+            path_outputs={"shared": True},
+        )
+        self.assertEqual("fast", selected)
+        self._assert_ci_core(enabled)
+        self.assertIn("quick", enabled)
+        self.assertIn("tests", enabled)
+        self.assertIn("detekt", enabled)
+        self.assertIn("android", enabled)
+        self.assertNotIn("static", enabled)
+        self.assertNotIn("publish-allure", enabled)
+        self.assertEqual("false", _job_env("tests", "COVERAGE_ENABLED", context))
+
+    def test_full_label_dev_pr_skips_quick_and_enables_coverage(self):
+        for case in (
+            {"label_name": "", "labels": ["run-full-tests"]},
+            {"label_name": "run-full-tests", "labels": []},
+        ):
+            with self.subTest(case=case):
+                selected, enabled, context = self._route(
+                    event="pull_request",
+                    ref="refs/pull/1/merge",
+                    base="dev",
+                    head="feature/example",
+                    path_outputs={"shared": True},
+                    **case,
+                )
+                self.assertEqual("full", selected)
+                self._assert_ci_core(enabled)
+                self.assertNotIn("quick", enabled)
+                self.assertIn("tests", enabled)
+                self.assertIn("detekt", enabled)
+                self.assertIn("android", enabled)
+                self.assertNotIn("publish-allure", enabled)
+                self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+
+    def test_main_pr_keeps_full_release_validation_regardless_of_label(self):
+        for head, labels in (
+            ("dev", []),
+            ("dev", ["run-full-tests"]),
+            ("hotfix/example", ["unrelated"]),
+        ):
+            with self.subTest(head=head, labels=labels):
+                selected, enabled, context = self._route(
+                    event="pull_request",
+                    ref="refs/pull/1/merge",
+                    base="main",
+                    head=head,
+                    labels=labels,
+                    path_outputs={"shared": True},
+                )
+                self.assertEqual("full", selected)
+                self._assert_ci_core(enabled)
+                for job in ("static", "tests", "detekt", "android"):
+                    self.assertIn(job, enabled)
+                self.assertNotIn("quick", enabled)
+                self.assertNotIn("publish-allure", enabled)
+                self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+                self.assertTrue(_step_enabled("tests", "Slow tests ran", context))
+                self.assertIn("slow", wg.load_populations()["full"])
+
+    def test_push_dev_runs_fast_population_coverage_and_allure_publication(self):
+        selected, enabled, context = self._route(
+            event="push",
+            ref="refs/heads/dev",
+            push_branch="dev",
+            path_outputs={"shared": True},
+        )
+        self.assertEqual("fast", selected)
+        self._assert_ci_core(enabled)
+        for job in ("static", "tests", "detekt", "android", "publish-allure"):
+            self.assertIn(job, enabled)
+        self.assertNotIn("quick", enabled)
+        self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+
+    def test_push_main_runs_minimal_exact_sha_post_merge_gate(self):
+        selected, enabled, context = self._route(
+            event="push",
+            ref="refs/heads/main",
+            push_branch="main",
+            path_outputs={"shared": True},
+        )
+        self.assertEqual("fast", selected)
+        self._assert_ci_core(enabled)
+        for job in ("static", "tests", "android"):
+            self.assertIn(job, enabled)
+        for job in ("detekt", "quick", "publish-allure"):
+            self.assertNotIn(job, enabled)
+        self.assertEqual("false", _job_env("tests", "COVERAGE_ENABLED", context))
+        self.assertNotIn("slow", wg.population_tags("fast"))
+
+    def test_schedule_runs_full_with_coverage_and_allure_publication(self):
+        selected, enabled, context = self._route(
+            event="schedule",
+            ref="refs/heads/main",
+        )
+        self.assertEqual("full", selected)
+        self._assert_ci_core(enabled)
+        for job in ("static", "tests", "detekt", "android", "publish-allure"):
+            self.assertIn(job, enabled)
+        self.assertNotIn("quick", enabled)
+        self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
+
+    def test_manual_dispatch_runs_the_selected_population(self):
+        selected, enabled, context = self._route(
+            event="workflow_dispatch",
+            ref="refs/heads/dev",
+            manual_population="full",
+        )
+        self.assertEqual("full", selected)
+        self._assert_ci_core(enabled)
+        for job in ("static", "tests", "detekt", "android", "publish-allure"):
+            self.assertIn(job, enabled)
+        self.assertNotIn("quick", enabled)
+        self.assertEqual("true", _job_env("tests", "COVERAGE_ENABLED", context))
 
 
 class SgateBaseRefIsolationTest(unittest.TestCase):
