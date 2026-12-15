@@ -106,7 +106,6 @@
     <ID>LoopWithTooManyJumpStatements:EntityMapperCompletenessTest.kt:EntityMapperCompletenessTest$for</ID>
     <ID>LoopWithTooManyJumpStatements:TestTagsCatalog.kt:TestTagsCatalog$while</ID>
     <ID>NestedBlockDepth:DependencyValidatorImpl.kt:DependencyValidatorImpl$override suspend fun analyzeDependencies: DependencyAnalysis</ID>
-    <ID>NoStateIn:AttachmentsViewModel.kt:AttachmentsViewModel$repository.watchByTask(taskId).stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())</ID>
     <ID>PackageNaming:LlmUseCase.kt:package com.singularity.todo.feature.ai.use_cases</ID>
     <ID>SwallowedException:RemoteConfigSnapshot.kt:RemoteConfigSnapshot.Companion$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:BackupImporter.kt:BackupImporter$e: Exception</ID>

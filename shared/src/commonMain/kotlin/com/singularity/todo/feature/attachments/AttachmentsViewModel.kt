@@ -11,14 +11,24 @@ import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.core.ui.MviViewModel
 import com.singularity.todo.feature.tasks.domain.model.TaskId
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
-/** Placeholder state — AttachmentsViewModel only emits events. */
+/**
+ * The state of the attachments sheet: the attachments of the task.
+ *
+ * One state, one surface. The list used to live in a flow of its own beside a
+ * state that said nothing — `Idle` — so a screen could read two answers and only
+ * one of them was the truth. The state is the list now, and the state is derived
+ * from the repository by a transform with no side effect in it: the same
+ * attachments always produce the same state.
+ */
 sealed interface AttachmentsUiState {
-    data object Idle : AttachmentsUiState
+    /** The attachments of the task, as the repository holds them. */
+    val attachments: List<Attachment>
+
+    /** The task's attachments. */
+    data class Content(override val attachments: List<Attachment>) : AttachmentsUiState
 }
 
 sealed interface AttachmentsIntent : MviIntent {
@@ -27,8 +37,6 @@ sealed interface AttachmentsIntent : MviIntent {
     data class SaveFile(val taskId: TaskId, val sourcePath: String, val mimeType: String?) : AttachmentsIntent
 
     data class Delete(val attachmentId: AttachmentId) : AttachmentsIntent
-
-    data class Restore(val attachmentId: AttachmentId) : AttachmentsIntent
 
     data class RestoreAttachment(val attachmentId: AttachmentId) : AttachmentsIntent
 }
@@ -47,22 +55,52 @@ sealed interface AttachmentsIntent : MviIntent {
 class AttachmentsViewModel(
     private val repository: AttachmentRepository,
     val taskId: TaskId,
-    crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
+    private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     private val scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<AttachmentsUiState, AttachmentsIntent, AttachmentsUiEvent>(
-        initialState = AttachmentsUiState.Idle,
+        initialState = AttachmentsUiState.Content(emptyList()),
         diagnostics = AppMviDiagnostics(crashReporter),
         scope = scope,
     ) {
-    val attachments: StateFlow<List<Attachment>> =
-        repository.watchByTask(taskId).stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private companion object {
+        /**
+         * The observation of the attachments stopped.
+         *
+         * A fixed label: the key leaves the device, and the file names in it are
+         * the user's.
+         */
+        const val OBSERVE_FAILED = "attachments.observe_failed"
+    }
+
+    init {
+        // The list is read through, not held: the repository is the truth about
+        // what the task has attached, and the state is what that truth looks
+        // like at this moment.
+        //
+        // `vmScope` is the base class's own alias for the scope this ViewModel
+        // was given — the same object the constructor parameter names.
+        vmScope.launch {
+            repository
+                .watchByTask(taskId)
+                .catch { failure ->
+                    // The collection stopped: a defect, not a user-actionable
+                    // error. The failure crossed a channel hop, and a channel
+                    // carries a *copy* of the throwable — the original is its
+                    // cause, so the copy is unwrapped before it is reported.
+                    crashReporter.report(failure.cause ?: failure, OBSERVE_FAILED)
+                }.collect { attachments ->
+                    // The transform has no side effect in it, so it may run
+                    // again without changing anything.
+                    updateState { AttachmentsUiState.Content(attachments) }
+                }
+        }
+    }
 
     override fun onIntent(intent: AttachmentsIntent) {
         when (intent) {
             is AttachmentsIntent.AddUrl -> addUrl(intent)
             is AttachmentsIntent.SaveFile -> saveFile(intent)
             is AttachmentsIntent.Delete -> delete(intent)
-            is AttachmentsIntent.Restore -> restore(intent.attachmentId)
             is AttachmentsIntent.RestoreAttachment -> restore(intent.attachmentId)
         }
     }

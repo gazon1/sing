@@ -2,10 +2,12 @@ package com.singularity.todo.core.seed
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.attachments.Attachment
+import com.singularity.todo.core.attachments.AttachmentFactory
 import com.singularity.todo.core.attachments.AttachmentId
 import com.singularity.todo.core.attachments.AttachmentRepository
 import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.AttachmentType
+import com.singularity.todo.core.attachments.FileAttachmentSpec
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotation
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationId
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationRepository
@@ -245,21 +247,27 @@ internal class SeedAttachmentWriter(
         existing: Attachment?,
         now: Instant,
     ): Attachment =
-        Attachment(
-            id = id,
+        AttachmentFactory.file(
             taskId = taskId,
             userId = currentUser.current,
-            type = AttachmentType.File,
-            title = fileName,
-            localPath = path,
-            fileSizeBytes = bytes.size.toLong(),
-            mimeType = mimeTypeOf(fileName),
-            checksum = checksum,
-            // A row that was there keeps the moment it was made: the seed
-            // replaced its content, and that is a change of the content, not
-            // a new row.
-            createdAt = existing?.createdAt ?: now,
-            updatedAt = now,
+            id = id,
+            file =
+                FileAttachmentSpec(
+                    localPath = path,
+                    mimeType = mimeTypeOf(fileName),
+                    fileSizeBytes = bytes.size.toLong(),
+                    checksum = checksum,
+                    title = fileName,
+                    // A seeded row is a file, whatever its mime type says: the seed
+                    // writes text into the storage, and the type says where the row
+                    // came from rather than what it holds.
+                    type = AttachmentType.File,
+                    // A row that was there keeps the moment it was made: the seed
+                    // replaced its content, and that is a change of the content, not
+                    // a new row.
+                    createdAt = existing?.createdAt,
+                ),
+            now = now,
         )
 
     /**

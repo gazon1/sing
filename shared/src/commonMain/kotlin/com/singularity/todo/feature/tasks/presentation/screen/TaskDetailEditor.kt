@@ -298,7 +298,8 @@ private fun rememberTaskDetailEditorState(
 
     // The attachments of the task, and the undo offers their deletions make.
     val attachmentsVm: AttachmentsViewModel = koinViewModel { parametersOf(ui.task.id) }
-    val attachments by attachmentsVm.attachments.collectAsStateWithLifecycle()
+    val attachmentsState by attachmentsVm.state.collectAsStateWithLifecycle()
+    val attachments = attachmentsState.attachments
     TaskDetailAttachmentEvents(attachmentsVm = attachmentsVm, notifications = context.notifications)
     val pickAttachment = rememberAttachmentPicker(attachmentsVm = attachmentsVm, taskId = ui.task.id)
 

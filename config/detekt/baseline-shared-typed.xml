@@ -397,7 +397,6 @@
     <ID>NoRealDelayInTest:ProjectEditorViewModelTest.kt:ProjectEditorViewModelTest$delay(5_000)</ID>
     <ID>NoRealDelayInTest:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$sleep(20)</ID>
     <ID>NoRealDelayInTest:ScreenInspectorRuntimeTest.kt:ScreenInspectorRuntimeTest$sleep(25)</ID>
-    <ID>NoStateIn:AttachmentsViewModel.kt:AttachmentsViewModel$repository.watchByTask(taskId).stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyList())</ID>
     <ID>ObjectLiteralToLambda:InspectorHostOptInTest.kt:InspectorHostOptInTest$object : ToolServerKoinStartup { override fun start(fixedProfileId: String?) = Unit }</ID>
     <ID>PackageNaming:LlmUseCase.kt:package com.singularity.todo.feature.ai.use_cases</ID>
     <ID>RedundantSuspendModifier:AlarmHandler.kt:AlarmHandler$suspend</ID>

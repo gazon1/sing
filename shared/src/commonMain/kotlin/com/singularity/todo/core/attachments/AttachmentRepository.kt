@@ -206,18 +206,18 @@ class AttachmentRepositoryImpl(
                 val fileSizeBytes = storage.fileSize(localPath)
 
                 val attachment =
-                    Attachment(
-                        id = id,
+                    AttachmentFactory.file(
                         taskId = taskId,
                         userId = uid,
-                        type = if (MimeTypes.isImage(detectedMime)) AttachmentType.Image else AttachmentType.File,
-                        localPath = localPath,
-                        fileSizeBytes = fileSizeBytes,
-                        mimeType = detectedMime,
-                        checksum = checksum,
-                        syncStatus = AttachmentSyncStatus.Pending,
-                        createdAt = now,
-                        updatedAt = now,
+                        id = id,
+                        file =
+                            FileAttachmentSpec(
+                                localPath = localPath,
+                                mimeType = detectedMime,
+                                fileSizeBytes = fileSizeBytes,
+                                checksum = checksum,
+                            ),
+                        now = now,
                     )
 
                 dao.upsert(attachment.toEntity())
@@ -238,16 +238,13 @@ class AttachmentRepositoryImpl(
             val now = clock.now()
 
             val attachment =
-                Attachment(
-                    id = id,
+                AttachmentFactory.url(
                     taskId = taskId,
                     userId = uid,
-                    type = AttachmentType.Url,
+                    id = id,
                     url = url,
-                    title = title ?: "",
-                    syncStatus = AttachmentSyncStatus.Pending,
-                    createdAt = now,
-                    updatedAt = now,
+                    title = title,
+                    now = now,
                 )
 
             dao.upsert(attachment.toEntity())
