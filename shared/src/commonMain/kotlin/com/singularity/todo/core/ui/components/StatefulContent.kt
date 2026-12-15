@@ -15,6 +15,13 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.toMessage
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.action_create_task
+import singularity_todo.shared.generated.resources.action_retry
+import singularity_todo.shared.generated.resources.empty_no_tasks
+import singularity_todo.shared.generated.resources.empty_nothing_here
+import singularity_todo.shared.generated.resources.empty_something_went_wrong
 
 /**
  * Unified content renderer for sealed UI states that follow the
@@ -58,9 +65,10 @@ import com.singularity.todo.core.ui.preview.noopClick
  *   [EmptyState]'s `actions` parameter — e.g. a CTA button such as
  *   `{ FilledTonalButton(onClick = ...) { Text("Create task") } }`. `null` (the
  *   default) renders no action, matching [EmptyState]'s own default.
- * @param errorTitle       Optional override for the error state's title. Defaults to
- *   a generic "Something went wrong" — the underlying [AppError] message is shown
- *   as the subtitle, so callers don't have to build a display string themselves.
+ * @param errorTitle       Optional override for the error state's title. `null` (the
+ *   default) shows a generic "Something went wrong" from the resource bundle —
+ *   the underlying [AppError] message is shown as the subtitle, so callers don't
+ *   have to build a display string themselves.
  * @param onRetry          Invoked when the error state's retry button is tapped.
  *   Omit to hide the retry button (e.g. for non-recoverable errors).
  * @param modifier         Standard Compose modifier, applied to whichever branch
@@ -76,7 +84,7 @@ fun <T> StatefulContent(
     emptySubtitle: String? = null,
     emptyActions: EmptyStateActions? = null,
     emptyTestTag: String? = null,
-    errorTitle: String = "Something went wrong",
+    errorTitle: String? = null,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable (value: T, modifier: Modifier) -> Unit,
@@ -98,7 +106,7 @@ fun <T> StatefulContent(
 
         is ContentState.Error -> {
             ErrorState(
-                title = errorTitle,
+                title = errorTitle ?: stringResource(Res.string.empty_something_went_wrong),
                 error = state.error,
                 onRetry = onRetry,
                 modifier = modifier,
@@ -138,7 +146,7 @@ private fun ErrorState(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (onRetry != null) {
-                Button(onClick = onRetry) { Text("Retry") }
+                Button(onClick = onRetry) { Text(stringResource(Res.string.action_retry)) }
             }
         }
     }
@@ -178,7 +186,7 @@ private fun StatefulContentLoadingPreview() =
     PreviewThemed(darkTheme = false) {
         StatefulContent<String>(
             state = ContentState.Loading,
-            emptyTitle = "No items",
+            emptyTitle = stringResource(Res.string.empty_nothing_here),
         ) { value, modifier -> Text(value, modifier) }
     }
 
@@ -188,10 +196,9 @@ private fun StatefulContentEmptyPreview() =
     PreviewThemed(darkTheme = false) {
         StatefulContent<String>(
             state = ContentState.Empty,
-            emptyTitle = "No tasks yet",
-            emptySubtitle = "Create your first task",
+            emptyTitle = stringResource(Res.string.empty_no_tasks),
             emptyActions = {
-                FilledTonalButton(onClick = noopClick) { Text("Create task") }
+                FilledTonalButton(onClick = noopClick) { Text(stringResource(Res.string.action_create_task)) }
             },
         ) { value, modifier -> Text(value, modifier) }
     }
@@ -202,7 +209,7 @@ private fun StatefulContentErrorPreview() =
     PreviewThemed(darkTheme = true) {
         StatefulContent<String>(
             state = ContentState.Error(AppError.Network("Timed out", code = "content.state.timeout")),
-            emptyTitle = "No tasks",
+            emptyTitle = stringResource(Res.string.empty_no_tasks),
             onRetry = noopClick,
         ) { value, modifier -> Text(value, modifier) }
     }
@@ -213,7 +220,7 @@ private fun StatefulContentReadyPreview() =
     PreviewThemed(darkTheme = false) {
         StatefulContent(
             state = ContentState.Ready("Sample task content"),
-            emptyTitle = "No tasks",
+            emptyTitle = stringResource(Res.string.empty_no_tasks),
         ) { value, modifier ->
             Box(modifier = modifier.fillMaxSize()) {
                 Text(text = value)

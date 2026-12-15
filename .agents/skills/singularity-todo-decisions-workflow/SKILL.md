@@ -89,7 +89,7 @@ If unsure, write a one-paragraph entry — small is fine. Missing a decision is 
 1. **Record the decision** as you make it — through a tool, not by writing `.md` by hand:
 
    ```bash
-   singularity-adr new <slug> <title> [tag ...]   # or the write_adr MCP tool
+   just adr new <slug> <title> [tag ...]   # or the write_adr MCP tool
    ```
 
    A hand-written file skips `AdrStorage`, and `AdrStorage` is what guarantees the
@@ -213,11 +213,18 @@ When not connected via MCP, the same ADR operations are available as the
 `desktopApp` subcommand. That move is #522: the ADR CLI used to boot a Swing
 application and resolve a database graph to list markdown files.
 
+Run it through `just adr`, which builds the distribution with Gradle and then
+executes it — Gradle owns whether the binary is stale, and the recipe never
+guesses:
+
 ```
-singularity-adr new <slug> <title> [tag ...]
-singularity-adr list
-singularity-adr validate   # runs scripts/check_adr_status.py
+just adr new <slug> <title> [tag ...]
+just adr list
+just adr validate   # runs scripts/check_adr_status.py
 ```
+
+In CI the distribution is built with `./gradlew :adr-cli:installDist` and its
+`bin` directory is put on `PATH`, so `singularity-adr` is the command there.
 
 The full command and flag list is the generated section at the end of this file,
 which `scripts/render-adr-tools-section.py` keeps equal to the code.
@@ -284,7 +291,6 @@ machine-readable output; exit code `2` means the command line was wrong,
 | `singularity-adr prune [--keep slug]` | uncited decisions, never deleted (#525) |
 | `singularity-adr validate` | run the repository's ADR status gate |
 | `singularity-adr version [--check]` | which build this is, and does it match the checkout |
-| `singularity-adr upgrade [--check|--force]` | rebuild this binary when it no longer matches |
 
 Global flags:
 
@@ -308,8 +314,8 @@ below are the same strings the server sends, so they cannot drift.
 #### Before you push
 
 ```bash
-singularity-adr validate   # what check_adr_status.py will enforce
-singularity-adr stale      # decisions the gate will reject next push
+just adr validate   # what check_adr_status.py will enforce
+just adr stale      # decisions the gate will reject next push
 ```
 
 Both wrap the repository's own Python gates rather than reimplementing them, so a

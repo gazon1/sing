@@ -11,12 +11,13 @@
 
 **`DIGEST.md` генерируется, а не лежит в репозитории.** Файла нет в свежом клоне: он
 собирается из `docs/decisions/` и лежит в `.gitignore`. Нет файла — запусти
-`python3 scripts/refresh-decisions-digest.py` (или `just setup-hooks`, чтобы хуки
-перегенерировали его сами при checkout/merge) и прочитай его тогда.
+`python3 scripts/refresh-decisions-digest.py` (или `just rd`) и прочитай его тогда.
+Хуки его не генерируют: checkout/merge не трогают документацию.
 
-**Pre-commit через hk.** Локальные проверки гонятся через `hk` (закреплён в `mise.toml`): `ktlint` → `compile-changed`.
-Файлы для ktlint выбирает hk (`glob` + `{{files}}` в `hk.pkl`), модули для компиляции — `scripts/compile-changed.py`. Изоляция unstaged-изменений — `stash = "git"` (untracked-файлы хук не прячет). ADR — `docs/decisions/2026-11-05-the-commit-runs-hk-steps-over-staged-files.md`.
-Установка: `just setup` (либо `mise exec -- just setup`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.py`) и проверяется запуском `hk` в pre-commit. `just setup-hooks` остаётся источником установки хуков (`core.hooksPath`), без `hk install`.
+**Pre-commit через hk.** Локальные проверки гонятся через `hk` (закреплён в `mise.toml`): `ktlint` по staged-`.kt` и advisory-`rumdl` по staged-`.md`.
+Файлы выбирает hk (`glob` + `{{files}}` в `hk.pkl`). Изоляция unstaged-изменений — `stash = "git"` (untracked-файлы хук не прячет).
+Компиляции в коммите нет: модули выбирает Gradle, а не git-diff — ADR `docs/decisions/2026-12-15-the-commit-runs-only-cheap-staged-checks.md`.
+Установка: `just setup` (либо `mise exec -- just setup`, если `mise` не активирован). `hk.pkl` генерируется из `mise.toml` (`scripts/generate-hk-pkl.py`) и проверяется запуском `hk` в pre-commit. `just setup-hooks` остаётся источником установки хуков (`scripts/hooks/install-hooks.sh`): `core.hooksPath = .githooks` — относительный путь, свой у каждого worktree; `hk install` в linked-worktree не работает и не используется.
 
 **`./check.sh` — тот же декларатор.** Шаги локального цикла — `check` hook в `hk.pkl`; полосы `full` / `affected` / `fast` — профили, обёртка только выбирает профиль, пишет стоимость цикла и гоняет шаги с устройством. CI умеет тот же набор: `hk check --all`. ADR — `docs/decisions/2026-11-05-check-sh-is-an-hk-pipeline.md`.
 
@@ -135,13 +136,11 @@ handoff; пустая выборка `test-impact-map.py` не зелёный в
 **Гейты объявлены в двух местах, вручную.** CI владеет оркестрацией:
 `.github/workflows/ci.yml` содержит по шагу на каждый гейт. Локальный выбор
 проверок живёт в `hk.pkl` — по `exclusive = true` шагу на гейт. Реестра и
-генератора нет. Новый гейт = шаг в `ci.yml` + шаг в `hk.pkl`. Намеченный
-обязательный check один — `CI gate` (GitHub Actions). Фактическое состояние
-GitHub: default branch — `main`, Rulesets на `dev` и `main` пока не включены,
-поэтому `CI gate` сейчас не блокирует merge. Целевая модель (`dev` как
-интеграционная/default, `main` как production) и внешние шаги — в #2832 и
-`docs/architecture/ci.md`. Как зарегистрировать гейт —
-`docs/architecture/registering-a-gate.md`.
+генератора нет. Новый гейт = шаг в `ci.yml` + шаг в `hk.pkl`. Фактическое
+состояние GitHub: default branch — `dev`, branch protection на `dev` и `main`
+требует два check: `CI gate` (агрегат) и `easement`. Кто владеет каким гейтом —
+раздел «Who owns which check» в `docs/architecture/registering-a-gate.md` (там же
+— как зарегистрировать гейт).
 
 ## CI/CD
 
@@ -193,11 +192,6 @@ kotlinx указывают, где корутина была, умерла он�
    код выхода пайпа — это код выхода `tail`, а не команды, и `git push` уходит с 141, не
    отправив ничего. Перенаправляй в файл (`cmd > /tmp/probe/push.log 2>&1`) и читай файл.
    Замер: 6 пушей в одной сессии ушли с 141 и «успешным» кодом выхода.
-9. **Пушить по SSH без keepalive, когда pre-push длинный** — git открывает соединение с
-   GitHub *до* хука, и пока хук крутит detekt (несколько минут), соединение простаивает:
-   GitHub закрывает его, и пуш падает с 141, хотя хук только что напечатал
-   `=== Pre-push OK ===`. Это тот же 141, но другая причина. Лечится keepalive:
-   `git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10"`.
 
 ## 🗂 Коммиты
 
@@ -242,7 +236,7 @@ Issue tracker — `docs/agents/issue-tracker.md`; доменные доки — 
 
 ## Build/test/lint discipline (heavy)
 
-Run tests, type checks, linters and builds through the project's tasks (`just ...`), or as `heavy -- <command>` when there is no task. `heavy` is a machine-wide counting semaphore for heavy commands (installed via `mise` from `mise.toml`). `./gw` self-wraps through `heavy` when present and not in `CI` (with `HEAVY_HELD`/`GW_HEAVY_WRAPPED` guards to avoid recursion). CI needs the binary present (it runs commands at once when `CI` is set, but `heavy` must be installed). In git hooks use `heavy --timeout 300 --on-timeout run -- ...` (600s for `pre-push-verdict.py`) so busy machines slow hooks down but never fail them; wrappers fall back to running directly if `heavy` is missing.
+Run tests, type checks, linters and builds through the project's tasks (`just ...`), or as `heavy -- <command>` when there is no task. `heavy` is a machine-wide counting semaphore for heavy commands (installed via `mise` from `mise.toml`). `./gw` self-wraps through `heavy` when present and not in `CI` (with `HEAVY_HELD`/`GW_HEAVY_WRAPPED` guards to avoid recursion). CI needs the binary present (it runs commands at once when `CI` is set, but `heavy` must be installed). In git hooks use `heavy --timeout 300 --on-timeout run -- ...` so busy machines slow hooks down but never fail them; wrappers fall back to running directly if `heavy` is missing.
 
 ## Easement (architecture quality gate)
 

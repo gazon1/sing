@@ -127,7 +127,7 @@ One manual pass with a real agent: connect, ask for a read, ask for a change, co
 
 ## Cross-cutting gates
 
-Run before every push; the pre-push hook runs the structural ones and the linter for you.
+Run before every push; CI judges the merge result and blocks the merge.
 
 ```bash
 ./gw :shared:detekt

@@ -1,10 +1,16 @@
 ---
 title: The commit compiles what the change touches — the set is computed, not written down
 date: 2026-10-23
-status: accepted
+status: superseded
+superseded-by: 2026-12-15-the-commit-runs-only-cheap-staged-checks
 supersedes: 2026-10-23-the-commit-hook-compiles-in-a-worktree
 tags: [hooks, worktrees, build, tooling]
 ---
+
+> **Superseded (2026-12-15):** the commit no longer compiles anything. The module
+> set was computed from a Git diff, which is not Gradle's input model, and the
+> repository no longer keeps a second build-selection mechanism beside Gradle.
+> See [2026-12-15-the-commit-runs-only-cheap-staged-checks](./2026-12-15-the-commit-runs-only-cheap-staged-checks.md).
 
 # The commit compiles what the change touches
 

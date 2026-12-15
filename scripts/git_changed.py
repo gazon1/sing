@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared helpers for "files this change touches" (lint-changed, compile-changed).
+"""Shared helpers for "files this change touches" (lint-changed).
 
 Branch-wide (default): compare merge-base(<base>, HEAD) to the working tree
 (tracked staged+unstaged), plus untracked files. Staged-only: the index against

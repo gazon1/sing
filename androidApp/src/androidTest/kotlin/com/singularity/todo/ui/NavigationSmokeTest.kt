@@ -10,7 +10,6 @@ import androidx.test.uiautomator.Until
 import com.singularity.todo.MainActivity
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.nav.DestinationKind
-import com.singularity.todo.feature.nav.navTabKey
 import com.singularity.todo.testing.InstrumentedTestBase
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -90,8 +89,8 @@ class NavigationSmokeTest : InstrumentedTestBase() {
         )
 
         // The bottom-bar tabs, in display order from DestinationKind.tabs.
-        // The tag key is the stable one, not the localized title.
-        val tabs = DestinationKind.tabs.map { TestTags.navTab(it.navTabKey()) }
+        // Slug is lower-cased from the AppDestination title.
+        val tabs = DestinationKind.tabs.map { TestTags.navTab(it.title) }
 
         tabs.forEach { tabId ->
             device.tapTag(tabId)

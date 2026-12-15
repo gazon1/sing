@@ -66,7 +66,7 @@ import com.singularity.todo.feature.projects.presentation.nav.LocalProjectsNavig
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsPreviewWrapper
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsIntent
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsViewModel
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.projects.preview.ProjectPreviewSamples
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import org.koin.compose.viewmodel.koinViewModel
@@ -380,9 +380,21 @@ private fun ProjectsScreenContentPreview() =
                     ProjectsUiState.Content(
                         projects =
                             persistentListOf(
-                                ProjectWithCounts(PreviewSamples.project("p1", "Inbox", 0xFF2196F3.toInt()), 5, 2),
-                                ProjectWithCounts(PreviewSamples.project("p2", "Work", 0xFFF44336.toInt()), 12, 8),
-                                ProjectWithCounts(PreviewSamples.project("p3", "Personal", 0xFF9C27B0.toInt()), 0, 0),
+                                ProjectWithCounts(
+                                    ProjectPreviewSamples.project("p1", "Inbox", 0xFF2196F3.toInt()),
+                                    5,
+                                    2,
+                                ),
+                                ProjectWithCounts(
+                                    ProjectPreviewSamples.project("p2", "Work", 0xFFF44336.toInt()),
+                                    12,
+                                    8,
+                                ),
+                                ProjectWithCounts(
+                                    ProjectPreviewSamples.project("p3", "Personal", 0xFF9C27B0.toInt()),
+                                    0,
+                                    0,
+                                ),
                             ),
                         searchQuery = FieldOwnedText.empty(),
                         sortOrder = ProjectSortOrder.Name,
@@ -426,7 +438,11 @@ private fun ProjectsScreenDarkPreview() =
                     ProjectsUiState.Content(
                         projects =
                             persistentListOf(
-                                ProjectWithCounts(PreviewSamples.project("p1", "Archived", 0xFF607D8B.toInt()), 3, 1),
+                                ProjectWithCounts(
+                                    ProjectPreviewSamples.project("p1", "Archived", 0xFF607D8B.toInt()),
+                                    3,
+                                    1,
+                                ),
                             ),
                         searchQuery = FieldOwnedText.empty(),
                         sortOrder = ProjectSortOrder.Name,

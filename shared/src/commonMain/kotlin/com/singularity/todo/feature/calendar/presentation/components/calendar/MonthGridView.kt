@@ -95,6 +95,7 @@ fun MonthGridView(
         modifier =
             modifier
                 .fillMaxSize()
+                .testTag(TestTags.CALENDAR_MONTH_GRID)
                 .background(palette.background),
     ) {
         // Fixed weekday header — does not scroll with pages.
@@ -231,7 +232,12 @@ private fun MonthDayCell(
     val scope = rememberCoroutineScope()
     val visibleTasks = remember(tasks) { tasks.take(3) }
     val overflow = tasks.size - visibleTasks.size
-    val dayNumberColor = if (isCurrentMonth) palette.textPrimary else palette.textMuted
+    val dayNumberColor =
+        when {
+            isSelected -> palette.accent
+            isCurrentMonth -> palette.textPrimary
+            else -> palette.textMuted
+        }
     val hasNoTasks = tasks.isEmpty() && isCurrentMonth
 
     Box(
@@ -242,9 +248,25 @@ private fun MonthDayCell(
                 ).border(width = 0.5.dp, color = palette.divider)
                 .let { box ->
                     when {
-                        isDateSelected -> box.background(palette.accent.copy(alpha = 0.25f))
-                        isSelected -> box.background(palette.surface)
-                        else -> box
+                        isDateSelected -> {
+                            box.background(palette.accent.copy(alpha = 0.25f))
+                        }
+
+                        // The selected day was painted in `palette.surface`
+                        // against a grid in `palette.background` — two names
+                        // for one colour under the shipped Material theme, so
+                        // the selected day was invisible. The selection is now
+                        // an outline and a tint of the accent: a shape, not a
+                        // near-identical fill, so it reads in both themes.
+                        isSelected -> {
+                            box
+                                .background(palette.accent.copy(alpha = 0.14f))
+                                .border(width = 1.5.dp, color = palette.accent)
+                        }
+
+                        else -> {
+                            box
+                        }
                     }
                 }.combinedClickable(
                     onClick = {

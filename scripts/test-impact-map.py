@@ -286,7 +286,7 @@ def _load_reach() -> dict[str, list[str]]:
     """The reach of a change in a module — read from the module graph.
 
     The graph lives in `scripts/changed-modules.py`, and it is READ here and
-    not written again: the local verdict, the pre-push gate and the compile
+    not written again: the detekt lane, the test lane and the compile
     gate all read that one copy, and a second copy of it is a second opinion
     about what a change reaches — and the two can disagree.
 

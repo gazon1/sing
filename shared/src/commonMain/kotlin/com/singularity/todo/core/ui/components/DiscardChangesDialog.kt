@@ -1,12 +1,6 @@
 package com.singularity.todo.core.ui.components
 
 import androidx.compose.runtime.Composable
-import org.jetbrains.compose.resources.stringResource
-import singularity_todo.shared.generated.resources.Res
-import singularity_todo.shared.generated.resources.discard_changes_discard
-import singularity_todo.shared.generated.resources.discard_changes_keep_editing
-import singularity_todo.shared.generated.resources.discard_changes_message
-import singularity_todo.shared.generated.resources.discard_changes_title
 
 /**
  * Confirmation dialog shown when the user tries to navigate away from an unsaved edit.
@@ -22,15 +16,15 @@ import singularity_todo.shared.generated.resources.discard_changes_title
 fun DiscardChangesDialog(
     onDiscard: () -> Unit,
     onKeepEditing: () -> Unit,
-    title: String? = null,
-    text: String? = null,
-    discardButtonText: String? = null,
-    keepEditingButtonText: String? = null,
+    title: String = "Discard changes?",
+    text: String = "You have unsaved changes. If you leave now, your changes will be lost.",
+    discardButtonText: String = "Discard",
+    keepEditingButtonText: String = "Keep editing",
 ) = ConfirmActionDialog(
-    title = title ?: stringResource(Res.string.discard_changes_title),
-    text = text ?: stringResource(Res.string.discard_changes_message),
-    confirmButtonText = discardButtonText ?: stringResource(Res.string.discard_changes_discard),
+    title = title,
+    text = text,
+    confirmButtonText = discardButtonText,
     onConfirm = onDiscard,
     onDismiss = onKeepEditing,
-    dismissButtonText = keepEditingButtonText ?: stringResource(Res.string.discard_changes_keep_editing),
+    dismissButtonText = keepEditingButtonText,
 )

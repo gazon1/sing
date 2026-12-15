@@ -15,6 +15,7 @@ import com.singularity.todo.test.helpers.unclippedBoundsOfTag
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -52,7 +53,7 @@ class CalendarTopBarNarrowTest {
         viewMode = mode,
         visibleDates = persistentListOf(today),
         tasksByDate = persistentMapOf(),
-        today = today,
+        now = LocalDateTime(today.year, today.month, today.day, 10, 0),
         selectedDate = today,
         headerLabel = headerLabel,
     )

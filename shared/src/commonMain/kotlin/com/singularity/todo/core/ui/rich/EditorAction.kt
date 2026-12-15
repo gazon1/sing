@@ -64,8 +64,6 @@ sealed interface EditorAction {
 
     data object Ordered : EditorAction
 
-    data object Quote : EditorAction // blockquote via toggleBlockquote()
-
     // ─── Alignment ────────────────────────────────────────────────────────
     data object AlignLeft : EditorAction
 
@@ -120,33 +118,47 @@ sealed interface EditorAction {
                 )
 
         /**
-         * The actions behind the overflow menu.
+         * The families of actions behind the overflow menu, in the order they are
+         * drawn.
          *
-         * Headings first, so H1/H2/H3 sit together under their own glyphs.
+         * The menu is one flat list of a dozen rows: three heading levels, the
+         * inline formats, two list styles, three alignments and the link actions.
+         * Nothing separated the families, so a row of the menu said nothing about
+         * the row above it, and the link actions — the only way to insert a link —
+         * were the last two rows of a list that scrolls on a phone.
          *
-         * [Quote] is not offered: the rich-text library has no blockquote toggle, so
-         * a menu item for it would do nothing.
+         * The families are declared here, next to the split between the bar's own
+         * row and the menu, and the menu draws a divider between them. One
+         * declaration: an action that is in a group is drawn in that group, and a
+         * group that is declared is drawn as a group — a test pins that an action
+         * cannot be added without a home (see `EditorActionGroupsTest`).
          *
          * Computed for the same reason as [primary]: a stored list would be read
          * before the objects it names are initialised, when the first object the
          * process touches happens to be one of them.
          */
-        val overflow: List<EditorAction>
+        val overflowGroups: List<List<EditorAction>>
             get() =
                 listOf(
-                    H1,
-                    H2,
-                    H3,
-                    Strike,
-                    Code,
-                    Bullet,
-                    Ordered,
-                    AlignLeft,
-                    AlignCenter,
-                    AlignRight,
-                    ExternalLink,
-                    InternalLink,
-                    RemoveLink,
+                    // Headings
+                    listOf(H1, H2, H3),
+                    // Inline formatting
+                    listOf(Strike, Code),
+                    // Lists
+                    listOf(Bullet, Ordered),
+                    // Alignment
+                    listOf(AlignLeft, AlignCenter, AlignRight),
+                    // Links
+                    listOf(ExternalLink, InternalLink, RemoveLink),
                 )
+
+        /**
+         * The actions behind the overflow menu, in the order they are drawn.
+         *
+         * The flat list is the groups, flattened: the grouping is declared once,
+         * and this is the view of it that has no dividers in it.
+         */
+        val overflow: List<EditorAction>
+            get() = overflowGroups.flatten()
     }
 }

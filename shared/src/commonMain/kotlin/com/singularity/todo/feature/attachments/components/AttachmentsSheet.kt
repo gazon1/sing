@@ -48,7 +48,7 @@ import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.presentation.components.TaskEditorSheetHost
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
@@ -260,8 +260,8 @@ private fun AttachmentsSheetWithItemsPreview() =
                         type = AttachmentType.Url,
                         url = "https://example.com/spec",
                         title = "Project spec",
-                        createdAt = PreviewSamples.now,
-                        updatedAt = PreviewSamples.now,
+                        createdAt = PreviewFixtures.now,
+                        updatedAt = PreviewFixtures.now,
                     ),
                     Attachment(
                         id = AttachmentId.fromString("att_2"),
@@ -271,8 +271,8 @@ private fun AttachmentsSheetWithItemsPreview() =
                         title = "report.pdf",
                         fileSizeBytes = 12_345L,
                         mimeType = "application/pdf",
-                        createdAt = PreviewSamples.now,
-                        updatedAt = PreviewSamples.now,
+                        createdAt = PreviewFixtures.now,
+                        updatedAt = PreviewFixtures.now,
                     ),
                 ),
             onAddUrl = { _, _ -> },

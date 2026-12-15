@@ -57,7 +57,7 @@ import com.singularity.todo.feature.tasks.presentation.components.RecurrenceForm
 import com.singularity.todo.feature.tasks.presentation.components.RecurrenceSentence
 import com.singularity.todo.feature.tasks.presentation.components.TaskEditorSheetHost
 import com.singularity.todo.feature.tasks.presentation.components.weekdayResource
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableSet
@@ -788,7 +788,7 @@ private fun RecurrencePickerSheetPreview() =
     PreviewThemed(darkTheme = false) {
         RecurrencePickerSheet(
             currentSpec = null,
-            anchorDate = PreviewSamples.today,
+            anchorDate = PreviewFixtures.today,
             dueDate = null,
             onApply = { },
             onDismiss = noopClick,
@@ -805,7 +805,7 @@ private fun RecurrencePickerSheetWeeklyPreview() =
                     base = RecurrenceBase.FROM_DUE,
                     weekdays = setOf(1, 3, 5),
                 ),
-            anchorDate = PreviewSamples.today,
+            anchorDate = PreviewFixtures.today,
             dueDate = null,
             onApply = { },
             onDismiss = noopClick,

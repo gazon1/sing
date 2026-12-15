@@ -12,15 +12,15 @@
 другой, ловит ревью, а не гейт (ADR
 `docs/decisions/2026-12-04-ci-declares-its-own-checks.md`). Как добавить гейт —
 `docs/architecture/registering-a-gate.md`.
-Намеченный обязательный check — `CI gate` в `ci.yml`, источник GitHub Actions
-(`github-actions`, app id 15368). **Текущее состояние GitHub проверено 2026-12-15:**
-default branch — `main`; ветка `dev` создана от `af9732e3a4e76a3264d6e7d3be4717b39244ec94`;
-repository rulesets и branch protection отсутствуют. Пока правил нет, «зелёный CI» —
-соглашение, а не блокировка: merge проходит и с красным прогоном. Настройка и
-проверка правил — #2832; после их включения здесь фиксируются фактические
-rulesets, required check и bypass-политика.
-Состав workflow'ев, частей A–G мета-гейта и рецепты — скилл
-`singularity-todo-quality-tools`.
+Джобом `CI gate` управляет `ci.yml`; это обязательный check GitHub Actions
+(`github-actions`, app id 15368). Фактическое состояние GitHub: default branch —
+`dev`; branch protection включена на `dev` и `main` с обязательными контекстами
+`CI gate` и `easement`, strict и enforce_admins. Правило живёт на ветке:
+`gh api repos/{owner}/{repo}/branches/{branch}/protection -X PUT` с
+`required_status_checks='{"contexts":["CI gate","easement"]}'`. Кто владеет
+каким гейтом — раздел «Who owns which check» в
+`docs/architecture/registering-a-gate.md`. Состав workflow'ев, частей A–G
+мета-гейта и рецепты — скилл `singularity-todo-quality-tools`.
 
 **Двухветочная модель.** Целевая модель — `dev` как интеграционная ветка и
 default branch, `main` как production/release. Обычные изменения идут PR в `dev`;
@@ -99,9 +99,9 @@ smoke-набора — когда изменился корпус Maestro (ил�
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
 detekt, Android production/test compilation. Android instrumentation
 (`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
-результаты видны в Actions, но они не входят в `CI gate`; в целевой модели
-branch protection они не являются required check. Сейчас rulesets не включены
-(см. выше). Политику instrumented-тира (перевод на локальный physical-device
+результаты видны в Actions, но они не входят в `CI gate`; branch protection на
+`dev` и `main` требует только `CI gate` и `easement` (см. выше). Политику
+instrumented-тира (перевод на локальный physical-device
 запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
 покрытый `CI gate`.
 

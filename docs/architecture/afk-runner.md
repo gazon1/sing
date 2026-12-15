@@ -190,7 +190,7 @@ which kind of change it is making.
   the gate registry and does not need a test that breaks it. It does not modify
   `.github/workflows/ci.yml`, the gate scripts, or the review gate's own rules.
 - **Run two builds at once.** `./gw` gives each worktree a private `GRADLE_USER_HOME`
-  (`gw:84-85`), and the detekt verdict in the pre-push hook takes about nine minutes for a
+  (`gw:84-85`), and the detekt lane in CI takes about nine minutes for a
   `shared/` change. One issue at a time.
 - **Send the run's content anywhere.** The record stays on the machine, under
   `build/diagnostics/issue-<N>/`. Issue bodies are attacker-writable; a third-party telemetry

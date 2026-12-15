@@ -126,11 +126,19 @@ EditorToolbar(
 ```
 
 `EditorAction` is the vocabulary (`Bold`, `Italic`, `Underline`, `Strike`, `Code`,
-`H1`–`H3`, `Bullet`, `Ordered`, `Quote`, `AlignLeft`/`Center`/`Right`,
+`H1`–`H3`, `Bullet`, `Ordered`, `AlignLeft`/`Center`/`Right`,
 `ExternalLink`, `InternalLink`, `RemoveLink`). Each action carries a `Target` —
 `DOCUMENT`, `EXTERNAL_LINK`, `INTERNAL_LINK`, `REMOVE_LINK` — and the toolbar
 switches on that: the link actions are the caller's business, everything else lands
 on the document. A new action says what it needs.
+
+The overflow menu is not one flat list: `EditorAction.overflowGroups` declares the
+families — headings, inline formatting, lists, alignment, links — and the menu
+draws a divider between them. `EditorAction.overflow` is that list flattened, for
+callers that want the rows without the dividers. A family whose actions are all
+hidden is dropped whole: a divider with nothing between it and the next one reads
+as an accident. Every action's name is a resource (`Res.string.editor_*`), never a
+literal — the toolbar is read in the language the device is set to.
 
 ### The links
 
@@ -331,8 +339,10 @@ That device test is **not** part of the shared-editor change: the gap is recorde
 not closed. Report it as a gap, and never report a Desktop run as IME or paste
 coverage.
 
-- **Quote/blockquote** — the library has no blockquote toggle, so `EditorAction.Quote`
-  is a no-op and the toolbar does not offer it.
+- **Quote/blockquote** — the library has no blockquote toggle, so there is no
+  blockquote action at all. It was removed rather than kept as a no-op: a menu row
+  that does nothing is worse than a missing row. ADR
+  `docs/decisions/2026-12-14-the-blockquote-action-is-removed.md`.
 - **Tables and images** — the HTML ⇄ Markdown round trip is lossy.
 - **Keyboard shortcuts** — `RichTextEditor` has no `onKeyEvent`; undo and redo are
   buttons.

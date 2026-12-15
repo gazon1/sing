@@ -3,7 +3,6 @@ package com.singularity.todo.feature.agenda.domain
 import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.nav.AppDestination
-import com.singularity.todo.feature.nav.titleRes
 import kotlinx.datetime.DayOfWeek
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
@@ -53,11 +52,9 @@ class AgendaTodayDestinationTitleTest {
 
         // The tab's label and the header's title are one string: the Today
         // destination's own name, wherever the shell reads it from.
-        val tabLabel = AppDestination.AgendaGraph(AgendaStartRoute.Today).titleRes().key
-        val todayTitle = AgendaPresets.Today.title
-        assertEquals("destination_today", tabLabel)
-        assertEquals(todayTitle, workingDay.title)
-        assertEquals(todayTitle, dayOff.title)
+        val tabLabel = AppDestination.AgendaGraph(AgendaStartRoute.Today).title
+        assertEquals(tabLabel, workingDay.title)
+        assertEquals(tabLabel, dayOff.title)
         assertEquals(workingDay.title, dayOff.title)
     }
 
