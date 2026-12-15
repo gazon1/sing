@@ -38,48 +38,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.singularity.todo.core.attachments.AttachmentId
 import com.singularity.todo.core.platform.systemToday
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
+import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
-import org.jetbrains.compose.resources.StringResource
-import singularity_todo.shared.generated.resources.Res
-import singularity_todo.shared.generated.resources.destination_ai_chat
-import singularity_todo.shared.generated.resources.destination_ai_usage
-import singularity_todo.shared.generated.resources.destination_archive
-import singularity_todo.shared.generated.resources.destination_attach_account
-import singularity_todo.shared.generated.resources.destination_attachment
-import singularity_todo.shared.generated.resources.destination_blocked
-import singularity_todo.shared.generated.resources.destination_calendar
-import singularity_todo.shared.generated.resources.destination_change_password
-import singularity_todo.shared.generated.resources.destination_edit_view
-import singularity_todo.shared.generated.resources.destination_external_agent
-import singularity_todo.shared.generated.resources.destination_inbox
-import singularity_todo.shared.generated.resources.destination_new_project
-import singularity_todo.shared.generated.resources.destination_new_view
-import singularity_todo.shared.generated.resources.destination_notes
-import singularity_todo.shared.generated.resources.destination_overdue
-import singularity_todo.shared.generated.resources.destination_pomodoro
-import singularity_todo.shared.generated.resources.destination_profiles
-import singularity_todo.shared.generated.resources.destination_project
-import singularity_todo.shared.generated.resources.destination_project_tasks
-import singularity_todo.shared.generated.resources.destination_projects
-import singularity_todo.shared.generated.resources.destination_proposals
-import singularity_todo.shared.generated.resources.destination_saved_view
-import singularity_todo.shared.generated.resources.destination_saved_views
-import singularity_todo.shared.generated.resources.destination_search
-import singularity_todo.shared.generated.resources.destination_settings
-import singularity_todo.shared.generated.resources.destination_stagnant
-import singularity_todo.shared.generated.resources.destination_statistics
-import singularity_todo.shared.generated.resources.destination_tag
-import singularity_todo.shared.generated.resources.destination_tags
-import singularity_todo.shared.generated.resources.destination_tasks
-import singularity_todo.shared.generated.resources.destination_today
-import singularity_todo.shared.generated.resources.destination_upcoming
-import singularity_todo.shared.generated.resources.destination_verify_email
-import singularity_todo.shared.generated.resources.menu
 
 /**
  * Top-level destinations shown in the Android bottom navigation bar.
@@ -101,32 +66,47 @@ import singularity_todo.shared.generated.resources.menu
  * - Compose Navigation's `composable<AppDestination.X>` infers argument types at compile time.
  * - Adding a new destination is `data object` — no need to maintain a parallel route registry.
  *
- * Each destination carries its own [titleRes] and [icon] — this replaces the
+ * Each destination carries its own [title] and [icon] — this replaces the
  * older `BottomBarEntry`/`MenuEntry` enums that duplicated the same metadata.
  *
- * [icon] is `@Transient` because [ImageVector] isn't serializable. Callers render
- * the localized name via `stringResource(destination.titleRes)`.
+ * [icon] is `@Transient` because [ImageVector] isn't serializable; the
+ * Compose runtime uses [title] for accessibility only.
  */
 @Serializable
 sealed interface AppDestination : AppNavKey {
-    @Serializable
-    data object Pomodoro : AppDestination
+    /** User-visible label — used by BottomBar and MenuSheet. */
+    val title: String
 
     @Serializable
-    data object Statistics : AppDestination
+    data object Pomodoro : AppDestination {
+        override val title = "Pomodoro"
+    }
 
     @Serializable
-    data object Calendar : AppDestination
+    data object Statistics : AppDestination {
+        override val title = "Statistics"
+    }
+
+    @Serializable
+    data object Calendar : AppDestination {
+        override val title = "Calendar"
+    }
 
     /** Menu destinations opened from `MenuBottomSheet`. */
     @Serializable
-    data object Notes : AppDestination
+    data object Notes : AppDestination {
+        override val title = "Notes"
+    }
 
     @Serializable
-    data object AiChat : AppDestination
+    data object AiChat : AppDestination {
+        override val title = "AI Chat"
+    }
 
     @Serializable
-    data object Search : AppDestination
+    data object Search : AppDestination {
+        override val title = "Search"
+    }
 
     /**
      * The external agent — a third-party agent hosted inside the application.
@@ -136,7 +116,9 @@ sealed interface AppDestination : AppNavKey {
      * there is nothing behind it.
      */
     @Serializable
-    data object ExternalAgent : AppDestination
+    data object ExternalAgent : AppDestination {
+        override val title = "External Agent"
+    }
 
     /**
      * The proposals waiting for a decision.
@@ -146,19 +128,29 @@ sealed interface AppDestination : AppNavKey {
      * nothing is applied until it is made.
      */
     @Serializable
-    data object Proposals : AppDestination
+    data object Proposals : AppDestination {
+        override val title = "Proposals"
+    }
 
     @Serializable
-    data object Archive : AppDestination
+    data object Archive : AppDestination {
+        override val title = "Archive"
+    }
 
     @Serializable
-    data object Settings : AppDestination
+    data object Settings : AppDestination {
+        override val title = "Settings"
+    }
 
     @Serializable
-    data object AiUsage : AppDestination
+    data object AiUsage : AppDestination {
+        override val title = "AI Usage"
+    }
 
     @Serializable
-    data object ProfileSwitcher : AppDestination
+    data object ProfileSwitcher : AppDestination {
+        override val title = "Profiles"
+    }
 
     /**
      * Screen for attaching an email/password account to the current anonymous session.
@@ -170,7 +162,9 @@ sealed interface AppDestination : AppNavKey {
      * via [SettingsNavigator.openAttachAccount][com.singularity.todo.feature.settings.presentation.nav.SettingsNavigator.openAttachAccount].
      */
     @Serializable
-    data object AttachAccount : AppDestination
+    data object AttachAccount : AppDestination {
+        override val title = "Attach Account"
+    }
 
     /**
      * Screen for changing the password of the currently signed-in account.
@@ -182,7 +176,9 @@ sealed interface AppDestination : AppNavKey {
      * via [SettingsNavigator.openChangePassword][com.singularity.todo.feature.settings.presentation.nav.SettingsNavigator.openChangePassword].
      */
     @Serializable
-    data object ChangePassword : AppDestination
+    data object ChangePassword : AppDestination {
+        override val title = "Change Password"
+    }
 
     /**
      * Screen for entering the token from a magic link email.
@@ -197,7 +193,9 @@ sealed interface AppDestination : AppNavKey {
      *   Set by the deep-link handler in [App] when a magic link is opened.
      */
     @Serializable
-    data class MagicLinkConfirm(val email: String = "", val token: String = "") : AppDestination
+    data class MagicLinkConfirm(val email: String = "", val token: String = "") : AppDestination {
+        override val title = "Verify Email"
+    }
 
     // ─── Sub-routes (push on top of a top-level destination) ────────────────
 
@@ -255,16 +253,24 @@ sealed interface AppDestination : AppNavKey {
      * Used for: FAB "Add task" from any screen, deep-links, and direct navigation.
      */
     @Serializable
-    data class TasksGraph(val start: TasksStartRoute, val initialDueDate: LocalDate? = null) : RecordDestination
+    data class TasksGraph(val start: TasksStartRoute, val initialDueDate: LocalDate? = null) : RecordDestination {
+        override val title = "Tasks"
+    }
 
     @Serializable
-    data class TasksByProject(val projectId: ProjectId) : RecordDestination
+    data class TasksByProject(val projectId: ProjectId) : RecordDestination {
+        override val title = "Project Tasks"
+    }
 
     @Serializable
-    data class ProjectEditor(val projectId: ProjectId? = null) : RecordDestination
+    data class ProjectEditor(val projectId: ProjectId? = null) : RecordDestination {
+        override val title = "New Project"
+    }
 
     @Serializable
-    data class ProjectDetail(val projectId: ProjectId) : RecordDestination
+    data class ProjectDetail(val projectId: ProjectId) : RecordDestination {
+        override val title = "Project"
+    }
 
     /**
      * The in-app/external viewer for one attachment.
@@ -285,14 +291,18 @@ sealed interface AppDestination : AppNavKey {
      * ADR `2026-09-29-single-sealed-navkey-root`.
      */
     @Serializable
-    data class AttachmentViewer(val attachmentId: AttachmentId) : RecordDestination
+    data class AttachmentViewer(val attachmentId: AttachmentId) : RecordDestination {
+        override val title = "Attachment"
+    }
 
     /**
      * Nested projects graph. Contains its own NavBackStack[ProjectsRoute].
      * Used for deep-links and future navigation flexibility.
      */
     @Serializable
-    data class ProjectsGraph(val start: ProjectsStartRoute = ProjectsStartRoute.List) : RecordDestination
+    data class ProjectsGraph(val start: ProjectsStartRoute = ProjectsStartRoute.List) : RecordDestination {
+        override val title = "Projects"
+    }
 
     /**
      * Start route for the projects nested graph. Used as `start` param in [ProjectsGraph].
@@ -331,7 +341,9 @@ sealed interface AppDestination : AppNavKey {
      * Used for deep-links and direct navigation.
      */
     @Serializable
-    data class NotesGraph(val start: NotesStartRoute = NotesStartRoute.List) : RecordDestination
+    data class NotesGraph(val start: NotesStartRoute = NotesStartRoute.List) : RecordDestination {
+        override val title = "Notes"
+    }
 
     /**
      * Start route for the Calendar nested graph. Used as `start` param in [CalendarGraph].
@@ -359,14 +371,50 @@ sealed interface AppDestination : AppNavKey {
             CalendarStartRoute.Month(
                 systemToday().toString(),
             ),
-    ) : RecordDestination
+    ) : RecordDestination {
+        override val title = "Calendar"
+    }
 
     /**
      * Nested Agenda graph. Contains its own NavBackStack[AgendaStartRoute].
      * Used for: Inbox, Today, Upcoming tabs, and "See all" from project detail.
      */
     @Serializable
-    data class AgendaGraph(val start: AgendaStartRoute = AgendaStartRoute.Inbox) : RecordDestination
+    data class AgendaGraph(val start: AgendaStartRoute = AgendaStartRoute.Inbox) : RecordDestination {
+        // Three of these are bottom-bar tabs and the shell renders `title`
+        // directly as the tab label, so it has to vary by start route.
+        override val title: String =
+            when (start) {
+                AgendaStartRoute.Inbox -> "Inbox"
+
+                // The Today destination's name lives with its definition: the tab
+                // label and the header title are the same string, so they cannot
+                // drift apart. The other branches are their own labels already.
+                AgendaStartRoute.Today -> AgendaPresets.Today.title
+
+                AgendaStartRoute.Upcoming -> "Upcoming"
+
+                is AgendaStartRoute.Project -> "Project"
+
+                is AgendaStartRoute.Tag -> "Tag"
+
+                is AgendaStartRoute.Tags -> "Tags"
+
+                AgendaStartRoute.SavedAgendaList -> "Saved views"
+
+                is AgendaStartRoute.SavedAgendaResults -> "Saved view"
+
+                is AgendaStartRoute.SavedAgendaEdit -> "Edit view"
+
+                AgendaStartRoute.SavedAgendaCreate -> "New view"
+
+                AgendaStartRoute.Blocked -> "Blocked"
+
+                AgendaStartRoute.Stagnant -> "Stagnant"
+
+                AgendaStartRoute.Overdue -> "Overdue"
+            }
+    }
 }
 
 /**
@@ -466,24 +514,6 @@ val AppDestination.icon: ImageVector
             is AppDestination.ProjectDetail -> Icons.Filled.FolderOpen
         }
 
-/** The localized name for an agenda start route. Exhaustive: a new route must name its string. */
-fun agendaTitleRes(start: AgendaStartRoute): StringResource =
-    when (start) {
-        AgendaStartRoute.Inbox -> Res.string.destination_inbox
-        AgendaStartRoute.Today -> Res.string.destination_today
-        AgendaStartRoute.Upcoming -> Res.string.destination_upcoming
-        is AgendaStartRoute.Project -> Res.string.destination_project
-        is AgendaStartRoute.Tag -> Res.string.destination_tag
-        is AgendaStartRoute.Tags -> Res.string.destination_tags
-        AgendaStartRoute.SavedAgendaList -> Res.string.destination_saved_views
-        is AgendaStartRoute.SavedAgendaResults -> Res.string.destination_saved_view
-        is AgendaStartRoute.SavedAgendaEdit -> Res.string.destination_edit_view
-        AgendaStartRoute.SavedAgendaCreate -> Res.string.destination_new_view
-        AgendaStartRoute.Blocked -> Res.string.destination_blocked
-        AgendaStartRoute.Stagnant -> Res.string.destination_stagnant
-        AgendaStartRoute.Overdue -> Res.string.destination_overdue
-    }
-
 /**
  * The glyph of an agenda start route.
  *
@@ -531,99 +561,8 @@ private fun agendaStartIcon(start: AgendaStartRoute): ImageVector =
         AgendaStartRoute.Overdue -> Icons.Filled.WarningAmber
     }
 
-/** Title resource for the special "Menu" bottom-bar item that opens the bottom sheet. */
-val MENU_BUTTON_TITLE_RES: StringResource = Res.string.menu
-
-/** Localized display name for this destination. */
-@androidx.compose.runtime.Composable
-fun AppDestination.title(): String =
-    org.jetbrains.compose.resources
-        .stringResource(titleRes())
-
-/**
- * The display-name resource for this destination.
- *
- * Exhaustive so adding a destination without a string fails at compile time.
- */
-@Suppress("CyclomaticComplexMethod") // one branch per destination — splitting the `when` would let a case go missing
-fun AppDestination.titleRes(): StringResource =
-    when (this) {
-        AppDestination.Pomodoro -> Res.string.destination_pomodoro
-        AppDestination.Statistics -> Res.string.destination_statistics
-        AppDestination.Calendar -> Res.string.destination_calendar
-        AppDestination.Notes -> Res.string.destination_notes
-        AppDestination.AiChat -> Res.string.destination_ai_chat
-        AppDestination.Search -> Res.string.destination_search
-        AppDestination.ExternalAgent -> Res.string.destination_external_agent
-        AppDestination.Proposals -> Res.string.destination_proposals
-        AppDestination.Archive -> Res.string.destination_archive
-        AppDestination.Settings -> Res.string.destination_settings
-        AppDestination.AiUsage -> Res.string.destination_ai_usage
-        AppDestination.ProfileSwitcher -> Res.string.destination_profiles
-        AppDestination.AttachAccount -> Res.string.destination_attach_account
-        AppDestination.ChangePassword -> Res.string.destination_change_password
-        is AppDestination.MagicLinkConfirm -> Res.string.destination_verify_email
-        is AppDestination.TasksGraph -> Res.string.destination_tasks
-        is AppDestination.TasksByProject -> Res.string.destination_project_tasks
-        is AppDestination.ProjectEditor -> Res.string.destination_new_project
-        is AppDestination.ProjectDetail -> Res.string.destination_project
-        is AppDestination.AttachmentViewer -> Res.string.destination_attachment
-        is AppDestination.ProjectsGraph -> Res.string.destination_projects
-        is AppDestination.NotesGraph -> Res.string.destination_notes
-        is AppDestination.CalendarGraph -> Res.string.destination_calendar
-        is AppDestination.AgendaGraph -> agendaTitleRes(start)
-    }
-
-/**
- * Stable key for nav-tab test tags (`nav_tab_<key>`). Not for display.
- *
- * Exhaustive so a new tab destination cannot ship without a stable tag key.
- */
-@Suppress("CyclomaticComplexMethod") // one branch per destination — splitting the `when` would let a case go missing
-fun AppDestination.navTabKey(): String =
-    when (this) {
-        AppDestination.Pomodoro -> "pomodoro"
-        AppDestination.Statistics -> "statistics"
-        AppDestination.Calendar -> "calendar"
-        AppDestination.Notes -> "notes"
-        AppDestination.AiChat -> "ai_chat"
-        AppDestination.Search -> "search"
-        AppDestination.ExternalAgent -> "external_agent"
-        AppDestination.Proposals -> "proposals"
-        AppDestination.Archive -> "archive"
-        AppDestination.Settings -> "settings"
-        AppDestination.AiUsage -> "ai_usage"
-        AppDestination.ProfileSwitcher -> "profiles"
-        AppDestination.AttachAccount -> "attach_account"
-        AppDestination.ChangePassword -> "change_password"
-        is AppDestination.MagicLinkConfirm -> "verify_email"
-        is AppDestination.TasksGraph -> "tasks"
-        is AppDestination.TasksByProject -> "project_tasks"
-        is AppDestination.ProjectEditor -> "new_project"
-        is AppDestination.ProjectDetail -> "project"
-        is AppDestination.AttachmentViewer -> "attachment"
-        is AppDestination.ProjectsGraph -> "projects"
-        is AppDestination.NotesGraph -> "notes"
-        is AppDestination.CalendarGraph -> "calendar"
-        is AppDestination.AgendaGraph -> agendaNavTabKey(start)
-    }
-
-private fun agendaNavTabKey(start: AgendaStartRoute): String =
-    when (start) {
-        AgendaStartRoute.Inbox -> "inbox"
-        AgendaStartRoute.Today -> "today"
-        AgendaStartRoute.Upcoming -> "upcoming"
-        is AgendaStartRoute.Project -> "project"
-        is AgendaStartRoute.Tag -> "tag"
-        is AgendaStartRoute.Tags -> "tags"
-        AgendaStartRoute.SavedAgendaList -> "saved_views"
-        is AgendaStartRoute.SavedAgendaResults -> "saved_view"
-        is AgendaStartRoute.SavedAgendaEdit -> "edit_view"
-        AgendaStartRoute.SavedAgendaCreate -> "new_view"
-        AgendaStartRoute.Blocked -> "blocked"
-        AgendaStartRoute.Stagnant -> "stagnant"
-        AgendaStartRoute.Overdue -> "overdue"
-    }
+/** Title for the special "Menu" bottom-bar item that opens the bottom sheet. */
+const val MENU_BUTTON_TITLE = "Menu"
 
 /**
  * Pure helpers — no Compose runtime, no Android, no JVM.

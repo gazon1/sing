@@ -398,7 +398,7 @@
     <string name="backup_create">Create backup</string>
     <string name="backup_restore">Restore…</string>
     <string name="backup_restore_action">Restore</string>
-    <string name="backup_archive_contents">An archive carries your account's content — tasks, notes, projects, tags, reminders, saved views, attachments and chat history, among others. Pending AI suggestions and staged calendar imports are not carried, and settings are exported separately.</string>
+    <string name="backup_archive_contents">An archive carries your account\'s content — tasks, notes, projects, tags, reminders, saved views, attachments and chat history, among others. Pending AI suggestions and staged calendar imports are not carried, and settings are exported separately.</string>
     <string name="backup_export_settings">Export settings</string>
     <string name="backup_import_settings">Import settings</string>
     <string name="backup_working">Working…</string>

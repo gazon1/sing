@@ -3,7 +3,6 @@ package com.singularity.todo.arch
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.TestTagsCatalog
 import com.singularity.todo.feature.nav.DestinationKind
-import com.singularity.todo.feature.nav.navTabKey
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.test.fakes.FakeClock
 import org.junit.jupiter.api.Tag
@@ -242,7 +241,7 @@ class MaestroFlowTagsTest {
      */
     @Test
     fun `no flow addresses a bottom-bar tab the bar does not draw`() {
-        val live = DestinationKind.tabs.map { destination -> TestTags.navTab(destination.navTabKey()) }.toSet()
+        val live = DestinationKind.tabs.map { destination -> TestTags.navTab(destination.title) }.toSet()
         val stale = mutableListOf<String>()
         var checked = 0
 
