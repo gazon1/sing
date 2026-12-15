@@ -16,6 +16,11 @@ import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.text.SelectableText
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.search_mode_contains
+import singularity_todo.shared.generated.resources.search_mode_contains_note
+import singularity_todo.shared.generated.resources.search_mode_word
 
 /**
  * The switch that states which question the search is asking.
@@ -56,7 +61,7 @@ fun SearchModeSwitch(
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                 modifier = Modifier.testTag(TestTags.SEARCH_MODE_WORD),
             ) {
-                Text("Word")
+                Text(stringResource(Res.string.search_mode_word))
             }
             SegmentedButton(
                 selected = mode == SearchMode.Contains,
@@ -64,7 +69,7 @@ fun SearchModeSwitch(
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                 modifier = Modifier.testTag(TestTags.SEARCH_MODE_CONTAINS),
             ) {
-                Text("Contains")
+                Text(stringResource(Res.string.search_mode_contains))
             }
         }
 
@@ -73,7 +78,7 @@ fun SearchModeSwitch(
             // who wants to quote it — to somebody else, or to themselves later —
             // can take it as it is written.
             SelectableText(
-                text = "Contains mode reads every record — slower than the word search.",
+                text = stringResource(Res.string.search_mode_contains_note),
                 style = MaterialTheme.typography.bodySmall,
                 modifier =
                     Modifier

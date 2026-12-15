@@ -49,6 +49,18 @@ import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.projects.domain.logic.customEmojiFromInput
 import com.vanniktech.emoji.EmojiCategory
 import kotlinx.collections.immutable.ImmutableList
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.project_icon_add
+import singularity_todo.shared.generated.resources.project_icon_clear_search
+import singularity_todo.shared.generated.resources.project_icon_close
+import singularity_todo.shared.generated.resources.project_icon_custom
+import singularity_todo.shared.generated.resources.project_icon_emoji
+import singularity_todo.shared.generated.resources.project_icon_no_match
+import singularity_todo.shared.generated.resources.project_icon_none
+import singularity_todo.shared.generated.resources.project_icon_recent
+import singularity_todo.shared.generated.resources.project_icon_search
+import singularity_todo.shared.generated.resources.project_icon_title
 
 /**
  * The sheet where a project gets its icon.
@@ -103,10 +115,13 @@ fun IconPickerSheet(
                 onClick = onDismiss,
                 modifier = Modifier.testTag(TestTags.PROJECT_PICKER_DISMISS),
             ) {
-                Icon(imageVector = Icons.Filled.Close, contentDescription = "Close")
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(Res.string.project_icon_close),
+                )
             }
             Spacer(Modifier.width(8.dp))
-            Text("Icon", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.project_icon_title), style = MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(16.dp))
 
@@ -117,7 +132,7 @@ fun IconPickerSheet(
         )
 
         Spacer(Modifier.height(12.dp))
-        TextButton(onClick = { onPick(null) }) { Text("None") }
+        TextButton(onClick = { onPick(null) }) { Text(stringResource(Res.string.project_icon_none)) }
 
         Spacer(Modifier.height(24.dp))
     }
@@ -134,7 +149,7 @@ private fun EmojiSection(
     // a blank the user has to read past on every opening of the sheet.
     if (recentEmojis.isNotEmpty()) {
         Text(
-            text = "Recent",
+            text = stringResource(Res.string.project_icon_recent),
             style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.testTag(TestTags.PROJECT_ICON_RECENT_SECTION),
         )
@@ -154,7 +169,7 @@ private fun EmojiSection(
         Spacer(Modifier.height(12.dp))
     }
 
-    Text("Emoji", style = MaterialTheme.typography.titleSmall)
+    Text(stringResource(Res.string.project_icon_emoji), style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(8.dp))
 
     val searchState = rememberTextFieldState()
@@ -172,7 +187,7 @@ private fun EmojiSection(
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             state = custom,
-            label = { Text("Custom emoji") },
+            label = { Text(stringResource(Res.string.project_icon_custom)) },
             modifier = Modifier.weight(1f).testTag(TestTags.PROJECT_ICON_CUSTOM_FIELD),
         )
         // The field takes free text, so the value is whatever the user typed,
@@ -181,7 +196,7 @@ private fun EmojiSection(
         TextButton(
             onClick = { customEmojiFromInput(custom.text.toString())?.let(onPick) },
             modifier = Modifier.testTag(TestTags.PROJECT_ICON_CUSTOM_ADD),
-        ) { Text("Add") }
+        ) { Text(stringResource(Res.string.project_icon_add)) }
     }
 }
 
@@ -190,13 +205,16 @@ private fun EmojiSearchField(searchState: TextFieldState) {
     OutlinedTextField(
         state = searchState,
         modifier = Modifier.fillMaxWidth().testTag(TestTags.PROJECT_ICON_SEARCH),
-        placeholder = { Text("Search emoji") },
+        placeholder = { Text(stringResource(Res.string.project_icon_search)) },
         lineLimits = TextFieldLineLimits.SingleLine,
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
         trailingIcon = {
             if (searchState.text.isNotEmpty()) {
                 IconButton(onClick = { searchState.clearText() }) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(Res.string.project_icon_clear_search),
+                    )
                 }
             }
         },
@@ -246,7 +264,7 @@ private fun EmojiGrid(
     val results = remember(query) { EmojiCatalog.search(query) }
     if (results.isEmpty()) {
         SelectableText(
-            text = "No emoji match \"$query\"",
+            text = stringResource(Res.string.project_icon_no_match, query),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag(TestTags.PROJECT_ICON_NO_MATCHES),
@@ -272,8 +290,16 @@ private fun EmojiGrid(
 
 private val emojiGridHeight = 240.dp
 
-/** The library's categories name themselves in the user's language, English first. */
-private fun EmojiCategory.displayName(): String = categoryNames["en"] ?: categoryNames.values.firstOrNull() ?: "Emoji"
+/**
+ * The library's categories name themselves in the user's language, English first.
+ *
+ * The library ships the names in its own languages and the app reads the one it
+ * has. A category that names itself in neither is named by the bundle, so the
+ * sheet never falls back to a word the reader cannot read.
+ */
+@Composable
+private fun EmojiCategory.displayName(): String =
+    categoryNames["en"] ?: categoryNames.values.firstOrNull() ?: stringResource(Res.string.project_icon_emoji)
 
 /**
  * One emoji in the picker.

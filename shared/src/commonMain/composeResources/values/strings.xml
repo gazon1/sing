@@ -341,5 +341,125 @@
     <string name="proposal_turn_down_label">Turn down</string>
     <string name="proposal_edit_label">Edit the value</string>
 
+    <!-- Tag groups: the list of groups and the destructive act of removing one.
+         The group's own name is the user's data and stays out of the bundle. -->
+    <string name="tag_groups_empty">No tag groups yet</string>
+    <string name="tag_group_delete_description">Delete tag group</string>
+    <string name="tag_group_delete_title">Delete tag group?</string>
+    <string name="tag_group_delete_message">Tags in this group will be ungrouped. The tags themselves are kept.</string>
+
+    <!-- The project icon picker: the sheet's own chrome and the search over the
+         emoji catalogue. The emoji themselves are values, not copy. -->
+    <string name="project_icon_close">Close</string>
+    <string name="project_icon_title">Icon</string>
+    <string name="project_icon_none">None</string>
+    <string name="project_icon_recent">Recent</string>
+    <string name="project_icon_emoji">Emoji</string>
+    <string name="project_icon_custom">Custom emoji</string>
+    <string name="project_icon_add">Add</string>
+    <string name="project_icon_search">Search emoji</string>
+    <string name="project_icon_clear_search">Clear search</string>
+    <string name="project_icon_no_match">No emoji match &quot;%1$s&quot;</string>
+
+    <!-- The project colour picker. -->
+    <string name="project_color_title">Color</string>
+
+    <!-- The destructive action in a dialog, where there is no menu to name it. -->
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+
+    <!-- The saved-search dialogs: naming a search and renaming one. The name
+         itself is what the user typed and stays out of the bundle. -->
+    <string name="search_save_title">Save Search</string>
+    <string name="search_rename_title">Rename Search</string>
+    <string name="search_name_label">Search name</string>
+    <string name="search_rename_action">Rename</string>
+
+    <!-- The switch that says which question the search is asking, and what
+         the slower of the two answers costs. -->
+    <string name="search_mode_word">Word</string>
+    <string name="search_mode_contains">Contains</string>
+    <string name="search_mode_contains_note">Contains mode reads every record — slower than the word search.</string>
+
+    <!-- The attachment viewer: what the device can and cannot do with a file,
+         and the two ways out of the screen that failed to open it. -->
+    <string name="attachment_share">Share</string>
+    <string name="attachment_open_again">Open again</string>
+    <string name="attachment_no_handler">No installed app can open %1$s.</string>
+    <string name="attachment_pass_to_another_app">You can pass it to another app instead.</string>
+    <string name="attachment_opening_in_another_app">Opening %1$s in another app.</string>
+
+    <!-- The annotation panel: the notes a person made over a text attachment.
+         The quoted text and the note itself are the user's data. -->
+    <plurals name="annotations_title">
+        <item quantity="one">Annotations (%1$d)</item>
+        <item quantity="other">Annotations (%1$d)</item>
+    </plurals>
+    <string name="annotations_empty">No annotations yet.</string>
+    <string name="annotations_label">Notes</string>
+    <plurals name="annotations_count">
+        <item quantity="one">Notes (%1$d)</item>
+        <item quantity="other">Notes (%1$d)</item>
+    </plurals>
+    <string name="annotation_new">New annotation</string>
+    <string name="annotation_edit_title">Edit annotation</string>
+    <string name="annotation_text_changed">text changed</string>
+    <string name="annotation_no_note">(no note)</string>
+    <string name="annotation_start">Start</string>
+    <string name="annotation_end">End</string>
+    <string name="annotation_selected_text">Selected text</string>
+    <string name="annotation_note">Note</string>
+
+    <!-- The statistics dashboard: the tabs, the counts and the states each
+         query can be in. The names of tasks, projects and saved views are the
+         user's data and stay out of the bundle. -->
+    <string name="statistics_title">Statistics</string>
+    <string name="statistics_tab_tasks">Tasks</string>
+    <string name="statistics_tab_time">Time</string>
+    <string name="statistics_tab_health">Health</string>
+    <string name="statistics_loading">Loading…</string>
+    <string name="statistics_completed">Completed</string>
+    <string name="statistics_avg_per_day">Avg/Day</string>
+    <string name="statistics_nothing_recorded">Nothing recorded yet</string>
+    <string name="statistics_by_project">By project</string>
+    <string name="statistics_more_projects">+%1$d more</string>
+    <string name="statistics_no_time_entries">No time entries in the last %1$d days</string>
+    <string name="statistics_task_health_unavailable">Task health unavailable</string>
+    <string name="statistics_open_tasks">Open tasks</string>
+    <string name="statistics_bucket_blocked">Blocked</string>
+    <string name="statistics_bucket_stagnant">Not touched in a while</string>
+    <string name="statistics_bucket_fine">On track</string>
+    <string name="statistics_bucket_overdue_hint">Past the due date and still open</string>
+    <string name="statistics_bucket_blocked_hint">Waiting on something that is not finished</string>
+    <string name="statistics_bucket_stagnant_hint">Undated, and idle past your staleness threshold</string>
+    <string name="statistics_bucket_fine_hint">No overdue, blocked or stagnation condition</string>
+    <string name="statistics_median_untouched">Median time untouched: %1$s</string>
+    <string name="statistics_under_a_day">under a day</string>
+    <string name="statistics_completion_rate">Completion rate: %1$s</string>
+    <string name="statistics_completion_rate_empty">Completion rate: nothing created yet</string>
+    <string name="statistics_attention_unavailable">The attention list is unavailable</string>
+    <string name="statistics_nothing_needs_attention">Nothing needs attention right now</string>
+    <string name="statistics_needs_attention">Needs attention</string>
+    <string name="statistics_set_aside">Set aside for now</string>
+    <string name="statistics_and_more">and %1$d more</string>
+    <!-- The counts the dashboard shows are counts of days and of items, and a
+         Russian reader counts them with three forms rather than two. -->
+    <plurals name="statistics_last_days">
+        <item quantity="one">Last %1$d day</item>
+        <item quantity="other">Last %1$d days</item>
+    </plurals>
+    <plurals name="statistics_range_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="statistics_days_count">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="statistics_items_not_shown">
+        <item quantity="one">%1$d item is not shown right now</item>
+        <item quantity="other">%1$d items are not shown right now</item>
+    </plurals>
+
 </resources>
 
