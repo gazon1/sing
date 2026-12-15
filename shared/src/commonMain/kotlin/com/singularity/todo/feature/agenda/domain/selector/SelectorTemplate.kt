@@ -9,9 +9,46 @@ import com.singularity.todo.feature.tasks.domain.model.TaskStatus
 import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
 
 /**
+ * The kind of section the editor offers — what the user picks, before its
+ * parameters are chosen.
+ *
+ * A [SelectorTemplate] is a *kind*, not a sentence. The sentence belongs to the
+ * bundle: the editor shows "By tag" in English and "По тегу" in Russian, and
+ * the bundle is the only place that knows both. What the domain holds is the
+ * kind, so the picker can say it in the language the app is in without the
+ * domain knowing what a language is.
+ *
+ * The enum is exhaustive on purpose: the presentation layer maps every kind to
+ * a word, and a kind added here without a word would not compile there. A new
+ * section type cannot slip past the translation.
+ *
+ * @see SelectorTemplate.kind
+ */
+enum class SelectorTemplateKind {
+    ActiveTasks,
+    CompletedTasks,
+    DueToday,
+    Overdue,
+    NoDate,
+    ThisWeek,
+    NextWeek,
+    InProgress,
+    NextUp,
+    NoState,
+    Blocked,
+    FollowUps,
+    ByTag,
+    ByProject,
+    ByPriority,
+    ByStatus,
+    ByTextPattern,
+    ByDateRange,
+}
+
+/**
  * A section type the editor can offer, before its parameters are chosen.
  *
- * A [Selector] like `Selector.Tags(ids = …)` is meaningless without those ids —
+ * A [Selector] like Selector.Tags(ids = …) is meaningless without those ids —
  * an empty set matches nothing, so a section built from one renders as a
  * permanently empty header. That is why the editor could not offer these types at
  * all: it had a way to pick a *kind* of section but no way to pick the *values*.
@@ -22,10 +59,12 @@ import com.singularity.todo.feature.tasks.domain.model.TaskWorkflowState
  *
  * This is a pure domain type with no UI and no repositories: the options come
  * from the ViewModel, the resolution happens here, and both are testable
- * without a device.
+ * without a device. It holds no words either: the word for a template is the
+ * bundle's, and [kind] is what says which word.
  */
 sealed interface SelectorTemplate {
-    val label: String
+    /** What this template is — the thing the editor names in the bundle's words. */
+    val kind: SelectorTemplateKind
 
     /**
      * Whether picking this template has to open a value picker.
@@ -40,13 +79,13 @@ sealed interface SelectorTemplate {
      *
      * @param chosenIds raw ids from the option list. An empty selection resolves
      *   to `null` so the UI can refuse to add a section that would match nothing
-     *   — `Selector.Tags(emptySet())` matches no task, and a section header that
+     *   — Selector.Tags(emptySet()) matches no task, and a section header that
      *   can never have content is worse than not offering it.
      */
     fun resolve(chosenIds: Set<String>): Selector?
 
     /** Fixed types — picking one adds the section with no second step. */
-    data class Fixed(override val label: String, val selector: Selector) : SelectorTemplate {
+    data class Fixed(override val kind: SelectorTemplateKind, val selector: Selector) : SelectorTemplate {
         override val requiresParameters: Boolean = false
 
         override fun resolve(chosenIds: Set<String>): Selector = selector
@@ -54,7 +93,7 @@ sealed interface SelectorTemplate {
 
     /** Tags: any of the chosen tags (matchAny, the default). */
     data class ByTags(val matchAll: Boolean = false) : SelectorTemplate {
-        override val label: String = "By tag"
+        override val kind: SelectorTemplateKind = SelectorTemplateKind.ByTag
         override val requiresParameters: Boolean = true
 
         override fun resolve(chosenIds: Set<String>): Selector? {
@@ -65,7 +104,7 @@ sealed interface SelectorTemplate {
 
     /** Projects: tasks in any of the chosen projects. */
     data object ByProjects : SelectorTemplate {
-        override val label: String = "By project"
+        override val kind: SelectorTemplateKind = SelectorTemplateKind.ByProject
         override val requiresParameters: Boolean = true
 
         override fun resolve(chosenIds: Set<String>): Selector? {
@@ -76,7 +115,7 @@ sealed interface SelectorTemplate {
 
     /** Priority threshold: at most (or at least) the chosen levels. */
     data class ByPriority(val atMost: Boolean = true) : SelectorTemplate {
-        override val label: String = "By priority"
+        override val kind: SelectorTemplateKind = SelectorTemplateKind.ByPriority
         override val requiresParameters: Boolean = true
 
         override fun resolve(chosenIds: Set<String>): Selector? {
@@ -87,7 +126,7 @@ sealed interface SelectorTemplate {
 
     /** Status: active or completed. */
     data object ByStatus : SelectorTemplate {
-        override val label: String = "By status"
+        override val kind: SelectorTemplateKind = SelectorTemplateKind.ByStatus
         override val requiresParameters: Boolean = true
 
         override fun resolve(chosenIds: Set<String>): Selector? {
@@ -105,7 +144,7 @@ sealed interface SelectorTemplate {
      * because this template has no multi-select option list.
      */
     data class ByRegexp(val pattern: String = "") : SelectorTemplate {
-        override val label: String = "By text pattern"
+        override val kind: SelectorTemplateKind = SelectorTemplateKind.ByTextPattern
         override val requiresParameters: Boolean = false
 
         override fun resolve(chosenIds: Set<String>): Selector? {
@@ -121,7 +160,7 @@ sealed interface SelectorTemplate {
      */
     data class ByDateRange(val from: kotlinx.datetime.LocalDate? = null, val to: kotlinx.datetime.LocalDate? = null) :
         SelectorTemplate {
-        override val label: String = "By date range"
+        override val kind: SelectorTemplateKind = SelectorTemplateKind.ByDateRange
         override val requiresParameters: Boolean = false
 
         override fun resolve(chosenIds: Set<String>): Selector? {
@@ -140,21 +179,21 @@ sealed interface SelectorTemplate {
          */
         val catalogue: List<SelectorTemplate> =
             listOf(
-                Fixed("Active tasks", Selector.Statuses(setOf(TaskStatus.Active))),
-                Fixed("Completed tasks", Selector.Statuses(setOf(TaskStatus.Completed))),
-                Fixed("Due today", Selector.DateBucket(RelativeBucket.Today)),
-                Fixed("Overdue", Selector.DateBucket(RelativeBucket.Overdue)),
-                Fixed("No date", Selector.DateBucket(RelativeBucket.NoDate)),
-                Fixed("This week", Selector.DateBucket(RelativeBucket.ThisWeek)),
-                Fixed("Next week", Selector.DateBucket(RelativeBucket.NextWeek)),
+                Fixed(SelectorTemplateKind.ActiveTasks, Selector.Statuses(setOf(TaskStatus.Active))),
+                Fixed(SelectorTemplateKind.CompletedTasks, Selector.Statuses(setOf(TaskStatus.Completed))),
+                Fixed(SelectorTemplateKind.DueToday, Selector.DateBucket(RelativeBucket.Today)),
+                Fixed(SelectorTemplateKind.Overdue, Selector.DateBucket(RelativeBucket.Overdue)),
+                Fixed(SelectorTemplateKind.NoDate, Selector.DateBucket(RelativeBucket.NoDate)),
+                Fixed(SelectorTemplateKind.ThisWeek, Selector.DateBucket(RelativeBucket.ThisWeek)),
+                Fixed(SelectorTemplateKind.NextWeek, Selector.DateBucket(RelativeBucket.NextWeek)),
                 // The stored state and the two derived dependency conditions. `Blocked`
                 // has been in the hierarchy since before this catalogue existed; the
                 // entry is what makes it reachable at all.
-                Fixed("In progress", Selector.WorkflowState(TaskWorkflowState.InProgress)),
-                Fixed("Next up", Selector.WorkflowState(TaskWorkflowState.NextUp)),
-                Fixed("No state", Selector.WorkflowState(TaskWorkflowState.Open)),
-                Fixed("Blocked", Selector.Blocked),
-                Fixed("Follow-ups", Selector.FollowUp),
+                Fixed(SelectorTemplateKind.InProgress, Selector.WorkflowState(TaskWorkflowState.InProgress)),
+                Fixed(SelectorTemplateKind.NextUp, Selector.WorkflowState(TaskWorkflowState.NextUp)),
+                Fixed(SelectorTemplateKind.NoState, Selector.WorkflowState(TaskWorkflowState.Open)),
+                Fixed(SelectorTemplateKind.Blocked, Selector.Blocked),
+                Fixed(SelectorTemplateKind.FollowUps, Selector.FollowUp),
                 ByTags(),
                 ByProjects,
                 ByPriority(),
