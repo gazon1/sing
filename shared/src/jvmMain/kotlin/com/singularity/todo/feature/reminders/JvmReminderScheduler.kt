@@ -196,6 +196,13 @@ class JvmReminderScheduler(
                 add(JvmReminderFireCommand.COMMAND)
                 add(reminder.id.value)
                 add(reminder.userId.value)
+                // The fire moment the unit is armed for. It travels with the unit because
+                // the row it belongs to can move: the user re-times the reminder, or a
+                // calendar sync moves the task, and the row keeps the same id — so the id
+                // alone cannot tell the delivery that this unit is no longer the unit the
+                // row has. The delivery compares the two and skips a fire that belongs to a
+                // moment the row no longer names.
+                add(reminder.fireAt.toString())
             }
 
         val exit = runCommand(argv)

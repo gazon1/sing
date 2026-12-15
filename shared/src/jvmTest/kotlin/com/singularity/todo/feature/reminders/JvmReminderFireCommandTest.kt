@@ -168,6 +168,12 @@ class JvmReminderFireCommandTest {
 
             assertEquals(reminderId, parsed?.reminderId, "the reminder id must survive the round trip")
             assertEquals(userId, parsed?.userId, "the profile id must survive the round trip")
+            assertEquals(
+                reminder.fireAt,
+                parsed?.fireAt,
+                "the fire moment must survive the round trip: it is what tells the delivery " +
+                    "that this unit is the one the row has",
+            )
         }
 
     @Test
@@ -201,7 +207,7 @@ class JvmReminderFireCommandTest {
                 }
             val delivery = ReminderDelivery(reminderRepo, taskRepo, notifier, coordinator)
 
-            val outcome = delivery.fire(reminder.id, reminder.userId)
+            val outcome = delivery.fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals(ReminderDelivery.Outcome.NoNotifier, outcome)
             assertTrue(
@@ -209,4 +215,53 @@ class JvmReminderFireCommandTest {
                 "one-shot row must not be deleted when notification delivery fails",
             )
         }
+
+    /**
+     * The fire moment travels with the unit's argv.
+     *
+     * The row it belongs to can move after the unit was armed — the user re-times the
+     * reminder — and the row keeps the same id. So the id alone cannot tell the delivery
+     * that this unit is no longer the unit the row has; the moment does.
+     */
+    @Test
+    fun `a fire request carries the moment the unit was armed for`() {
+        val parsed =
+            JvmReminderFireCommand.parse(
+                arrayOf(launcher, "fire-reminder", "r1", "u1", "1800000000000"),
+            )
+
+        assertEquals(1_800_000_000_000L, parsed?.fireAt)
+    }
+
+    /**
+     * A unit armed before the moment travelled with it still fires.
+     *
+     * The moment is optional: an old unit carries none, and the delivery then has no
+     * expectation to check the row against. Refusing the invocation would lose a reminder
+     * the user is owed.
+     */
+    @Test
+    fun `a fire request without a moment still parses`() {
+        val parsed =
+            JvmReminderFireCommand.parse(
+                arrayOf(launcher, "fire-reminder", "r1", "u1"),
+            )
+
+        assertEquals(ReminderId("r1"), parsed?.reminderId)
+        assertNull(parsed?.fireAt)
+    }
+
+    /**
+     * A moment that is present but not a number is a malformed invocation.
+     *
+     * It is not "no moment": a unit written by something that did not understand the
+     * contract would fire with no expectation, and the notification it caused would be
+     * exactly the one the moment exists to prevent.
+     */
+    @Test
+    fun `a fire request with a malformed moment is not a fire request`() {
+        assertNull(
+            JvmReminderFireCommand.parse(arrayOf(launcher, "fire-reminder", "r1", "u1", "tomorrow")),
+        )
+    }
 }

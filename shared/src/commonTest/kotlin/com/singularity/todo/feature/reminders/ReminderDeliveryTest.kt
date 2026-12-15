@@ -76,7 +76,7 @@ class ReminderDeliveryTest {
             reminderRepo.seed(reminder)
             taskRepo.seed(testTask(id = reminder.taskId, title = "Renamed after arming"))
 
-            val outcome = delivery(reminderRepo, taskRepo, notifier).fire(reminder.id, reminder.userId)
+            val outcome = delivery(reminderRepo, taskRepo, notifier).fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals(ReminderDelivery.Outcome.Posted, outcome)
             assertEquals(
@@ -101,7 +101,7 @@ class ReminderDeliveryTest {
             reminderRepo.seed(reminder)
 
             delivery(reminderRepo, taskRepo = FakeTaskRepository(), notifier = notifier)
-                .fire(reminder.id, reminder.userId)
+                .fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals("Task Reminder", notifier.posts.single().title)
         }
@@ -115,7 +115,7 @@ class ReminderDeliveryTest {
             val reminder = reminder()
             reminderRepo.seed(reminder)
 
-            delivery(reminderRepo, notifier = notifier).fire(reminder.id, reminder.userId)
+            delivery(reminderRepo, notifier = notifier).fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals(
                 "reminder:${reminder.userId.value}:${reminder.id.value}",
@@ -137,7 +137,7 @@ class ReminderDeliveryTest {
             val reminder = reminder(recurring = null)
             reminderRepo.seed(reminder)
 
-            delivery(reminderRepo).fire(reminder.id, reminder.userId)
+            delivery(reminderRepo).fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertNull(
                 reminderRepo.reminders.value[reminder.id.value],
@@ -152,7 +152,7 @@ class ReminderDeliveryTest {
             val reminder = reminder(recurring = "FREQ=DAILY")
             reminderRepo.seed(reminder)
 
-            delivery(reminderRepo).fire(reminder.id, reminder.userId)
+            delivery(reminderRepo).fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertTrue(
                 reminderRepo.reminders.value.containsKey(reminder.id.value),
@@ -161,24 +161,30 @@ class ReminderDeliveryTest {
         }
 
     /**
-     * A row that changed since it fired is not retired.
+     * A fire for a moment the row no longer names shows nothing and retires nothing.
      *
      * The delivery acts on a row it did not write: it reads the reminder that fired,
-     * shows it, and deletes it because a one-shot has been shown. The row it deletes is
+     * shows it, and deletes it because a one-shot has been shown. The row it acts on is
      * keyed by id — and the task detail screen *edits* the reminder under the same id.
      * So a row that changed in between belongs to whoever changed it: the user picked a
-     * new time in the task detail, and deleting the row now would retire a reminder
-     * they have not seen yet, while the alarm armed for it would find no row and show
-     * nothing.
+     * new time in the task detail, and this fire belongs to the moment they moved away
+     * from.
+     *
+     * Showing it would deliver the reminder at the old moment — the very thing the user
+     * undid by moving it. Deleting it would retire the reminder they have not seen yet,
+     * while the alarm armed for the new moment would find no row and show nothing. So
+     * neither happens, and the outcome says so: [ReminderDelivery.Outcome.Superseded] is
+     * not an error and there is nothing to retry.
      *
      * The row is what both owners can agree on — a delivery that runs in another
      * process does not share the lock — so the comparison is made against the row as it
      * is now, not against the snapshot the caller held.
      */
     @Test
-    fun `a one-shot whose row changed since it fired is not retired`() =
+    fun `a fire for a moment the row no longer names shows nothing and retires nothing`() =
         runTest {
             val reminderRepo = FakeReminderRepository()
+            val notifier = FakeNotifier()
             val reminder = reminder(recurring = null)
             reminderRepo.seed(reminder)
             // Somebody else changed the row after the alarm was armed: the user picked
@@ -186,9 +192,13 @@ class ReminderDeliveryTest {
             val changed = reminder.copy(fireAt = reminder.fireAt + 3_600_000)
             reminderRepo.upsert(changed)
 
-            val outcome = delivery(reminderRepo).fireKnown(reminder)
+            val outcome = delivery(reminderRepo, notifier = notifier).fireKnown(reminder)
 
-            assertEquals(ReminderDelivery.Outcome.Posted, outcome)
+            assertEquals(ReminderDelivery.Outcome.Superseded, outcome)
+            assertTrue(
+                notifier.posts.isEmpty(),
+                "the notification would carry a moment the user has moved away from",
+            )
             assertEquals(
                 changed.fireAt,
                 assertNotNull(reminderRepo.reminders.value[reminder.id.value]).fireAt,
@@ -212,7 +222,11 @@ class ReminderDeliveryTest {
             val reminder = reminder()
             reminderRepo.seed(reminder)
 
-            val outcome = delivery(reminderRepo, notifier = notifier).fire(reminder.id, reminder.userId)
+            val outcome =
+                delivery(
+                    reminderRepo,
+                    notifier = notifier,
+                ).fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals(ReminderDelivery.Outcome.NoNotifier, outcome)
             assertTrue(notifier.posts.isEmpty())
@@ -228,7 +242,7 @@ class ReminderDeliveryTest {
         runTest {
             val notifier = FakeNotifier()
 
-            val outcome = delivery(notifier = notifier).fire(ReminderId("never-existed"), TestUsers.DEFAULT)
+            val outcome = delivery(notifier = notifier).fire(ReminderId("never-existed"), TestUsers.DEFAULT, null)
 
             assertEquals(ReminderDelivery.Outcome.NotFound, outcome)
             assertTrue(notifier.posts.isEmpty())
@@ -275,44 +289,110 @@ class ReminderDeliveryTest {
         }
 
     /**
-     * The ordering invariant, made observable.
+     * The row is read with the owner the alarm was armed for — not with the active
+     * profile.
      *
-     * `ReminderRepository.get` is scoped to the **active** profile. Both platforms'
-     * entry points therefore resolve the profile before firing — Desktop's
-     * `fireReminder` runs `ProfileBootstrapper` before touching the repository, Android's
-     * receiver inherits it from process start. That ordering is a comment in two files
-     * that no test can reach, which is a comment that will eventually be moved.
+     * The alarm is keyed by `(profile, reminder)`, and the profile in the key is the
+     * profile that owns the reminder. So the fire is charged to that profile and the row
+     * is read with it: a Desktop unit that fires a reminder of a profile that is not the
+     * active one still delivers it, instead of reporting `NotFound` for a reminder that
+     * exists.
      *
-     * What *is* testable is the consequence, and the consequence is severe: a fire that
-     * happens too early finds nothing and reports `NotFound` for a reminder that exists —
-     * a silent failure carrying a message that actively points at the wrong cause.
-     *
-     * So this pins the contrast. Same reminder, same delivery, only the active profile
-     * differs. If someone makes `get` profile-independent to "fix" a NotFound they cannot
-     * reproduce, this test is what tells them they broke profile isolation instead.
+     * The other profile's rows are untouched — that is the half of the isolation that
+     * matters, and it is asserted here: the fire retires the row it was charged to and
+     * nothing else.
      */
     @Test
-    fun `a reminder owned by another profile is not found`() =
+    fun `a fire is charged to the profile the alarm was armed for`() =
         runTest {
             val notifier = FakeNotifier()
             val reminder = reminder()
+            val otherProfile = reminder().copy(id = ReminderId.generate(), userId = UserId("someone-else"))
             // Seeded regardless of who is active: `seed` writes the store directly.
             val reminderRepo =
                 FakeReminderRepository(
                     currentUser = FakeProfileAwareCurrentUser(UserId("someone-else")),
-                ).apply { seed(reminder) }
+                ).apply {
+                    seed(reminder, otherProfile)
+                }
 
             val outcome =
                 ReminderDelivery(reminderRepo, FakeTaskRepository(), notifier, coordinator)
-                    .fire(reminder.id, reminder.userId)
+                    .fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals(
-                ReminderDelivery.Outcome.NotFound,
+                ReminderDelivery.Outcome.Posted,
                 outcome,
-                "get() is scoped to the active profile, so this is what a caller sees when it " +
-                    "fires before resolving one",
+                "the row belongs to the profile the alarm was armed for, and that profile " +
+                    "charged the fire",
             )
-            assertTrue(notifier.posts.isEmpty(), "another profile's reminder must not be posted")
+            assertNull(
+                reminderRepo.reminders.value[reminder.id.value],
+                "the one-shot that fired is retired",
+            )
+            assertTrue(
+                reminderRepo.reminders.value.containsKey(otherProfile.id.value),
+                "another profile's reminder must not be touched",
+            )
+        }
+
+    /**
+     * The alarm-driven path carries the moment it was armed for, and a fire whose moment
+     * the row no longer names is skipped.
+     *
+     * This is the defect the whole `expectedFireAt` plumbing exists for: the reminder id
+     * does not change when the user re-times the reminder, so the delivery — which reads
+     * the row by id — cannot tell that the alarm it is serving belongs to a moment the row
+     * has moved away from. Without the expectation, the notification arrives at the old
+     * moment: the user gets a reminder for a time they moved the reminder away from, and
+     * the reminder they actually set arrives later as well.
+     */
+    @Test
+    fun `an alarm for a moment the row no longer names shows nothing`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val notifier = FakeNotifier()
+            val reminder = reminder(recurring = null)
+            reminderRepo.seed(reminder)
+            // The user re-timed the reminder: the row says another moment, and the alarm
+            // that woke this delivery was armed for the old one.
+            val changed = reminder.copy(fireAt = reminder.fireAt + 3_600_000)
+            reminderRepo.upsert(changed)
+
+            val outcome =
+                delivery(reminderRepo, notifier = notifier)
+                    .fire(reminder.id, reminder.userId, expectedFireAt = reminder.fireAt)
+
+            assertEquals(ReminderDelivery.Outcome.Superseded, outcome)
+            assertTrue(notifier.posts.isEmpty(), "the notification would be for the old moment")
+            assertEquals(
+                changed.fireAt,
+                assertNotNull(reminderRepo.reminders.value[reminder.id.value]).fireAt,
+                "the row belongs to whoever changed it; the delivery does not retire it",
+            )
+        }
+
+    /**
+     * A fire with no expectation to check is delivered as it is.
+     *
+     * An alarm armed before the moment travelled with it carries none, and the delivery
+     * then has nothing to compare the row against. Refusing to deliver would lose a
+     * reminder the user is owed, so the row is shown as it is.
+     */
+    @Test
+    fun `a fire with no expectation is delivered`() =
+        runTest {
+            val reminderRepo = FakeReminderRepository()
+            val notifier = FakeNotifier()
+            val reminder = reminder(recurring = null)
+            reminderRepo.seed(reminder)
+
+            val outcome =
+                delivery(reminderRepo, notifier = notifier)
+                    .fire(reminder.id, reminder.userId, expectedFireAt = null)
+
+            assertEquals(ReminderDelivery.Outcome.Posted, outcome)
+            assertEquals(1, notifier.posts.size)
         }
 
     /**
@@ -334,7 +414,11 @@ class ReminderDeliveryTest {
             val reminder = reminder()
             reminderRepo.seed(reminder)
 
-            val outcome = delivery(reminderRepo, notifier = notifier).fire(reminder.id, reminder.userId)
+            val outcome =
+                delivery(
+                    reminderRepo,
+                    notifier = notifier,
+                ).fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals(ReminderDelivery.Outcome.Posted, outcome)
             assertEquals(1, notifier.posts.size)
@@ -358,7 +442,11 @@ class ReminderDeliveryTest {
                     ): Unit = error("notify-send exited 1")
                 }
 
-            val outcome = delivery(reminderRepo, notifier = notifier).fire(reminder.id, reminder.userId)
+            val outcome =
+                delivery(
+                    reminderRepo,
+                    notifier = notifier,
+                ).fire(reminder.id, reminder.userId, reminder.fireAt)
 
             assertEquals(ReminderDelivery.Outcome.NoNotifier, outcome)
             assertTrue(
@@ -419,7 +507,7 @@ class ReminderDeliveryTest {
                 }
 
             assertFailsWith<kotlinx.coroutines.CancellationException> {
-                delivery(reminderRepo, notifier = cancelling).fire(reminder.id, reminder.userId)
+                delivery(reminderRepo, notifier = cancelling).fire(reminder.id, reminder.userId, reminder.fireAt)
             }
             assertTrue(
                 reminderRepo.reminders.value.containsKey(reminder.id.value),
@@ -480,7 +568,7 @@ class ReminderDeliveryTest {
 
             val failure =
                 assertFailsWith<IllegalStateException> {
-                    delivery(reminderRepo, taskRepo, notifier).fire(reminder.id, reminder.userId)
+                    delivery(reminderRepo, taskRepo, notifier).fire(reminder.id, reminder.userId, reminder.fireAt)
                 }
             assertTrue(failure.message?.contains("task db read failed") == true)
             assertTrue(notifier.posts.isEmpty(), "the title read fails before the notifier is called")

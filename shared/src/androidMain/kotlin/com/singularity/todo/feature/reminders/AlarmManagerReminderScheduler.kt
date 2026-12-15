@@ -102,11 +102,12 @@ class AlarmManagerReminderScheduler(
     // ─── PendingIntent builders ─────────────────────────────────────────────────
 
     private fun buildPending(reminder: Reminder): PendingIntent =
-        buildPending(reminder.id, reminder.userId, includeExtras = true)
+        buildPending(reminder.id, reminder.userId, reminder.fireAt, includeExtras = true)
 
     private fun buildPending(
         id: ReminderId,
         userId: com.singularity.todo.core.ids.UserId,
+        fireAt: Long? = null,
         includeExtras: Boolean,
     ): PendingIntent {
         val intent =
@@ -119,6 +120,13 @@ class AlarmManagerReminderScheduler(
                 if (includeExtras) {
                     putExtra(AlarmContract.EXTRA_REMINDER_ID, id.value)
                     putExtra(AlarmContract.EXTRA_USER_ID, userId.value)
+                    // The fire moment travels with the alarm. The row it belongs to can be
+                    // moved after the alarm was armed — the user re-times the reminder, or a
+                    // calendar sync moves the task — and the row keeps the same id, so the
+                    // id alone cannot tell the delivery that this alarm is no longer the
+                    // alarm the row has. The delivery compares this with the row and skips a
+                    // fire that belongs to a moment the row no longer names.
+                    fireAt?.let { putExtra(AlarmContract.EXTRA_REMINDER_FIRE_AT, it) }
                 }
             }
         return PendingIntent.getBroadcast(

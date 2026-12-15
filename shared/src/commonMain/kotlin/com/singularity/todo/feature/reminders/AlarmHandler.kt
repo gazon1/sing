@@ -50,12 +50,18 @@ class AlarmHandler(
      * [userId] is the profile the alarm was armed for, carried in the intent. It scopes
      * both the notification tag and the retirement, so a fire cannot touch another
      * profile's row.
+     *
+     * [expectedFireAt] is the fire moment the alarm was armed for, also carried in the
+     * intent. It is the delivery's expectation: a row that says another moment is a
+     * reminder the user has moved, and this fire belongs to the old one. Null when the
+     * alarm carries none — then the delivery has nothing to check the row against.
      */
     suspend fun reminderFired(
         reminderId: ReminderId,
         userId: UserId,
+        expectedFireAt: Long? = null,
     ) {
-        delivery.fire(reminderId, userId)
+        delivery.fire(reminderId, userId, expectedFireAt)
     }
 
     /**

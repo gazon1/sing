@@ -793,6 +793,11 @@ class JvmReminderSchedulerCapabilityTest {
                         "fire-reminder",
                         reminder.id.value,
                         reminder.userId.value,
+                        // The fire moment travels with the unit: the row it belongs to can
+                        // move after the unit was armed, and the row keeps the same id — so
+                        // the id alone cannot tell the delivery that this unit is no longer
+                        // the unit the row has.
+                        reminder.fireAt.toString(),
                     ),
                 ),
                 runner.calls,
