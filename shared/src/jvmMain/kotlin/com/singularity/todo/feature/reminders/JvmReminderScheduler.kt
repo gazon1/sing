@@ -182,15 +182,43 @@ class JvmReminderScheduler(
         val serviceExit = runCommand(listOf("systemctl", "--user", "stop", "$unit.service"))
         if (timerExit == 0 && serviceExit == 0) return
 
-        val timerActive = runCommand(listOf("systemctl", "--user", "is-active", "$unit.timer")) == 0
-        val serviceActive = runCommand(listOf("systemctl", "--user", "is-active", "$unit.service")) == 0
-        if (!timerActive && !serviceActive) return
+        // A non-zero stop is normal for a unit that was already reaped: systemd exits 5
+        // ("unit not loaded"). `is-active` distinguishes that confirmed absence from a
+        // manager/query failure. A reachable manager answers 0 (active), 3 (inactive) or
+        // 4 (no such unit); 1 means the manager/transport failed and -1 is our timeout or
+        // interrupt sentinel. Treating 1/-1 as "inactive" would fail open and arm a replacement
+        // while the old unit may still be live, so those states fail closed below.
+        val timerIsActiveExit = runCommand(listOf("systemctl", "--user", "is-active", "$unit.timer"))
+        val serviceIsActiveExit = runCommand(listOf("systemctl", "--user", "is-active", "$unit.service"))
 
-        error(
-            "systemctl stop failed for '$unit' (timerExit=$timerExit, serviceExit=$serviceExit, " +
-                "timerActive=$timerActive, serviceActive=$serviceActive). The reminder was NOT " +
-                "rescheduled because the old unit may still be armed.",
-        )
+        val timerActive = timerIsActiveExit == 0
+        val serviceActive = serviceIsActiveExit == 0
+        if (timerActive || serviceActive) {
+            error(
+                "systemctl stop failed for '$unit' (timerExit=$timerExit, serviceExit=$serviceExit, " +
+                    "timerActive=$timerActive, serviceActive=$serviceActive). The reminder was NOT " +
+                    "rescheduled because the old unit may still be armed.",
+            )
+        }
+
+        val timerConfirmedStopped =
+            timerIsActiveExit == IS_ACTIVE_INACTIVE_EXIT ||
+                timerIsActiveExit == IS_ACTIVE_NO_SUCH_UNIT_EXIT
+        val serviceConfirmedStopped =
+            serviceIsActiveExit == IS_ACTIVE_INACTIVE_EXIT ||
+                serviceIsActiveExit == IS_ACTIVE_NO_SUCH_UNIT_EXIT
+        if (!timerConfirmedStopped || !serviceConfirmedStopped) {
+            // The manager is unreachable or the query itself failed, so the old unit's state is
+            // unknown. Do not create the replacement: that could leave two timers or resurrect a
+            // unit the user cancelled. The exit codes are the only diagnostics available here.
+            error(
+                "systemctl stop failed for '$unit' and its stopped state could not be confirmed " +
+                    "(timerExit=$timerExit, serviceExit=$serviceExit, " +
+                    "timerIsActiveExit=$timerIsActiveExit, serviceIsActiveExit=$serviceIsActiveExit). " +
+                    "The reminder was NOT rescheduled because the systemd user manager may be " +
+                    "unreachable and the old unit may still be armed.",
+            )
+        }
     }
 
     /** Enumerates via the repository, then cancels each unit. Same shape as Android. */
@@ -211,6 +239,12 @@ class JvmReminderScheduler(
 
         const val SYSTEMD_RUN = "systemd-run"
         const val SYSTEMCTL = "systemctl"
+
+        /** `systemctl is-active` exit code: the unit is loaded but not active. */
+        const val IS_ACTIVE_INACTIVE_EXIT = 3
+
+        /** `systemctl is-active` exit code: the manager answered and there is no such unit. */
+        const val IS_ACTIVE_NO_SUCH_UNIT_EXIT = 4
 
         const val MILLIS_PER_SECOND = 1000L
 

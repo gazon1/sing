@@ -193,7 +193,7 @@ class JvmReminderFireCommandTest {
                         title: String,
                         body: String,
                         viewId: String?,
-                    ): Unit = throw IllegalStateException("notify-send exited 1")
+                    ): Unit = error("notify-send exited 1")
                 }
             val delivery = ReminderDelivery(reminderRepo, taskRepo, notifier)
 

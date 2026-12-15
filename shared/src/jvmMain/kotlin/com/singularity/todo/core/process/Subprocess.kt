@@ -186,6 +186,23 @@ object Subprocess {
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start()
+            awaitExitCode(process, timeoutMillis, argv)
+        }.getOrDefault(-1)
+
+    /**
+     * Waits for [process], destroying and reaping it on timeout or interrupt.
+     *
+     * Extracted from [runQuietly] so the blocking wait and its cleanup are testable with a
+     * controllable [Process] fake. Returns the process exit code, [TIMED_OUT_EXIT_CODE] on a
+     * bounded timeout, and `-1` when the wait is interrupted — after the child has been
+     * destroyed and the calling thread's interrupt status restored.
+     */
+    internal fun awaitExitCode(
+        process: Process,
+        timeoutMillis: Long,
+        argv: List<String>,
+    ): Int =
+        try {
             if (timeoutMillis <= 0L) {
                 process.waitFor()
             } else if (process.waitFor(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)) {
@@ -195,14 +212,28 @@ object Subprocess {
                 // the caller forever. SIGTERM, then SIGKILL if it ignores it, and reap the child.
                 // Coroutine cancellation alone is not used: it does not stop a JVM Process.
                 subprocessLog.w { "subprocess timed out after ${timeoutMillis}ms, destroying child: $argv" }
-                process.destroy()
-                if (!process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                    process.destroyForcibly()
-                    process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
-                }
+                destroyAndReap(process)
                 TIMED_OUT_EXIT_CODE
             }
-        }.getOrDefault(-1)
+        } catch (e: InterruptedException) {
+            // The blocking wait was interrupted — the IO dispatcher interrupts a coroutine blocked
+            // in waitFor when its job is cancelled. The JVM cleared the interrupt flag when it
+            // threw, so without this catch the child would be leaked and the interrupt status
+            // would stay swallowed. This is a specific interrupt boundary, not a generic catch.
+            subprocessLog.w(e) { "subprocess wait interrupted, destroying child: $argv" }
+            destroyAndReap(process)
+            Thread.currentThread().interrupt()
+            TIMED_OUT_EXIT_CODE
+        }
+
+    /** SIGTERM the child, give it the grace bound to reap, then SIGKILL and reap it. */
+    private fun destroyAndReap(process: Process) {
+        process.destroy()
+        if (!process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            process.waitFor(DESTROY_GRACE_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+    }
 
     /**
      * Run [argv] and return its standard output, or null when it could not be started or

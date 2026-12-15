@@ -264,7 +264,15 @@ class JvmReminderSchedulerCapabilityTest {
     @Test
     fun `a failed systemd-run throws rather than reporting a reminder as armed`() =
         runTest {
-            val scheduler = scheduler(runner = RecordingRunner(exit = 1))
+            // Only the arming (systemd-run) fails. The pre-arm stop/is-active calls model a
+            // reachable manager (stop succeeds), so stopUnitOrThrow does not fail closed first.
+            // A blunt `exit = 1` for every command would also make is-active look like manager
+            // uncertainty and trip the fail-closed stop path instead of the arm-failure path.
+            val runner =
+                RecordingRunner(
+                    exitFor = { argv, _ -> if (argv.firstOrNull() == "systemd-run") 1 else 0 },
+                )
+            val scheduler = scheduler(runner = runner)
 
             val thrown = assertFailsWith<IllegalStateException> { scheduler.schedule(reminder()) }
 
@@ -316,6 +324,109 @@ class JvmReminderSchedulerCapabilityTest {
                 "the failed attempt must be the new fire time, not the old one",
             )
             assertTrue(notifier.posts.isEmpty(), "a scheduling failure must not post an immediate notification")
+        }
+
+    /**
+     * A failed stop that leaves the old unit active must fail closed rather than arming a
+     * replacement: two live timers for the same reminder id would both fire.
+     */
+    @Test
+    fun `a failed stop with the old unit still active fails closed and does not arm`() =
+        runTest {
+            val runner =
+                RecordingRunner(
+                    exitFor = { argv, _ ->
+                        when {
+                            argv.take(3) == listOf("systemctl", "--user", "stop") -> 1
+                            argv.take(3) == listOf("systemctl", "--user", "is-active") -> 0
+                            argv.firstOrNull() == "systemd-run" -> 0
+                            else -> 0
+                        }
+                    },
+                )
+            val scheduler = scheduler(runner = runner)
+            val reminder = reminder(fireAt = 1_800_000_000_000L)
+
+            val thrown = assertFailsWith<IllegalStateException> { scheduler.schedule(reminder) }
+
+            assertTrue(
+                thrown.message?.contains("may still be armed") == true,
+                "an active old unit must fail closed: ${thrown.message}",
+            )
+            assertTrue(
+                runner.calls.none { it.firstOrNull() == "systemd-run" },
+                "no replacement timer may be created while the old unit is still active",
+            )
+        }
+
+    /**
+     * An is-active query error (manager/transport unreachable, or the timeout/interrupt sentinel
+     * -1) is not proof the old unit is gone. The old code read any non-zero is-active as
+     * "inactive" and proceeded to arm; with the manager down that fails open and can resurrect a
+     * unit the user cancelled. This must fail closed with the exit codes in the diagnostic.
+     */
+    @Test
+    fun `manager uncertainty after a failed stop fails closed and does not create a replacement`() =
+        runTest {
+            val runner =
+                RecordingRunner(
+                    exitFor = { argv, _ ->
+                        when {
+                            argv.take(3) == listOf("systemctl", "--user", "stop") -> 1
+                            argv.take(3) == listOf("systemctl", "--user", "is-active") -> 1
+                            argv.firstOrNull() == "systemd-run" -> 0
+                            else -> 1
+                        }
+                    },
+                )
+            val scheduler = scheduler(runner = runner)
+            val reminder = reminder(fireAt = 1_800_000_000_000L)
+
+            val thrown = assertFailsWith<IllegalStateException> { scheduler.schedule(reminder) }
+
+            assertTrue(
+                thrown.message?.contains("could not be confirmed") == true,
+                "a manager/query error must not be read as proof the unit is gone: ${thrown.message}",
+            )
+            assertTrue(
+                thrown.message?.contains("timerExit=1") == true &&
+                    thrown.message?.contains("timerIsActiveExit=1") == true,
+                "diagnostics must include the stop and is-active exit codes: ${thrown.message}",
+            )
+            assertTrue(
+                runner.calls.none { it.firstOrNull() == "systemd-run" },
+                "no replacement timer may be created when the old unit cannot be confirmed stopped",
+            )
+        }
+
+    /**
+     * The normal missing-unit case stays non-fatal: `stop` exits 5 ("unit not loaded") and a
+     * reachable manager's `is-active` cleanly reports the unit absent (exit 4, "no such unit").
+     * That is a confirmed stopped state, so the replacement is armed. This pins the boundary
+     * between "confirmed absent" (3/4) and "query error" (1/-1) so the fail-closed change does not
+     * turn an idempotent re-stop of a reaped unit into a hard failure.
+     */
+    @Test
+    fun `a failed stop for an already-absent unit proceeds once is-active confirms it is gone`() =
+        runTest {
+            val runner =
+                RecordingRunner(
+                    exitFor = { argv, _ ->
+                        when {
+                            argv.take(3) == listOf("systemctl", "--user", "stop") -> 5
+                            argv.take(3) == listOf("systemctl", "--user", "is-active") -> 4
+                            argv.firstOrNull() == "systemd-run" -> 0
+                            else -> 0
+                        }
+                    },
+                )
+            val scheduler = scheduler(runner = runner)
+            val reminder = reminder(fireAt = 1_800_000_000_000L)
+
+            scheduler.schedule(reminder)
+
+            val startCalls = runner.calls.filter { it.firstOrNull() == "systemd-run" }
+            assertEquals(1, startCalls.size, "the replacement must be armed once the old unit is confirmed absent")
         }
 
     /**

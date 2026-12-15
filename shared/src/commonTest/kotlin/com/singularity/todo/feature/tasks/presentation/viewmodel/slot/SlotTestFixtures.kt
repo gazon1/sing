@@ -3,6 +3,7 @@ package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.checklist.ChecklistItem
 import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -59,6 +60,63 @@ private val SLOT_NOW: Instant = Instant.parse("2026-01-15T12:00:00Z")
 // second thing to keep in sync with the clock it belongs to.
 
 internal val TEST_USER = UserId("test-user")
+
+// ─── Reminder slot fixtures ──────────────────────────────────────────────────
+//
+// Shared by the thematic TaskRemindersSlot*Test classes. The fixed clock is
+// [SLOT_NOW] (2026-01-15T12:00:00Z, UTC); `TEST_TZ` is UTC.
+
+internal val DUE = kotlinx.datetime.LocalDate(2026, 10, 1)
+internal val AT_NINE = kotlinx.datetime.LocalTime(9, 0)
+
+// Fixed near-now values relative to SLOT_NOW (2026-01-15T12:00:00Z, UTC).
+internal val PAST_DUE_DATE = kotlinx.datetime.LocalDate(2020, 1, 1)
+internal val NEAR_DUE_DATE = kotlinx.datetime.LocalDate(2026, 1, 15)
+internal val NOON_THIRTY = kotlinx.datetime.LocalTime(12, 30)
+internal val TWELVE_FIFTEEN = kotlinx.datetime.LocalTime(12, 15)
+internal val TWELVE_SIXTEEN = kotlinx.datetime.LocalTime(12, 16)
+
+/** Must match the private `PAST_DUE_MESSAGE` in `TaskRemindersSlot`. */
+internal const val PAST_DUE_ERROR = "That reminder time is already in the past"
+
+/**
+ * Builds the reminders slot under test.
+ *
+ * Distinct name (`reminderSlot`, not `slot`) because [slot] below already builds the
+ * children slot with the same first three parameters and all-defaulted remaining ones;
+ * a top-level `slot` overload here would make three-argument calls ambiguous.
+ */
+internal fun reminderSlot(
+    fakes: SlotFakes,
+    source: TaskSource,
+    scope: CoroutineScope,
+    sourceViewId: SavedAgendaViewId? = null,
+) = TaskRemindersSlot(
+    taskId = TaskId("t1"),
+    sourceViewId = sourceViewId,
+    core = fakes.core(),
+    scheduling = fakes.scheduling(),
+    context = fakes.context(),
+    scope = testSlotScope(scope),
+    taskFlow = source.state,
+    onError = {},
+)
+
+/** The reminders slot with the user-facing error callback wired to a recorder. */
+internal fun reminderSlotCapturingErrors(
+    fakes: SlotFakes,
+    source: TaskSource,
+    scope: CoroutineScope,
+    onError: (String) -> Unit,
+) = TaskRemindersSlot(
+    taskId = TaskId("t1"),
+    core = fakes.core(),
+    scheduling = fakes.scheduling(),
+    context = fakes.context(),
+    scope = testSlotScope(scope),
+    taskFlow = source.state,
+    onError = onError,
+)
 
 /**
  * Records reminder scheduling so a test can assert that an alarm was (or was not) set.

@@ -80,7 +80,11 @@ class JvmNotifierTest {
                     finished.countDown()
                     7
                 },
-                ioContext = Dispatchers.IO,
+                // Unconfined, not Dispatchers.IO: the real-thread coordination this test needs is
+                // the explicit worker Thread below plus the latches, and Unconfined runs the
+                // blocking command on that worker. An IO pool dispatcher is the production
+                // default, but hardcoding it here is the un-injected dispatcher detekt flags.
+                ioContext = Dispatchers.Unconfined,
                 hostCanDisplay = { true },
             )
 

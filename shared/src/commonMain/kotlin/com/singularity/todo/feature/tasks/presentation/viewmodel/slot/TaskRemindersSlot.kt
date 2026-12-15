@@ -217,8 +217,12 @@ class TaskRemindersSlot(
                     val compensationError = compensateScheduleCancellation(previousReminder, reminder, userId)
                     if (compensationError != null) ce.addSuppressed(compensationError)
                     throw ce
-                } catch (e: Exception) {
-                    @Suppress("TooGenericExceptionCaught")
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") e: Exception,
+                ) {
+                    // The broad Exception boundary is intentional here: a schedule failure must
+                    // always run compensation. The suppression targets the catch parameter (the
+                    // element detekt flags); annotating the `when` inside the block does not cover it.
                     when (val compensation = compensateScheduleFailure(previousReminder, reminder, userId, e)) {
                         is CompensationResult.Restored -> onError("Failed to set reminder")
                         is CompensationResult.CompensationFailed -> onError(compensation.message)
