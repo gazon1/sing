@@ -1,6 +1,12 @@
 package com.singularity.todo.core.database
 
 import androidx.room3.withWriteTransaction
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -121,34 +127,117 @@ private class PostCommitWork {
      * The failure reaches the caller as an [AfterCommitFailure] — a failure that says
      * "the transaction committed, and the work after it is still owed", which is not
      * the same thing as a rollback, and must not be read as one.
+     *
+     * ## Why the set is not cancellable
+     *
+     * The transaction has committed: there is no way back to it, and a caller that
+     * stops listening cannot un-commit it. So the obligations that wait for the
+     * commit run outside the cancellation of the caller — otherwise the caller that
+     * was cancelled halfway through would leave the rest of the set unstarted, and
+     * the drafts of a deleted profile would stay in the store with nobody left to
+     * clear them. The attachment files have a journal of their own and can be
+     * retried; the drafts have none.
+     *
+     * The cancellation is not lost by that: it is remembered, and it is raised again
+     * once the set is done, so the caller still hears that it was stopped. It stays
+     * a cancellation — it does not become an [AfterCommitFailure], and it is not
+     * masked by an ordinary failure of the work.
+     *
+     * The cancellation of an obligation is remembered, not obeyed: the rest of the
+     * set still owes its work. It is raised again once the set is done, so nothing
+     * is swallowed — the rule that bans a swallowed cancellation is satisfied by
+     * that rethrow, not by the line that remembers it.
      */
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught", "NoSwallowedCancellation")
     suspend fun run() {
         var firstFailure: Throwable? = null
-        for (action in work) {
-            try {
-                action()
-            } catch (cancelled: CancellationException) {
-                // A cancellation is not a failure of the work: it is the caller
-                // stopping, and it travels on as it is.
-                throw cancelled
-            } catch (failure: Throwable) {
-                if (firstFailure == null) {
-                    firstFailure = failure
-                } else if (failure !== firstFailure) {
-                    // The first failure keeps the others: the cause says what went
-                    // wrong, and the suppressed ones say what else did.
-                    firstFailure.addSuppressed(failure)
+        var cancellation: CancellationException? = null
+        // The job of the caller, remembered before the work starts: the caller may
+        // stop listening while the work runs, and the work still has to end with
+        // that fact reaching the caller.
+        val caller = currentCoroutineContext().job
+        // The set runs outside the cancellation of the caller, and the exception it
+        // ends with leaves this function outside it too: a failure that travels
+        // through a coroutine boundary comes back as a copy of itself, and the copy
+        // would hide the cause that the caller has to see.
+        val outcome =
+            withContext(NonCancellable) {
+                for (action in work) {
+                    try {
+                        action()
+                    } catch (cancelled: CancellationException) {
+                        // A cancellation inside the work is remembered, not obeyed:
+                        // the other obligations still owe their work, and a caller
+                        // that stopped listening must not be the reason they are
+                        // skipped.
+                        if (cancellation == null) {
+                            cancellation = cancelled
+                        }
+                    } catch (failure: Throwable) {
+                        if (firstFailure == null) {
+                            firstFailure = failure
+                        } else if (failure !== firstFailure && failure !== cancellation) {
+                            // The first failure keeps the others: the cause says what
+                            // went wrong, and the suppressed ones say what else did.
+                            firstFailure.addSuppressed(failure)
+                        }
+                    }
+                }
+
+                // The set is done; now it is decided what leaves this function.
+                outcomeOf(firstFailure, cancellation, stoppedCaller(caller))
+            }
+        if (outcome != null) {
+            throw outcome
+        }
+    }
+
+    /**
+     * The exception that leaves the work, if any.
+     *
+     * A cancellation wins over an ordinary failure: it is the caller's own fact,
+     * and an ordinary failure of the work does not get to hide it. An ordinary
+     * failure of the work hangs under the cancellation as suppressed, so nothing is
+     * lost either way. With no cancellation at all, the ordinary failure becomes
+     * an [AfterCommitFailure] — the failure that says the transaction committed and
+     * the work is still owed.
+     */
+    private fun outcomeOf(
+        firstFailure: Throwable?,
+        cancellation: CancellationException?,
+        stopped: CancellationException?,
+    ): Throwable? {
+        val headline = cancellation ?: stopped
+        if (headline != null) {
+            firstFailure?.let { failure ->
+                if (failure !== headline) {
+                    headline.addSuppressed(failure)
                 }
             }
+            return headline
         }
-        firstFailure?.let { failure ->
-            throw AfterCommitFailure(
+        return firstFailure?.let { failure ->
+            AfterCommitFailure(
                 message = "The transaction committed, but the work that waits for the commit failed",
                 cause = failure,
             )
         }
     }
+
+    /**
+     * The cancellation of the caller, if the caller stopped listening.
+     *
+     * Not a suspend function on purpose: it turns the cancellation into a value
+     * that the caller of this function raises, and a suspend function would have
+     * to catch the cancellation to do that.
+     */
+    private fun stoppedCaller(caller: Job): CancellationException? =
+        try {
+            caller.ensureActive()
+            null
+        } catch (cancelled: CancellationException) {
+            cancelled
+        }
 }
 
 /**

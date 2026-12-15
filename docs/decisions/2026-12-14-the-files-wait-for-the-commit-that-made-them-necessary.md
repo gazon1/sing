@@ -71,6 +71,20 @@ runs after the transaction commits.**
   attachment files could not. Every registered action runs; the first failure is
   the cause and the others hang under it as suppressed, so nothing is swallowed
   and nothing is lost.
+- The set of obligations is **not cancellable**. The transaction has committed:
+  there is no way back to it, and a caller that stops listening cannot un-commit
+  it. So the obligations run outside the cancellation of the caller - a
+  cancellation in the middle of the set would leave the rest of it unstarted,
+  and the drafts have no journal to be retried from. The cancellation is not
+  lost by that: it is remembered, and it is raised again once the set is done,
+  so the caller still hears that it was stopped. It stays a cancellation - it
+  does not become an `AfterCommitFailure`, and an ordinary failure of the work
+  does not hide it.
+- The failure that ends the set **leaves it outside the protected block**. The
+  set runs where the cancellation cannot reach it, but the exception it ends
+  with is raised outside that block: an exception that travels through a
+  coroutine boundary comes back as a copy of itself, and the copy would put a
+  second `AfterCommitFailure` between the caller and the cause it has to see.
 - The obligations run in the order they were registered, and the **first** one the
   profile delete registers is the switch of the active profile to the default. The
   profile is gone from the moment the transaction commits, and the work that
@@ -124,6 +138,10 @@ which registrar is the one that waits for the commit.
   The switch of the active profile has already run, the profile is gone from the
   database, and a repeated delete finds no profile and runs no destructive path
   over content that is not there.
+- A cancellation of the caller after the commit does not skip the rest of the
+  post-commit work either: the set of obligations runs to the end, and the
+  cancellation is raised once it is done. The work is a debt of a transaction
+  that has already committed, and a caller that goes away does not discharge it.
 
 ## Links
 

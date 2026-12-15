@@ -14,8 +14,10 @@ import com.singularity.todo.core.wipe.ContentResetter
 import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -261,6 +263,93 @@ class ProfileDeleteAfterCommitTest {
     }
 
     /**
+     * A cancellation during the first cleanup does not skip the rest of the work.
+     *
+     * The transaction committed, and the caller stopped listening while the first
+     * piece of work after the commit was still running. The work that waits for the
+     * commit is a set of obligations — the drafts, then the attachment files — and
+     * the caller going away is not a reason to leave the rest of the set unstarted:
+     * the drafts have no journal of their own, so a set that stops halfway leaves
+     * the drafts of a deleted profile in the store for good, with nobody left to
+     * clear them.
+     *
+     * So every obligation runs, and the cancellation still reaches the caller: the
+     * profile is gone, the process is on the default profile, and the operation says
+     * it was cancelled.
+     */
+    @Test
+    fun `a cancellation during the first cleanup does not skip the remaining post-commit work`(
+        @TempDir dir: File,
+    ) = runTest {
+        withFixture { fixture ->
+            val database = fixture.database()
+            seedProfiles(database)
+            val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+            try {
+                val store = profileStateStore(storeScope, dir)
+                store.edit { it[ACTIVE_PROFILE_KEY] = WORK }
+                val firstStarted = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                val secondRan = CompletableDeferred<Unit>()
+                val resetter = TwoStepCleanupResetter(firstStarted, release, secondRan)
+                val repository =
+                    repository(
+                        database,
+                        profileStateStore = store,
+                        contentResetterProvider = { resetter },
+                    )
+
+                repository.activeProfileId.first { it.value == WORK }
+
+                // The delete runs in its own coroutine, so the test can stop
+                // listening the way a caller that goes away does.
+                val call = async { repository.deleteWithUnsentChanges(ProfileId.fromString(WORK), 0) }
+
+                // The transaction has committed and the first piece of work after it
+                // has begun.
+                firstStarted.await()
+
+                // The caller stops listening.
+                call.cancel()
+
+                // The work that waits for the commit is not the caller's to
+                // interrupt: it runs to the end, so the first piece of it is let go
+                // and the rest of the set still gets its turn.
+                release.complete(Unit)
+                call.join()
+
+                assertFailsWith<CancellationException> {
+                    call.await()
+                }
+                assertTrue(
+                    secondRan.isCompleted,
+                    "the second piece of work after the commit still owed its turn, and " +
+                        "a cancellation of the caller is not a reason to skip it",
+                )
+                assertNull(
+                    database.profileDao().getById(WORK),
+                    "the transaction committed before the interruption: the profile is gone",
+                )
+                assertEquals(
+                    DEFAULT_PROFILE,
+                    store.data.first()[ACTIVE_PROFILE_KEY],
+                    "the process must not keep working as a profile the database has " +
+                        "already forgotten, even when the cleanup after the commit was " +
+                        "interrupted",
+                )
+                assertEquals(
+                    1,
+                    resetter.wipes,
+                    "the profile was wiped once: the interruption is not a reason to " +
+                        "run the destructive path again",
+                )
+            } finally {
+                storeScope.cancel()
+            }
+        }
+    }
+
+    /**
      * A cancellation before the commit leaves everything alone.
      *
      * The interruption happened inside the transaction, so the transaction rolled
@@ -424,6 +513,32 @@ class ProfileDeleteAfterCommitTest {
 
         override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
             wipes++
+            return ContentResetResult(emptyList())
+        }
+    }
+
+    /**
+     * A resetter whose cleanup after the commit is two pieces of work.
+     *
+     * The first piece says it began and then waits for the test to let it go; the
+     * second one says it ran. A set that skips the second piece when the caller
+     * stops listening is the defect this test is about.
+     */
+    private class TwoStepCleanupResetter(
+        private val firstStarted: CompletableDeferred<Unit>,
+        private val release: CompletableDeferred<Unit>,
+        private val secondRan: CompletableDeferred<Unit>,
+    ) : ContentResetter {
+        var wipes: Int = 0
+            private set
+
+        override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
+            wipes++
+            afterCommit?.invoke {
+                firstStarted.complete(Unit)
+                release.await()
+            }
+            afterCommit?.invoke { secondRan.complete(Unit) }
             return ContentResetResult(emptyList())
         }
     }

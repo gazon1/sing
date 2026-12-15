@@ -2,6 +2,12 @@ package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.database.AfterCommitFailure
 import com.singularity.todo.core.database.UnitOfWork
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -52,32 +58,104 @@ class FakeUnitOfWork : UnitOfWork {
         val pending = mutableListOf<suspend () -> Unit>()
         val registrar: (suspend () -> Unit) -> Unit = { action -> pending += action }
         val result = block(registrar)
-        // The failure contract is the one of the real unit of work: a failure of the
-        // work that waits for the commit reaches the caller as an
-        // [AfterCommitFailure], because that is what tells a caller that the
-        // transaction committed and the cleanup is still owed. A double that threw
-        // the raw failure would let production code that reads the contract pass its
-        // tests and fail in the application.
+        runPendingWork(pending)
+        return result
+    }
+
+    /**
+     * Runs the work that waits for the commit, with the contract of the real unit
+     * of work.
+     *
+     * The failure contract is the one of the real unit of work: a failure of the
+     * work that waits for the commit reaches the caller as an
+     * [AfterCommitFailure], because that is what tells a caller that the
+     * transaction committed and the cleanup is still owed. A double that threw
+     * the raw failure would let production code that reads the contract pass its
+     * tests and fail in the application.
+     *
+     * The set of obligations is not cancellable, and the fake says so too: a
+     * cancellation of the caller must not leave the rest of the set unstarted,
+     * and the cancellation still has to reach the caller afterwards. This is the
+     * contract of the real unit of work, and a double that kept a different one
+     * would let production code that reads the contract pass its tests and fail in
+     * the application.
+     *
+     * The cancellation of an obligation is remembered, not obeyed: the rest of the
+     * set still owes its work. It is raised again once the set is done, so nothing
+     * is swallowed — the rule that bans a swallowed cancellation is satisfied by
+     * that rethrow, not by the line that remembers it.
+     */
+    @Suppress("NoSwallowedCancellation")
+    private suspend fun runPendingWork(pending: List<suspend () -> Unit>) {
         var firstFailure: Throwable? = null
-        pending.forEach { action ->
-            try {
-                action()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                if (firstFailure == null) {
-                    firstFailure = failure
-                } else if (failure !== firstFailure) {
-                    firstFailure.addSuppressed(failure)
+        var cancellation: CancellationException? = null
+        val caller = currentCoroutineContext().job
+        // The set runs outside the cancellation of the caller, and the exception it
+        // ends with leaves this function outside it too: a failure that travels
+        // through a coroutine boundary comes back as a copy of itself, and the copy
+        // would hide the cause that the caller has to see.
+        val outcome =
+            withContext(NonCancellable) {
+                for (action in pending) {
+                    try {
+                        action()
+                    } catch (cancelled: CancellationException) {
+                        if (cancellation == null) {
+                            cancellation = cancelled
+                        }
+                    } catch (failure: Throwable) {
+                        if (firstFailure == null) {
+                            firstFailure = failure
+                        } else if (failure !== firstFailure && failure !== cancellation) {
+                            firstFailure.addSuppressed(failure)
+                        }
+                    }
+                }
+                outcomeOf(firstFailure, cancellation, stoppedCaller(caller))
+            }
+        if (outcome != null) {
+            throw outcome
+        }
+    }
+
+    /**
+     * The exception that leaves the work, if any — the contract of the real unit
+     * of work, in one place.
+     */
+    private fun outcomeOf(
+        firstFailure: Throwable?,
+        cancellation: CancellationException?,
+        stopped: CancellationException?,
+    ): Throwable? {
+        val headline = cancellation ?: stopped
+        if (headline != null) {
+            firstFailure?.let { failure ->
+                if (failure !== headline) {
+                    headline.addSuppressed(failure)
                 }
             }
+            return headline
         }
-        firstFailure?.let { failure ->
-            throw AfterCommitFailure(
+        return firstFailure?.let { failure ->
+            AfterCommitFailure(
                 message = "The transaction committed, but the work that waits for the commit failed",
                 cause = failure,
             )
         }
-        return result
     }
+
+    /**
+     * The cancellation of the caller, if the caller stopped listening.
+     *
+     * Not a suspend function on purpose: it turns the cancellation into a value
+     * that the caller of this function raises, and a suspend function would have
+     * to catch the cancellation to do that.
+     */
+    private fun stoppedCaller(caller: Job): CancellationException? =
+        try {
+            caller.ensureActive()
+            null
+        } catch (cancelled: CancellationException) {
+            cancelled
+        }
 }
