@@ -6,6 +6,7 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.ImmutableSet
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 
 /**
  * UI state for the Calendar screen.
@@ -33,7 +34,10 @@ sealed interface CalendarUiState {
      * @param viewMode Current view mode (Day / 4 days / Week / Month).
      * @param visibleDates Dates visible in the current view (computed from [anchor] + [viewMode]).
      * @param tasksByDate Tasks grouped by date, covering the visible window ± margin.
-     * @param today Today's date (used to highlight the "now" line and today badge).
+     * @param now The current local date-time — the single source of the calendar's
+     *   idea of "now". The now-line, the current-hour scroll and the today badge
+     *   all read this one value, so they cannot disagree about which day it is
+     *   or what time it is. See [today].
      * @param selectedDate The date the user has selected (clicked in the grid).
      * @param isMiniCalendarOpen Whether the right-side mini calendar panel is visible.
      * @param headerLabel Human-readable label for the current view range.
@@ -44,7 +48,7 @@ sealed interface CalendarUiState {
         val viewMode: CalendarViewMode,
         val visibleDates: ImmutableList<LocalDate>,
         val tasksByDate: ImmutableMap<LocalDate, ImmutableList<CalendarTaskUi>>,
-        val today: LocalDate,
+        val now: LocalDateTime,
         val selectedDate: LocalDate,
         val isMiniCalendarOpen: Boolean = false,
         val headerLabel: String,
@@ -63,5 +67,14 @@ sealed interface CalendarUiState {
          * at the bottom offers to create one task on the picked days.
          */
         val isDateSelectionMode: Boolean = false,
-    ) : CalendarUiState
+    ) : CalendarUiState {
+        /**
+         * Today's date — the date part of [now].
+         *
+         * Derived rather than stored: a second, separately-set date could drift
+         * from the date the now-line is drawn on, and the two would then answer
+         * "is today on screen?" differently.
+         */
+        val today: LocalDate get() = now.date
+    }
 }

@@ -4,6 +4,7 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
+import com.singularity.todo.core.platform.localTimeAt
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviViewModel
 import com.singularity.todo.feature.calendar.domain.logic.CalendarTaskMapper
@@ -27,17 +28,30 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
+
+/**
+ * How often the calendar reads the clock.
+ *
+ * A minute is the resolution the calendar shows: the now-line moves once a
+ * minute, and nothing on the screen claims to be more precise than that.
+ */
+private const val NOW_REFRESH_INTERVAL_MS = 60_000L
 
 /**
  * ViewModel for the Calendar screen.
@@ -45,8 +59,10 @@ import kotlinx.datetime.plus
  * Data flow:
  * 1. [_calendarState] + [ReminderRepository.observeRecurringTaskIds] → [combine] → [flatMapLatest]
  * 2. [taskRepo.observeByFilter] with ByDateRange → [CalendarTaskMapper] (enriched with recurring IDs)
- * 3. Mapped into [CalendarUiState.Loaded] → [state]
- * 4. One-shot events (task click → navigate) → [emit]
+ * 3. Combined with the clock's minute tick, so the time on the screen is read
+ *    again even when the repository has nothing to say
+ * 4. Mapped into [CalendarUiState.Loaded] → [state]
+ * 5. One-shot events (task click → navigate) → [emit]
  *
  * [CalendarTaskUi.isRecurring] is set by looking up the task ID in the
  * [ReminderRepository.observeRecurringTaskIds] set — loaded once per user switch
@@ -64,8 +80,45 @@ class CalendarViewModel(
         diagnostics = AppMviDiagnostics(crashReporter),
         scope = scope,
     ) {
-    /** Today's date, stable for the lifetime of this VM (captured at construction). */
-    private val today: LocalDate = deps.today
+    /**
+     * The current local date-time, read from the injected clock and zone.
+     *
+     * The one source of "now" for the whole screen: the now-line, the
+     * current-hour scroll and the today badge are all projections of this
+     * value, so they cannot answer "which day is it" and "what hour is it"
+     * differently.
+     *
+     * It is re-read on every emission of the calendar's data and once a
+     * minute besides, so a screen left open across noon or midnight shows the
+     * new time without being reopened.
+     */
+    @Volatile
+    private var currentNow: LocalDateTime = localTimeAt(deps.clock, deps.timeZone)
+
+    /**
+     * The clock's heartbeat: one reading of the clock every minute.
+     *
+     * The reading of the clock used to be taken where the calendar's data
+     * was mapped, and the data is emitted when the tasks change. A calendar
+     * left open on a quiet day therefore kept the hour it was opened at: the
+     * now-line stood still and the day did not turn over at midnight. The
+     * heartbeat is what makes the clock a clock and not a by-product of the
+     * data.
+     *
+     * It is a plain flow of the ViewModel's own scope, with no library and no
+     * interface of its own: a `delay` between two readings is the whole of
+     * it.
+     */
+    private val nowTicks: Flow<LocalDateTime> =
+        flow {
+            while (currentCoroutineContext().isActive) {
+                emit(localTimeAt(deps.clock, deps.timeZone))
+                delay(NOW_REFRESH_INTERVAL_MS)
+            }
+        }
+
+    /** Today's date — the date part of [currentNow]. */
+    private val today: LocalDate get() = currentNow.date
 
     /**
      * The days picked for one task.
@@ -109,17 +162,24 @@ class CalendarViewModel(
                 val to = lastDayOfMonth(cal.anchor).plus(7, DateTimeUnit.DAY)
                 deps.taskRepo
                     .observeByFilter(TaskFilter.ByDateRange(from, to))
-                    .map { tasks ->
+                    // The tick is a heartbeat: the clock is read where the
+                    // state is built, so a task that arrives between two
+                    // ticks does not carry a minute-old "now", and a tick
+                    // that arrives between two tasks refreshes the time
+                    // without asking the repository for its tasks again.
+                    .combine(nowTicks) { tasks, _ ->
+                        val now = localTimeAt(deps.clock, deps.timeZone)
+                        currentNow = now
                         val tasksByDate =
                             tasks
                                 .map { task ->
                                     CalendarTaskMapper.toCalendarTaskUi(
                                         task,
-                                        today,
+                                        now.date,
                                         recurringIds.contains(task.id),
                                     )
                                 }.groupBy { it.date }
-                        cal.toLoadedState(tasksByDate, today).copy(
+                        cal.toLoadedState(tasksByDate, now).copy(
                             selectedDates = selection.dates.toImmutableSet(),
                             isDateSelectionMode = selection.isActive,
                         )
@@ -273,7 +333,7 @@ class CalendarViewModel(
     data class CalendarState(val anchor: LocalDate, val viewMode: CalendarViewMode, val isMiniOpen: Boolean) {
         fun toLoadedState(
             tasksByDate: Map<LocalDate, List<CalendarTaskUi>>,
-            today: LocalDate,
+            now: LocalDateTime,
         ): CalendarUiState.Loaded {
             val dates = visibleRange(anchor, viewMode)
             return CalendarUiState.Loaded(
@@ -281,7 +341,7 @@ class CalendarViewModel(
                 viewMode = viewMode,
                 visibleDates = dates.toImmutableList(),
                 tasksByDate = tasksByDate.mapValues { (_, tasks) -> tasks.toImmutableList() }.toImmutableMap(),
-                today = today,
+                now = now,
                 selectedDate = anchor,
                 isMiniCalendarOpen = isMiniOpen,
                 headerLabel = headerLabel(anchor, viewMode),

@@ -4540,6 +4540,222 @@ qualifications:
       apk_commit_sha: ea973619c25e
       maestro_version: 2.10.0
       return_code: 0
+  Maestro/flows/calendar/01-month-view.yaml:
+    fingerprint: sha256:a1d366fd18c1609dbb9ca7ad74fca54b187d5e0443b1aa2d9ff6acd1f91e595a
+    qualified_at: '2026-12-15'
+    environment:
+      kind: device
+      api: 35
+      device: RMX3938
+      serial: 0O65321F32204DD5
+    commit: e612c0096fb6
+    apk_commit_sha: e612c0096fb6
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/01-month-view/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/calendar/01-month-view/attempt-1/01-month-view.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/01-month-view/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/calendar/01-month-view/attempt-2/01-month-view.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/01-month-view/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/calendar/01-month-view/attempt-3/01-month-view.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/calendar/02-view-mode.yaml:
+    fingerprint: sha256:3aa06d317516eb23dfcbede86ce937aa489fd6a41771294c0abf8d5a4cff2a24
+    qualified_at: '2026-12-15'
+    environment:
+      kind: device
+      api: 35
+      device: RMX3938
+      serial: 0O65321F32204DD5
+    commit: e612c0096fb6
+    apk_commit_sha: e612c0096fb6
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/02-view-mode/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/calendar/02-view-mode/attempt-1/02-view-mode.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/02-view-mode/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/calendar/02-view-mode/attempt-2/02-view-mode.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/02-view-mode/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/calendar/02-view-mode/attempt-3/02-view-mode.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/calendar/03-tap-day.yaml:
+    fingerprint: sha256:f496e55f73f466195e0f470c563cbc3461f410c4b98ee488626c3a1d36e8da36
+    qualified_at: '2026-12-15'
+    environment:
+      kind: device
+      api: 35
+      device: RMX3938
+      serial: 0O65321F32204DD5
+    commit: e612c0096fb6
+    apk_commit_sha: e612c0096fb6
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/03-tap-day/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/calendar/03-tap-day/attempt-1/03-tap-day.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/03-tap-day/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/calendar/03-tap-day/attempt-2/03-tap-day.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/03-tap-day/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/calendar/03-tap-day/attempt-3/03-tap-day.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+  Maestro/flows/calendar/04-mini-calendar.yaml:
+    fingerprint: sha256:4f063ba9123662934a6723e5276c9650d72ba8a3063ebecd35a3ab3c9823bd3f
+    qualified_at: '2026-12-15'
+    environment:
+      kind: device
+      api: 35
+      device: RMX3938
+      serial: 0O65321F32204DD5
+    commit: e612c0096fb6
+    apk_commit_sha: e612c0096fb6
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/04-mini-calendar/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/calendar/04-mini-calendar/attempt-1/04-mini-calendar.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/04-mini-calendar/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/calendar/04-mini-calendar/attempt-2/04-mini-calendar.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/calendar/04-mini-calendar/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/calendar/04-mini-calendar/attempt-3/04-mini-calendar.xml
+      environment:
+        kind: device
+        api: 35
+        device: RMX3938
+        serial: 0O65321F32204DD5
+      commit: e612c0096fb6
+      apk_commit_sha: e612c0096fb6
+      maestro_version: 2.10.0
+      return_code: 0
 exceptions:
   Maestro/flows/agenda/01-smart-lists.yaml:
     fingerprint: sha256:f86438bca30f4361c0a19a5f665525deb41fe9e5a4770fea4a16d6e9f08698ab

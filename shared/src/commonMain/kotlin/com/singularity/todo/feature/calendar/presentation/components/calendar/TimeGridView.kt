@@ -55,9 +55,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
+import kotlinx.datetime.LocalDateTime
 
 private val HOUR_ROW_HEIGHT = 64.dp
 private val TIME_COLUMN_WIDTH = 56.dp
@@ -96,12 +94,16 @@ private val SINGLE_DAY_ALL_DAY_MAX_HEIGHT = 160.dp
  *
  * @param onDayClick Opens [date] in DAY view. Only called from a multi-day grid;
  *   the single-day view has nowhere to go.
+ * @param now The current local date-time. The grid does not read a clock of its
+ *   own: the value comes from the screen's state, so a test can place the
+ *   now-line at an exact minute and the date that decides whether the line is
+ *   drawn at all is the same date the line is drawn on.
  */
 @Composable
 fun TimeGridView(
     dates: ImmutableList<LocalDate>,
     tasksByDate: ImmutableMap<LocalDate, ImmutableList<CalendarTaskUi>>,
-    today: LocalDate,
+    now: LocalDateTime,
     selectedTaskId: String? = null,
     onTaskClick: (CalendarTaskUi) -> Unit = {},
     onDayClick: ((LocalDate) -> Unit)? = null,
@@ -110,7 +112,9 @@ fun TimeGridView(
     val palette: CalendarPalette = LocalCalendarPalette.current
     val haptic = LocalHaptic.current
     val scope = rememberCoroutineScope()
-    val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+    // The date that decides whether the line is drawn, and the hour it is drawn
+    // at, come from one value: the day the line lands on is the day "now" is.
+    val today = now.date
     val showNowLineToday = today in dates
     val listState = rememberLazyListState()
     LaunchedEffect(today, now.hour) {
@@ -149,7 +153,11 @@ fun TimeGridView(
             // Hourly grid
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().platformVerticalScrollbar(listState),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .testTag(TestTags.CALENDAR_HOUR_GRID)
+                        .platformVerticalScrollbar(listState),
             ) {
                 items(24, key = { it }) { hour ->
                     HourRow(
@@ -430,6 +438,7 @@ private fun HourRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .testTag(TestTags.calendarHourRow(hour))
                 .height(HOUR_ROW_HEIGHT),
     ) {
         Row(
@@ -455,7 +464,7 @@ private fun HourRow(
             }
 
             // Day columns
-            dates.forEach { date ->
+            dates.forEachIndexed { index, date ->
                 val timedTasks =
                     tasksByDate[date].orEmpty().filter {
                         !it.isAllDay && it.startTime?.hour == hour
@@ -465,6 +474,7 @@ private fun HourRow(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .testTag(TestTags.calendarHourColumn(hour, index))
                             .border(width = 0.5.dp, color = palette.gridLine),
                 ) {
                     Column(modifier = Modifier.padding(2.dp)) {
@@ -478,16 +488,29 @@ private fun HourRow(
                     }
                 }
             }
-            if (showNowLine) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .offset(y = (nowMinute / 60f * HOUR_ROW_HEIGHT.value).dp)
-                            .height(2.dp)
-                            .background(palette.todayBadge),
-                )
-            }
+        }
+
+        // The now-line is an overlay over the row, never a child of the Row.
+        //
+        // A Row measures its unweighted children before its weighted ones, and
+        // a child that fills the width takes everything that is left: as a
+        // child of this Row the line swallowed the whole width the day
+        // columns had, and the hour the line was drawn in had no columns at
+        // all — the tasks of that hour were squeezed out of the grid.
+        //
+        // It starts after the hour gutter, because the line belongs to the
+        // days and not to the labels of the hours.
+        if (showNowLine) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = TIME_COLUMN_WIDTH)
+                        .offset(y = (nowMinute / 60f * HOUR_ROW_HEIGHT.value).dp)
+                        .height(2.dp)
+                        .testTag(TestTags.CALENDAR_NOW_LINE)
+                        .background(palette.nowIndicator),
+            )
         }
     }
 }

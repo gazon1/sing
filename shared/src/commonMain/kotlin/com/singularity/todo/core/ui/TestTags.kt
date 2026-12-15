@@ -1994,6 +1994,118 @@ object TestTags {
     const val CALENDAR_ALL_DAY_CELL = "calendar_all_day_cell"
 
     /**
+     * The now-line of the time grid — the line that says where "now" is.
+     *
+     * A test measures it: the line's position is the current hour and minute,
+     * and its colour is the palette's dedicated now-indicator role. Both are
+     * claims about pixels, so the node has to be addressable.
+     */
+    const val CALENDAR_NOW_LINE = "calendar_now_line"
+
+    /**
+     * The hour grid of the time grid — the scrolling column of hour rows.
+     *
+     * A layout test measures the rows against it: the current-hour scroll
+     * puts a row at the top of this column, and that is the only place a
+     * "scrolled to 09:00" claim can be checked.
+     */
+    const val CALENDAR_HOUR_GRID = "calendar_hour_grid"
+
+    /**
+     * One hour row of the time grid, tagged by the hour it stands for.
+     *
+     * Format: `calendar_hour_09`.
+     */
+    fun calendarHourRow(hour: Int) = "calendar_hour_${hour.toString().padStart(2, '0')}"
+
+    /**
+     * One day column of an hour row, tagged by the hour it stands for and by
+     * its index among the days of that row.
+     *
+     * Format: `calendar_hour_column_09_00`.
+     *
+     * A layout test measures it: the now-line is drawn over the day columns,
+     * and the only way to say that the line did not take their width is to
+     * measure the columns of the hour the line is in against the columns of
+     * the hours around it.
+     */
+    fun calendarHourColumn(
+        hour: Int,
+        column: Int,
+    ) = "calendar_hour_column_${hour.toString().padStart(2, '0')}_${column.toString().padStart(2, '0')}"
+
+    /**
+     * The month grid — the whole grid, header and days.
+     *
+     * A layout test measures the selection bar against it: the bar belongs
+     * under the grid, not beside it.
+     */
+    const val CALENDAR_MONTH_GRID = "calendar_month_grid"
+
+    /**
+     * The mini calendar's close control.
+     *
+     * The panel's only way out besides picking a date, so a layout test
+     * measures that it is still a full-size target after the panel became
+     * width-aware.
+     */
+    const val CALENDAR_MINI_CLOSE = "calendar_mini_close"
+
+    /**
+     * The control that opens the mini calendar.
+     *
+     * The panel is the one thing the calendar bar opens that is not a
+     * navigation, so it needs a handle of its own: a flow that wants to
+     * look at the panel has to be able to open it without naming the icon.
+     */
+    const val CALENDAR_MINI_TOGGLE = "calendar_mini_toggle"
+
+    /**
+     * The layer between the calendar and the mini calendar on a narrow window.
+     *
+     * It is what says "the panel is over the calendar", and a tap on it
+     * closes the panel.
+     */
+    const val CALENDAR_MINI_SCRIM = "calendar_mini_scrim"
+
+    /**
+     * The mini calendar's panel — the box the day cells live in.
+     *
+     * A test that asks whether a cell escapes the panel needs the panel's
+     * own bounds, and the window's bounds cannot say it: a cell may be
+     * inside the window and outside the panel.
+     */
+    const val CALENDAR_MINI_PANEL = "calendar_mini_panel"
+
+    /**
+     * The scrollable matrix of the mini calendar — the weekday labels and the
+     * date grid in one scrolling column.
+     *
+     * On a window too narrow for seven 48 dp columns the matrix is wider
+     * than the panel, and this is what it is scrolled with. A test that has
+     * to reach the last date of a week scrolls this node and not the panel:
+     * the panel is the frame, the matrix is the thing that moves.
+     */
+    const val CALENDAR_MINI_SCROLL = "calendar_mini_scroll"
+
+    /**
+     * A weekday label of the mini calendar — Mo, Tu, … — by its label.
+     *
+     * Its own id, apart from the month grid's [calendarWeekdayHeader]: the two
+     * grids are on screen at the same time when the panel is open, and a tag
+     * both of them carry addresses two nodes and says nothing.
+     */
+    fun calendarMiniWeekday(label: String) = "calendar_mini_weekday_${label.lowercase()}"
+
+    /**
+     * A day cell of the mini calendar, tagged by ISO local date.
+     *
+     * A different grid from the month grid's [calendarDay], so it has its own
+     * id: a test that addresses "the date" means the one in the panel.
+     */
+    fun calendarMiniDay(isoDate: String) = "calendar_mini_day_${isoDate.replace("-", "_")}"
+
+    /**
      * The bar that appears while the calendar picks days for one task.
      *
      * Its two buttons are the only way out of the selection mode: one creates
