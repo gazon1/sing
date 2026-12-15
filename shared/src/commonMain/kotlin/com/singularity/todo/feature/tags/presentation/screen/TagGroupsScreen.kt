@@ -66,7 +66,7 @@ fun TagGroupsScreen(
     }
 }
 
-private fun TagGroupsUiState.toContentState(): ContentState<ImmutableList<TagGroup>> =
+internal fun TagGroupsUiState.toContentState(): ContentState<ImmutableList<TagGroup>> =
     when (this) {
         is TagGroupsUiState.Loading -> {
             ContentState.Loading

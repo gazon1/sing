@@ -37,7 +37,7 @@ import com.singularity.todo.feature.checklist.components.ChecklistItemRow
 import com.singularity.todo.feature.checklist.components.ChecklistRowReorder
 import com.singularity.todo.feature.checklist.components.ChecklistRowTags
 import com.singularity.todo.feature.tasks.domain.model.Task
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
@@ -221,8 +221,8 @@ private fun SubtasksSectionWithItemsPreview() =
         SubtasksSection(
             subtasks =
                 persistentListOf(
-                    PreviewSamples.task(id = "t2", title = "Collect requirements", completed = true),
-                    PreviewSamples.task(id = "t3", title = "Draft the spec"),
+                    TaskPreviewSamples.task(id = "t2", title = "Collect requirements", completed = true),
+                    TaskPreviewSamples.task(id = "t3", title = "Draft the spec"),
                 ),
             onToggle = { },
             onDelete = { },

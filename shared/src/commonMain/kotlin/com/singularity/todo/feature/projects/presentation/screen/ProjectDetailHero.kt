@@ -45,8 +45,10 @@ import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.presentation.components.ProjectDetailActions
 import com.singularity.todo.feature.projects.presentation.components.ProjectIcon
 import com.singularity.todo.feature.projects.presentation.model.ProjectDetailUi
+import com.singularity.todo.feature.projects.preview.ProjectPreviewSamples
 import com.singularity.todo.feature.tags.domain.model.TagGroupId
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
+import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
 import kotlin.time.ExperimentalTime
@@ -260,8 +262,8 @@ private fun ProjectHeroSectionPreview() =
     PreviewThemed(darkTheme = false) {
         ProjectHeroSection(
             ui = previewProjectDetailUi(),
-            lastEditedAt = PreviewSamples.now,
-            now = PreviewSamples.now,
+            lastEditedAt = PreviewFixtures.now,
+            now = PreviewFixtures.now,
             nameSource = OwnedText("Website redesign", 0),
             descriptionSource = OwnedText("Ship the new landing page by the end of the sprint.", 0),
             nameFlush = remember { TextFieldFlush() },
@@ -282,24 +284,24 @@ private fun ProjectMetaChipsRowPreview() =
 
 private fun previewProjectDetailUi(): ProjectDetailUi {
     val project =
-        PreviewSamples
+        ProjectPreviewSamples
             .project(
                 id = "p1",
                 name = "Website redesign",
                 color = 0xFF2196F3.toInt(),
                 description = "Ship the new landing page by the end of the sprint.",
             ).copy(
-                dueDate = PreviewSamples.today,
+                dueDate = PreviewFixtures.today,
                 parentId = ProjectId("p0"),
                 inheritedTagGroupIds = setOf(TagGroupId("tg1")),
             )
     return ProjectDetailUi(
         project = project,
-        tasks = listOf(PreviewSamples.task(id = "t1", title = "Design the hero section")),
+        tasks = listOf(TaskPreviewSamples.task(id = "t1", title = "Design the hero section")),
         totalCount = 4,
         completedCount = 1,
-        childProjects = persistentListOf(PreviewSamples.project(id = "p2", name = "Landing copy")),
-        parent = PreviewSamples.project(id = "p0", name = "Marketing"),
+        childProjects = persistentListOf(ProjectPreviewSamples.project(id = "p2", name = "Landing copy")),
+        parent = ProjectPreviewSamples.project(id = "p0", name = "Marketing"),
         inheritedTagGroupIds = persistentSetOf(TagGroupId("tg1")),
     )
 }

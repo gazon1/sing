@@ -275,6 +275,105 @@
     <string name="subtask_deleted">Подзадача «%1$s» удалена</string>
     <string name="series_deleted">Серия удалена</string>
 
+    <!-- Панель форматирования текста. -->
+    <string name="editor_bold">Полужирный</string>
+    <string name="editor_italic">Курсив</string>
+    <string name="editor_underline">Подчёркнутый</string>
+    <string name="editor_strikethrough">Зачёркнутый</string>
+    <string name="editor_heading_1">Заголовок 1</string>
+    <string name="editor_heading_2">Заголовок 2</string>
+    <string name="editor_heading_3">Заголовок 3</string>
+    <string name="editor_bullet_list">Маркированный список</string>
+    <string name="editor_numbered_list">Нумерованный список</string>
+    <string name="editor_inline_code">Код</string>
+    <string name="editor_align_left">По левому краю</string>
+    <string name="editor_align_center">По центру</string>
+    <string name="editor_align_right">По правому краю</string>
+    <string name="editor_external_link">Внешняя ссылка</string>
+    <string name="editor_internal_link">Внутренняя ссылка</string>
+    <string name="editor_remove_link">Убрать ссылку</string>
+    <string name="editor_redo">Повторить</string>
+    <string name="editor_more_options">Другие параметры форматирования</string>
+
+    <!-- Ссылки редактора: диалог внешнего адреса и выбор внутренней цели. -->
+    <string name="link_dialog_title">Вставить ссылку</string>
+    <string name="link_dialog_url">URL</string>
+    <string name="action_insert">Вставить</string>
+    <string name="link_picker_placeholder">Поиск заметок и задач...</string>
+    <string name="link_picker_hint">Введите запрос для поиска заметок и задач</string>
+    <string name="link_picker_no_results">Ничего не найдено</string>
+    <string name="link_kind_note">Заметка</string>
+    <string name="link_kind_task">Задача</string>
+
+    <!-- Пустые состояния. -->
+    <string name="empty_no_notes">Пока нет заметок</string>
+    <string name="empty_no_notes_subtitle">Заметки хранят идеи, списки и планы в одном месте</string>
+    <string name="action_create_note">Создать заметку</string>
+    <string name="empty_no_tasks">Пока нет задач</string>
+    <string name="empty_no_tasks_subtitle">Нажмите +, чтобы создать задачу</string>
+    <string name="empty_no_tasks_match_filters">Ни одна задача не подходит под фильтры</string>
+    <string name="empty_no_results">Нет результатов</string>
+    <string name="empty_no_results_found">Ничего не найдено</string>
+    <string name="empty_no_results_filters">Ничего не подошло под эти фильтры.</string>
+    <string name="empty_no_results_query">Ничего не подошло под этот запрос.</string>
+    <string name="empty_try_different_search">Попробуйте другой запрос</string>
+    <string name="empty_search_prompt">Введите поисковый запрос</string>
+    <string name="action_clear_filters">Сбросить фильтры</string>
+    <string name="action_clear_query">Очистить запрос</string>
+    <string name="empty_nothing_here">Здесь пока пусто</string>
+    <string name="action_create_task">Создать задачу</string>
+    <string name="empty_something_went_wrong">Что-то пошло не так</string>
+    <string name="action_retry">Повторить</string>
+
+    <!-- Discard-changes dialog (shared). -->
+    <string name="discard_changes_title">Отменить изменения?</string>
+    <string name="discard_changes_message">У вас есть несохранённые изменения. Если вы уйдёте сейчас, они будут потеряны.</string>
+    <string name="discard_changes_discard">Отменить</string>
+    <string name="discard_changes_keep_editing">Продолжить редактирование</string>
+
+    <!-- Save indicator. -->
+    <string name="saved">Сохранено</string>
+
+    <!-- Destination names (shell). -->
+    <string name="destination_pomodoro">Помодоро</string>
+    <string name="destination_statistics">Статистика</string>
+    <string name="destination_calendar">Календарь</string>
+    <string name="destination_notes">Заметки</string>
+    <string name="destination_ai_chat">ИИ-чат</string>
+    <string name="destination_search">Поиск</string>
+    <string name="destination_external_agent">Внешний агент</string>
+    <string name="destination_proposals">Предложения</string>
+    <string name="destination_archive">Архив</string>
+    <string name="destination_settings">Настройки</string>
+    <string name="destination_ai_usage">Использование ИИ</string>
+    <string name="destination_profiles">Профили</string>
+    <string name="destination_attach_account">Привязать аккаунт</string>
+    <string name="destination_change_password">Сменить пароль</string>
+    <string name="destination_verify_email">Подтвердить почту</string>
+    <string name="destination_tasks">Задачи</string>
+    <string name="destination_project_tasks">Задачи проекта</string>
+    <string name="destination_new_project">Новый проект</string>
+    <string name="destination_project">Проект</string>
+    <string name="destination_attachment">Вложение</string>
+    <string name="destination_projects">Проекты</string>
+    <string name="destination_inbox">Входящие</string>
+    <string name="destination_today">Сегодня</string>
+    <string name="destination_upcoming">Предстоящие</string>
+    <string name="destination_saved_views">Сохранённые виды</string>
+    <string name="destination_saved_view">Сохранённый вид</string>
+    <string name="destination_edit_view">Изменить вид</string>
+    <string name="destination_new_view">Новый вид</string>
+    <string name="destination_blocked">Заблокированные</string>
+    <string name="destination_stagnant">Застоявшиеся</string>
+    <string name="destination_overdue">Просроченные</string>
+    <string name="destination_tags">Теги</string>
+    <string name="destination_tag">Тег</string>
+    <string name="menu_profile_sync">Профиль и синхронизация</string>
+    <string name="menu_quick_search">Быстрый поиск</string>
+    <string name="menu_account">Аккаунт</string>
+    <string name="menu_search_section">Поиск</string>
+    <string name="menu_destinations">Разделы</string>
+
     <!-- Экран резервных копий: заголовок, два вида копий, действия с архивом
          и вопросы диалогов. Экран объясняет, что в архиве и что делает
          пароль, поэтому объясняет это на языке экрана (#3459). -->

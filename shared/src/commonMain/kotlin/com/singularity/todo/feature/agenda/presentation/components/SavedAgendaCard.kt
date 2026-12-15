@@ -32,7 +32,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.feature.agenda.domain.model.SavedAgendaView
-import com.singularity.todo.preview.PreviewSamples
+import com.singularity.todo.feature.agenda.preview.AgendaPreviewSamples
 
 /**
  * A card representing a single saved agenda view.
@@ -150,7 +150,7 @@ fun SavedAgendaCard(
 private fun SavedAgendaCardPreview() =
     PreviewThemed(darkTheme = false) {
         SavedAgendaCard(
-            view = PreviewSamples.savedAgendaView(name = "Weekly Review"),
+            view = AgendaPreviewSamples.savedAgendaView(name = "Weekly Review"),
             onClick = {},
             onDelete = {},
             onEdit = {},
@@ -163,7 +163,7 @@ private fun SavedAgendaCardPreview() =
 private fun SavedAgendaCardDarkPreview() =
     PreviewThemed(darkTheme = true) {
         SavedAgendaCard(
-            view = PreviewSamples.savedAgendaView(name = "Weekly Review"),
+            view = AgendaPreviewSamples.savedAgendaView(name = "Weekly Review"),
             onClick = {},
             onDelete = {},
             onEdit = {},
@@ -176,7 +176,7 @@ private fun SavedAgendaCardDarkPreview() =
 private fun SavedAgendaCardUnnamedPreview() =
     PreviewThemed(darkTheme = false) {
         SavedAgendaCard(
-            view = PreviewSamples.savedAgendaView(name = ""),
+            view = AgendaPreviewSamples.savedAgendaView(name = ""),
             onClick = {},
             onDelete = {},
             onEdit = {},

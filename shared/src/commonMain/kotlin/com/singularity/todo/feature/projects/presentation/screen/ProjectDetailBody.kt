@@ -69,6 +69,10 @@ import com.singularity.todo.feature.tasks.presentation.components.TaskCard
 import com.singularity.todo.feature.tasks.presentation.components.TaskCardActions
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.empty_no_tasks
+import singularity_todo.shared.generated.resources.empty_no_tasks_match_filters
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -102,7 +106,12 @@ fun ProjectBodySection(
             )
             if (ui.tasks.isEmpty()) {
                 EmptyState(
-                    title = if (ui.totalCount == 0) "No tasks yet" else "No tasks match filters",
+                    title =
+                        if (ui.totalCount == 0) {
+                            stringResource(Res.string.empty_no_tasks)
+                        } else {
+                            stringResource(Res.string.empty_no_tasks_match_filters)
+                        },
                     testTag = TestTags.PROJECT_DETAIL_EMPTY,
                     modifier = Modifier.padding(32.dp),
                 )
