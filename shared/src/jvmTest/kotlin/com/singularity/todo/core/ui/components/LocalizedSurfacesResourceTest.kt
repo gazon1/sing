@@ -152,4 +152,131 @@ class LocalizedSurfacesResourceTest {
             )
         }
     }
+
+    @Test
+    fun `date picker uses the shortcut resources`() {
+        val source = source("core/ui/components/sheet/DatePickerSheet.kt")
+
+        assertTrue(source.contains("Res.string.date_today"), "DatePickerSheet must use Res.string.date_today")
+        assertTrue(source.contains("Res.string.date_tomorrow"), "DatePickerSheet must use Res.string.date_tomorrow")
+        assertTrue(source.contains("stringResource(Res.string.date_today)"), "DatePickerSheet must render date_today")
+        assertTrue(
+            source.contains("stringResource(Res.string.date_tomorrow)"),
+            "DatePickerSheet must render date_tomorrow",
+        )
+    }
+
+    @Test
+    fun `link dialog uses its resource keys`() {
+        val source = source("core/ui/rich/LinkUrlDialog.kt")
+
+        listOf(
+            "Res.string.link_dialog_title",
+            "Res.string.link_dialog_url",
+            "Res.string.action_insert",
+            "Res.string.action_cancel",
+        ).forEach { key ->
+            assertTrue(source.contains(key), "LinkUrlDialog must use $key")
+        }
+        assertTrue(
+            source.contains("stringResource(Res.string.link_dialog_title)"),
+            "LinkUrlDialog must render title resource",
+        )
+        assertTrue(
+            source.contains("stringResource(Res.string.action_insert)"),
+            "LinkUrlDialog must render insert resource",
+        )
+    }
+
+    @Test
+    fun `internal link picker uses its resource keys`() {
+        val source = source("core/ui/rich/InternalLinkPickerSheet.kt")
+
+        listOf(
+            "Res.string.link_picker_placeholder",
+            "Res.string.link_picker_hint",
+            "Res.string.link_picker_no_results",
+            "Res.string.link_kind_note",
+            "Res.string.link_kind_task",
+            "Res.string.untitled_note",
+        ).forEach { key ->
+            assertTrue(source.contains(key), "InternalLinkPickerSheet must use $key")
+        }
+    }
+
+    @Test
+    fun `editor toolbar uses action and accessibility resources`() {
+        val source = source("core/ui/rich/EditorToolbar.kt")
+
+        listOf(
+            "Res.string.editor_bold",
+            "Res.string.editor_italic",
+            "Res.string.editor_underline",
+            "Res.string.editor_strikethrough",
+            "Res.string.editor_heading_1",
+            "Res.string.editor_heading_2",
+            "Res.string.editor_heading_3",
+            "Res.string.editor_bullet_list",
+            "Res.string.editor_numbered_list",
+            "Res.string.editor_inline_code",
+            "Res.string.editor_align_left",
+            "Res.string.editor_align_center",
+            "Res.string.editor_align_right",
+            "Res.string.editor_external_link",
+            "Res.string.editor_internal_link",
+            "Res.string.editor_remove_link",
+            "Res.string.editor_redo",
+            "Res.string.editor_more_options",
+            "Res.string.undo",
+        ).forEach { key ->
+            assertTrue(source.contains(key), "EditorToolbar must use $key")
+        }
+        assertTrue(
+            source.contains("stringResource(button.label)"),
+            "EditorToolbar must render action labels via resources",
+        )
+        assertTrue(
+            source.contains("contentDescription = stringResource(Res.string.undo)"),
+            "Undo must use resource description",
+        )
+        assertTrue(
+            source.contains("contentDescription = stringResource(Res.string.editor_redo)"),
+            "Redo must use resource description",
+        )
+    }
+
+    @Test
+    fun `empty and error surfaces use shared resources and keep custom contracts`() {
+        val emptyState = source("core/ui/components/EmptyState.kt")
+        val stateful = source("core/ui/components/StatefulContent.kt")
+        val notes = source("feature/notes/presentation/screen/NotesListScreen.kt")
+
+        assertTrue(emptyState.contains("title: String"), "EmptyState must keep caller-provided title")
+        assertTrue(emptyState.contains("subtitle: String? = null"), "EmptyState must keep caller-provided subtitle")
+        assertTrue(emptyState.contains("text = title"), "EmptyState must render caller-provided title")
+        assertTrue(emptyState.contains("text = it"), "EmptyState must render caller-provided subtitle")
+
+        assertTrue(stateful.contains("errorTitle: String? = null"), "StatefulContent must keep custom errorTitle")
+        assertTrue(
+            stateful.contains("title = errorTitle ?: stringResource(Res.string.empty_something_went_wrong)"),
+            "StatefulContent must prefer caller-provided errorTitle over default resource",
+        )
+
+        assertTrue(notes.contains("Res.string.empty_no_notes"), "NotesListScreen must use empty_no_notes resource")
+        assertTrue(
+            notes.contains("Res.string.empty_no_notes_subtitle"),
+            "NotesListScreen must use empty_no_notes_subtitle resource",
+        )
+        assertTrue(
+            notes.contains("Res.string.action_create_note"),
+            "NotesListScreen must use action_create_note resource",
+        )
+        assertTrue(
+            notes.contains("title = stringResource(Res.string.empty_no_notes)"),
+            "NotesListScreen must render localized empty title",
+        )
+    }
+
+    private fun source(path: String): String =
+        File(repositoryRoot(), "shared/src/commonMain/kotlin/com/singularity/todo/$path").readText()
 }
