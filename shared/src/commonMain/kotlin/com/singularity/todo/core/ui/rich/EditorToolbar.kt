@@ -318,10 +318,16 @@ private fun activeActionTint(isActive: Boolean): Color =
     }
 
 /** Undo is available only when the bar is enabled and the history has something to undo. */
-internal fun isUndoEnabled(enabled: Boolean, canUndo: Boolean): Boolean = enabled && canUndo
+internal fun isUndoEnabled(
+    enabled: Boolean,
+    canUndo: Boolean,
+): Boolean = enabled && canUndo
 
 /** Redo is available only when the bar is enabled and the history has something to redo. */
-internal fun isRedoEnabled(enabled: Boolean, canRedo: Boolean): Boolean = enabled && canRedo
+internal fun isRedoEnabled(
+    enabled: Boolean,
+    canRedo: Boolean,
+): Boolean = enabled && canRedo
 
 /**
  * Whether an action is offered by the toolbar in the current context.

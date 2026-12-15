@@ -119,10 +119,16 @@ class NoteSwipeActionTest {
         assertEquals(com.singularity.todo.core.ui.theme.NoteSwipeColors.Pin, noteSwipeLook(NoteSwipeAction.Pin).color)
         assertTrue(noteSwipeLook(NoteSwipeAction.Pin).icon?.name?.endsWith("PushPin") == true)
 
-        assertEquals(com.singularity.todo.core.ui.theme.NoteSwipeColors.UnArchive, noteSwipeLook(NoteSwipeAction.Unarchive).color)
+        assertEquals(
+            com.singularity.todo.core.ui.theme.NoteSwipeColors.UnArchive,
+            noteSwipeLook(NoteSwipeAction.Unarchive).color,
+        )
         assertTrue(noteSwipeLook(NoteSwipeAction.Unarchive).icon?.name?.endsWith("Autorenew") == true)
 
-        assertEquals(com.singularity.todo.core.ui.theme.NoteSwipeColors.Delete, noteSwipeLook(NoteSwipeAction.Delete).color)
+        assertEquals(
+            com.singularity.todo.core.ui.theme.NoteSwipeColors.Delete,
+            noteSwipeLook(NoteSwipeAction.Delete).color,
+        )
         assertTrue(noteSwipeLook(NoteSwipeAction.Delete).icon?.name?.endsWith("Delete") == true)
 
         val none = noteSwipeLook(NoteSwipeAction.None)
