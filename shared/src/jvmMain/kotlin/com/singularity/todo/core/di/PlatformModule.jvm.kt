@@ -151,6 +151,10 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }
         single { get<AppDatabase>().attachmentCleanupDao() }
+        // The journal of the work a profile wipe owes outside the database. Bound
+        // here for the same reason as the cleanup journal above: the wipe resolves
+        // it by type.
+        single { get<AppDatabase>().profileCleanupObligationDao() }
         single { get<AppDatabase>().annotationDao() }
         single { get<AppDatabase>().reminderDao() }
         single { get<AppDatabase>().projectReminderDao() }

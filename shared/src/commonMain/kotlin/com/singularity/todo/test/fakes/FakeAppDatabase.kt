@@ -58,6 +58,8 @@ import com.singularity.todo.core.sync.SyncShadowDao
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateDao
 import com.singularity.todo.core.sync.SyncStateEntity
+import com.singularity.todo.core.wipe.ProfileCleanupObligationDao
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -119,6 +121,7 @@ class FakeAppDatabase : AppDatabase() {
     private val _attachments = MutableStateFlow<Map<String, AttachmentEntity>>(emptyMap())
 
     private val _attachmentCleanup = FakeAttachmentCleanupDao()
+    private val _profileCleanupObligations = FakeProfileCleanupObligationDao()
     private val _annotations =
         MutableStateFlow<Map<String, AttachmentAnnotationEntity>>(emptyMap())
     private val _reminders =
@@ -200,6 +203,8 @@ class FakeAppDatabase : AppDatabase() {
     override fun attachmentDao(): AttachmentDao = FakeAttachmentDao(_attachments)
 
     override fun attachmentCleanupDao(): AttachmentCleanupDao = _attachmentCleanup
+
+    override fun profileCleanupObligationDao(): ProfileCleanupObligationDao = _profileCleanupObligations
 
     override fun annotationDao(): AttachmentAnnotationDao = FakeAttachmentAnnotationDao(_annotations)
 
@@ -2677,6 +2682,39 @@ private class FakeAttachmentCleanupDao : AttachmentCleanupDao {
 
     override suspend fun delete(localPath: String): Int {
         val index = rows.indexOfFirst { it.localPath == localPath }
+        return if (index >= 0) {
+            rows.removeAt(index)
+            1
+        } else {
+            0
+        }
+    }
+}
+
+// ─── ProfileCleanupObligationDao ───────────────────────────────────────────────
+
+/**
+ * In-memory stand-in for [ProfileCleanupObligationDao].
+ *
+ * Mirrors the real predicates: the rows are listed oldest first, an insert replaces
+ * the row with the same identity, and a delete removes exactly one row and says how
+ * many it removed.
+ */
+private class FakeProfileCleanupObligationDao : ProfileCleanupObligationDao {
+    private val rows = mutableListOf<ProfileCleanupObligationEntity>()
+
+    override suspend fun listAll(): List<ProfileCleanupObligationEntity> = rows.sortedBy { it.createdAt }
+
+    override suspend fun insert(entity: ProfileCleanupObligationEntity) {
+        rows.removeAll { it.id == entity.id }
+        rows.add(entity)
+    }
+
+    override suspend fun delete(
+        id: String,
+        scopedUserId: String,
+    ): Int {
+        val index = rows.indexOfFirst { it.id == id && it.scopedUserId == scopedUserId }
         return if (index >= 0) {
             rows.removeAt(index)
             1

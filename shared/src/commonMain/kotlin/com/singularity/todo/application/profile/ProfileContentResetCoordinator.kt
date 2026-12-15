@@ -15,6 +15,8 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.core.wipe.ContentResetResult
 import com.singularity.todo.core.wipe.ContentResetter
+import com.singularity.todo.core.wipe.ProfileCleanupObligationDao
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.agenda.domain.port.SavedAgendaViewsRepository
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -31,6 +33,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Clock
 
 /**
  * The dependencies of a profile reset.
@@ -59,6 +62,16 @@ data class ProfileResetDeps(
     val googleEventShadowDao: GoogleEventShadowDao,
     val chatConversationDao: ChatConversationDao,
     val chatMessageDao: ChatMessageDao,
+    /**
+     * The journal of the work the wipe owes outside the database.
+     *
+     * The rows of the wipe are undone by a rollback; the work that waits for them
+     * is not. The obligation is written in the same transaction as the wipe, so a
+     * rollback leaves no obligation and a commit cannot lose one — and a process
+     * that dies between the commit and the work finds the obligation again when
+     * it starts.
+     */
+    val profileCleanupObligationDao: ProfileCleanupObligationDao,
     val attachmentStorage: AttachmentStorage,
     /**
      * The transaction the whole reset runs in.
@@ -124,6 +137,7 @@ class ProfileContentResetCoordinator(
     private val deps: ProfileResetDeps,
     private val draftStore: DraftStore,
     private val currentUser: CurrentUserContext,
+    private val clock: Clock,
 ) : ContentResetter {
     override suspend fun resetContent(afterCommit: ((suspend () -> Unit) -> Unit)?): ContentResetResult {
         val uid = currentUser.scopedUserId.value
@@ -208,8 +222,94 @@ class ProfileContentResetCoordinator(
 
         // The work that lives outside the database is registered inside the
         // transaction, so it runs when the transaction that owns the wipe commits.
-        registerAfterCommit { clearDrafts(uid) }
+        //
+        // The obligation to clear the drafts is *written* inside the transaction as
+        // well: it is the journal of work that cannot be undone by a rollback, and a
+        // callback held in memory is lost with the process. A row that is written
+        // here is a row that a rollback takes back with everything else, and a row
+        // that survives the commit is the promise the next run has to keep.
+        writeDraftsObligation(uid)
+        registerAfterCommit { payDraftsObligation(uid.value) }
         registerAfterCommit { processAttachmentCleanup() }
+    }
+
+    /**
+     * Writes the obligation to clear the drafts of the wiped profile.
+     *
+     * The identity of the obligation is derived from the profile it is about, so a
+     * wipe that runs twice for the same profile writes the same row rather than a
+     * second one, and a retry after a crash finds the row that is already there.
+     */
+    private suspend fun writeDraftsObligation(uid: UserId) {
+        deps.profileCleanupObligationDao.insert(
+            ProfileCleanupObligationEntity(
+                id = ProfileCleanupObligationEntity.draftsObligationId(uid.value),
+                kind = ProfileCleanupObligationEntity.KIND_DRAFTS,
+                scopedUserId = uid.value,
+                state = ProfileCleanupObligationEntity.STATE_PENDING,
+                createdAt = clock.now().toEpochMilliseconds(),
+            ),
+        )
+    }
+
+    /**
+     * Pays the drafts obligation: clears the drafts, then forgets the obligation.
+     *
+     * The order matters. The row is removed only after the drafts are actually
+     * gone, so a failure of the clear leaves the obligation standing and the next
+     * run tries again. Clearing the drafts twice is harmless — the clear reaches
+     * the prefixes of one profile and leaves the others alone — so a retry after a
+     * crash cannot damage anything.
+     */
+    private suspend fun payDraftsObligation(scopedUserId: String) {
+        clearDrafts(UserId(scopedUserId))
+        deps.profileCleanupObligationDao.delete(
+            ProfileCleanupObligationEntity.draftsObligationId(scopedUserId),
+            scopedUserId,
+        )
+    }
+
+    /**
+     * Finishes the work a previous run owed.
+     *
+     * Called when the application starts: a process that died between the commit of
+     * a profile delete and the work that waited for it left the obligation behind,
+     * and this is where it is picked up. Every obligation is independent — one that
+     * fails does not stop the others, because the drafts of one profile must not be
+     * held hostage by the attachments of another.
+     *
+     * The failures are collected and reported at the end: the caller has to learn
+     * that some of the work is still owed, and it has to learn about all of it.
+     */
+    suspend fun resumePendingObligations() {
+        var firstFailure: Throwable? = null
+        for (obligation in deps.profileCleanupObligationDao.listAll()) {
+            val failure = runCatchingCancellable { payObligation(obligation) }.exceptionOrNull() ?: continue
+            if (firstFailure == null) {
+                firstFailure = failure
+            } else if (failure !== firstFailure) {
+                firstFailure.addSuppressed(failure)
+            }
+        }
+        firstFailure?.let { throw it }
+    }
+
+    /** Pays one obligation, according to what it is about. */
+    private suspend fun payObligation(obligation: ProfileCleanupObligationEntity) {
+        when (obligation.kind) {
+            ProfileCleanupObligationEntity.KIND_DRAFTS -> {
+                payDraftsObligation(obligation.scopedUserId)
+            }
+
+            else -> {
+                // An obligation this build does not know how to pay stays where it
+                // is: dropping it would throw away a promise the app cannot keep,
+                // and the failure says so out loud.
+                error(
+                    "Unknown profile cleanup obligation: ${obligation.kind} (${obligation.id})",
+                )
+            }
+        }
     }
 
     /**

@@ -14,6 +14,7 @@ import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.arguments.validate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import com.singularity.todo.application.profile.ProfileCleanupRecovery
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.coroutines.loggingBackgroundFailureHandler
 import com.singularity.todo.core.di.coreLoggingModule
@@ -202,6 +203,13 @@ fun main(args: Array<String>) {
             .get()
             .get<GoogleSyncPeriodicTrigger>()
             .start(GOOGLE_SYNC_INTERVAL_MINUTES.minutes)
+
+        // Finish the work a profile delete owed. A process that died between the
+        // commit of the delete and the cleanup that waited for it left the
+        // obligation behind, and the drafts of a deleted profile are still in the
+        // store until somebody pays it. This is the desktop counterpart of the
+        // Android entry point's call, against the same common class.
+        GlobalContext.get().get<ProfileCleanupRecovery>().start()
 
         // SingularityTheme (inside App()) already wraps MaterialTheme.
         // Surface is the root visual container for the window content.

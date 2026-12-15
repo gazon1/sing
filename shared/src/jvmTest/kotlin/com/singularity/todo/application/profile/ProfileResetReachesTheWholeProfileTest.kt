@@ -44,6 +44,7 @@ import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.text.FieldOwnedText
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.agenda.data.SavedAgendaViewsRepositoryImpl
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
@@ -936,6 +937,347 @@ class ProfileResetReachesTheWholeProfileTest {
             )
         } finally {
             storeScope.cancel()
+        }
+    }
+
+    // ─── The obligation that survives the process ──────────────────────────────
+
+    /**
+     * A rollback leaves no cleanup obligation behind.
+     *
+     * The obligation is written in the transaction that owns the reset, so a
+     * transaction that fails takes it back with everything else. An obligation that
+     * outlived a rollback would pay a cleanup for a wipe that never happened — and
+     * the wipe it was about may belong to a profile that is still there.
+     */
+    @Test
+    fun `a rollback of the transaction that owns the reset leaves no cleanup obligation`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+
+            assertFailsWith<IllegalStateException> {
+                RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                    resetter(draftStore = store).resetContent(registerAfterCommit)
+                    error("the transaction fails after the reset")
+                }
+            }
+
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "a rollback takes the obligation back with the rows: " +
+                    "${db.profileCleanupObligationDao().listAll()}",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * The commit writes the obligation, and the work that pays it takes it away.
+     *
+     * The obligation is the durable form of the work that waits for the commit: it
+     * is written inside the transaction, so a process that dies between the commit
+     * and the work finds it again. The action registered here runs after the commit
+     * and before the cleanup, so it sees the obligation as the commit left it.
+     */
+    @Test
+    fun `the commit writes the cleanup obligation and the cleanup takes it away`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            var atCommit: List<ProfileCleanupObligationEntity> = emptyList()
+
+            RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                registerAfterCommit {
+                    atCommit = db.profileCleanupObligationDao().listAll()
+                }
+                resetter(draftStore = store).resetContent(registerAfterCommit)
+            }
+
+            assertEquals(1, atCommit.size, "the commit left the obligation behind: $atCommit")
+            assertEquals(
+                ProfileCleanupObligationEntity.KIND_DRAFTS,
+                atCommit.first().kind,
+                "the obligation is about the drafts",
+            )
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "the work that paid the obligation took it away: " +
+                    "${db.profileCleanupObligationDao().listAll()}",
+            )
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts are gone with the obligation",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A cleanup that fails leaves the obligation standing.
+     *
+     * The row is removed only after the drafts are actually gone, so a failure of
+     * the clear leaves the promise in place and the next run can keep it. An
+     * obligation that was dropped on a failure would take the drafts with it: they
+     * would stay in the store for ever, with nothing left to say they were owed.
+     */
+    @Test
+    fun `a failure of the drafts cleanup leaves the obligation for a retry`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<AfterCommitFailure> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resetContent()
+            }
+
+            val pending = db.profileCleanupObligationDao().listAll()
+            assertEquals(1, pending.size, "the obligation is still owed: $pending")
+            assertEquals(
+                ProfileCleanupObligationEntity.draftsObligationId(alice.value),
+                pending.first().id,
+                "the obligation is the one that was written",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * The retry finishes the cleanup and takes the obligation away.
+     *
+     * The obligation is paid by the next run that finds it — the run that starts
+     * after the process that owed it died. Clearing the drafts again is harmless,
+     * and the row goes away only when the work is done.
+     */
+    @Test
+    fun `a retry finishes the cleanup and takes the obligation away`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<AfterCommitFailure> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resetContent()
+            }
+            assertNotNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the failed cleanup left the draft alone",
+            )
+
+            // The next run: a coordinator that knows nothing about the failure and
+            // only sees the journal it finds in the database.
+            resetter(draftStore = store).resumePendingObligations()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the retry cleared the drafts",
+            )
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "the paid obligation is gone: ${db.profileCleanupObligationDao().listAll()}",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A restart picks the unfinished obligation up.
+     *
+     * The process that died between the commit and the work is gone, and the next
+     * process has to find the obligation in the database — not in the memory of the
+     * run that wrote it. The coordinator here is a new one over the same database:
+     * it has no memory of the delete that wrote the row, and it pays it anyway.
+     */
+    @Test
+    fun `a restart resumes the obligation that was left behind`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<AfterCommitFailure> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resetContent()
+            }
+
+            // The restart: a fresh coordinator over the same database.
+            val restarted = resetter(draftStore = store)
+            restarted.resumePendingObligations()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the restart finished the cleanup the dead process owed",
+            )
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "the paid obligation is gone: ${db.profileCleanupObligationDao().listAll()}",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * The retry clears the drafts of the profile it is about and nobody else's.
+     *
+     * The obligation names the identity whose drafts it clears, so a run that pays
+     * it cannot wander into the namespace of another profile: the drafts of the
+     * other profile are still there afterwards.
+     */
+    @Test
+    fun `the retry does not touch the drafts of another profile`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            val otherStore =
+                UserScopedDraftStore(
+                    FakeProfileAwareCurrentUser(
+                        authRepository = FakeAuthRepository(Session.Anonymous(bob)),
+                    ),
+                    DataStoreDraftStore(dataStore),
+                )
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            otherStore.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            db.profileCleanupObligationDao().insert(draftsObligation(alice.value, 0L))
+
+            resetter(draftStore = store).resumePendingObligations()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts of the profile the obligation is about are gone",
+            )
+            assertNotNull(
+                otherStore.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts of another profile are still there",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A failing obligation does not hold the other one hostage.
+     *
+     * The obligations are independent: the drafts of one profile must not wait for
+     * the drafts of another. The failure is still reported — the work that is owed
+     * has to be visible — but it is reported after the work that could be done was
+     * done.
+     */
+    @Test
+    fun `a failing obligation does not block the other one`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            val otherStore =
+                UserScopedDraftStore(
+                    FakeProfileAwareCurrentUser(
+                        authRepository = FakeAuthRepository(Session.Anonymous(bob)),
+                    ),
+                    DataStoreDraftStore(dataStore),
+                )
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            otherStore.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            db.profileCleanupObligationDao().insert(draftsObligation(alice.value, 0L))
+            db.profileCleanupObligationDao().insert(draftsObligation(bob.value, 1L))
+
+            assertFailsWith<IllegalStateException> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resumePendingObligations()
+            }
+
+            val pending = db.profileCleanupObligationDao().listAll()
+            assertEquals(
+                listOf(ProfileCleanupObligationEntity.draftsObligationId(alice.value)),
+                pending.map { it.id },
+                "only the obligation that failed is still owed: $pending",
+            )
+            assertNotNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts of the profile whose cleanup failed are still there",
+            )
+            assertNull(
+                otherStore.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the other obligation was paid even though the first one failed",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /** The obligation that clears the drafts of one profile-scoped identity. */
+    private fun draftsObligation(
+        scopedUserId: String,
+        createdAt: Long,
+    ) = ProfileCleanupObligationEntity(
+        id = ProfileCleanupObligationEntity.draftsObligationId(scopedUserId),
+        kind = ProfileCleanupObligationEntity.KIND_DRAFTS,
+        scopedUserId = scopedUserId,
+        state = ProfileCleanupObligationEntity.STATE_PENDING,
+        createdAt = createdAt,
+    )
+
+    /**
+     * A draft store that refuses to clear the drafts of one identity.
+     *
+     * The failure is per identity on purpose: a store that failed for everybody
+     * would not say whether one obligation can hold another hostage.
+     */
+    private class FailingDraftStore(private val delegate: DraftStore, private val failing: UserId) :
+        DraftStore by delegate {
+        override suspend fun clearPrefixForUser(
+            userId: UserId,
+            prefix: String,
+        ) {
+            if (userId == failing) {
+                error("the draft store is broken for $userId")
+            }
+            delegate.clearPrefixForUser(userId, prefix)
         }
     }
 
@@ -2000,6 +2342,7 @@ class ProfileResetReachesTheWholeProfileTest {
                 googleEventShadowDao = db.googleEventShadowDao(),
                 chatConversationDao = db.chatConversationDao(),
                 chatMessageDao = db.chatMessageDao(),
+                profileCleanupObligationDao = db.profileCleanupObligationDao(),
                 attachmentStorage = attachmentStorage,
                 // The real one, so that the reset's own transaction is a real
                 // transaction: a fake would run the block without a transaction and
@@ -2008,6 +2351,7 @@ class ProfileResetReachesTheWholeProfileTest {
             ),
         draftStore = draftStore,
         currentUser = currentUser,
+        clock = clock,
     )
 
     /** The storage the reset deletes the attachment files through. */

@@ -23,6 +23,8 @@ import com.singularity.todo.core.sync.SyncShadowDao
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateDao
 import com.singularity.todo.core.sync.SyncStateEntity
+import com.singularity.todo.core.wipe.ProfileCleanupObligationDao
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatConversationDao
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageDao
@@ -54,7 +56,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
  * The tests now read this. A migration that forgot to bump the annotation still
  * fails them, which is the behaviour worth keeping.
  */
-const val SCHEMA_VERSION = 58
+const val SCHEMA_VERSION = 59
 
 /**
  * The oldest schema version this build can upgrade a database from.
@@ -118,6 +120,7 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         NoteFtsEntity::class,
         ProjectFtsEntity::class,
         TagFtsEntity::class,
+        ProfileCleanupObligationEntity::class,
     ],
     version = SCHEMA_VERSION,
     autoMigrations = [
@@ -182,6 +185,10 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         // and a primary key cannot be altered in place. See Migration56To57.
         // 57 -> 58 adds the attachment cleanup journal.
         AutoMigration(from = 57, to = 58, spec = Migration57To58::class),
+        // 58 -> 59 adds the profile cleanup journal: the work a profile wipe owes
+        // outside the database, so that a process that dies between the commit and
+        // the work can find it again.
+        AutoMigration(from = 58, to = 59, spec = Migration58To59::class),
     ],
     exportSchema = true,
 )
@@ -221,6 +228,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun attachmentDao(): AttachmentDao
 
     abstract fun attachmentCleanupDao(): AttachmentCleanupDao
+
+    /** The journal of the work a profile wipe owes outside the database. */
+    abstract fun profileCleanupObligationDao(): ProfileCleanupObligationDao
 
     abstract fun annotationDao(): AttachmentAnnotationDao
 

@@ -75,7 +75,9 @@ runs after the transaction commits.**
   there is no way back to it, and a caller that stops listening cannot un-commit
   it. So the obligations run outside the cancellation of the caller - a
   cancellation in the middle of the set would leave the rest of it unstarted,
-  and the drafts have no journal to be retried from. The cancellation is not
+  and the drafts have no journal to be retried from (they have one now: the
+  cleanup obligation, ADR `2026-12-15-the-obligation-that-survives-the-process`).
+  The cancellation is not
   lost by that: it is remembered, and it is raised again once the set is done,
   so the caller still hears that it was stopped. It stays a cancellation - it
   does not become an `AfterCommitFailure`, and an ordinary failure of the work
@@ -148,6 +150,7 @@ which registrar is the one that waits for the commit.
 - Issue #3527
 - ADR `2026-12-14-the-delete-counts-the-queue-where-the-delete-happens`
 - ADR `2026-12-14-attachment-cleanup-outbox`
+- ADR `2026-12-15-the-obligation-that-survives-the-process`
 - ADR `2026-10-05-who-owns-a-row-and-the-patch-that-describes-it`
 - `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/UnitOfWork.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/wipe/ContentResetter.kt`
