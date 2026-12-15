@@ -82,6 +82,7 @@ import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
+import com.singularity.todo.core.ui.rememberAppResourceEnvironment
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.core.ui.theme.NoteSwipeColors
 import com.singularity.todo.feature.nav.NotesRoute
@@ -106,12 +107,30 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import singularity_todo.shared.generated.resources.Res
 import singularity_todo.shared.generated.resources.action_create_note
 import singularity_todo.shared.generated.resources.empty_no_notes
 import singularity_todo.shared.generated.resources.empty_no_notes_subtitle
+import singularity_todo.shared.generated.resources.notes_clear_search
+import singularity_todo.shared.generated.resources.notes_delete_selected
+import singularity_todo.shared.generated.resources.notes_deleted
+import singularity_todo.shared.generated.resources.notes_exit_selection
+import singularity_todo.shared.generated.resources.notes_filter_all
+import singularity_todo.shared.generated.resources.notes_filter_archived
+import singularity_todo.shared.generated.resources.notes_filter_pinned
+import singularity_todo.shared.generated.resources.notes_quick_add
+import singularity_todo.shared.generated.resources.notes_search
+import singularity_todo.shared.generated.resources.notes_selected_count
+import singularity_todo.shared.generated.resources.notes_sort
+import singularity_todo.shared.generated.resources.notes_sort_updated_asc
+import singularity_todo.shared.generated.resources.notes_sort_updated_desc
+import singularity_todo.shared.generated.resources.notes_title
+import singularity_todo.shared.generated.resources.notes_title_asc
+import singularity_todo.shared.generated.resources.notes_title_desc
+import singularity_todo.shared.generated.resources.notes_undo
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
@@ -132,14 +151,18 @@ fun NotesListScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    // The undo offer is part of the screen, so it is said in the screen's
+    // language. The effect below is not a composable scope, so the words are
+    // read through the environment the screen is drawn in.
+    val environment = rememberAppResourceEnvironment()
 
     // Show undo snackbar when a delete is pending.
     LaunchedEffect(pendingDelete) {
         val pd = pendingDelete ?: return@LaunchedEffect
         val result =
             snackbarHostState.showSnackbar(
-                message = "\"${pd.title}\" deleted",
-                actionLabel = "Undo",
+                message = getString(environment, Res.string.notes_deleted, pd.title),
+                actionLabel = getString(environment, Res.string.notes_undo),
                 duration = SnackbarDuration.Short,
             )
         if (result == SnackbarResult.ActionPerformed) {
@@ -222,12 +245,15 @@ fun NotesScreenContent(
                 if (isSelectionMode) {
                     // Selection mode: count + exit + delete
                     TopAppBar(
-                        title = { Text("$selectedCount selected") },
-                        selectionTitle = "$selectedCount selected",
+                        title = { Text(stringResource(Res.string.notes_selected_count, selectedCount)) },
+                        selectionTitle = stringResource(Res.string.notes_selected_count, selectedCount),
                         onExitSelection = { actions.onExitSelection() },
                         navigationIcon = {
                             IconButton(onClick = { actions.onExitSelection() }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Exit selection")
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(Res.string.notes_exit_selection),
+                                )
                             }
                         },
                         actions = {
@@ -237,7 +263,7 @@ fun NotesScreenContent(
                             ) {
                                 Icon(
                                     Icons.Default.Delete,
-                                    contentDescription = "Delete selected",
+                                    contentDescription = stringResource(Res.string.notes_delete_selected),
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -249,11 +275,14 @@ fun NotesScreenContent(
                     )
                 } else {
                     TopAppBar(
-                        title = { Text("Notes") },
+                        title = { Text(stringResource(Res.string.notes_title)) },
                         actions = {
                             Box {
                                 IconButton(onClick = { sortMenuExpanded = true }) {
-                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Sort,
+                                        contentDescription = stringResource(Res.string.notes_sort),
+                                    )
                                 }
                                 SortDropdownMenu(
                                     expanded = sortMenuExpanded,
@@ -343,7 +372,7 @@ private fun FilterChipRow(
             FilterChip(
                 selected = currentFilter == filter,
                 onClick = { onFilterChange(filter) },
-                label = { Text(filter.label) },
+                label = { Text(filter.label()) },
                 colors =
                     FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -354,13 +383,14 @@ private fun FilterChipRow(
     }
 }
 
-private val NoteFilter.label: String
-    get() =
-        when (this) {
-            NoteFilter.All -> "All"
-            NoteFilter.Pinned -> "Pinned"
-            NoteFilter.Archived -> "Archived"
-        }
+/** The filter's name, in the app's words. The filter itself is data; the name is not. */
+@Composable
+private fun NoteFilter.label(): String =
+    when (this) {
+        NoteFilter.All -> stringResource(Res.string.notes_filter_all)
+        NoteFilter.Pinned -> stringResource(Res.string.notes_filter_pinned)
+        NoteFilter.Archived -> stringResource(Res.string.notes_filter_archived)
+    }
 
 @Composable
 private fun SortDropdownMenu(
@@ -378,7 +408,7 @@ private fun SortDropdownMenu(
     ) {
         NoteSortOrder.entries.forEach { order ->
             DropdownMenuItem(
-                text = { Text(order.label) },
+                text = { Text(order.label()) },
                 onClick = { onSelect(order) },
                 leadingIcon =
                     if (currentOrder == order) {
@@ -418,13 +448,13 @@ private fun NoteSearchField(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-        placeholder = { Text("Search notes") },
+        placeholder = { Text(stringResource(Res.string.notes_search)) },
         lineLimits = TextFieldLineLimits.SingleLine,
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
         trailingIcon = {
             if (queryState.text.isNotEmpty()) {
                 IconButton(onClick = { queryState.clearText() }) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.notes_clear_search))
                 }
             }
         },
@@ -445,7 +475,7 @@ private fun QuickAddRow(onSubmit: (String) -> Unit) {
     ) {
         OutlinedTextField(
             state = textState,
-            placeholder = { Text("Quick add note...") },
+            placeholder = { Text(stringResource(Res.string.notes_quick_add)) },
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -467,14 +497,15 @@ private fun QuickAddRow(onSubmit: (String) -> Unit) {
     }
 }
 
-private val NoteSortOrder.label: String
-    get() =
-        when (this) {
-            NoteSortOrder.UpdatedDesc -> "Recently updated"
-            NoteSortOrder.UpdatedAsc -> "Oldest updated"
-            NoteSortOrder.TitleAsc -> "Title A–Z"
-            NoteSortOrder.TitleDesc -> "Title Z–A"
-        }
+/** The order's name, in the app's words. The order itself is data; the name is not. */
+@Composable
+private fun NoteSortOrder.label(): String =
+    when (this) {
+        NoteSortOrder.UpdatedDesc -> stringResource(Res.string.notes_sort_updated_desc)
+        NoteSortOrder.UpdatedAsc -> stringResource(Res.string.notes_sort_updated_asc)
+        NoteSortOrder.TitleAsc -> stringResource(Res.string.notes_title_asc)
+        NoteSortOrder.TitleDesc -> stringResource(Res.string.notes_title_desc)
+    }
 
 // ─── List ───────────────────────────────────────────────────────────────────
 
@@ -588,7 +619,7 @@ private fun NoteList(
         if (unpinned.isNotEmpty()) {
             stickyHeader(key = "unpinned_header") {
                 Text(
-                    text = "Notes",
+                    text = stringResource(Res.string.notes_title),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 4.dp),

@@ -326,6 +326,12 @@ class ArchitectureTest {
                 "CalendarSyncTaskMapDao.deleteByEventId",
                 "CalendarSyncTaskMapDao.deleteStale",
                 "CalendarSyncTaskMapDao.clearAll",
+                // attachment_cleanup holds the paths of the files a reset has to
+                // delete from the device: it is device-local bookkeeping about the
+                // file system, not user-owned data, and it carries no owner column
+                // to scope by. The row is keyed by the path it names, so the delete
+                // reaches exactly the row it was asked to remove — ledger #19.
+                "AttachmentCleanupDao.delete",
             )
 
         /**

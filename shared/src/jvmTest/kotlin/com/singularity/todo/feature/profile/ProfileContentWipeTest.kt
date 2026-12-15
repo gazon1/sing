@@ -33,6 +33,7 @@ import com.singularity.todo.feature.agenda.data.SavedAgendaViewsRepositoryImpl
 import com.singularity.todo.feature.agenda.domain.model.SavedAgendaView
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.data.NotesRepositoryImpl
+import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.projects.data.ProjectsRepositoryImpl
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -87,8 +88,18 @@ import kotlin.time.Clock
 class ProfileContentWipeTest {
     private val alice = UserId("alice")
     private val bob = UserId("bob")
-    private val ownerId = "owner-1"
-    private val profileId = "profile-1"
+
+    /**
+     * The scope the wipe writes its tombstones under.
+     *
+     * The wipe captures the profile-scoped user id at entry and enqueues under the
+     * scope that id stands for, so the tombstones carry the identity of the
+     * profile that was wiped even if the active profile changes mid-wipe. For the
+     * default profile the scoped user id is the plain user id, and the scope it
+     * names is the owner with the default profile.
+     */
+    private val ownerId = alice.value
+    private val profileId = ProfileId.default.value
 
     @field:AutoClose
     private val fixture = DatabaseTestFixture.inMemory()
@@ -685,22 +696,17 @@ class ProfileContentWipeTest {
             override suspend fun enqueue(entities: List<SyncableEntity>): Result<Unit> =
                 outboxService.enqueueAll(entities)
 
-            // The wipe removes rows in bulk, and a bulk removal queues its
-            // tombstones under the scope the call names. The seam above answered
-            // the two narrower calls, and this one - the one the wipe actually
-            // makes - went to the fake's own recorder, so the outbox stayed empty
-            // and the test measured a seam that no production path uses.
-            //
-            // The seam's own scope is the one that counts: the scope a call
-            // names is the scope of the profile that made it, and in this test
-            // the profile is a stub whose id is not a scoped id at all. The outbox
-            // this test reads is the seam's, so the seam's scope is the one the
-            // tombstones are written under.
-            @Suppress("UNUSED_PARAMETER") // the seam's own scope is the scope
+            /**
+             * The wipe's own path: it captures the scope at entry and enqueues under
+             * it, so the tombstones carry the identity of the profile that was
+             * wiped. The fake has to write them under that scope too — a fake that
+             * dropped the scope would report an empty outbox for a wipe that did
+             * queue its tombstones.
+             */
             override suspend fun enqueue(
                 entities: List<SyncableEntity>,
                 scope: SyncScope,
-            ): Result<Unit> = outboxService.enqueueAll(entities)
+            ): Result<Unit> = outboxService.enqueueAll(entities, scope)
         }
     }
 

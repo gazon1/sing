@@ -51,6 +51,10 @@ import com.singularity.todo.feature.tasks.preview.TaskPreviewSamples
 import com.singularity.todo.preview.PreviewFixtures
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
+import org.jetbrains.compose.resources.pluralStringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.project_sub_projects_count
+import singularity_todo.shared.generated.resources.project_tag_groups_count
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -230,7 +234,15 @@ fun ProjectMetaChipsRow(
             FilterChip(
                 selected = false,
                 onClick = actions::onOpenChildrenSheet,
-                label = { Text("${ui.childProjects.size} sub-projects") },
+                label = {
+                    Text(
+                        pluralStringResource(
+                            Res.plurals.project_sub_projects_count,
+                            ui.childProjects.size,
+                            ui.childProjects.size,
+                        ),
+                    )
+                },
                 leadingIcon = { Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 // On Android the menu lists the root projects only, so this chip
                 // is the way into a nested project.
@@ -241,7 +253,15 @@ fun ProjectMetaChipsRow(
             FilterChip(
                 selected = false,
                 onClick = actions::onOpenInheritedTagGroupsSheet,
-                label = { Text("${ui.project.inheritedTagGroupIds.size} tag groups") },
+                label = {
+                    Text(
+                        pluralStringResource(
+                            Res.plurals.project_tag_groups_count,
+                            ui.project.inheritedTagGroupIds.size,
+                            ui.project.inheritedTagGroupIds.size,
+                        ),
+                    )
+                },
                 leadingIcon = {
                     Icon(
                         Icons.AutoMirrored.Filled.Label,

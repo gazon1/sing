@@ -46,7 +46,10 @@ class EditorToolbarButtonsTest {
 
     @Test
     fun `no two actions share a spoken label`() {
-        val labels = (EditorAction.primary + EditorAction.overflow).map { toolbarButtonFor(it).label }
+        // The label is a resource, so the name of the action is the key of the
+        // resource that says it — two actions that answer to the same name
+        // answer to the same key.
+        val labels = (EditorAction.primary + EditorAction.overflow).map { toolbarButtonFor(it).label.key }
 
         assertEquals(labels.size, labels.toSet().size, "two actions answer to the same name: $labels")
     }

@@ -402,7 +402,7 @@ object TagsMd {
             }
 
             "agendaSectionTemplate" -> {
-                DynamicMeta(fnName, "Agenda", "By tag", "Section *types* in the add-section sheet")
+                DynamicMeta(fnName, "Agenda", "ByTag", "Section *types* in the add-section sheet, named by their kind")
             }
 
             "agendaSelectorOption" -> {

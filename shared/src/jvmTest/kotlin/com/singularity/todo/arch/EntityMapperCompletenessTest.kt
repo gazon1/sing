@@ -728,6 +728,13 @@ private val UNMAPPED_ENTITIES =
             "until the user adopts it, at which point it becomes a Task and this row " +
             "is a record of the link. Read as rows and converted at the call site, " +
             "in the same shape as ProjectReminderEntity above.",
+        "AttachmentCleanupEntity" to
+            "the cleanup queue of a profile reset, not a domain entity: a row names " +
+            "the path of a file the device has to delete, and the coordinator reads " +
+            "the paths and deletes the files. There is no domain model behind it — " +
+            "the file system is the thing it talks about — so there is no mapper to " +
+            "be incomplete. Every write is a whole-row @Insert(REPLACE) that sets " +
+            "both columns, so no column can be left unchecked and reset.",
     )
 
 /**

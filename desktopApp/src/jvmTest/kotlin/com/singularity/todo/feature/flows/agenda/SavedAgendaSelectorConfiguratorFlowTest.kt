@@ -16,6 +16,7 @@ import com.singularity.todo.feature.agenda.domain.model.SavedAgendaViewFactory
 import com.singularity.todo.feature.agenda.domain.model.toSectionsJson
 import com.singularity.todo.feature.agenda.domain.port.SavedAgendaViewsRepository
 import com.singularity.todo.feature.agenda.domain.selector.SelectorTemplate
+import com.singularity.todo.feature.agenda.domain.selector.SelectorTemplateKind
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tags.Tag
 import com.singularity.todo.feature.tags.TagId
@@ -116,11 +117,11 @@ class SavedAgendaSelectorConfiguratorFlowTest {
      * click on it starts a mouse gesture the harness refuses. `scrollToIndex`
      * parks the row at the viewport top (y≈478), which is inside the window.
      */
-    private fun androidx.compose.ui.test.DesktopComposeUiTest.pickSectionTemplate(label: String) {
-        val index = SelectorTemplate.catalogue.indexOfFirst { it.label == label }
-        require(index >= 0) { "no SelectorTemplate labelled \"$label\"" }
+    private fun androidx.compose.ui.test.DesktopComposeUiTest.pickSectionTemplate(kind: SelectorTemplateKind) {
+        val index = SelectorTemplate.catalogue.indexOfFirst { it.kind == kind }
+        require(index >= 0) { "no SelectorTemplate of kind $kind" }
         onAllNodes(hasScrollAction()).onLast().performScrollToIndex(index)
-        awaitTag(TestTags.agendaSectionTemplate(label)).performClick()
+        awaitTag(TestTags.agendaSectionTemplate(kind.name)).performClick()
     }
 
     @Test
@@ -132,7 +133,7 @@ class SavedAgendaSelectorConfiguratorFlowTest {
 
             // "Due today" needs no values, so picking it adds the section directly —
             // no second sheet.
-            pickSectionTemplate("Due today")
+            pickSectionTemplate(SelectorTemplateKind.DueToday)
 
             assertTagDisplayed(TestTags.SAVED_AGENDA_SAVE_BUTTON).performClick()
             awaitTagGone(TestTags.SAVED_AGENDA_NAME_INPUT)
@@ -146,7 +147,7 @@ class SavedAgendaSelectorConfiguratorFlowTest {
             openEditorForConfigurable()
             openAddSectionSheet()
 
-            pickSectionTemplate("By tag")
+            pickSectionTemplate(SelectorTemplateKind.ByTag)
 
             // Step 2. The confirm button is disabled rather than silently doing
             // nothing — that was the failure this step exists to prevent.
@@ -165,7 +166,7 @@ class SavedAgendaSelectorConfiguratorFlowTest {
             openEditorForConfigurable()
             openAddSectionSheet()
 
-            pickSectionTemplate("By tag")
+            pickSectionTemplate(SelectorTemplateKind.ByTag)
             awaitTag(TestTags.agendaSelectorOption("tag-work")).performClick()
             awaitTag(TestTags.SAVED_AGENDA_ADD_SECTION_CONFIRM).performClick()
 
@@ -200,16 +201,19 @@ class SavedAgendaSelectorConfiguratorFlowTest {
     @Test
     fun `a workflow-state section is offered and survives a save`() =
         runDesktopAppTest(checkA11y = true) { koin ->
-            val labels = SelectorTemplate.catalogue.map { it.label }
-            assertTrue("In progress" in labels, "the catalogue must offer the state sections: $labels")
-            assertTrue("Blocked" in labels, "the catalogue must offer the blocked section: $labels")
-            assertTrue("Follow-ups" in labels, "the catalogue must offer the follow-up section: $labels")
+            val kinds = SelectorTemplate.catalogue.map { it.kind }
+            assertTrue(SelectorTemplateKind.InProgress in kinds, "the catalogue must offer the state sections: $kinds")
+            assertTrue(SelectorTemplateKind.Blocked in kinds, "the catalogue must offer the blocked section: $kinds")
+            assertTrue(
+                SelectorTemplateKind.FollowUps in kinds,
+                "the catalogue must offer the follow-up section: $kinds",
+            )
 
             createView(koin)
             openEditorForConfigurable()
             openAddSectionSheet()
 
-            pickSectionTemplate("In progress")
+            pickSectionTemplate(SelectorTemplateKind.InProgress)
 
             // The section row renders the resolved description twice — as the name
             // and as the subtitle — so match the first, not "exactly one".

@@ -606,7 +606,7 @@ use the expanded string directly).
 | `noteItem("01BXFF...")` | `"01BXFF..."` | `note_item_01bxff` | Note cards (desktop unit tests) |
 | `noteItemByTitle("Meeting notes")` | `"Meeting notes"` | `note_item_by_title_meeting_notes` | Note cards (automation) |
 | `agendaSection("Today")` | `"Today"` | `agenda_section_today` | Agenda section headers |
-| `agendaSectionTemplate("By tag")` | `"By tag"` | `agenda_section_template_by_tag` | Section *types* in the add-section sheet |
+| `agendaSectionTemplate("ByTag")` | `"ByTag"` | `agenda_section_template_bytag` | Section *types* in the add-section sheet, named by their kind |
 | `agendaSectionToggle("Overdue")` | `"Overdue"` | `agenda_section_toggle_overdue` | The expand/collapse affordance of an agenda section header |
 | `agendaSectionViewAll("Overdue")` | `"Overdue"` | `agenda_section_view_all_overdue` | The "View all" action of an agenda section header |
 | `agendaSelectorOption("work")` | `"work"` | `agenda_selector_option_work` | Values in the section parameter picker |

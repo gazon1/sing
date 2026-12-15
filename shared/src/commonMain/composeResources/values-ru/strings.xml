@@ -300,8 +300,8 @@
     <string name="link_dialog_url">URL</string>
     <string name="action_insert">Вставить</string>
     <string name="link_picker_placeholder">Поиск заметок и задач...</string>
-    <string name="link_picker_hint">Введите запрос для поиска заметок и задач</string>
     <string name="link_picker_no_results">Ничего не найдено</string>
+    <string name="link_picker_hint">Введите запрос для поиска заметок и задач</string>
     <string name="link_kind_note">Заметка</string>
     <string name="link_kind_task">Задача</string>
 
@@ -428,137 +428,394 @@
     <string name="proposal_turn_down_label">Отклонить</string>
     <string name="proposal_edit_label">Изменить значение</string>
 
-    <!-- Группы тегов: список групп и удаление одной из них. Собственное имя
+    <plurals name="project_sub_projects_count">
+        <item quantity="one">%1$d подпроект</item>
+        <item quantity="few">%1$d подпроекта</item>
+        <item quantity="many">%1$d подпроектов</item>
+        <item quantity="other">%1$d подпроектов</item>
+    </plurals>
+    <plurals name="project_tag_groups_count">
+        <item quantity="one">%1$d группа тегов</item>
+        <item quantity="few">%1$d группы тегов</item>
+        <item quantity="many">%1$d групп тегов</item>
+        <item quantity="other">%1$d групп тегов</item>
+    </plurals>
+    <plurals name="project_see_all_tasks">
+        <item quantity="one">Показать %1$d задачу</item>
+        <item quantity="few">Показать %1$d задачи</item>
+        <item quantity="many">Показать %1$d задач</item>
+        <item quantity="other">Показать %1$d задач</item>
+    </plurals>
+    <string name="project_add_existing_task">Добавить существующую задачу</string>
+    <string name="project_add_task_placeholder">Добавить задачу...</string>
+    <string name="project_search_tasks_placeholder">Поиск задач...</string>
+
+    <string name="auth_sign_up">Регистрация</string>
+    <string name="auth_sign_in">Вход</string>
+    <string name="auth_toggle_have_account">Уже есть аккаунт? Войти</string>
+    <string name="auth_toggle_no_account">Нет аккаунта? Зарегистрироваться</string>
+    <string name="auth_continue_offline">Продолжить офлайн</string>
+    <string name="auth_connect_server">Подключите сервер</string>
+    <string name="auth_server_config_help">Вставьте URL проекта и анонимный ключ из настроек проекта Supabase. Анонимный ключ публичный, не секрет.</string>
+    <string name="auth_project_url">URL проекта</string>
+    <string name="auth_anon_key_publishable">Анонимный ключ (публичный)</string>
+    <string name="auth_save">Сохранить</string>
+    <string name="auth_continue_without_account">Продолжить без аккаунта</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_cannot_be_undone">Это действие нельзя отменить.</string>
+    <string name="action_create">Создать</string>
+    <string name="profile_profiles">Профили</string>
+    <string name="profile_new">Новый</string>
+    <string name="profile_delete_title">Удалить профиль?</string>
+    <string name="profile_delete_message">«%1$s» будет удалён навсегда. Это действие нельзя отменить.</string>
+    <string name="profile_default">По умолчанию</string>
+    <string name="profile_active">Активен</string>
+    <string name="profile_new_profile">Новый профиль</string>
+    <string name="profile_name">Имя</string>
+    <string name="profile_emoji">Эмодзи</string>
+    <string name="profile_color">Цвет %1$s</string>
+    <string name="profile_color_selected">, выбран</string>
+    <string name="profile_color_blue">Синий</string>
+    <string name="profile_color_green">Зелёный</string>
+    <string name="profile_color_red">Красный</string>
+    <string name="profile_color_orange">Оранжевый</string>
+    <string name="profile_color_purple">Фиолетовый</string>
+    <string name="profile_color_cyan">Голубой</string>
+    <string name="profile_color_pink">Розовый</string>
+    <string name="profile_color_grey">Серый</string>
+    <string name="profile_color_custom">Другой</string>
+    <string name="saved_agenda_delete_view">Удалить вид?</string>
+    <string name="saved_agenda_add_section">Добавить раздел</string>
+    <string name="saved_agenda_no_options_available">Пока нет доступных вариантов: %1$s</string>
+    <string name="saved_agenda_match_all_tags">Совпадение по всем этим тегам</string>
+    <string name="saved_agenda_by_text_pattern">По текстовому шаблону</string>
+    <string name="saved_agenda_pattern_help">Задачи, заголовок которых совпадает с этим регулярным выражением (без учёта регистра).</string>
+    <string name="saved_agenda_pattern">Шаблон</string>
+    <string name="saved_agenda_pattern_placeholder">напр. meeting|review</string>
+    <string name="saved_agenda_by_date_range">По диапазону дат</string>
+    <string name="saved_agenda_from">С: %1$s</string>
+    <string name="saved_agenda_to">По: %1$s</string>
+    <string name="saved_agenda_to_before_from">«По» должно быть не раньше «С».</string>
+    <string name="notes_selected_count">Выбрано: %1$d</string>
+    <string name="notes_exit_selection">Выйти из выбора</string>
+    <string name="notes_delete_selected">Удалить выбранные</string>
+    <string name="notes_title">Заметки</string>
+    <string name="notes_sort">Сортировка</string>
+    <string name="notes_create_note">Создать заметку</string>
+    <string name="notes_search">Поиск заметок</string>
+    <string name="notes_clear_search">Очистить поиск</string>
+    <string name="notes_quick_add">Быстро добавить заметку...</string>
+    <string name="notes_deleted">«%1$s» удалено</string>
+    <string name="notes_undo">Отменить</string>
+    <string name="notes_filter_all">Все</string>
+    <string name="notes_filter_pinned">Закреплённые</string>
+    <string name="notes_filter_archived">Архив</string>
+    <string name="notes_sort_updated_desc">Недавно изменённые</string>
+    <string name="notes_sort_updated_asc">Давно изменённые</string>
+    <string name="notes_title_asc">Заголовок А–Я</string>
+    <string name="notes_title_desc">Заголовок Я–А</string>
+    <string name="note_delete_title">Удалить заметку?</string>
+    <string name="note_title">Заметка</string>
+    <string name="note_edit">Редактировать</string>
+    <string name="note_delete">Удалить</string>
+    <string name="note_not_found">Заметка не найдена</string>
+    <plurals name="note_word_count">
+        <item quantity="one">%1$d слово</item>
+        <item quantity="few">%1$d слова</item>
+        <item quantity="many">%1$d слов</item>
+        <item quantity="other">%1$d слова</item>
+    </plurals>
+    <plurals name="note_char_count">
+        <item quantity="one">%1$d символ</item>
+        <item quantity="few">%1$d символа</item>
+        <item quantity="many">%1$d символов</item>
+        <item quantity="other">%1$d символа</item>
+    </plurals>
+
+
+
+    <string name="editor_blockquote">Цитата</string>
+    <!-- Редактор сохранённых представлений: типы разделов и описание каждого
+         селектора, который может стоять в разделе. Смысл селектора задаёт домен,
+         а слова — язык приложения. Динамические части (число, дата, статус,
+         введённый пользователем шаблон) остаются значениями в тексте. -->
+    <string name="saved_agenda_template_active_tasks">Активные задачи</string>
+    <string name="saved_agenda_template_completed_tasks">Завершённые задачи</string>
+    <string name="saved_agenda_template_due_today">На сегодня</string>
+    <string name="saved_agenda_template_overdue">Просроченные</string>
+    <string name="saved_agenda_template_no_date">Без даты</string>
+    <string name="saved_agenda_template_this_week">На этой неделе</string>
+    <string name="saved_agenda_template_next_week">На следующей неделе</string>
+    <string name="saved_agenda_template_in_progress">В работе</string>
+    <string name="saved_agenda_template_next_up">Следующие</string>
+    <string name="saved_agenda_template_no_state">Без состояния</string>
+    <string name="saved_agenda_template_blocked">Заблокированные</string>
+    <string name="saved_agenda_template_follow_ups">Последующие задачи</string>
+    <string name="saved_agenda_template_by_tag">По тегу</string>
+    <string name="saved_agenda_template_by_project">По проекту</string>
+    <string name="saved_agenda_template_by_priority">По приоритету</string>
+    <string name="saved_agenda_template_by_status">По статусу</string>
+
+    <string name="selector_bucket_overdue">Просроченные задачи</string>
+    <string name="selector_bucket_today">Сегодня</string>
+    <string name="selector_bucket_tomorrow">Завтра</string>
+    <string name="selector_bucket_this_week">На этой неделе</string>
+    <string name="selector_bucket_next_week">На следующей неделе</string>
+    <string name="selector_bucket_this_month">В этом месяце</string>
+    <string name="selector_bucket_next_month">В следующем месяце</string>
+    <string name="selector_bucket_yesterday">Вчера</string>
+    <string name="selector_bucket_no_date">Без даты</string>
+    <string name="selector_bucket_future">Будущие задачи</string>
+    <string name="selector_date_range">Диапазон дат: %1$s – %2$s</string>
+    <string name="selector_status_active">Активные</string>
+    <string name="selector_status_completed">Завершённые</string>
+    <string name="selector_status_all">Все</string>
+    <string name="selector_priority">Приоритет: %1$s</string>
+    <string name="selector_priority_not">Приоритет не: %1$s</string>
+    <string name="selector_priority_high">Высокий</string>
+    <string name="selector_priority_medium">Средний</string>
+    <string name="selector_priority_low">Низкий</string>
+    <string name="selector_priority_none">Нет</string>
+    <string name="selector_priority_urgent">Срочный</string>
+    <string name="selector_all_tags">Все теги: %1$d</string>
+    <string name="selector_any_tag">Любой тег: %1$d</string>
+    <string name="selector_no_project">Без проекта</string>
+    <string name="selector_project">Проект</string>
+    <plurals name="selector_projects_count">
+        <item quantity="one">%1$d проект</item>
+        <item quantity="few">%1$d проекта</item>
+        <item quantity="many">%1$d проектов</item>
+        <item quantity="other">%1$d проекта</item>
+    </plurals>
+    <string name="selector_pinned">Закреплённые</string>
+    <string name="selector_completed">Завершённые</string>
+    <string name="selector_overdue">Просроченные</string>
+    <string name="selector_blocked">Заблокированные</string>
+    <string name="selector_state_open">Без состояния</string>
+    <string name="selector_state_next_up">Следующие</string>
+    <string name="selector_state_in_progress">В работе</string>
+    <string name="selector_follow_up">Последующие задачи</string>
+    <string name="selector_stagnant">Застойные</string>
+    <string name="selector_regexp">Регулярное выражение: %1$s</string>
+    <plurals name="selector_all_of_rules">
+        <item quantity="one">Все условия (%1$d правило)</item>
+        <item quantity="few">Все условия (%1$d правила)</item>
+        <item quantity="many">Все условия (%1$d правил)</item>
+        <item quantity="other">Все условия (%1$d правила)</item>
+    </plurals>
+    <plurals name="selector_any_of_rules">
+        <item quantity="one">Любое из условий (%1$d правило)</item>
+        <item quantity="few">Любое из условий (%1$d правила)</item>
+        <item quantity="many">Любое из условий (%1$d правил)</item>
+        <item quantity="other">Любое из условий (%1$d правила)</item>
+    </plurals>
+    <string name="selector_not">Не: %1$s</string>
+    <string name="selector_all_tasks">Все задачи</string>
+    <string name="selector_work_block">Рабочий интервал: %1$s–%2$s</string>
+
+<!-- Группы тегов: список групп и удаление одной из них. Собственное имя
          группы — это данные пользователя, они не переводятся. -->
+
     <string name="tag_groups_empty">Пока нет групп тегов</string>
+
     <string name="tag_group_delete_description">Удалить группу тегов</string>
+
     <string name="tag_group_delete_title">Удалить группу тегов?</string>
+
     <string name="tag_group_delete_message">Теги этой группы будут разгруппированы. Сами теги сохранятся.</string>
 
-    <!-- Выбор иконки проекта: оформление окна и поиск по каталогу эмодзи.
+<!-- Выбор иконки проекта: оформление окна и поиск по каталогу эмодзи.
          Сами эмодзи — это значения, а не текст интерфейса. -->
+
     <string name="project_icon_close">Закрыть</string>
+
     <string name="project_icon_title">Иконка</string>
+
     <string name="project_icon_none">Нет</string>
+
     <string name="project_icon_recent">Недавние</string>
+
     <string name="project_icon_emoji">Эмодзи</string>
+
     <string name="project_icon_custom">Своё эмодзи</string>
+
     <string name="project_icon_add">Добавить</string>
+
     <string name="project_icon_search">Поиск эмодзи</string>
+
     <string name="project_icon_clear_search">Очистить поиск</string>
+
     <string name="project_icon_no_match">Нет эмодзи по запросу &quot;%1$s&quot;</string>
 
-    <!-- Выбор цвета проекта. -->
+<!-- Выбор цвета проекта. -->
+
     <string name="project_color_title">Цвет</string>
 
-    <!-- Разрушающее действие в диалоге, где нет меню, которое его называет. -->
-    <string name="action_delete">Удалить</string>
+<!-- Разрушающее действие в диалоге, где нет меню, которое его называет. -->
+
     <string name="action_edit">Изменить</string>
 
-    <!-- Диалоги сохранённых поисков: имя поиска и его переименование. Само
+<!-- Диалоги сохранённых поисков: имя поиска и его переименование. Само
          имя — то, что ввёл человек, поэтому в каталог оно не попадает. -->
+
     <string name="search_save_title">Сохранить поиск</string>
+
     <string name="search_rename_title">Переименовать поиск</string>
+
     <string name="search_name_label">Название поиска</string>
+
     <string name="search_rename_action">Переименовать</string>
 
-    <!-- Переключатель, который говорит, какой вопрос задаёт поиск, и чего
+<!-- Переключатель, который говорит, какой вопрос задаёт поиск, и чего
          стоит более медленный из двух ответов. -->
+
     <string name="search_mode_word">Слово</string>
+
     <string name="search_mode_contains">Содержит</string>
+
     <string name="search_mode_contains_note">Режим «Содержит» читает каждую запись — это медленнее поиска по слову.</string>
 
-    <!-- Просмотр вложения: что устройство может и не может сделать с файлом,
+<!-- Просмотр вложения: что устройство может и не может сделать с файлом,
          и два выхода с экрана, который не открылся. -->
+
     <string name="attachment_share">Поделиться</string>
+
     <string name="attachment_open_again">Открыть снова</string>
+
     <string name="attachment_no_handler">Ни одно установленное приложение не открывает %1$s.</string>
+
     <string name="attachment_pass_to_another_app">Его можно передать другому приложению.</string>
+
     <string name="attachment_opening_in_another_app">Открываем %1$s в другом приложении.</string>
 
-    <!-- Панель аннотаций: заметки, которые человек сделал поверх текста
+<!-- Панель аннотаций: заметки, которые человек сделал поверх текста
          вложения. Сам текст и сама заметка — данные пользователя. -->
+
     <plurals name="annotations_title">
         <item quantity="one">Аннотация (%1$d)</item>
         <item quantity="few">Аннотации (%1$d)</item>
         <item quantity="many">Аннотаций (%1$d)</item>
         <item quantity="other">Аннотации (%1$d)</item>
     </plurals>
+
     <string name="annotations_empty">Аннотаций пока нет.</string>
+
     <string name="annotations_label">Заметки</string>
+
     <plurals name="annotations_count">
         <item quantity="one">Заметки (%1$d)</item>
         <item quantity="few">Заметки (%1$d)</item>
         <item quantity="many">Заметки (%1$d)</item>
         <item quantity="other">Заметки (%1$d)</item>
     </plurals>
+
     <string name="annotation_new">Новая аннотация</string>
+
     <string name="annotation_edit_title">Изменить аннотацию</string>
+
     <string name="annotation_text_changed">текст изменился</string>
+
     <string name="annotation_no_note">(без заметки)</string>
+
     <string name="annotation_start">Начало</string>
+
     <string name="annotation_end">Конец</string>
+
     <string name="annotation_selected_text">Выделенный текст</string>
+
     <string name="annotation_note">Заметка</string>
 
-    <!-- Экран статистики: вкладки, счётчики и состояния, в которых может
+<!-- Экран статистики: вкладки, счётчики и состояния, в которых может
          быть каждый запрос. Имена задач, проектов и сохранённых видов —
          данные пользователя, в каталог они не попадают. -->
+
     <string name="statistics_title">Статистика</string>
+
     <string name="statistics_tab_tasks">Задачи</string>
+
     <string name="statistics_tab_time">Время</string>
+
     <string name="statistics_tab_health">Здоровье</string>
+
     <string name="statistics_loading">Загрузка…</string>
+
     <string name="statistics_completed">Выполнено</string>
+
     <string name="statistics_avg_per_day">В среднем/день</string>
+
     <string name="statistics_nothing_recorded">Пока ничего не записано</string>
+
     <string name="statistics_by_project">По проектам</string>
+
     <string name="statistics_more_projects">ещё %1$d</string>
+
     <string name="statistics_no_time_entries">Нет записей времени за последние %1$d дней</string>
+
     <string name="statistics_task_health_unavailable">Здоровье задач недоступно</string>
+
     <string name="statistics_open_tasks">Открытые задачи</string>
+
     <string name="statistics_bucket_blocked">Заблокированные</string>
+
     <string name="statistics_bucket_stagnant">Давно не трогали</string>
+
     <string name="statistics_bucket_fine">В порядке</string>
+
     <string name="statistics_bucket_overdue_hint">Срок прошёл, а задача не закрыта</string>
+
     <string name="statistics_bucket_blocked_hint">Ждёт незавершённого дела</string>
+
     <string name="statistics_bucket_stagnant_hint">Без даты и без изменений дольше вашего порога</string>
+
     <string name="statistics_bucket_fine_hint">Нет просроченных, заблокированных и застойных задач</string>
+
     <string name="statistics_median_untouched">Медиана простоя: %1$s</string>
+
     <string name="statistics_under_a_day">меньше дня</string>
+
     <string name="statistics_completion_rate">Доля выполнения: %1$s</string>
+
     <string name="statistics_completion_rate_empty">Доля выполнения: пока ничего не создано</string>
+
     <string name="statistics_attention_unavailable">Список требующего внимания недоступен</string>
+
     <string name="statistics_nothing_needs_attention">Сейчас ничего не требует внимания</string>
+
     <string name="statistics_needs_attention">Требует внимания</string>
+
     <string name="statistics_set_aside">Отложить на потом</string>
+
     <string name="statistics_and_more">и ещё %1$d</string>
-    <!-- Счётчики на экране — это счётчики дней и элементов, а русский читатель
+
+<!-- Счётчики на экране — это счётчики дней и элементов, а русский читатель
          считает их тремя формами, а не двумя. -->
+
     <plurals name="statistics_last_days">
         <item quantity="one">Последний %1$d день</item>
         <item quantity="few">Последние %1$d дня</item>
         <item quantity="many">Последние %1$d дней</item>
         <item quantity="other">Последние %1$d дней</item>
     </plurals>
+
     <plurals name="statistics_range_days">
         <item quantity="one">%1$d день</item>
         <item quantity="few">%1$d дня</item>
         <item quantity="many">%1$d дней</item>
         <item quantity="other">%1$d дней</item>
     </plurals>
+
     <plurals name="statistics_days_count">
         <item quantity="one">%1$d день</item>
         <item quantity="few">%1$d дня</item>
         <item quantity="many">%1$d дней</item>
         <item quantity="other">%1$d дней</item>
     </plurals>
+
     <plurals name="statistics_items_not_shown">
         <item quantity="one">%1$d элемент сейчас не показан</item>
         <item quantity="few">%1$d элемента сейчас не показаны</item>
         <item quantity="many">%1$d элементов сейчас не показаны</item>
         <item quantity="other">%1$d элемента сейчас не показаны</item>
     </plurals>
-
 </resources>
 
