@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -777,6 +778,7 @@ fun SwipeableNoteCard(
             isSelected = isSelected,
             modifier =
                 Modifier.combinedClickable(
+                    role = Role.Button,
                     onClick = {
                         if (isSelectionMode) {
                             onToggleSelection()

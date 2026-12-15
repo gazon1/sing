@@ -165,12 +165,6 @@ fun lastDayOfMonth(date: LocalDate): LocalDate {
 /** English month name capitalised: "september" → "September". */
 fun Month.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }
 
-/** Short ISO day-of-week name, Mon-anchored: Mon=0 → "Mon", Sun=6 → "Sun". */
-fun LocalDate.dayOfWeekShort(): String {
-    val names = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-    return names.getOrElse(dayOfWeek.ordinal) { "" }
-}
-
 /**
  * Represents a year+month pair without a specific day. Used as the page identity
  * for [androidx.compose.foundation.pager.HorizontalPager] in month-view.
@@ -180,12 +174,41 @@ data class YearMonth(val year: Int, val month: Month) {
         require(year in YEAR_MIN..YEAR_MAX) { "year=$year out of range [$YEAR_MIN, $YEAR_MAX]" }
     }
 
+    /**
+     * Absolute month index — the unit every month arithmetic in the calendar
+     * counts in, so a month is one number and two months are one number apart.
+     */
+    val monthIndex: Int get() = year * MONTHS_PER_YEAR + month.ordinal
+
     companion object {
         const val YEAR_MIN: Int = 1900
         const val YEAR_MAX: Int = 2200
         const val MONTHS_PER_YEAR: Int = 12
     }
 }
+
+/** The first month the calendar supports — January 1900. */
+val SUPPORTED_FIRST_MONTH: YearMonth = YearMonth(YearMonth.YEAR_MIN, Month.JANUARY)
+
+/** The last month the calendar supports — December 2200. */
+val SUPPORTED_LAST_MONTH: YearMonth = YearMonth(YearMonth.YEAR_MAX, Month.DECEMBER)
+
+/**
+ * How many months the month pager reaches on each side of its base.
+ *
+ * Ten years: enough to walk the calendar back and forth without the pager holding
+ * the whole domain, and short enough that a page index stays a small number.
+ */
+const val DEFAULT_MONTH_SPAN: Int = 120
+
+/**
+ * How many months the supported years hold: 1900-01 … 2200-12.
+ *
+ * This is the number of pages the calendar's pager scrolls through: the pages of a
+ * pager that reaches the whole domain are the months of the domain, one for one.
+ */
+val SUPPORTED_MONTH_COUNT: Int =
+    SUPPORTED_LAST_MONTH.monthIndex - SUPPORTED_FIRST_MONTH.monthIndex + 1
 
 /** Converts a [LocalDate] to a [YearMonth] (1st-day-normalised). */
 fun LocalDate.toYearMonth(): YearMonth = YearMonth(year, month)
@@ -195,50 +218,87 @@ fun YearMonth.toLocalDate(): LocalDate = LocalDate(year, month, 1)
 
 /**
  * Returns the inclusive (min, max) [YearMonth] range supported by the swipeable month
- * pager. Range is `[anchor - span months, anchor + span months]`.
+ * pager. Range is `[anchor - span months, anchor + span months]`, clamped to the
+ * supported domain [SUPPORTED_FIRST_MONTH]…[SUPPORTED_LAST_MONTH].
  *
  * Default [span] = 120 ⇒ ±120 months (±10 years) of swipeable history.
+ *
+ * Near a domain edge the range is short on the missing side: the pager offers fewer
+ * pages rather than pages that would map to a month outside the supported domain.
+ *
+ * The contract of [span]:
+ *
+ * - it is never negative — a negative span would invert the range and hand the
+ *   pager a page count that counts backwards;
+ * - the arithmetic around the anchor runs in [Long], so an [Int] span near its limit
+ *   cannot overflow into a month outside the supported domain;
+ * - the ends of the range are clamped to the supported domain *before* they are turned
+ *   into months, so every month this function returns is one the calendar can show.
+ *
+ * Every other function of the pager's arithmetic goes through this one, so the range
+ * has exactly one policy.
  */
 fun monthPageRange(
     anchor: YearMonth,
-    span: Int = 120,
+    span: Int = DEFAULT_MONTH_SPAN,
 ): Pair<YearMonth, YearMonth> {
-    val totalMin = anchor.year * YearMonth.MONTHS_PER_YEAR + (anchor.month.ordinal - span)
-    val totalMax = anchor.year * YearMonth.MONTHS_PER_YEAR + (anchor.month.ordinal + span)
-    return monthIndexToYearMonth(totalMin) to monthIndexToYearMonth(totalMax)
+    require(span >= 0) { "span must not be negative: $span" }
+    val first = SUPPORTED_FIRST_MONTH.monthIndex.toLong()
+    val last = SUPPORTED_LAST_MONTH.monthIndex.toLong()
+    val centre = anchor.monthIndex.toLong()
+    val totalMin = (centre - span.toLong()).coerceIn(first, last)
+    val totalMax = (centre + span.toLong()).coerceIn(first, last)
+    return monthIndexToYearMonth(totalMin.toInt()) to monthIndexToYearMonth(totalMax.toInt())
+}
+
+/**
+ * The number of pages the month pager has for [anchor] — the size of the clamped
+ * [monthPageRange]. The pager's pages are the range's months in order.
+ */
+fun monthPageCount(
+    anchor: YearMonth,
+    span: Int = DEFAULT_MONTH_SPAN,
+): Int {
+    val (start, end) = monthPageRange(anchor, span)
+    return end.monthIndex - start.monthIndex + 1
 }
 
 /**
  * Maps a [page] (0..[pageCount]-1) of the swipeable month pager to its [YearMonth].
  *
- * Pager pages are offset from the anchor's middle position ([span]) so that
- * the initial month lands near index [span] for forward/backward swipe headroom.
+ * Page 0 is the first month of [monthPageRange], so the pages are the range's months
+ * in order and no two pages share a month. For an anchor well inside the supported
+ * domain the range starts [span] months earlier, which puts the anchor's own month
+ * on page [span].
+ *
+ * Returns null for a page outside the range: the pager never exposes such a page, and
+ * a month outside the supported domain is not a month the calendar can show.
  */
 fun yearMonthForPage(
     anchor: YearMonth,
     page: Int,
-    span: Int = 120,
-): YearMonth {
-    val totalMonths =
-        anchor.year * YearMonth.MONTHS_PER_YEAR +
-            anchor.month.ordinal + (page - span)
-    return monthIndexToYearMonth(totalMonths)
+    span: Int = DEFAULT_MONTH_SPAN,
+): YearMonth? {
+    val (start, end) = monthPageRange(anchor, span)
+    val totalMonths = start.monthIndex.toLong() + page.toLong()
+    val last = end.monthIndex.toLong()
+    return if (totalMonths in start.monthIndex.toLong()..last) monthIndexToYearMonth(totalMonths.toInt()) else null
 }
 
 /**
  * Inverse of [yearMonthForPage]: returns the pager page index for a [YearMonth].
- * Returns null if [target] is outside the [anchor ± span] window — caller must
+ * Returns null if [target] is outside the window of [monthPageRange] — caller must
  * either expand the range or refuse the jump.
  */
 fun pageForYearMonth(
     anchor: YearMonth,
     target: YearMonth,
-    span: Int = 120,
+    span: Int = DEFAULT_MONTH_SPAN,
 ): Int? {
-    val anchorTotal = anchor.year * YearMonth.MONTHS_PER_YEAR + anchor.month.ordinal
-    val targetTotal = target.year * YearMonth.MONTHS_PER_YEAR + target.month.ordinal
-    val delta = targetTotal - anchorTotal
-    return if (delta in -span..span) delta + span else null
+    val (start, end) = monthPageRange(anchor, span)
+    val page = target.monthIndex.toLong() - start.monthIndex.toLong()
+    val last = (end.monthIndex - start.monthIndex).toLong()
+    return if (page in 0..last) page.toInt() else null
 }
 
 /** Converts an absolute month index (months since year 0) to a [YearMonth]. */

@@ -196,9 +196,8 @@ private fun ProjectTasksHeader(
                     color = MaterialTheme.colorScheme.primary,
                     modifier =
                         Modifier
-                            .clickable(onClick = actions::onToggleHideCompleted)
+                            .clickable(onClick = actions::onToggleHideCompleted, role = Role.Checkbox)
                             .semantics {
-                                role = Role.Button
                                 stateDescription = if (hideCompleted) "Completed hidden" else "Completed shown"
                             },
                 )
@@ -213,9 +212,8 @@ private fun ProjectTasksHeader(
                     color = MaterialTheme.colorScheme.primary,
                     modifier =
                         Modifier
-                            .clickable(onClick = actions::onToggleHideBlocked)
+                            .clickable(onClick = actions::onToggleHideBlocked, role = Role.Checkbox)
                             .semantics {
-                                role = Role.Button
                                 stateDescription = if (hideBlocked) "Blocked hidden" else "Blocked shown"
                             },
                 )
@@ -448,7 +446,7 @@ private fun AddExistingTaskPopup(
                     items(filtered, key = { it.id.value }) { task ->
                         ListItem(
                             headlineContent = { Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.clickable { onPick(task.id) },
+                            modifier = Modifier.clickable(role = Role.Button) { onPick(task.id) },
                         )
                     }
                 }

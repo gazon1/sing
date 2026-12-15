@@ -257,6 +257,13 @@ class CalendarViewModel(
             }
 
             is CalendarIntent.MonthPageChanged -> {
+                // The anchor is the month the calendar is *on* — the month the grid
+                // shows and the header names. It is not the pager's coordinate
+                // system: which month each page holds is the pager's own window
+                // (see MonthPager), and that window does not follow the anchor.
+                // So a settled page is committed as the month it holds, and the
+                // anchor moves to it once.
+                //
                 // Dedupe against current anchor: a swipe that settles on the same
                 // month it started on must not cancel and re-subscribe the Room flow.
                 val newAnchor = LocalDate(intent.month.year, intent.month.month, 1)
